@@ -85,7 +85,10 @@ func (s *Server) handleUDPAssociation(
 	if requestedIP == nil {
 		return false, errors.New("UDP ASSOCIATE has an invalid client address")
 	}
-	if !requestedIP.IsUnspecified() && !requestedIP.Equal(peer.IP) {
+	// sing-box sends [::1]:0 for private IPv4 destinations over loopback.
+	// Keep the UDP source pinned to the actual TCP peer below.
+	loopbackHint := requestedPort == 0 && requestedIP.Equal(net.IPv6loopback) && peer.IP.Equal(net.IPv4(127, 0, 0, 1))
+	if !requestedIP.IsUnspecified() && !requestedIP.Equal(peer.IP) && !loopbackHint {
 		return false, errors.New("UDP ASSOCIATE client address does not match TCP peer")
 	}
 	local, ok := client.LocalAddr().(*net.TCPAddr)
