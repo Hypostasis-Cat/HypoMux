@@ -463,7 +463,8 @@ func TestSOCKSUDPDirectChannelUsesSystemRouteAndReportsTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stopServer(t, server)
-	control, relay := startUDPAssociation(t, endpoints.Channels[ChannelDirect], 0)
+	// Match sing-box's UDP ASSOCIATE hint for private IPv4 destinations.
+	control, relay := startUDPAssociationWithHint(t, endpoints.Channels[ChannelDirect], net.IPv6loopback, 0)
 	defer control.Close()
 	client := listenUDPClient(t)
 	defer client.Close()
@@ -587,6 +588,11 @@ func startUDPAssociation(
 	requestedPort int,
 ) (net.Conn, *net.UDPAddr) {
 	t.Helper()
+	return startUDPAssociationWithHint(t, endpoint, net.IPv4zero, requestedPort)
+}
+
+func startUDPAssociationWithHint(t *testing.T, endpoint string, ip net.IP, requestedPort int) (net.Conn, *net.UDPAddr) {
+	t.Helper()
 	control, err := net.DialTimeout("tcp", endpoint, time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -598,7 +604,12 @@ func startUDPAssociation(
 		_ = control.Close()
 		t.Fatalf("SOCKS greeting = %v, %v", greeting, err)
 	}
-	request := []byte{5, 3, 0, 1, 0, 0, 0, 0}
+	request := []byte{5, 3, 0}
+	if v4 := ip.To4(); v4 != nil {
+		request = append(append(request, 1), v4...)
+	} else {
+		request = append(append(request, 4), ip...)
+	}
 	request = binary.BigEndian.AppendUint16(request, uint16(requestedPort))
 	_, _ = control.Write(request)
 	reply := make([]byte, 10)
