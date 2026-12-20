@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -88,5 +89,51 @@ func TestDisconnectCancelsPendingApproval(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("approval survived disconnect")
+	}
+}
+
+func TestLostAcknowledgementLooksUpTheOriginalCommandOnce(t *testing.T) {
+	req, _ := NewRequest("network.start")
+	var writes, reads atomic.Int32
+	app := Application{AgentID: "agent", Client: testClient(t, func(_ context.Context, _ Peer, r Request) Response {
+		if r.AgentID != "agent" {
+			t.Errorf("unbound %s", r.Method)
+		}
+		response := Response{ID: r.ID, AgentID: "agent", Version: Version}
+		switch r.Method {
+		case "network.start":
+			writes.Add(1)
+			// Simulate an interrupted acknowledgement.
+			response.ID = "incomplete"
+		case "operation.get":
+			reads.Add(1)
+			if len(r.Params) != 2 || string(r.Params[0]) != `"`+req.ID+`"` || string(r.Params[1]) != "true" {
+				t.Errorf("incorrect recovery %s", r.Params)
+			}
+			response.Result, _ = json.Marshal(Operation{ID: req.ID, Method: req.Method, State: "succeeded"})
+		default:
+			t.Errorf("unexpected %s", r.Method)
+		}
+		return response
+	})}
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	result, err := app.Run(ctx, req, true)
+	if err != nil || result.State != "succeeded" || writes.Load() != 1 || reads.Load() != 1 {
+		t.Fatal(result, err, writes.Load(), reads.Load())
+	}
+}
+
+func TestDeniedCommandIsNeverQueriedOrReplayed(t *testing.T) {
+	var requests atomic.Int32
+	app := Application{AgentID: "agent", Client: testClient(t, func(_ context.Context, _ Peer, r Request) Response {
+		requests.Add(1)
+		return Response{ID: r.ID, AgentID: "agent", Version: Version, Error: Failure("denied", "rejected")}
+	})}
+	req, _ := NewRequest("network.stop")
+	_, err := app.Run(t.Context(), req, true)
+	var remote *Error
+	if !errors.As(err, &remote) || remote.Code != "denied" || requests.Load() != 1 {
+		t.Fatal(err, requests.Load())
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
 
@@ -150,5 +151,84 @@ func TestDisablingAutomationInvalidatesPendingConsent(t *testing.T) {
 	}
 	if resp := ask(a, control.Desktop, reqFor(a, "state.get")); resp.Error != nil {
 		t.Fatal(resp)
+	}
+}
+
+func TestPendingLifecycleImmediatelyVisibleAcrossObservers(t *testing.T) {
+	a := testAgent(t, nil)
+	// Hold the sampler still. A transition must wake state.wait even if
+	// a Core status call has yet to return.
+	a.cancel()
+	a.workers.Wait()
+	initial := a.State()
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	started := make(chan struct{})
+	release := make(chan struct{})
+	defer close(release)
+	start := reqFor(a, "network.start", "proxy")
+	_, err := a.operations.Submit(control.Desktop, start, func(c context.Context) (any, error) {
+		close(started)
+		<-release
+		return nil, c.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	case <-started:
+	}
+	resp := a.Handle(ctx, control.Peer{Role: control.Desktop}, reqFor(a, "state.wait", initial.Sequence))
+	var next observe.View
+	if err := json.Unmarshal(resp.Result, &next); err != nil || next.Sequence == initial.Sequence || next.Snapshot.Phase != "starting" {
+		t.Fatal(next, resp.Error, err)
+	}
+	stop := reqFor(a, "network.stop")
+	if _, err := a.operations.Submit(control.Launcher, stop, func(context.Context) (any, error) { return nil, nil }); err != nil {
+		t.Fatal(err)
+	}
+	if snap := a.State().Snapshot; snap.Phase != "stopping" {
+		t.Fatal(snap)
+	}
+	var state status
+	for _, role := range []control.Role{control.CLI, control.MCP} {
+		out := ask(a, role, reqFor(a, "status"))
+		if err := json.Unmarshal(out.Result, &state); err != nil || state.Phase != "stopping" {
+			t.Fatal(role, out.Error, state, err)
+		}
+	}
+	if raw := a.state.Read().Snapshot; raw.Phase != initial.Snapshot.Phase || raw.SampledAt != initial.Snapshot.SampledAt {
+		t.Fatal("projection overwrote the last real sample")
+	}
+}
+
+func TestLocalCommandInvalidatesAnOlderPrompt(t *testing.T) {
+	opened := make(chan struct{})
+	a := testAgent(t, func(ctx context.Context, _ string) bool {
+		close(opened)
+		<-ctx.Done()
+		// A native prompt can finish at the same time as a local command.
+		return true
+	})
+	result := make(chan control.Response, 1)
+	go func() { result <- ask(a, control.CLI, reqFor(a, "network.start")) }()
+	select {
+	case <-opened:
+	case <-time.After(time.Second):
+		t.Fatal("no prompt")
+	}
+	_, err := a.localCommand(t.Context(), func() (control.Operation, error) { return control.Operation{}, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case out := <-result:
+		if out.Error == nil || out.Error.Code != "denied" || a.operations.Current().ID != "" {
+			t.Fatal(out)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("old approval is still active")
 	}
 }

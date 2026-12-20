@@ -90,37 +90,54 @@ func (a *Agent) revokeApproval() {
 	}
 }
 
-func (a *Agent) approve(ctx context.Context, p control.Peer, action string, expected services.SettingsRevisions, mode string) error {
+type submission func() (control.Operation, error)
+
+// Serialise the approval decision with submission, never the OS prompt or
+// the operation itself. A local action supersedes any outstanding prompt.
+func (a *Agent) localCommand(ctx context.Context, submit submission) (control.Operation, error) {
+	a.approvalMu.Lock()
+	defer a.approvalMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return control.Operation{}, err
+	}
+	if a.cancelApproval != nil {
+		a.cancelApproval()
+	}
+	return submit()
+}
+
+func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string, expected services.SettingsRevisions, mode string, submit submission) (control.Operation, error) {
 	if a.host.Approve == nil {
-		return control.Failure("approval_required", "没有可用的确认界面")
+		return control.Operation{}, control.Failure("approval_required", "没有可用的确认界面")
 	}
 	a.approvalMu.Lock()
 	if a.cancelApproval != nil {
 		a.approvalMu.Unlock()
-		return control.Failure("busy", "已有外部请求等待确认")
+		return control.Operation{}, control.Failure("busy", "已有外部请求等待确认")
 	}
-	if disabled, rev := a.Settings.AutomationState(); disabled || rev != expected.Automation || a.closing.Load() {
+	if disabled, rev := a.Settings.AutomationState(); disabled || rev != expected.Automation || a.closing.Load() || ctx.Err() != nil {
 		a.approvalMu.Unlock()
-		return control.Failure("denied", "外部控制已停用")
+		return control.Operation{}, control.Failure("denied", "外部控制不可用")
 	}
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	a.cancelApproval = cancel
 	a.approvalMu.Unlock()
-	defer func() {
-		cancel()
-		a.approvalMu.Lock()
-		a.cancelApproval = nil
-		a.approvalMu.Unlock()
-	}()
+
 	text := fmt.Sprintf("来源 %s · PID %d\n\n%s\n\n仅允许本次操作？", p.Role, p.PID, action)
-	if !a.host.Approve(wait, text) || wait.Err() != nil {
-		return control.Failure("denied", "用户未批准此次操作或确认已过期")
+	approved := a.host.Approve(wait, text)
+
+	a.approvalMu.Lock()
+	defer a.approvalMu.Unlock()
+	defer cancel()
+	a.cancelApproval = nil
+	if !approved || wait.Err() != nil || a.closing.Load() {
+		return control.Operation{}, control.Failure("denied", "用户未批准此次操作或确认已过期")
 	}
 	current := a.Settings.Revisions()
 	if current.Automation != expected.Automation || !current.SamePlan(expected, mode) {
-		return control.Failure("stale", "确认期间设置已改变，请重新查询后再试")
+		return control.Operation{}, control.Failure("stale", "确认期间设置已改变，请重新查询后再试")
 	}
-	return nil
+	return submit()
 }
 
 func (a *Agent) registerAutomation() {
@@ -146,14 +163,13 @@ func (a *Agent) registerAutomation() {
 		if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
 			return projectOperation(p.Role, prior), err
 		}
-		if err := a.approve(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode); err != nil {
-			return nil, err
-		}
-		op, err := a.operations.Submit(p.Role, r, func(ctx context.Context) (any, error) {
-			if err := a.Engine.ApplyStrategy(ctx, strategy, revision); err != nil {
-				return nil, err
-			}
-			return map[string]string{"strategy": strategy}, nil
+		op, err := a.withApproval(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode, func() (control.Operation, error) {
+			return a.operations.Submit(p.Role, r, func(ctx context.Context) (any, error) {
+				if err := a.Engine.ApplyStrategy(ctx, strategy, revision); err != nil {
+					return nil, err
+				}
+				return map[string]string{"strategy": strategy}, nil
+			})
 		})
 		return projectOperation(p.Role, op), err
 	}, control.CLI)

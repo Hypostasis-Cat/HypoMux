@@ -111,7 +111,23 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 	return out
 }
 
-func (a *Agent) State() observe.View { return a.state.Read() }
+// The coordinator owns the transition from acceptance until cleanup
+// completes. Engine.Snapshot can still describe the previous runtime while
+// an operation waits for the lifecycle gate, including a superseding Stop.
+func (a *Agent) project(view observe.View) observe.View {
+	op := a.operations.Current()
+	if op.State == "running" {
+		switch op.Method {
+		case "network.start":
+			view.Snapshot.Phase = "starting"
+		case "network.stop":
+			view.Snapshot.Phase = "stopping"
+		}
+	}
+	return view
+}
+
+func (a *Agent) State() observe.View { return a.project(a.state.Read()) }
 
 func (a *Agent) registerControl() {
 	on := a.router.register
@@ -141,7 +157,7 @@ func (a *Agent) registerControl() {
 		}
 		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return a.state.Wait(wait, since), nil
+		return a.project(a.state.Wait(wait, since)), nil
 	})
 	on("network.start", a.network, operators...)
 	on("network.stop", a.network, operators...)
@@ -178,26 +194,24 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 	} else if err := params(r); err != nil {
 		return nil, err
 	}
-	if external(p.Role) {
-		message := "停止聚合，断开当前连接并还原网络设置"
-		if start {
-			message = fmt.Sprintf("按已保存设置启动 %s 聚合，使用 %d 张网卡", mode, len(settings.SelectedAdapterIDs))
+	submit := func() (control.Operation, error) {
+		if a.host.CancelBoot != nil {
+			a.host.CancelBoot()
 		}
-		if err := a.approve(ctx, p, message, revision, mode); err != nil {
-			return nil, err
+		var expected *services.SettingsRevisions
+		if external(p.Role) {
+			expected = &revision
 		}
+		return a.submit(p.Role, r, mode, expected)
 	}
-	if ctx.Err() != nil {
-		return nil, ctx.Err()
+	if !external(p.Role) {
+		return a.localCommand(ctx, submit)
 	}
-	if a.host.CancelBoot != nil {
-		a.host.CancelBoot()
+	message := "停止聚合，断开当前连接并还原网络设置"
+	if start {
+		message = fmt.Sprintf("按已保存设置启动 %s 聚合，使用 %d 张网卡", mode, len(settings.SelectedAdapterIDs))
 	}
-	var expected *services.SettingsRevisions
-	if external(p.Role) {
-		expected = &revision
-	}
-	op, err := a.submit(p.Role, r, mode, expected)
+	op, err := a.withApproval(ctx, p, message, revision, mode, submit)
 	return projectOperation(p.Role, op), err
 }
 
@@ -237,7 +251,9 @@ func (a *Agent) Command(ctx context.Context, start bool, mode string) (services.
 		method = "network.start"
 	}
 	req, _ := control.NewRequest(method)
-	op, err := a.submit(control.Launcher, req, mode, nil)
+	op, err := a.localCommand(ctx, func() (control.Operation, error) {
+		return a.submit(control.Launcher, req, mode, nil)
+	})
 	if err != nil {
 		return services.EngineSnapshot{}, err
 	}

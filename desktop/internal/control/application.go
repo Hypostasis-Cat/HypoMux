@@ -58,23 +58,35 @@ func (a Application) Get(ctx context.Context, id string, wait bool) (Operation, 
 	return op, err
 }
 
+// Run submits once. If acknowledgement is lost, the only permissible
+// follow-up on this connection is to look up the original operation on the
+// same Agent. A rejected request never needs reconciliation.
 func (a Application) Run(ctx context.Context, req Request, wait bool) (Operation, error) {
 	raw, err := a.Invoke(ctx, req)
 	var op Operation
-	if err != nil {
-		var remote *Error
-		if errors.As(err, &remote) {
-			return op, err
-		}
-		return Operation{ID: req.ID, Method: req.Method, State: "unknown"}, fmt.Errorf("操作 %s 结果待确认：%w", req.ID, err)
-	}
-	if err = json.Unmarshal(raw, &op); err != nil {
+	var remote *Error
+	if errors.As(err, &remote) {
 		return op, err
 	}
-	if wait && op.State == "running" {
-		result, getErr := a.Get(ctx, op.ID, true)
+	if err == nil {
+		err = json.Unmarshal(raw, &op)
+	}
+	if err != nil {
+		op = Operation{ID: req.ID, Method: req.Method, State: "unknown"}
+		if ctx.Err() != nil {
+			return op, fmt.Errorf("操作 %s 结果待确认：%w", req.ID, err)
+		}
+	}
+	if op.ID != req.ID || op.Method != req.Method {
+		return Operation{}, errors.New("操作回执与请求不匹配")
+	}
+	if op.State == "unknown" || (wait && op.State == "running") {
+		result, getErr := a.Get(ctx, req.ID, wait)
 		if getErr != nil {
-			return op, getErr
+			return op, fmt.Errorf("操作 %s 结果待确认：%w", req.ID, getErr)
+		}
+		if result.ID != req.ID || result.Method != req.Method {
+			return op, errors.New("操作查询结果与请求不匹配")
 		}
 		op = result
 	}

@@ -80,6 +80,10 @@ func (s *Store) publishLocked(next services.EngineSnapshot) {
 		s.view.History = append(append(make([]Point, 0, len(prior)+1), prior...), point)
 	}
 	s.view.Snapshot = next
+	s.signalLocked()
+}
+
+func (s *Store) signalLocked() {
 	s.view.Sequence++
 	close(s.changed)
 	s.changed = make(chan struct{})
@@ -93,9 +97,13 @@ func (s *Store) Publish(next services.EngineSnapshot) {
 	s.mu.Unlock()
 }
 
+// A lifecycle transition changes the projected view immediately, even
+// when the previous Core request is still waiting on IO. Do not invent
+// a traffic sample for this notification.
 func (s *Store) Refresh() {
 	s.mu.Lock()
 	s.revision++
+	s.signalLocked()
 	s.mu.Unlock()
 	select {
 	case s.wake <- struct{}{}:

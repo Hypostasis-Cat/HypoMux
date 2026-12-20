@@ -24,13 +24,16 @@ export type AdapterFeedback = {
   changes: { id: string; name: string; selected: boolean }[];
 };
 export const HOME_TELEMETRY_POLL_MS = 800;
+// The desktop bridge owns a 200 s budget for start, cancellation and
+// rollback. Only guard a bridge that never settles, then re-read the Agent.
+const OPERATION_GUARD_MS = 210_000;
 
 export const shouldPollEngineSnapshot = (
-  transitioning: boolean,
+  _transitioning: boolean,
   localOperationActive: boolean,
   preview: boolean,
   adapterSavePending: boolean,
-) => (!transitioning || !localOperationActive) && !preview && !adapterSavePending;
+) => !localOperationActive && !preview && !adapterSavePending;
 
 export type HomeAdapter = AdapterView & {
   downloadBPS: number;
@@ -601,7 +604,7 @@ export function useEngineState(
       }
       const next = await withServiceTimeout(
         stopping ? appServices.engine.stop() : appServices.engine.start(mode),
-        stopping ? 40_000 : 55_000,
+        OPERATION_GUARD_MS,
         stopping ? "Stopping aggregation" : "Starting aggregation",
       );
       if (!current()) return;
@@ -612,7 +615,9 @@ export function useEngineState(
     } catch (error) {
       if (!current()) return;
       operationFailed = true;
-      setPhase(stopping ? "running" : "stopped");
+      // A transport error says nothing about the state of an accepted
+      // command. Only a local failure before submission is reversible here.
+      if (!ticket.submitted || preview) setPhase(phase);
       const message = error instanceof Error ? error.message : String(error);
       const elevationCancelled =
         message.includes("用户取消了管理员权限请求") ||
@@ -621,27 +626,17 @@ export function useEngineState(
       if (!stopping && mode === "tun" && elevationCancelled) {
         onError("未获得管理员权限，聚合未启动");
       } else {
-        onError(message, () => void toggleEngine());
+        onError(message);
       }
     } finally {
       if (operationActive.current === ticket) operationActive.current = null;
-      if (operationFailed && mounted.current && !preview) {
-        const recoveryEpoch = ++snapshotEpoch.current;
-        try {
-          const recovered = await withServiceTimeout(
-            appServices.engine.snapshot(),
-            8_000,
-            "Refreshing aggregation state",
-          );
-          applySnapshot(recovered, true, recoveryEpoch);
-        } catch {
-          if (mounted.current && recoveryEpoch === snapshotEpoch.current) {
-            setTelemetryError("无法确认当前运行状态 / Unable to confirm current state");
-          }
-        }
+      if (operationFailed && mounted.current && !preview && operationEpoch === snapshotEpoch.current) {
+        ++snapshotEpoch.current;
+        sequence.current = 0;
+        await refreshTelemetry();
       }
     }
-  }, [adapters, applySnapshot, load, mode, onError, onTunPreflight, phase, preview]);
+  }, [adapters, applySnapshot, load, mode, onError, onTunPreflight, phase, preview, refreshTelemetry]);
 
   const selected = useMemo(() => adapters.filter((adapter) => adapter.selected), [adapters]);
   const runtimeByID = useMemo(

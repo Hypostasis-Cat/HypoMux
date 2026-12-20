@@ -123,3 +123,41 @@ it("sends Stop for an accepted start and ignores the superseded start's response
   expect(result.current.phase).toBe("stopped");
   expect(onError).not.toHaveBeenCalled();
 });
+
+it("keeps waiting for a slow native stop and does not poll over it", async () => {
+  const error = vi.fn();
+  const { result } = renderHook(() => useEngineState(error));
+  await waitFor(() => expect(result.current.phase).toBe("running"));
+  vi.useFakeTimers();
+  let complete!: (value: typeof snapshot) => void;
+  mocks.stop.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  let pending!: Promise<void>;
+  act(() => { pending = result.current.toggleEngine(); });
+  const before = mocks.snapshot.mock.calls.length;
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(70_000);
+    await mocks.polls[0]();
+  });
+  expect(mocks.snapshot).toHaveBeenCalledTimes(before);
+  expect(result.current.phase).toBe("stopping");
+  expect(error).not.toHaveBeenCalled();
+  await act(async () => { complete({ ...snapshot, phase: "stopped" }); await pending; });
+  expect(mocks.stop).toHaveBeenCalledOnce();
+});
+
+it("recovers the actual phase on a lost response without posting another toggle", async () => {
+  const error = vi.fn();
+  const { result } = renderHook(() => useEngineState(error));
+  await waitFor(() => expect(result.current.phase).toBe("running"));
+  mocks.stop.mockRejectedValueOnce(new Error("lost reply"));
+  let complete!: (value: typeof snapshot) => void;
+  mocks.snapshot.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+  let pending!: Promise<void>;
+  await act(async () => { pending = result.current.toggleEngine(); });
+  expect(result.current.phase).toBe("stopping");
+  expect(error).toHaveBeenCalledWith("lost reply");
+  await act(async () => { complete({ ...snapshot, phase: "stopped" }); await pending; });
+  expect(result.current.phase).toBe("stopped");
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  expect(mocks.start).not.toHaveBeenCalled();
+});

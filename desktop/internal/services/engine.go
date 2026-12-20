@@ -811,15 +811,15 @@ func (s *EngineService) Stop() (EngineSnapshot, error) {
 }
 
 func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) {
-	// Release hotspot sharing while its TUN connection profile still exists.
-	hotspotCtx, hotspotCancel := context.WithTimeout(ctx, 45*time.Second)
-	hotspotErr := s.stopHotspot(hotspotCtx)
-	hotspotCancel()
 	s.mu.Lock()
 	s.coreFailure = ""
 	s.transitionPhase = "stopping"
 	s.mu.Unlock()
 	defer s.clearTransition("stopping")
+	// Release hotspot sharing while its TUN connection profile still exists.
+	hotspotCtx, hotspotCancel := context.WithTimeout(ctx, 45*time.Second)
+	hotspotErr := s.stopHotspot(hotspotCtx)
+	hotspotCancel()
 	if s.logs != nil {
 		s.logs.RecordEvent("engine", "stop_requested", nil)
 	}
