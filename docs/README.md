@@ -15,6 +15,9 @@
 
 ## 方案与验证
 
+- [桌面界面重写草案](architecture/frontend-redesign.md) 记录浅色首屏、主窗口状态与页面迁移安排。
+- [后端架构设计](architecture/backend-redesign.md) 描述独立后台 Agent、桌面界面、CLI 和 Core 的分工。目标设计移除内置 AI，将 MCP 作为独立可选工具。上方功能文档仍对应现有程序。
+- [后台控制接口与故障处理](architecture/backend-control.md) 定义授权、重连和网络生命周期。[配置迁移、发布与架构验收](architecture/backend-migration.md) 列出升级、回滚和测试条件。目标架构尚未实施。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。
