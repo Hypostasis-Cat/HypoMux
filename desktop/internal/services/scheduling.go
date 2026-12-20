@@ -55,17 +55,42 @@ func (s *EngineService) SaveDiagnosticSelection(ids []string) ([]AdapterView, er
 }
 
 func (s *EngineService) SaveScheduling(mode, strategy string, adapters []AdapterView) ([]AdapterView, error) {
+	return s.saveScheduling(context.Background(), mode, strategy, adapters, nil)
+}
+
+// ApplyStrategy is the narrow automation operation. It never accepts a link
+// list, weights, addresses or a new mode from an external process.
+func (s *EngineService) ApplyStrategy(ctx context.Context, strategy string, expected SettingsRevisions) error {
+	_, err := s.saveScheduling(ctx, "", strategy, nil, &expected)
+	return err
+}
+
+func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *SettingsRevisions) ([]AdapterView, error) {
 	strategy, err := normalizeSchedulingStrategy(strategy, false)
 	if err != nil {
 		return nil, err
 	}
 	weighted := strategy == "weighted"
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	if err := s.acquireLifecycle(ctx); err != nil {
 		return nil, err
 	}
 	defer s.releaseLifecycle()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if expected != nil {
+		cfg, rev := s.settings.Read()
+		if cfg.DisableExternalControl || rev.Automation != expected.Automation || rev.Network != expected.Network || rev.Scheduling != expected.Scheduling {
+			return nil, errPlanChanged
+		}
+		mode = cfg.Mode
+		adapters, err = s.availableRuntimeAdapters()
+		if err != nil {
+			return nil, err
+		}
+	}
 	if mode != "proxy" && mode != "tun" {
 		return nil, fmt.Errorf("不支持的运行模式：%s", mode)
 	}

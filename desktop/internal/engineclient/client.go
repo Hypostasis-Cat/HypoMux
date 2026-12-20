@@ -95,6 +95,7 @@ type Client struct {
 	elevatedLauncher coreLauncher
 	events           chan Event
 	logs             chan Event
+	lost             chan struct{}
 	done             chan struct{}
 	closed           atomic.Bool
 	lastLaunch       LaunchReport
@@ -128,6 +129,7 @@ func newClient(normal, elevated coreLauncher) *Client {
 		elevatedLauncher: elevated,
 		events:           make(chan Event, 64),
 		logs:             make(chan Event, 64),
+		lost:             make(chan struct{}, 1),
 		done:             make(chan struct{}),
 	}
 }
@@ -144,6 +146,16 @@ func (c *Client) Current(event Event) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	return event.origin != nil && c.session == event.origin
+}
+
+// Disconnected is an edge-triggered hint. A consumer must check Hello again
+// after acquiring its lifecycle gate. A replacement session may already exist.
+func (c *Client) Disconnected() <-chan struct{} { return c.lost }
+func (c *Client) signalDisconnect() {
+	select {
+	case c.lost <- struct{}{}:
+	default:
+	}
 }
 
 // Done closes when the client is permanently shut down. Event consumers
@@ -390,10 +402,13 @@ func (c *Client) recordLaunchAttempt(attempt LaunchAttempt) {
 }
 
 func (c *Client) Request(ctx context.Context, method string, params any, target any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(method) == "" {
 		return errors.New("核心方法不能为空")
 	}
-	id := fmt.Sprintf("wails-%d", c.sequence.Add(1))
+	id := fmt.Sprintf("agent-%d", c.sequence.Add(1))
 	request := map[string]any{
 		"protocol": ProtocolVersion,
 		"id":       id,
@@ -415,7 +430,8 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 		c.mu.Unlock()
 		return errors.New("聚合核心未连接")
 	}
-	writer := c.session.writer
+	active := c.session
+	writer := active.writer
 	c.pending[id] = reply
 	c.mu.Unlock()
 
@@ -424,6 +440,11 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 	case <-ctx.Done():
 		c.removePending(id)
 		return fmt.Errorf("等待发送核心请求超时：%w", ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		<-c.writeGate
+		c.removePending(id)
+		return err
 	}
 	writeResult := make(chan error, 1)
 	go func() {
@@ -437,7 +458,7 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 	case <-ctx.Done():
 		// Closing the transport interrupts a blocked named-pipe/stdio write and
 		// prevents one wedged Core session from freezing every future request.
-		c.killCurrent(fmt.Errorf("发送核心请求超时：%w", ctx.Err()))
+		c.killSession(active, fmt.Errorf("发送核心请求超时：%w", ctx.Err()))
 		// The old writer belongs to the killed session. Releasing the gate lets
 		// a newly negotiated session recover even if a broken OS transport never
 		// wakes the abandoned write goroutine.
@@ -478,7 +499,15 @@ func (c *Client) Kill() {
 }
 
 func (c *Client) killCurrent(reason error) {
+	c.killSession(nil, reason)
+}
+
+func (c *Client) killSession(expected *coreSession, reason error) {
 	c.mu.Lock()
+	if expected != nil && c.session != expected {
+		c.mu.Unlock()
+		return
+	}
 	session := c.session
 	c.session = nil
 	c.path = ""
@@ -487,6 +516,7 @@ func (c *Client) killCurrent(reason error) {
 	c.pending = map[string]chan response{}
 	c.mu.Unlock()
 	if session != nil {
+		c.signalDisconnect()
 		_ = session.closeTransport()
 		_ = session.process.Kill()
 	}
@@ -546,6 +576,7 @@ func (c *Client) failSession(session *coreSession, reason error) {
 	pending := c.pending
 	c.pending = map[string]chan response{}
 	c.mu.Unlock()
+	c.signalDisconnect()
 	_ = session.closeTransport()
 	failReplies(pending, reason)
 }

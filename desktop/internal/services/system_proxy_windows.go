@@ -111,8 +111,8 @@ func restoreSystemProxyDetailedLocked() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取代理恢复点失败：%w", err)
 	}
-	var snapshot proxySnapshot
-	if err := json.Unmarshal(data, &snapshot); err != nil {
+	snapshot, err := decodeProxyMarker(data)
+	if err != nil {
 		return recoverCorruptProxyMarker(err)
 	}
 	key, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE|registry.SET_VALUE)
@@ -125,6 +125,39 @@ func restoreSystemProxyDetailedLocked() (string, error) {
 		notify: notifyProxyChanged,
 		remove: func() error { return os.Remove(proxyMarkerPath()) },
 	})
+}
+
+// Refuse empty JSON, unowned snapshots and unknown schemas before opening
+// the registry for writing. Keep the original record for manual recovery.
+func decodeProxyMarker(data []byte) (proxySnapshot, error) {
+	var snapshot proxySnapshot
+	if err := json.Unmarshal(data, &snapshot); err != nil {
+		return snapshot, err
+	}
+	if snapshot.Version != 1 && snapshot.Version != 2 {
+		return snapshot, fmt.Errorf("无法确认旧版代理记录的所有权")
+	}
+	if snapshot.State == "restoring" {
+		if snapshot.RestoreFrom == nil {
+			return snapshot, fmt.Errorf("缺少代理恢复前的状态")
+		}
+	} else if snapshot.State != "prepared" && snapshot.State != "active" {
+		return snapshot, fmt.Errorf("代理恢复记录状态无效")
+	}
+	if !hypoMuxProxyServerPattern.MatchString(snapshot.OwnedServer) {
+		return snapshot, fmt.Errorf("缺少有效的代理地址记录")
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return snapshot, err
+	}
+	for _, name := range []string{"has_proxy_enable", "has_proxy_server", "has_proxy_override", "proxy_enable", "proxy_server", "proxy_override"} {
+		raw := fields[name]
+		if len(raw) == 0 || string(raw) == "null" {
+			return snapshot, fmt.Errorf("代理恢复点缺少原值 %s", name)
+		}
+	}
+	return snapshot, nil
 }
 
 func saveProxySnapshot(snapshot proxySnapshot) error {
@@ -142,25 +175,9 @@ func recoverCorruptProxyMarker(parseErr error) (string, error) {
 	if err := os.Rename(proxyMarkerPath(), corruptPath); err != nil {
 		return "", fmt.Errorf("代理恢复点损坏且无法隔离：%w（原始错误：%v）", err, parseErr)
 	}
-	key, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE|registry.SET_VALUE)
-	if err != nil {
-		return "", fmt.Errorf("代理恢复点损坏，且无法检查当前系统代理：%w", err)
-	}
-	defer key.Close()
-	server, _, serverErr := key.GetStringValue("ProxyServer")
-	if serverErr != nil || !hypoMuxProxyServerPattern.MatchString(server) {
-		return "代理恢复点损坏，已保留诊断副本；当前代理不属于可确认的 HypoMux 本地端口，因此未覆盖用户设置", nil
-	}
-	if err := key.SetDWordValue("ProxyEnable", 0); err != nil {
-		return "", fmt.Errorf("代理恢复点损坏，关闭遗留 HypoMux 代理失败：%w", err)
-	}
-	if err := key.SetStringValue("ProxyServer", ""); err != nil {
-		return "", fmt.Errorf("代理恢复点损坏，清理遗留 HypoMux 代理地址失败：%w", err)
-	}
-	if err := notifyProxyChanged(); err != nil {
-		return "", err
-	}
-	return "代理恢复点损坏，已安全关闭确认属于 HypoMux 的本地系统代理，并保留诊断副本", nil
+	// A loopback address pattern is shared by many programs. Without the
+	// original journal there is no proof that any registry value belongs to us.
+	return "代理恢复点损坏，已保留诊断副本。无法确认代理所有权，请检查系统代理设置。", nil
 }
 
 func notifyProxyChanged() error {

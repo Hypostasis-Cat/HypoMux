@@ -100,3 +100,27 @@ func TestQueuedEventsRespectConnectionAndLogBudget(t *testing.T) {
 		t.Fatal("retired session published an event")
 	}
 }
+
+func TestExpiredWriteCannotTearDownNewTransport(t *testing.T) {
+	c := New()
+	defer c.Close()
+	previous := &coreSession{}
+	replacement := &coreSession{process: inertProcess{}, close: func() error { return nil }}
+	c.session = replacement
+	c.hello = Hello{ProtocolVersion: 1}
+	c.killSession(previous, context.Canceled)
+	if c.Hello().ProtocolVersion != 1 {
+		t.Fatal("new session killed by a late timeout")
+	}
+	select {
+	case <-c.Disconnected():
+		t.Fatal("stale disconnect signal")
+	default:
+	}
+	c.Kill()
+	select {
+	case <-c.Disconnected():
+	default:
+		t.Fatal("lost core did not wake supervisor")
+	}
+}

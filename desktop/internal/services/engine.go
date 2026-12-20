@@ -215,6 +215,7 @@ type EngineService struct {
 	wfpFallbackApplied     bool
 	compatRestarting       bool
 	compatibilityNotice    string
+	coreFailure            string
 	proxyRecoveryNotice    string
 	proxyRecoveryError     string
 	hostElevated           bool
@@ -325,6 +326,9 @@ func (s *EngineService) consumeCoreEvents() {
 	for {
 		var event engineclient.Event
 		select {
+		case <-s.client.Disconnected():
+			s.reconcileCoreLoss()
+			continue
 		case event = <-events:
 		case event = <-s.client.Logs():
 		case <-done:
@@ -508,12 +512,18 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 		if s.proxyRecoveryError != "" {
 			reason = "系统代理恢复失败：" + s.proxyRecoveryError
 		}
+		failure := s.coreFailure
 		wasActive := s.runtimeBindingEnabled
 		s.mu.Unlock()
 		if wasActive {
 			return EngineSnapshot{}, errors.New("聚合核心失去连接，正在核对网络状态")
 		}
-		return EngineSnapshot{Phase: "stopped", Mode: settings.Mode, Strategy: effectiveSchedulingStrategy(settings), Weighted: settings.Weighted, Reason: reason, SampledAt: time.Now()}, nil
+		phase := "stopped"
+		if failure != "" {
+			phase = "failed"
+			reason = failure
+		}
+		return EngineSnapshot{Phase: phase, Mode: settings.Mode, Strategy: effectiveSchedulingStrategy(settings), Weighted: settings.Weighted, Reason: reason, SampledAt: time.Now()}, nil
 	}
 	var quarantineToken uint64
 	if s.blockedDomains != nil {
@@ -742,514 +752,6 @@ func (s *EngineService) RepairWFP() (WFPRepairResult, error) {
 	return result, nil
 }
 
-func (s *EngineService) Start(mode string) (EngineSnapshot, error) {
-	return s.StartContext(context.Background(), mode)
-}
-
-func (s *EngineService) StartContext(parent context.Context, mode string) (snapshot EngineSnapshot, returnErr error) {
-	if mode != "proxy" && mode != "tun" {
-		return EngineSnapshot{}, fmt.Errorf("不支持的运行模式：%s", mode)
-	}
-	if err := parent.Err(); err != nil {
-		return EngineSnapshot{}, err
-	}
-	ctx, cancel := context.WithTimeout(parent, 75*time.Second)
-	defer cancel()
-	if err := s.acquireLifecycle(ctx); err != nil {
-		return EngineSnapshot{}, err
-	}
-	defer s.releaseLifecycle()
-	// Duplicate callers must never take down a working pool or reset its
-	// recovery eligibility while asking for the same mode.
-	if s.client.Hello().ProtocolVersion != 0 {
-		var status engineStatusResult
-		if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
-			return EngineSnapshot{}, err
-		}
-		if status.Engine.State == "running" || status.Engine.State == "degraded" {
-			if s.settings.Cached().Mode != mode {
-				return EngineSnapshot{}, errors.New("请先停止聚合再切换运行模式")
-			}
-			return s.Snapshot()
-		}
-	}
-	s.cancelRuntimeBindingRefresh()
-	return s.startLocked(ctx, mode)
-}
-
-// The caller holds lifecycleGate across the whole stop/start transaction.
-func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot EngineSnapshot, returnErr error) {
-	if err := ctx.Err(); err != nil {
-		return EngineSnapshot{}, err
-	}
-	settings := s.settings.Get()
-	takeOverSystemProxy := shouldTakeOverSystemProxy(mode, settings)
-	s.mu.Lock()
-	s.tunConnectivityNotice = ""
-	s.ipv4OnlyFallback = false
-	if s.closing {
-		s.mu.Unlock()
-		return EngineSnapshot{}, errors.New("HypoMux 正在退出")
-	}
-	if s.proxyRecoveryError != "" {
-		recoveryError := s.proxyRecoveryError
-		s.mu.Unlock()
-		return EngineSnapshot{}, fmt.Errorf("系统代理状态尚未安全恢复：%s", recoveryError)
-	}
-	if takeOverSystemProxy && s.hostElevated && !s.elevatedProxySafe {
-		detail := s.hostPrivilegeDetail
-		s.mu.Unlock()
-		if detail == "" {
-			detail = "无法验证管理员进程与当前桌面用户属于同一身份"
-		}
-		return EngineSnapshot{}, fmt.Errorf("管理员兼容模式已阻止系统代理：%s；请恢复普通权限后重试", detail)
-	}
-	if !s.compatRestarting && !s.runtimeBindingRefresh {
-		s.dnsFallbackApplied = false
-		s.wfpFallbackApplied = false
-		s.compatibilityNotice = ""
-	}
-	dnsFallbackApplied := s.dnsFallbackApplied
-	wfpFallbackApplied := s.wfpFallbackApplied
-	s.transitionPhase = "starting"
-	s.clashAPI = clashAPIConfig{}
-	s.mu.Unlock()
-	defer s.clearTransition("starting")
-	available, err := s.availableRuntimeAdapters()
-	if err != nil {
-		return EngineSnapshot{}, err
-	}
-	plan, err := planForStart(settings, available, mode == "tun")
-	if err != nil {
-		return EngineSnapshot{}, err
-	}
-	selected, routingRules, dnsEgress, systemDirectEgress := plan.bindings, plan.rules, plan.dns, plan.bypass
-	var compatibility compatibilityPlan
-	if mode == "tun" {
-		compatibility = detectCompatibilityPlan()
-	}
-	effectiveStrictRoute := settings.StrictRoute && !wfpFallbackApplied
-	effectiveDNSPolicy := settings.DNSPolicy
-	if mode == "tun" && dnsFallbackApplied && settings.DNSPolicy != "dot" && settings.DNSPolicy != "custom" {
-		effectiveDNSPolicy = "off"
-	}
-	logOwned := false
-	if s.logs != nil {
-		names := make([]string, 0, len(selected))
-		for _, adapter := range selected {
-			names = append(names, adapter.Name)
-		}
-		logOwned = s.logs.Start(mode, names, map[string]any{
-			"socks_port":            settings.SOCKSPort,
-			"http_port":             settings.HTTPPort,
-			"system_proxy_takeover": settings.SystemProxyTakeover,
-			"weighted":              settings.Weighted,
-			"strategy":              effectiveSchedulingStrategy(settings),
-			"dns_policy":            settings.DNSPolicy,
-			"dns_egress_mode":       settings.DNSEgressMode,
-		})
-		s.logs.RecordEvent("engine", "start_requested", map[string]any{
-			"mode": mode, "adapters": names,
-		})
-		defer func() {
-			if returnErr == nil {
-				return
-			}
-			s.logs.RecordEvent("engine", "start_failed", map[string]any{"message": returnErr.Error()})
-			if logOwned {
-				s.logs.Finish("start_failed")
-			}
-		}()
-	}
-	if mode == "tun" {
-		if s.logs != nil {
-			s.logs.RecordEvent("tun_dns", "egress_resolved", map[string]any{
-				"mode":       dnsEgress.Mode,
-				"source":     dnsEgress.Source,
-				"adapter_id": dnsEgress.Adapter.ID,
-				"adapter":    dnsEgress.Adapter.Name,
-				"ambiguous":  dnsEgress.Ambiguous,
-				"detail":     dnsEgress.Detail,
-			})
-		}
-		if s.tun == nil {
-			return EngineSnapshot{}, errors.New("TUN 启动前检查服务未注册；系统网络未修改")
-		}
-		preflight, reusedPreflight := s.tun.consumeRecentPreflight(selected)
-		if !reusedPreflight {
-			preflight = s.tun.checkSelected(selected)
-		}
-		effectiveStrictRoute = preflight.EffectiveStrictRoute && !wfpFallbackApplied
-		if s.logs != nil {
-			s.logs.RecordEvent("tun_preflight", "completed", map[string]any{
-				"reused":                     reusedPreflight,
-				"ready":                      preflight.Ready,
-				"host_elevated":              preflight.HostElevated,
-				"privilege_broker_available": preflight.PrivilegeBrokerAvailable,
-				"wfp_ready":                  preflight.WFPReady,
-				"strict_route_requested":     preflight.StrictRouteRequested,
-				"effective_strict_route":     preflight.EffectiveStrictRoute,
-				"foreign_tun":                preflight.ForeignTUN,
-				"shared_gateway_risks":       preflight.SharedGatewayRisks,
-				"network_risks":              preflight.NetworkRisks,
-				"issues":                     preflight.Issues,
-			})
-			s.logs.RecordEvent("tun_compatibility", "resolved", map[string]any{
-				"process_names": compatibility.ProcessNames,
-				"process_paths": compatibility.ProcessPaths,
-				"detected":      compatibility.Detected,
-			})
-		}
-		if blocker := firstTunBlocker(preflight); blocker != nil {
-			return EngineSnapshot{}, fmt.Errorf("TUN 预检阻止启动：%w", blocker)
-		}
-	}
-	var hello engineclient.Hello
-	s.recordStartStage("core_connecting", map[string]any{"elevated": mode == "tun"})
-	if mode == "tun" {
-		hello, err = s.client.EnsureElevated(ctx)
-	} else {
-		hello, err = s.client.Ensure(ctx)
-	}
-	if err != nil {
-		s.recordStartStage("core_connect_failed", map[string]any{
-			"message": err.Error(), "launch": s.client.LastLaunchReport(),
-		})
-		return EngineSnapshot{}, err
-	}
-	if (effectiveSchedulingStrategy(settings) == "adaptive-throughput" || effectiveSchedulingStrategy(settings) == "latency-first") && !slices.Contains(hello.SchedulingStrategies, effectiveSchedulingStrategy(settings)) {
-		return EngineSnapshot{}, errors.New("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
-	}
-	if settings.SteamCDNEnabled && !slices.Contains(hello.Capabilities, "steam_cdn.configure") {
-		return EngineSnapshot{}, errors.New("当前 Core 不支持 Steam 下载优选，请更新核心或关闭此功能")
-	}
-	s.recordStartStage("core_connected", map[string]any{
-		"version": hello.EngineVersion, "elevated": hello.Elevated,
-		"launcher": hello.Launcher, "fallback": hello.Fallback,
-		"launch": s.client.LastLaunchReport(),
-	})
-	if settings.Mode != mode {
-		previousMode := settings.Mode
-		settings.Mode = mode
-		_, err = s.settings.updateHomeStrategy(mode, settings.Weighted, settings.SelectedAdapterIDs, settings.AdapterWeights, effectiveSchedulingStrategy(settings))
-		if err != nil {
-			return EngineSnapshot{}, err
-		}
-		// engine.status, engine.start, the system proxy, TUN activation and the
-		// connectivity probe can all still fail below. Leaving the requested mode
-		// persisted would make the next autostart retry a mode that never came
-		// up, so restore the previously working mode on any failure. This cannot
-		// live in rollback(): several failure paths return before it is defined.
-		defer func() {
-			if returnErr == nil {
-				return
-			}
-			// Re-read rather than reuse the captured settings: UpdateHome writes
-			// mode, weighting and adapter selection together, and the user may
-			// have changed the latter two while this start was in flight.
-			current := s.settings.Get()
-			if _, restoreErr := s.settings.updateHomeStrategy(
-				previousMode, current.Weighted, current.SelectedAdapterIDs, current.AdapterWeights, effectiveSchedulingStrategy(current),
-			); restoreErr != nil && s.logs != nil {
-				s.logs.RecordEvent("engine", "mode_restore_failed", map[string]any{
-					"mode": previousMode, "message": restoreErr.Error(),
-				})
-			}
-		}()
-	}
-	var status engineStatusResult
-	if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
-		return EngineSnapshot{}, fmt.Errorf("读取聚合核心启动状态失败：%w", err)
-	}
-	if status.Engine.State == "failed" {
-		var ignored any
-		_ = s.client.Request(ctx, "engine.stop", nil, &ignored)
-	}
-	startPayload := map[string]any{
-		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": effectiveSchedulingStrategy(settings),
-		"connect_timeout_ms": 6000,
-		"dns": map[string]any{
-			"policy": effectiveDNSPolicy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
-			"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
-		},
-		"adapters":                engineAdapters(selected),
-		"steam_cdn_enabled":       settings.SteamCDNEnabled,
-		"domain_isolation":        settings.BlockedDomainBypass,
-		"domain_isolation_expiry": settings.BlockedDomainExpiry,
-	}
-	if settings.BlockedDomainBypass && s.blockedDomains != nil {
-		if snapshot, snapshotErr := s.blockedDomains.List(); snapshotErr == nil {
-			seeds := make([]map[string]any, 0, len(snapshot.Entries))
-			for _, entry := range snapshot.Entries {
-				expiresAt := entry.ExpiresAt
-				if entry.Permanent {
-					expiresAt = time.Now().AddDate(100, 0, 0)
-				}
-				seeds = append(seeds, map[string]any{
-					"adapter": entry.Adapter, "domain": entry.Domain, "expires_at": expiresAt,
-				})
-			}
-			startPayload["domain_quarantines"] = seeds
-		}
-	}
-	if mode == "proxy" {
-		startPayload["mode"] = "proxy"
-		startPayload["socks_port"] = settings.SOCKSPort
-		startPayload["http_port"] = settings.HTTPPort
-	} else {
-		startPayload["mode"] = "tun_tcp_pool"
-		if err := plan.setChannels(startPayload, hello.ModeFeatures["tun_tcp_pool"]); err != nil {
-			return EngineSnapshot{}, err
-		}
-	}
-	var started engineStartResult
-	s.recordStartStage("engine_starting", nil)
-	if err := s.client.Request(ctx, "engine.start", startPayload, &started); err != nil {
-		return EngineSnapshot{}, fmt.Errorf("启动聚合核心失败：%w", err)
-	}
-	s.recordStartStage("engine_started", nil)
-	rollback := func(cause error) (EngineSnapshot, error) {
-		// Startup may fail because its 75-second transaction has already
-		// expired. Recovery must not reuse that cancelled context or the Core
-		// never receives tun.deactivate/engine.stop, leaving network ownership
-		// behind while the UI claims it was restored.
-		cleanupCtx, cleanupCancel := context.WithTimeout(context.Background(), 25*time.Second)
-		defer cleanupCancel()
-		cleanupFailures := make([]error, 0, 3)
-		recordCleanupFailure := func(stage string, cleanupErr error) {
-			if cleanupErr == nil {
-				return
-			}
-			var remote *engineclient.RemoteError
-			if errors.As(cleanupErr, &remote) && remote.Code == "invalid_state" {
-				return
-			}
-			cleanupFailures = append(cleanupFailures, fmt.Errorf("%s：%w", stage, cleanupErr))
-		}
-		var ignored any
-		var tunIgnored tunLifecycleResult
-		recordCleanupFailure(
-			"停止虚拟网卡失败",
-			s.client.Request(cleanupCtx, "tun.deactivate", nil, &tunIgnored),
-		)
-		recordCleanupFailure(
-			"停止聚合核心失败",
-			s.client.Request(cleanupCtx, "engine.stop", nil, &ignored),
-		)
-		if restoreErr := restoreSystemProxy(); restoreErr != nil {
-			cleanupFailures = append(cleanupFailures, fmt.Errorf("恢复系统代理失败：%w", restoreErr))
-		}
-		s.mu.Lock()
-		s.clashAPI = clashAPIConfig{}
-		s.tunAggregationEndpoint = ""
-		s.tunDNSBootstrap = dnsResolveResult{}
-		s.tunDefaultOutbound = ""
-		s.mu.Unlock()
-		if len(cleanupFailures) > 0 {
-			cause = fmt.Errorf("%w；启动失败后的网络回滚不完整：%v", cause, errors.Join(cleanupFailures...))
-		}
-		return EngineSnapshot{}, cause
-	}
-	if mode == "proxy" {
-		if takeOverSystemProxy {
-			if err := enableSystemProxy(settings.HTTPPort, settings.SOCKSPort); err != nil {
-				return rollback(err)
-			}
-		} else if s.logs != nil {
-			s.logs.RecordEvent("system_proxy", "takeover_skipped", map[string]any{
-				"http_port": settings.HTTPPort, "socks_port": settings.SOCKSPort,
-			})
-		}
-	} else {
-		s.recordStartStage("dns_preparing", nil)
-		useDNSPool := effectiveDNSPolicy != "system" && (len(settings.DNSServers) > 1 || len(settings.DoHServers) > 0 || effectiveDNSPolicy == "custom" || effectiveDNSPolicy == "dot")
-		var prepared preparedTUNDNS
-		var dnsErr error
-		if settings.ForceTUNBypass {
-			prepared, dnsErr = s.prepareTUNDNSAdapter(ctx, dnsEgress.Adapter, true, useDNSPool)
-		} else {
-			dnsEgress, prepared, dnsErr = prepareTUNDNSEgress(ctx, dnsEgress, selected,
-				func(probeCtx context.Context, adapter AdapterView) (preparedTUNDNS, error) {
-					return s.prepareTUNDNSAdapter(probeCtx, adapter, false, useDNSPool)
-				}, func(candidate tunDNSEgressDecision, probeErr error) {
-					if s.logs != nil {
-						s.logs.RecordEvent("tun_dns", "egress_probe", map[string]any{
-							"adapter": candidate.Adapter.Name, "adapter_id": candidate.Adapter.ID,
-							"source": candidate.Source, "verified": probeErr == nil, "error": errorText(probeErr),
-						})
-					}
-				})
-		}
-		if dnsErr != nil {
-			return rollback(fmt.Errorf("准备 TUN DNS 配置失败：%w", dnsErr))
-		}
-		dnsResult, dnsPool := prepared.Result, prepared.Pool
-		s.recordStartStage("dns_prepared", map[string]any{
-			"adapter": dnsEgress.Adapter.Name, "policy": effectiveDNSPolicy,
-			"transport": dnsResult.Transport, "server": dnsResult.Server,
-			"force_start": settings.ForceTUNBypass, "egress_source": dnsEgress.Source,
-		})
-		tunAddress, addressErr := availableTunIPv4Address(settings.ForceTUNBypass)
-		if addressErr != nil {
-			return rollback(addressErr)
-		}
-		if s.logs != nil {
-			s.logs.RecordEvent("tun_address", "selected", map[string]any{"ipv4": tunAddress})
-		}
-		configOptions := tunConfigOptions{
-			DefaultOutbound:     settings.DefaultOutbound,
-			ForceStart:          settings.ForceTUNBypass,
-			IPv4Address:         tunAddress,
-			Stack:               settings.TUNStack,
-			DNSPolicy:           effectiveDNSPolicy,
-			IPv6Available:       selectedAdaptersHaveIPv6(selected),
-			IPv4Unavailable:     !selectedAdaptersHaveIPv4(selected),
-			ConfigName:          "sing-box.json",
-			RuleSets:            settings.RuleSets,
-			DNSUpstreams:        dnsPool,
-			SystemDirectAdapter: &systemDirectEgress.Adapter,
-		}
-		configDigest := ""
-		configOptions.ConfigSHA256 = &configDigest
-		singBox, configPath, clashAPI, configErr := writeSingBoxConfigWithOptions(
-			started.Endpoints.Channels, dnsEgress.Adapter, dnsResult, routingRules, compatibility,
-			effectiveStrictRoute, configOptions,
-		)
-		if configErr != nil {
-			return rollback(configErr)
-		}
-		if configDigest == "" {
-			return rollback(errors.New("固定 TUN 配置摘要失败"))
-		}
-		ipv4FallbackPath := ""
-		ipv4FallbackDigest := ""
-		if configOptions.IPv6Available && !configOptions.IPv4Unavailable {
-			fallbackOptions := configOptions
-			fallbackOptions.IPv6Available = false
-			fallbackOptions.ConfigName = "sing-box-ipv4.json"
-			fallbackOptions.ClashAPI = &clashAPI
-			fallbackOptions.ConfigSHA256 = &ipv4FallbackDigest
-			_, ipv4FallbackPath, _, configErr = writeSingBoxConfigWithOptions(
-				started.Endpoints.Channels, dnsEgress.Adapter, dnsResult, routingRules, compatibility,
-				effectiveStrictRoute, fallbackOptions,
-			)
-			if configErr != nil {
-				return rollback(configErr)
-			}
-			if ipv4FallbackDigest == "" {
-				return rollback(errors.New("固定 IPv4 TUN 配置摘要失败"))
-			}
-		}
-		if s.logs != nil {
-			s.logs.RecordEvent("tun_egress", "system_direct_bound", map[string]any{
-				"adapter": systemDirectEgress.Adapter.Name,
-				"source":  systemDirectEgress.Source,
-				"ipv4":    systemDirectEgress.Adapter.Address,
-				"ipv6":    systemDirectEgress.Adapter.SourceIPv6,
-			})
-			s.logs.RecordEvent("tun_dns", "upstream_selected", map[string]any{
-				"policy":             effectiveDNSPolicy,
-				"egress_mode":        dnsEgress.Mode,
-				"egress_source":      dnsEgress.Source,
-				"adapter_id":         dnsEgress.Adapter.ID,
-				"adapter":            dnsEgress.Adapter.Name,
-				"transport":          dnsResult.Transport,
-				"server":             dnsResult.Server,
-				"route_exclusions":   tunRouteExclusions(dnsResult, effectiveDNSPolicy, configOptions.IPv6Available),
-				"ipv6_available":     configOptions.IPv6Available,
-				"tun_stack":          configOptions.Stack,
-				"ipv4_fallback_file": ipv4FallbackPath,
-			})
-		}
-		var activated tunLifecycleResult
-		s.recordStartStage("tun_activating", nil)
-		if err := s.client.Request(ctx, "tun.activate", map[string]any{
-			"executable":                singBox,
-			"config_path":               configPath,
-			"config_sha256":             configDigest,
-			"ipv4_fallback_config_path": ipv4FallbackPath,
-			"ipv4_fallback_sha256":      ipv4FallbackDigest,
-			"startup_timeout_ms":        20000,
-			"strict_route":              effectiveStrictRoute,
-		}, &activated); err != nil {
-			if !hello.Elevated {
-				return rollback(fmt.Errorf("TUN 需要管理员权限的独立聚合核心：%w", err))
-			}
-			return rollback(fmt.Errorf("启动 TUN 侧车失败：%w", err))
-		}
-		s.recordStartStage("tun_activated", nil)
-		if activated.RecoveredStaleAdapter && s.logs != nil {
-			s.logs.RecordEvent("tun_compatibility", "stale_adapter_recovered", map[string]any{
-				"adapter": "HypoMux-Tun",
-			})
-		}
-		s.mu.Lock()
-		s.ipv4OnlyFallback = activated.IPv4OnlyFallback
-		s.mu.Unlock()
-		if activated.IPv4OnlyFallback && s.logs != nil {
-			s.logs.RecordEvent("tun_compatibility", "ipv4_only_fallback", map[string]any{
-				"reason": "sing-box could not configure the IPv6 TUN address",
-			})
-		}
-		if activated.Tun.State != "running" {
-			return rollback(fmt.Errorf("TUN 未进入稳定运行状态：%s", activated.Tun.LastError))
-		}
-		s.mu.Lock()
-		s.clashAPI = clashAPI
-		s.tunAggregationEndpoint = started.Endpoints.Channels["aggregation"]
-		s.tunDNSBootstrap = dnsResult
-		s.tunDefaultOutbound = settings.DefaultOutbound
-		s.mu.Unlock()
-		s.recordTUNNetworkEnvironment(true)
-		if effectiveStrictRoute {
-			_ = s.settings.ClearWFPCompatibilityFailure()
-		}
-		if !settings.ForceTUNBypass {
-			s.recordStartStage("connectivity_validating", nil)
-			validationReport, validationErr := probeTUNConnectivityThroughChannels(
-				ctx, started.Endpoints.Channels["aggregation"], dnsResult, s.resolveConnectivityDNS,
-			)
-			validationReport, validationErr = discountRejectedTUNDataPath(validationReport, validationErr, settings.DefaultOutbound)
-			s.recordTUNConnectivityOutcome(validationErr)
-			event := "startup_validated"
-			if validationErr != nil {
-				event = "startup_unverified"
-			}
-			if s.logs != nil {
-				s.logs.RecordEvent("tun_connectivity", event, map[string]any{
-					"checks": validationReport.Checks, "detail": validationReport.summary(),
-					"error": errorText(validationErr),
-				})
-			}
-			s.recordStartStage("connectivity_checked", map[string]any{"verified": validationErr == nil})
-		} else if s.logs != nil {
-			s.logs.RecordEvent("tun_connectivity", "startup_bypassed", nil)
-		}
-	}
-	s.mu.Lock()
-	if err := ctx.Err(); err != nil {
-		s.mu.Unlock()
-		return rollback(err)
-	}
-	s.last = telemetrySample{}
-	s.lastCDNLog = time.Time{}
-	s.lastPerformanceLog = time.Time{}
-	s.lastTUNHealthCheck = time.Now()
-	s.rememberRuntimeBindingsLocked(mode, selected, dnsEgress.Adapter)
-	connectivityNotice := s.tunConnectivityNotice
-	s.mu.Unlock()
-	if s.logs != nil {
-		s.logs.RecordEvent("engine", "started", map[string]any{
-			"mode": mode, "core_version": hello.EngineVersion, "elevated": hello.Elevated,
-			"effective_dns_policy": effectiveDNSPolicy,
-		})
-	}
-	return EngineSnapshot{
-		Phase: "running", Reason: connectivityNotice, Mode: mode, Weighted: settings.Weighted, Strategy: effectiveSchedulingStrategy(settings), CoreConnected: true,
-		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(),
-	}, nil
-}
-
 func shouldRecordPerformance(
 	now time.Time,
 	last time.Time,
@@ -1314,6 +816,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	hotspotErr := s.stopHotspot(hotspotCtx)
 	hotspotCancel()
 	s.mu.Lock()
+	s.coreFailure = ""
 	s.transitionPhase = "stopping"
 	s.mu.Unlock()
 	defer s.clearTransition("stopping")
@@ -1324,7 +827,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	connected := hello.ProtocolVersion != 0
 	// Restore the owned proxy before closing its listener. Never launch
 	// another Core merely to stop an idle or already lost session.
-	firstError := restoreSystemProxy()
+	var request requestCore
 	if connected {
 		if slices.Contains(hello.Capabilities, "steam_cdn.configure") && s.logs != nil {
 			var status SteamCDNStatus
@@ -1334,32 +837,14 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 				s.logs.RecordEvent("steam_cdn", "before_stop", map[string]any{"status": status})
 			}
 		}
-		var tunResult tunLifecycleResult
-		if err := s.client.Request(ctx, "tun.deactivate", nil, &tunResult); err != nil {
-			var remote *engineclient.RemoteError
-			if !errors.As(err, &remote) || remote.Code != "invalid_state" {
-				firstError = errors.Join(firstError, fmt.Errorf("停止 TUN 失败：%w", err))
-			}
-		}
-		var stopResult any
-		if err := s.client.Request(ctx, "engine.stop", nil, &stopResult); err != nil {
-			var remote *engineclient.RemoteError
-			if !errors.As(err, &remote) || remote.Code != "invalid_state" {
-				firstError = errors.Join(firstError, fmt.Errorf("停止聚合核心失败：%w", err))
-			}
-		}
+		request = s.client.Request
 	}
+	firstError := releaseNetwork(ctx, request, true, s.restoreOwnedProxy)
 	s.mu.Lock()
-	if firstError == nil {
-		s.proxyRecoveryError = ""
-	}
 	s.last = telemetrySample{}
 	s.lastCDNLog = time.Time{}
 	s.lastPerformanceLog = time.Time{}
-	s.clashAPI = clashAPIConfig{}
-	s.tunAggregationEndpoint = ""
-	s.tunDNSBootstrap = dnsResolveResult{}
-	s.tunDefaultOutbound = ""
+	s.clearTUNResourcesLocked()
 	// An automatic restart owns a recovery intent until startup succeeds.
 	// Keep it across cleanup/start failures; explicit Stop cancels it first.
 	if s.runtimeBindingRecovery == nil || !s.runtimeBindingEnabled {
@@ -1376,8 +861,9 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	}
 	s.mu.Unlock()
 
+	cfg := s.settings.Cached()
 	snapshot := EngineSnapshot{
-		Phase: "stopped", Mode: s.settings.Get().Mode, Weighted: s.settings.Get().Weighted, Strategy: effectiveSchedulingStrategy(s.settings.Get()), CoreConnected: connected,
+		Phase: "stopped", Mode: cfg.Mode, Weighted: cfg.Weighted, Strategy: effectiveSchedulingStrategy(cfg), CoreConnected: connected,
 		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(),
 	}
 	if s.logs != nil {

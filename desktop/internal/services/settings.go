@@ -20,40 +20,41 @@ const (
 )
 
 type AppSettings struct {
-	RoutingMatchOrder   []string              `json:"routing_match_order,omitempty"`
-	DefaultOutbound     string                `json:"default_outbound"`
-	SteamCDNEnabled     bool                  `json:"steam_cdn_enabled"`
-	Mode                string                `json:"mode"`
-	Language            string                `json:"language"`
-	UpdateChannel       string                `json:"update_channel,omitempty"`
-	SOCKSPort           int                   `json:"socks_port"`
-	HTTPPort            int                   `json:"http_port"`
-	SystemProxyTakeover bool                  `json:"system_proxy_takeover"`
-	Strategy            string                `json:"strategy,omitempty"`
-	Weighted            bool                  `json:"weighted"`
-	StrictRoute         bool                  `json:"strict_route"`
-	TUNStack            string                `json:"tun_stack"`
-	WFPCompatibility    WFPCompatibilityState `json:"wfp_compatibility_state,omitempty"`
-	ForceTUNBypass      bool                  `json:"force_tun_connectivity_bypass"`
-	BlockedDomainBypass bool                  `json:"blocked_domain_bypass"`
-	BlockedDomainExpiry bool                  `json:"blocked_domain_expiry"`
-	CloseToTray         bool                  `json:"close_to_tray"`
-	HideVirtualAdapters bool                  `json:"hide_virtual_adapters"`
-	Autostart           bool                  `json:"autostart"`
-	AutoStartEngine     bool                  `json:"auto_start_engine"`
-	AutoConnectWiFi     bool                  `json:"auto_connect_wifi,omitempty"`
-	DNSServer           string                `json:"dns_server"`
-	DNSServers          []string              `json:"dns_servers,omitempty"`
-	DoHServers          []string              `json:"doh_servers,omitempty"`
-	DoTServers          []string              `json:"dot_servers,omitempty"`
-	DNSPolicy           string                `json:"dns_policy"`
-	DNSEgressMode       string                `json:"dns_egress_mode"`
-	DNSAdapterID        string                `json:"dns_adapter_id,omitempty"`
-	AllowedAdapterIDs   []string              `json:"allowed_adapter_ids,omitempty"`
-	SelectedAdapterIDs  []string              `json:"selected_adapter_ids"`
-	AdapterWeights      map[string]int        `json:"adapter_weights"`
-	RoutingRules        []RoutingRule         `json:"routing_rules"`
-	RuleSets            []RuleSet             `json:"rule_sets,omitempty"`
+	RoutingMatchOrder      []string              `json:"routing_match_order,omitempty"`
+	DefaultOutbound        string                `json:"default_outbound"`
+	SteamCDNEnabled        bool                  `json:"steam_cdn_enabled"`
+	Mode                   string                `json:"mode"`
+	Language               string                `json:"language"`
+	UpdateChannel          string                `json:"update_channel,omitempty"`
+	SOCKSPort              int                   `json:"socks_port"`
+	HTTPPort               int                   `json:"http_port"`
+	SystemProxyTakeover    bool                  `json:"system_proxy_takeover"`
+	Strategy               string                `json:"strategy,omitempty"`
+	Weighted               bool                  `json:"weighted"`
+	StrictRoute            bool                  `json:"strict_route"`
+	TUNStack               string                `json:"tun_stack"`
+	WFPCompatibility       WFPCompatibilityState `json:"wfp_compatibility_state,omitempty"`
+	ForceTUNBypass         bool                  `json:"force_tun_connectivity_bypass"`
+	BlockedDomainBypass    bool                  `json:"blocked_domain_bypass"`
+	BlockedDomainExpiry    bool                  `json:"blocked_domain_expiry"`
+	DisableExternalControl bool                  `json:"disable_external_control,omitempty"`
+	CloseToTray            bool                  `json:"close_to_tray"`
+	HideVirtualAdapters    bool                  `json:"hide_virtual_adapters"`
+	Autostart              bool                  `json:"autostart"`
+	AutoStartEngine        bool                  `json:"auto_start_engine"`
+	AutoConnectWiFi        bool                  `json:"auto_connect_wifi,omitempty"`
+	DNSServer              string                `json:"dns_server"`
+	DNSServers             []string              `json:"dns_servers,omitempty"`
+	DoHServers             []string              `json:"doh_servers,omitempty"`
+	DoTServers             []string              `json:"dot_servers,omitempty"`
+	DNSPolicy              string                `json:"dns_policy"`
+	DNSEgressMode          string                `json:"dns_egress_mode"`
+	DNSAdapterID           string                `json:"dns_adapter_id,omitempty"`
+	AllowedAdapterIDs      []string              `json:"allowed_adapter_ids,omitempty"`
+	SelectedAdapterIDs     []string              `json:"selected_adapter_ids"`
+	AdapterWeights         map[string]int        `json:"adapter_weights"`
+	RoutingRules           []RoutingRule         `json:"routing_rules"`
+	RuleSets               []RuleSet             `json:"rule_sets,omitempty"`
 }
 
 type WFPCompatibilityState struct {
@@ -89,6 +90,7 @@ type SettingsService struct {
 	mu               sync.RWMutex
 	path             string
 	settings         AppSettings
+	revisions        SettingsRevisions
 	migration        ConfigMigrationStatus
 	loadErr          error
 	loadErrorPath    string
@@ -190,6 +192,7 @@ func (s *SettingsService) MigrateLegacy() (AppSettings, error) {
 		}
 		s.migration.BackupPath = backup
 	}
+	migrated.DisableExternalControl = s.settings.DisableExternalControl
 	resolveAdapterAliases(&migrated, adapterPlatformMetadata())
 	if err := s.commitLocked(migrated); err != nil {
 		// Applied stays false, so RollbackLegacyMigration would refuse this
@@ -239,6 +242,7 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 	} else {
 		restored = DefaultSettings()
 	}
+	restored.DisableExternalControl = s.settings.DisableExternalControl
 	resolveAdapterAliases(&restored, adapterPlatformMetadata())
 	if err := s.commitLocked(restored); err != nil {
 		return AppSettings{}, err
@@ -286,6 +290,8 @@ func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (App
 			next.BlockedDomainBypass = values.BlockedDomainBypass
 		case "blocked_domain_expiry":
 			next.BlockedDomainExpiry = values.BlockedDomainExpiry
+		case "disable_external_control":
+			next.DisableExternalControl = values.DisableExternalControl
 		case "close_to_tray":
 			next.CloseToTray = values.CloseToTray
 		case "hide_virtual_adapters":
@@ -503,10 +509,11 @@ func (s *SettingsService) reload() error {
 	if err != nil {
 		return fmt.Errorf("读取设置失败：%w", err)
 	}
-	var loaded AppSettings
-	if err := json.Unmarshal(data, &loaded); err != nil {
+	var disk profileFile
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return fmt.Errorf("设置文件格式无效：%w", err)
 	}
+	loaded := disk.AppSettings
 	defaults := DefaultSettings()
 	loaded.DefaultOutbound, err = normalizeDefaultOutbound(loaded.DefaultOutbound)
 	if err != nil {
@@ -588,6 +595,7 @@ func (s *SettingsService) reload() error {
 	}
 	loaded.AllowedAdapterIDs = allowedExits(loaded)
 	s.settings = loaded
+	s.revisions = disk.Revisions
 	return nil
 }
 
@@ -781,14 +789,21 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 	if err != nil {
 		return err
 	}
-	if err := writeSettingsFile(s.path, next); err != nil {
+	versions := s.revisions.advance(s.settings, next)
+	if versions == s.revisions {
+		if info, statErr := os.Stat(s.path); statErr == nil && info.Mode().IsRegular() {
+			return nil
+		}
+	}
+	if err := writeSettingsFile(s.path, profileFile{AppSettings: next, Revisions: versions}); err != nil {
 		return err
 	}
 	s.settings = next
+	s.revisions = versions
 	return nil
 }
 
-func writeSettingsFile(path string, settings AppSettings) error {
+func writeSettingsFile(path string, settings profileFile) error {
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化设置失败：%w", err)
