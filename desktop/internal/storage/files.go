@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 )
 
 func Directory() string {
@@ -23,15 +24,22 @@ func Directory() string {
 	return filepath.Join(home, ".hypomux")
 }
 
+// Windows can fail two simultaneous MoveFileEx replacements of a single
+// target with ACCESS_DENIED. Only serialize publication, never file I/O
+// or Sync. Shared settings have a single process owner enforced by Claim.
+var publish sync.Mutex
+
 func WriteFile(path string, data []byte, permission os.FileMode) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	temporary := path + ".tmp"
-	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, permission)
+	// Exclusive creation prevents a concurrent writer (or a stale .tmp link)
+	// from sharing the file we are about to flush and publish.
+	file, err := os.CreateTemp(filepath.Dir(path), "."+filepath.Base(path)+"-*.tmp")
 	if err != nil {
 		return err
 	}
+	temporary := file.Name()
 	committed := false
 	closed := false
 	defer func() {
@@ -42,6 +50,11 @@ func WriteFile(path string, data []byte, permission os.FileMode) error {
 			_ = os.Remove(temporary)
 		}
 	}()
+	if permission.Perm() != 0o600 {
+		if err = file.Chmod(permission); err != nil {
+			return err
+		}
+	}
 	if _, err := file.Write(data); err != nil {
 		return err
 	}
@@ -52,7 +65,10 @@ func WriteFile(path string, data []byte, permission os.FileMode) error {
 		return err
 	}
 	closed = true
-	if err := os.Rename(temporary, path); err != nil {
+	publish.Lock()
+	err = os.Rename(temporary, path)
+	publish.Unlock()
+	if err != nil {
 		return fmt.Errorf("replace %s: %w", filepath.Base(path), err)
 	}
 	committed = true

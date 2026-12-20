@@ -301,19 +301,11 @@ func (s *BlockedDomainService) restoreExpiryLocked(changes []expiryChange) {
 }
 
 func (s *BlockedDomainService) saveLocked() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
-		return fmt.Errorf("创建域名隔离配置目录失败：%w", err)
-	}
 	data, err := json.MarshalIndent(s.entries, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化域名隔离记录失败：%w", err)
 	}
-	temporary := s.path + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
-		return fmt.Errorf("写入域名隔离记录失败：%w", err)
-	}
-	if err := os.Rename(temporary, s.path); err != nil {
-		_ = os.Remove(temporary)
+	if err := atomicWriteFile(s.path, data, 0o600); err != nil {
 		return fmt.Errorf("提交域名隔离记录失败：%w", err)
 	}
 	return nil

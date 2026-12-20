@@ -253,11 +253,10 @@ func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A directory at the temporary-file path forces a deterministic
-			// write failure without changing permissions or the real record file.
-			if err := os.Mkdir(service.path+".tmp", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			// Force a deterministic write failure by asking to create a file
+			// beneath an existing file. The real record must remain untouched.
+			original := service.path
+			service.path = filepath.Join(original, "cannot-create")
 			incoming := []BlockedDomainEntry{
 				{Adapter: "WLAN", Domain: "a.example.com", ExpiresAt: renewed},
 				{Adapter: "WLAN", Domain: "c.example.com", ExpiresAt: renewed},
@@ -268,12 +267,10 @@ func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 			requireBlockedDomainRecords(t, service, map[string]time.Time{
 				"WLAN/a.example.com": expiresAt, "以太网/b.example.com": expiresAt,
 			})
+			service.path = original
 			after, err := os.ReadFile(service.path)
 			if err != nil || !bytes.Equal(before, after) {
 				t.Fatalf("failed write changed persisted data: %q, error: %v", after, err)
-			}
-			if err := os.Remove(service.path + ".tmp"); err != nil {
-				t.Fatal(err)
 			}
 			// The exact same sample must retry, not be considered unchanged.
 			syncBlockedDomains(t, service, incoming...)
@@ -284,9 +281,7 @@ func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 			requireBlockedDomainRecords(t, service, want)
 			requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, service), want)
 			// Once persisted, unchanged telemetry must avoid rewriting the file.
-			if err := os.Mkdir(service.path+".tmp", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			service.path = filepath.Join(original, "no-write-expected")
 			syncBlockedDomains(t, service, incoming...)
 			if !useExpiry {
 				syncBlockedDomains(t, service)

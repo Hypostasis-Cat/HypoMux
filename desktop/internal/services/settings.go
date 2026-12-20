@@ -784,40 +784,13 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 }
 
 func writeSettingsFile(path string, settings AppSettings) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return fmt.Errorf("创建设置目录失败：%w", err)
-	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化设置失败：%w", err)
 	}
-	temporary := path + ".tmp"
-	file, err := os.OpenFile(temporary, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
-	if err != nil {
-		return fmt.Errorf("写入设置失败：%w", err)
-	}
-	removeTemporary := true
-	defer func() {
-		if removeTemporary {
-			_ = os.Remove(temporary)
-		}
-	}()
-	if _, err := file.Write(data); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("写入设置失败：%w", err)
-	}
-	if err := file.Sync(); err != nil {
-		_ = file.Close()
-		return fmt.Errorf("同步设置失败：%w", err)
-	}
-	if err := file.Close(); err != nil {
-		return fmt.Errorf("关闭设置文件失败：%w", err)
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
+	if err = atomicWriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("提交设置失败：%w", err)
 	}
-	removeTemporary = false
 	return nil
 }
 
