@@ -1,21 +1,29 @@
-import { describe, expect, it } from "vitest";
-import { createThroughputChart } from "./ThroughputDisplay";
+import { describe, it, expect } from "vitest";
+import { baseline, chartWidth, rateLabel, timeline, trace } from "./timeline";
 
-describe("throughput chart geometry", () => {
-  it("builds a smooth cubic path and a closed ambient area", () => {
-    const chart = createThroughputChart([0, 1, 4, 2, 6, 5]);
+const point = (secs: number, down = 5, up = 1) => ({
+  at: new Date(secs * 1000).toISOString(), download_bps: down, upload_bps: up, links: {},
+});
 
-    expect(chart.linePath).toMatch(/^M /);
-    expect(chart.linePath).toContain(" C ");
-    expect(chart.areaPath).toBe(`${chart.linePath} L 100 44 L 0 44 Z`);
+describe("traffic history", () => {
+  it("retains actual peaks and never closes an area across missing samples", () => {
+    const graph = timeline([point(0), point(1, 70), point(2), point(10), point(11)], 15);
+    expect(graph.groups.map(g => g.length)).toEqual([3, 2]);
+    expect(graph.y(0)).toBe(baseline);
+    expect(graph.visible[4].x).toBe(chartWidth);
+    const shape = trace(graph.groups[0], "down", graph.y)!;
+    expect(shape.line).toContain(" C ");
+    expect(shape.line).toContain(graph.y(70).toFixed(2));
+    expect(shape.fill).toMatch(/ Z$/);
+    expect(shape.fill).not.toContain("1000.00");
   });
 
-  it("keeps invalid and sparse telemetry inside valid SVG geometry", () => {
-    for (const values of [[], [3], [Number.NaN, -4, Number.POSITIVE_INFINITY, 2]]) {
-      const chart = createThroughputChart(values);
-
-      expect(chart.linePath).not.toMatch(/NaN|Infinity/);
-      expect(chart.areaPath).not.toMatch(/NaN|Infinity/);
-    }
+  it("drops untrustworthy and out-of-order samples without manufacturing a curve", () => {
+    const graph = timeline([point(0), point(1, -5), point(2, Infinity), point(8), point(7), point(8), point(40)], 30);
+    expect(graph.visible.map(p => p.at)).toEqual([40000]);
+    expect(trace(graph.visible, "up", graph.y)).toBeNull();
+    expect(timeline([], 30).visible).toEqual([]);
+    expect(rateLabel(NaN)).toBe("—");
+    expect(rateLabel(1024)).toBe("1 KB/s");
   });
 });

@@ -33,7 +33,6 @@ export const shouldPollEngineSnapshot = (
 ) => (!transitioning || !localOperationActive) && !preview && !adapterSavePending;
 
 export type HomeAdapter = AdapterView & {
-  samples?: number[];
   downloadBPS: number;
   uploadBPS: number;
   connections: number;
@@ -98,7 +97,12 @@ function browserFixturePhase(): EnginePhase {
 
 function browserThroughputFixture() {
   if (new URLSearchParams(window.location.search).get("throughput") !== "demo") return undefined;
-  return [27, 21, 55, 49, 39, 50, 33, 58, 80, 76, 51, 49, 61, 56, 78, 80, 75, 105, 126, 107, 88, 116, 103, 112, 129, 120, 114, 128.6];
+  return [
+    23, 32, 51, 63, 56, 46, 43, 40, 55, 53, 61, 57, 74, 93, 104,
+    91, 73, 84, 87, 73, 57, 51, 34, 38, 41, 34, 24, 21, 36, 50,
+    42, 47, 61, 78, 85, 72, 76, 89, 108, 103, 90, 77, 78, 91, 80,
+    72, 64, 60, 68, 84, 88, 86, 105, 119, 114, 118, 110, 119, 133, 128.6,
+  ];
 }
 
 const isBrowserPreview = () => {
@@ -283,7 +287,7 @@ export function useEngineState(
       const unit = 1024 ** 2;
       const history = traffic ? throughputFixture.map((rate, i) => ({
         at: new Date(Date.now() - (throughputFixture.length - 1 - i) * 1000).toISOString(),
-        download_bps: rate * unit, upload_bps: 4.6 * unit,
+        download_bps: rate * unit, upload_bps: (i === throughputFixture.length - 1 ? 4.6 : (6 + 3 * Math.sin(i / 1.45) + (i > 26 && i < 40 ? 12 * Math.sin((i - 26) / 14 * Math.PI) : 0))) * unit,
         links: { Ethernet: rate * unit * (0.66 + Math.sin(i / 2) * .07), WLAN: rate * unit * (0.34 - Math.sin(i / 2) * .07) },
       })) : [];
       const latest = history[history.length - 1];
@@ -659,7 +663,6 @@ export function useEngineState(
       } : currentDiagnostic(adapter, diagnosticByID.get(adapter.id));
       return {
         ...adapter,
-        samples: history.map(point => point.links[adapter.id] ?? point.links[adapter.name] ?? 0),
         downloadBPS: runtime?.download_bps ?? 0,
         uploadBPS: runtime?.upload_bps ?? 0,
         connections: runtime?.connections ?? 0,
@@ -673,7 +676,7 @@ export function useEngineState(
         lossRate: diagnostic && diagnostic.sent > 0 && diagnostic.loss_rate >= 0 ? diagnostic.loss_rate : undefined,
       };
     }),
-    [adapters, diagnosticByID, runtimeByID, history],
+    [adapters, diagnosticByID, runtimeByID],
   );
   const totalWeight = selected.reduce((sum, adapter) => sum + adapter.weight, 0);
   const visibleAdapters = useMemo(() => visibleHomeAdapters(homeAdapters, hideVirtualAdapters), [homeAdapters, hideVirtualAdapters]);
@@ -688,6 +691,7 @@ export function useEngineState(
     coreConnected: snapshot.core_connected, coreVersion: snapshot.core_version ?? "—",
     coreElevated: snapshot.core_elevated,
     ports, systemProxyTakeover,
+    history,
     totalDownload: snapshot.download_bps,
     telemetryError, refreshTelemetry,
     totalUpload: snapshot.upload_bps,

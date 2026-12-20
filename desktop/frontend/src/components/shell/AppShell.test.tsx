@@ -7,6 +7,7 @@ import { usePageActive } from "./PageActivity";
 import type { AppPage } from "./CompactNavigation";
 
 vi.mock("../material/useCardGlowField", () => ({ useCardGlowField: () => {} }));
+vi.mock("../../theme/appearance.store", () => ({ useAppearance: () => ({ resolvedMode: "light", update: vi.fn() }) }));
 vi.mock("./TitleBar", () => ({ TitleBar: () => null }));
 vi.mock("../../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 afterEach(cleanup);
@@ -36,4 +37,25 @@ it("mounts pages on demand and preserves drafts, scroll and DOM identity across 
   expect(scroller.scrollTop).toBe(240);
   expect(scroller.dataset.active).toBe("true");
   expect(screen.getByTestId("settings").dataset.active).toBe("false");
+});
+
+it("keeps navigation keyboard accessible without stealing modal shortcuts", () => {
+  const jump = vi.fn();
+  render(<AppShell page="home" onPageChange={jump} pageDirection="forward" animatePage={false} />);
+  const home = screen.getByRole("button", { name: "Aggregate" });
+  expect(home.getAttribute("aria-current")).toBe("page");
+  home.focus();
+  fireEvent.keyDown(home, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Connections" }));
+  fireEvent.keyDown(window, { ctrlKey: true, key: "3" });
+  expect(jump).toHaveBeenCalledWith("routing");
+  const dialog = document.createElement("div");
+  dialog.setAttribute("aria-modal", "true");
+  document.body.appendChild(dialog);
+  try {
+    fireEvent.keyDown(window, { ctrlKey: true, key: "1" });
+    expect(jump).toHaveBeenCalledTimes(1);
+  } finally {
+    dialog.remove();
+  }
 });

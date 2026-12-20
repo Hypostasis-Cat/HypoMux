@@ -26,19 +26,24 @@ export function AppShell({
 }>) {
   useCardGlowField();
   const { locale } = useI18n();
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("hypomux.sidebar") === "compact");
   const [visited, setVisited] = useState<AppPage[]>([page]);
   const pages = visited.includes(page) ? visited : [...visited, page];
   useEffect(() => { setVisited(current => current.includes(page) ? current : [...current, page]); }, [page]);
 
   return (
-    <div className="app-shell" data-page={page}>
+    <div className="app-shell" data-page={page} data-collapsed={collapsed}>
       <a className="skip-to-content" href="#page-content" onClick={(event) => {
         event.preventDefault();
         document.getElementById("page-content")?.focus();
       }}>{locale === "en" ? "Skip to content" : "跳转到页面内容"}</a>
-      <TitleBar onAbout={() => onPageChange("about")}>
+      <TitleBar page={page} collapsed={collapsed} onToggle={() => {
+        setCollapsed(!collapsed);
+        localStorage.setItem("hypomux.sidebar", collapsed ? "expanded" : "compact");
+      }} />
+      <aside className="sidebar">
         <CompactNavigation page={page} onPageChange={onPageChange} />
-      </TitleBar>
+      </aside>
       <div id="page-content" className="page-viewport" tabIndex={-1}>
         {persistentPage && persistentChildren ? (
           <div
