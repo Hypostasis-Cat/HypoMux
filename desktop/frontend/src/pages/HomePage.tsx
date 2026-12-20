@@ -131,7 +131,7 @@ export function HomePage({
   const visibleCount = engine.visibleAdapters.filter(adapter => adapter.selected).length;
   const allVisible = visibleCount > 0 && visibleCount === engine.visibleAdapters.length;
   const [expanded, setExpanded] = useState(false);
-  const applyingAdapters = feedback?.status === "pending";
+  const applyingAdapters = feedback?.status === "pending" || engine.changingEgress;
 
   return (
     <main className="home-page" data-count={Math.min(engine.visibleAdapters.length, 4)} data-expanded={expanded}>
@@ -143,7 +143,7 @@ export function HomePage({
         download={engine.totalDownload / (1024 * 1024)}
         upload={engine.totalUpload / (1024 * 1024)}
         startedAt={engine.startedAt}
-        transitioning={engine.transitioning}
+        transitioning={engine.transitioning || engine.changingEgress}
         weighted={engine.weighted}
         socksPort={engine.ports.socks}
         httpPort={engine.ports.http}
@@ -165,7 +165,7 @@ export function HomePage({
         <div className="links-heading">
           <div className="links-title">
             <h1 id="network-section-title">{text("网络链路", "Network links")}</h1>
-            <span className="link-summary">{visibleCount} / {engine.visibleAdapters.length} {text("已启用", "enabled")}</span>
+            <span className="link-summary">{visibleCount} / {engine.visibleAdapters.length} {text("参与聚合", "in pool")}</span>
               {engine.hiddenAdapterCount > 0 && (
                 <Tooltip content={text(
                   `已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡${engine.hiddenSelectedCount ? `，其中 ${engine.hiddenSelectedCount} 张已选中` : ""}。可在设置中关闭“首页隐藏虚拟网卡”以显示。`,
@@ -217,11 +217,12 @@ export function HomePage({
               telemetryUnavailable={Boolean(engine.telemetryError)}
               weighted={engine.weighted}
               percentage={adapter.selected ? Math.round((adapter.weight / engine.totalWeight) * 100) || 0 : 0}
-              disabled={engine.transitioning || applyingAdapters}
+              disabled={engine.refreshing || engine.transitioning || applyingAdapters}
               aggregating={aggregating}
               feedback={feedback?.changes.some((change) => change.id === adapter.id) ? feedback.status : undefined}
               feedbackToken={feedback ?? undefined}
               onOpenConnections={() => onNavigate?.("connections", adapter.name)}
+              onAllowedChange={(checked) => void engine.setEgressAllowed(adapter.id, checked)}
               onSelectedChange={(checked) => engine.toggleAdapter(adapter.id, checked)}
               onWeightChange={(value) => engine.updateWeight(adapter.id, value)}
             />

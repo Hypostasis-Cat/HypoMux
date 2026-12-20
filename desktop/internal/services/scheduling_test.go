@@ -76,6 +76,11 @@ func TestDiagnosticSelectionPreservesModeStrategyWeightsAndRules(t *testing.T) {
 				t.Fatal(err)
 			}
 			s := &EngineService{settings: settings, adapters: NewAdapterService(settings), client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
+			// This removes a visible selection. Missing devices retain their
+			// intent until an explicit removal, regardless of the host running this test.
+			s.runtimeAdapters = func() ([]AdapterView, error) {
+				return []AdapterView{{ID: "previous", Operational: true, Selected: true}}, nil
+			}
 			if _, err := s.SaveDiagnosticSelection(nil); err != nil {
 				t.Fatal(err)
 			}

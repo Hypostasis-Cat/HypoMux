@@ -102,3 +102,17 @@ describe("NetworkAdapterItem interactions", () => {
     expect(onOpenConnections).toHaveBeenCalledOnce();
   });
 });
+
+it("keeps a dedicated exit separate from the aggregation switch", () => {
+  const onAllowedChange = vi.fn();
+  const onSelectedChange = vi.fn();
+  render(<NetworkAdapterItem adapter={{ ...adapter, selected: false, allowed: true }}
+    percentage={0} weighted={false} disabled={false} expanded
+    onOpenConnections={vi.fn()} onSelectedChange={onSelectedChange} onWeightChange={vi.fn()} onAllowedChange={onAllowedChange} />);
+  expect(screen.getByText("Egress only")).toBeTruthy();
+  const permission = screen.getByRole("checkbox", { name: "Allow Ethernet for routing and DNS" });
+  expect((permission as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(permission);
+  expect(onAllowedChange).toHaveBeenCalledWith(false);
+  expect(onSelectedChange).not.toHaveBeenCalled();
+});

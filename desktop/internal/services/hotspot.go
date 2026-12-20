@@ -89,8 +89,8 @@ func (s *EngineService) HotspotAdapters() ([]HotspotAdapter, error) {
 	if s.settings != nil {
 		selected := s.settings.Get().SelectedAdapterIDs
 		for i := range adapters {
-			for _, name := range selected {
-				if strings.EqualFold(name, adapters[i].Name) {
+			for _, id := range selected {
+				if (hotspotAdapterGUID.MatchString(id) && strings.EqualFold(strings.Trim(id, "{}"), strings.Trim(adapters[i].ID, "{}"))) || (!hotspotAdapterGUID.MatchString(id) && strings.EqualFold(id, adapters[i].Name)) {
 					adapters[i].Upstream = true
 					break
 				}

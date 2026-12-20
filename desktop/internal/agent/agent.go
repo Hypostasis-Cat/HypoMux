@@ -47,6 +47,9 @@ func New(host Host) (*Agent, error) {
 		return nil, fmt.Errorf("无法安全加载配置 %s，已保留原文件：%w", settings.StartupErrorPath(), err)
 	}
 	adapters := services.NewAdapterService(settings)
+	if err := adapters.PinIdentities(); err != nil {
+		return nil, fmt.Errorf("迁移网卡标识失败：%w", err)
+	}
 	logs := services.NewSupportLogStore()
 	blocked := services.NewBlockedDomainService(settings)
 	engine := services.NewEngineServiceWithDomains(settings, adapters, blocked, logs)

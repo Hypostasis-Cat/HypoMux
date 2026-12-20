@@ -3,6 +3,8 @@ package services
 import (
 	"fmt"
 	"net"
+	"runtime"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -24,6 +26,7 @@ type AdapterView struct {
 	Metric         int      `json:"metric"`
 	AutoMetric     bool     `json:"automatic_metric"`
 	Selected       bool     `json:"selected"`
+	Allowed        bool     `json:"allowed"`
 	Weight         int      `json:"weight"`
 	Kind           string   `json:"kind"`
 	Operational    bool     `json:"operational"`
@@ -44,13 +47,14 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 	if err != nil {
 		return nil, fmt.Errorf("扫描网络适配器失败：%w", err)
 	}
-	settings := s.settings.Get()
+	settings := s.settings.Cached()
 	metadata := adapterPlatformMetadata()
 	selected := make(map[string]struct{}, len(settings.SelectedAdapterIDs))
 	for _, id := range settings.SelectedAdapterIDs {
 		selected[id] = struct{}{}
 	}
 	result := make([]AdapterView, 0, len(interfaces))
+	missingIdentity := false
 	for _, item := range interfaces {
 		if item.Flags&net.FlagUp == 0 || item.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(item.Name) {
 			continue
@@ -82,7 +86,18 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 				ipv6 = ip.String()
 			}
 		}
-		id := item.Name
+		details, hasDetails := metadata[item.Index]
+		// net.Interfaces and GetAdaptersAddresses are separate snapshots.
+		// Reject an index which was recycled in between rather than applying a
+		// stored permission to another card or downgrading a GUID to an alias.
+		if runtime.GOOS == "windows" && (details.StableID == "" || !strings.EqualFold(details.Alias, item.Name)) {
+			missingIdentity = missingIdentity || ipv4 != "" || ipv6 != ""
+			continue
+		}
+		id := details.StableID
+		if id == "" {
+			id = item.Name
+		}
 		_, isSelected := selected[id]
 		weight := settings.AdapterWeights[id]
 		if weight < AdapterWeightMin || weight > AdapterWeightMax {
@@ -98,7 +113,9 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 		if description == "" {
 			description = "Windows 网络接口"
 		}
-		details, hasDetails := metadata[item.Index]
+		if details.Kind != "" {
+			kind = details.Kind
+		}
 		if !hasDetails {
 			details = adapterMetadata{Metric: -1, AutoMetric: true, IPv6Metric: -1, IPv6AutoMetric: true, IPv6IfIndex: item.Index, PreferredIPv6: ipv6}
 		}
@@ -126,11 +143,15 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 			Metric:         details.Metric,
 			AutoMetric:     details.AutoMetric,
 			Selected:       isSelected,
+			Allowed:        isSelected || slices.Contains(settings.AllowedAdapterIDs, id),
 			Weight:         weight,
 			Kind:           kind,
 			Operational:    true,
 			IsVirtual:      details.IsTunnel || isVirtualAdapter(item.Name, description),
 		})
+	}
+	if missingIdentity && len(result) == 0 {
+		return nil, fmt.Errorf("暂时无法确认网络接口标识，请重新扫描")
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		if result[i].Kind != result[j].Kind {
@@ -214,15 +235,28 @@ func (s *AdapterService) saveSelectionStrategy(mode string, weighted bool, adapt
 }
 
 func (s *AdapterService) persistSelectionStrategy(mode string, weighted bool, adapters []AdapterView, strategy string) error {
+	// A disconnected device does not appear in the edit form. Preserve
+	// its intent and weight until the user explicitly revokes its use.
+	current := s.settings.Cached()
 	selected := make([]string, 0, len(adapters))
-	weights := make(map[string]int, len(adapters))
+	weights := cloneWeights(current.AdapterWeights)
+	if weights == nil {
+		weights = make(map[string]int)
+	}
+	seen := make(map[string]bool, len(adapters))
 	for _, adapter := range adapters {
 		if adapter.Weight < AdapterWeightMin || adapter.Weight > AdapterWeightMax {
 			return fmt.Errorf("%s 的调度权重必须在 %d–%d 之间", adapter.Name, AdapterWeightMin, AdapterWeightMax)
 		}
+		seen[adapter.ID] = true
 		weights[adapter.ID] = adapter.Weight
 		if adapter.Selected {
 			selected = append(selected, adapter.ID)
+		}
+	}
+	for _, id := range current.SelectedAdapterIDs {
+		if !seen[id] {
+			selected = append(selected, id)
 		}
 	}
 	if _, err := s.settings.updateHomeStrategy(mode, weighted, selected, weights, strategy); err != nil {

@@ -40,6 +40,7 @@ export const appServices = {
       strategy
         ? invoke<T.AdapterView[] | null>("adapters.schedule", mode, strategy, adapters)
         : invoke<T.AdapterView[] | null>("adapters.save", mode, weighted, adapters),
+    allow: (id: string, allowed: boolean) => invoke<T.AdapterView[]>("adapters.allow", id, allowed),
     saveSelected: (ids: string[]) => invoke<T.AdapterView[]>("adapters.select", ids),
   },
   engine: {

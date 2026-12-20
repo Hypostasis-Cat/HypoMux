@@ -72,7 +72,8 @@ func (c *WiFiConnector) TryConnect(ctx context.Context, selectedIDs []string) er
 	for _, adapter := range interfaces {
 		selected := false
 		for _, id := range selectedIDs {
-			selected = selected || strings.EqualFold(strings.TrimSpace(id), adapter.name)
+			id = strings.TrimSpace(id)
+			selected = selected || strings.EqualFold(id, adapter.id) || (!strings.HasPrefix(id, "{") && strings.EqualFold(id, adapter.name))
 		}
 		if !selected {
 			continue

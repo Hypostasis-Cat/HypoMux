@@ -102,22 +102,32 @@ func (s *TunService) Preflight(adapterIDs []string) (TunPreflightSnapshot, error
 			wanted[value] = struct{}{}
 		}
 	}
-	selected := make([]AdapterView, 0, len(available))
-	for _, adapter := range available {
-		_, explicitlySelected := wanted[adapter.ID]
-		if (len(wanted) == 0 && adapter.Selected) || explicitlySelected {
-			adapter.Selected = true
-			selected = append(selected, adapter)
+	inventory := append([]AdapterView(nil), available...)
+	if len(wanted) != 0 {
+		for i, a := range inventory {
+			_, inventory[i].Selected = wanted[a.ID]
 		}
 	}
-	return s.evaluateSelected(selected, true), nil
+	settings := s.settings.Cached()
+	plan, planErr := planForStart(settings, inventory, true)
+	bindings := plan.bindings
+	if planErr != nil {
+		// Keep the original requested rows for diagnostics even when an
+		// invalid address or readiness prevents building a runnable plan.
+		for _, a := range inventory {
+			if a.Selected {
+				bindings = append(bindings, a)
+			}
+		}
+	}
+	return s.evaluateSelected(bindings, true, planErr), nil
 }
 
 func (s *TunService) checkSelected(selected []AdapterView) TunPreflightSnapshot {
-	return s.evaluateSelected(selected, false)
+	return s.evaluateSelected(selected, false, nil)
 }
 
-func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup bool) TunPreflightSnapshot {
+func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup bool, planErr error) TunPreflightSnapshot {
 	settings := s.settings.Get()
 	rememberedWFPFailure, rememberedWFPDetail := s.settings.rememberedWFPCompatibilityFailure()
 	platform := s.inspectPlatform(settings.StrictRoute && !rememberedWFPFailure)
@@ -145,7 +155,9 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 		Issues:                   []TunPreflightIssue{},
 	}
 	for _, adapter := range selected {
-		snapshot.SelectedAdapterIDs = append(snapshot.SelectedAdapterIDs, adapter.ID)
+		if adapter.Selected {
+			snapshot.SelectedAdapterIDs = append(snapshot.SelectedAdapterIDs, adapter.ID)
+		}
 	}
 	sort.Strings(snapshot.SelectedAdapterIDs)
 	if err := validateAdapterSources(selected); err != nil {
@@ -158,6 +170,9 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 	}
 	if err := validateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
+	}
+	if planErr != nil && len(snapshot.Issues) == 0 {
+		snapshot.Issues = append(snapshot.Issues, tunBlocker("network_plan_invalid", "检查分流与 DNS 出口", planErr.Error()))
 	}
 	if !snapshot.EngineAvailable {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker(
@@ -254,11 +269,11 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 	}
 	s.mu.Lock()
 	s.latest = cloneTunPreflight(snapshot)
-	if reusableForStartup {
+	if reusableForStartup && planErr == nil {
 		s.startupCache = startupPreflightCache{
 			key: tunPreflightCacheKey(
 				selected, settings.StrictRoute, settings.ForceTUNBypass, rememberedWFPFailure, rememberedWFPDetail,
-			) + "\ndefault=" + settings.DefaultOutbound,
+			) + fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, exitReferences(settings)),
 			checkedAt: snapshot.CheckedAt,
 			snapshot:  cloneTunPreflight(snapshot),
 		}
@@ -278,7 +293,7 @@ func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPrefligh
 	rememberedWFPFailure, rememberedWFPDetail := s.settings.rememberedWFPCompatibilityFailure()
 	key := tunPreflightCacheKey(
 		selected, settings.StrictRoute, settings.ForceTUNBypass, rememberedWFPFailure, rememberedWFPDetail,
-	) + "\ndefault=" + settings.DefaultOutbound
+	) + fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, exitReferences(settings))
 	now := s.now().UTC()
 	s.mu.Lock()
 	cached := s.startupCache
@@ -307,9 +322,9 @@ func tunPreflightCacheKey(
 	))
 	for _, adapter := range adapters {
 		parts = append(parts, fmt.Sprintf(
-			"%s|%s|%d|%d|%s|%d|%s|%t",
+			"%q|%s|%d|%d|%s|%d|%s|%t|%q|%t|%s",
 			adapter.ID, adapter.Address, adapter.PrefixLength, adapter.IfIndex,
-			adapter.SourceIPv6, adapter.IPv6IfIndex, adapter.Gateway, adapter.Operational,
+			adapter.SourceIPv6, adapter.IPv6IfIndex, adapter.Gateway, adapter.Operational, adapter.Name, adapter.Selected, adapter.Kind,
 		))
 	}
 	return strings.Join(parts, "\n")

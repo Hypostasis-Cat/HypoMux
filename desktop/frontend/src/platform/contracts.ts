@@ -29,6 +29,7 @@ export interface AdapterView {
   metric: number;
   automatic_metric: boolean;
   selected: boolean;
+  allowed?: boolean;
   weight: number;
   kind: string;
   operational: boolean;
@@ -65,6 +66,7 @@ export interface CompleteAppSettings {
   dns_policy: string;
   dns_egress_mode: string;
   dns_adapter_id?: string;
+  allowed_adapter_ids?: string[];
   selected_adapter_ids: string[] | null;
   adapter_weights: { [_ in string]?: number } | null;
   routing_rules: RoutingRule[] | null;

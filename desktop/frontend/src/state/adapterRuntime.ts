@@ -17,6 +17,7 @@ export const adapterListKey = (items: readonly AdapterView[]) => JSON.stringify(
   metric: item.metric,
   automaticMetric: item.automatic_metric,
   selected: item.selected,
+  allowed: item.allowed,
   weight: item.weight,
   kind: item.kind,
   operational: item.operational,

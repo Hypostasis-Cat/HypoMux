@@ -20,6 +20,7 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 	tun := engine.PreflightService()
 	on("adapters.list", zero(adapters.List))
 	on("adapters.refresh", zero(adapters.Refresh))
+	on("adapters.allow", two(engine.SetEgressAllowed))
 	on("adapters.save", three(adapters.SaveSelection))
 	on("adapters.schedule", three(engine.SaveScheduling))
 	on("adapters.select", one(engine.SaveDiagnosticSelection))

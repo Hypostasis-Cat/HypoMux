@@ -49,6 +49,7 @@ type AppSettings struct {
 	DNSPolicy           string                `json:"dns_policy"`
 	DNSEgressMode       string                `json:"dns_egress_mode"`
 	DNSAdapterID        string                `json:"dns_adapter_id,omitempty"`
+	AllowedAdapterIDs   []string              `json:"allowed_adapter_ids,omitempty"`
 	SelectedAdapterIDs  []string              `json:"selected_adapter_ids"`
 	AdapterWeights      map[string]int        `json:"adapter_weights"`
 	RoutingRules        []RoutingRule         `json:"routing_rules"`
@@ -184,11 +185,12 @@ func (s *SettingsService) MigrateLegacy() (AppSettings, error) {
 	backup := ""
 	if current, readErr := os.ReadFile(s.path); readErr == nil {
 		backup = filepath.Join(settingsDirectory(), "settings.before-legacy-migration.json")
-		if writeErr := os.WriteFile(backup, current, 0o600); writeErr != nil {
+		if writeErr := atomicWriteFile(backup, current, 0o600); writeErr != nil {
 			return AppSettings{}, fmt.Errorf("备份新版配置失败：%w", writeErr)
 		}
 		s.migration.BackupPath = backup
 	}
+	resolveAdapterAliases(&migrated, adapterPlatformMetadata())
 	if err := s.commitLocked(migrated); err != nil {
 		// Applied stays false, so RollbackLegacyMigration would refuse this
 		// backup. Remove it instead of leaving an orphan, but never touch a
@@ -237,6 +239,7 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 	} else {
 		restored = DefaultSettings()
 	}
+	resolveAdapterAliases(&restored, adapterPlatformMetadata())
 	if err := s.commitLocked(restored); err != nil {
 		return AppSettings{}, err
 	}
@@ -583,6 +586,7 @@ func (s *SettingsService) reload() error {
 	if err != nil {
 		return fmt.Errorf("DNS 设置无效：%w", err)
 	}
+	loaded.AllowedAdapterIDs = allowedExits(loaded)
 	s.settings = loaded
 	return nil
 }
@@ -767,6 +771,7 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 		return fmt.Errorf("设置文件尚未成功加载，拒绝覆盖原文件：%w", s.loadErr)
 	}
 	next = cloneSettings(next)
+	next.AllowedAdapterIDs = allowedExits(next)
 	stack, err := normalizeTunStack(next.TUNStack)
 	if err != nil {
 		return err
@@ -806,6 +811,7 @@ func cloneSettings(value AppSettings) AppSettings {
 	if value.DoTServers != nil {
 		result.DoTServers = append([]string{}, value.DoTServers...)
 	}
+	result.AllowedAdapterIDs = append([]string(nil), value.AllowedAdapterIDs...)
 	result.SelectedAdapterIDs = append([]string(nil), value.SelectedAdapterIDs...)
 	result.AdapterWeights = cloneWeights(value.AdapterWeights)
 	result.RoutingRules = append([]RoutingRule(nil), value.RoutingRules...)

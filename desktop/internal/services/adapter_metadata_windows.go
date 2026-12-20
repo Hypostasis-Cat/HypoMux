@@ -61,6 +61,20 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 			IPv6Metric:     int(current.Ipv6Metric),
 			IPv6AutoMetric: true,
 		}
+		// AdapterName is the network interface GUID. FriendlyName may change,
+		// an interface index may be reused, and an IP is only a current binding.
+		if current.AdapterName != nil {
+			if guid, parseErr := windows.GUIDFromString(windows.BytePtrToString(current.AdapterName)); parseErr == nil && guid != (windows.GUID{}) {
+				details.StableID = guid.String()
+			}
+		}
+		details.Alias = windows.UTF16PtrToString(current.FriendlyName)
+		switch current.IfType {
+		case windows.IF_TYPE_IEEE80211:
+			details.Kind = "wifi"
+		case windows.IF_TYPE_ETHERNET_CSMACD:
+			details.Kind = "ethernet"
+		}
 		for gateway := current.FirstGatewayAddress; gateway != nil; gateway = gateway.Next {
 			if ip := gateway.Address.IP(); ip != nil {
 				if ipv4 := ip.To4(); ipv4 != nil && !ipv4.IsUnspecified() {
@@ -117,9 +131,9 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 				details.IPv6AutoMetric = row6.UseAutomaticMetric != 0
 			}
 			result[int(current.Ipv6IfIndex)] = details
-			if current.IfIndex != 0 {
-				result[int(current.IfIndex)] = details
-			}
+		}
+		if current.IfIndex != 0 {
+			result[int(current.IfIndex)] = details
 		}
 	}
 	return result

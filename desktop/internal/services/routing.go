@@ -216,10 +216,16 @@ func (s *RoutingRuleService) availableOutbounds() ([]Outbound, error) {
 		return nil, fmt.Errorf("读取可用网卡失败：%w", listErr)
 	}
 	for _, adapter := range adapters {
-		if !adapter.Selected || !adapter.Operational {
+		if !(adapter.Selected || adapter.Allowed) || !adapter.Operational {
 			continue
 		}
 		outbounds = append(outbounds, Outbound{ID: "nic_" + adapter.ID, Label: adapter.Name})
+	}
+	available := availableRoutingOutbounds(adapters)
+	for _, group := range []Outbound{{ID: "nic_ethernet", Label: "有线网卡组"}, {ID: "nic_wifi", Label: "无线网卡组"}} {
+		if _, ok := available[group.ID]; ok {
+			outbounds = append(outbounds, group)
+		}
 	}
 	return outbounds, nil
 }
@@ -591,16 +597,6 @@ func (s *RoutingRuleService) validateSelectedOutbounds(rules []RoutingRule) erro
 		return fmt.Errorf("读取可用网卡失败：%w", err)
 	}
 	return validateRoutingOutbounds(rules, adapters)
-}
-
-func availableRoutingOutbounds(adapters []AdapterView) map[string]struct{} {
-	available := map[string]struct{}{"aggregation": {}, "direct": {}, OutboundReject: {}}
-	for _, adapter := range adapters {
-		if adapter.Selected && adapter.Operational {
-			available["nic_"+adapter.ID] = struct{}{}
-		}
-	}
-	return available
 }
 
 func validateRoutingOutbounds(rules []RoutingRule, adapters []AdapterView) error {

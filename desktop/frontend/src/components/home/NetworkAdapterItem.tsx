@@ -30,6 +30,7 @@ export function NetworkAdapterItem({
   feedbackToken,
   onOpenConnections,
   onSelectedChange,
+  onAllowedChange,
   onWeightChange,
 }: {
   adapter: HomeAdapter;
@@ -43,6 +44,7 @@ export function NetworkAdapterItem({
   feedbackToken?: AdapterFeedback;
   onOpenConnections: () => void;
   onSelectedChange: (checked: boolean) => void;
+  onAllowedChange?: (checked: boolean) => void;
   onWeightChange: (value: number) => void;
 }) {
   const { locale, t } = useI18n();
@@ -78,7 +80,11 @@ export function NetworkAdapterItem({
   const address = [adapter.address, adapter.source_ipv6 && `IPv6 ${adapter.source_ipv6}`].filter(Boolean);
   const linkLabel = text(`查看 ${adapter.name} 的活动连接`, `View active connections for ${adapter.name}`);
   const alert = ["failed", "cooldown", "unstable"].includes(adapter.health);
-  const inactive = !adapter.selected;
+  const dedicated = !adapter.selected && adapter.allowed;
+  const inactive = !adapter.selected && !adapter.allowed;
+  const egressHint = adapter.selected
+    ? text("参与聚合的网卡也可用作指定出口。先移出聚合，再取消出口权限。", "Pool members can be used for routing and DNS. Remove this link from the pool to revoke access.")
+    : text("允许分流规则和 DNS 单独使用这张网卡。", "Allow routing rules and DNS to use this link independently.");
   return (
     <article className={`link-row${inactive ? " is-muted" : ""}${weighted ? " has-weight" : ""}${visualFeedback ? ` has-${visualFeedback}` : ""}`}
       data-kind={wifi ? "wifi" : adapter.is_virtual ? "virtual" : "ethernet"}
@@ -103,7 +109,7 @@ export function NetworkAdapterItem({
           )}
         </span>
         <span className="link-name">
-          <strong title={adapter.name}>{adapter.name}</strong>
+          <strong title={adapter.name}>{adapter.name}{dedicated && <small className="dedicated-label">{text("仅出口", "Egress only")}</small>}</strong>
           <span title={[adapter.address, adapter.source_ipv6].filter(Boolean).join(" · ")}>{address.join(" · ") || "—"}</span>
         </span>
         {alert && !expanded && <NetworkHealthBadge health={adapter.health} />}
@@ -173,7 +179,7 @@ export function NetworkAdapterItem({
           />
         </Tooltip>
       </div>}
-      <label className="link-toggle" onClick={event => event.stopPropagation()}>
+      <label className="link-toggle" title={text("参与聚合", "Include in aggregation")} onClick={event => event.stopPropagation()}>
         <input type="checkbox" checked={adapter.selected} disabled={disabled}
           onChange={event => onSelectedChange(event.currentTarget.checked)}
           aria-label={`${adapter.selected ? text("停用", "Disable") : text("启用", "Enable")} ${adapter.name}`} />
@@ -186,6 +192,17 @@ export function NetworkAdapterItem({
           {adapter.source_ipv6 && <span>IPv6 {familyHealthLabel(adapter.ipv6Health)}</span>}
           <span>{text("延迟", "Latency")} {adapter.latencyMS === undefined ? "—" : `${adapter.latencyMS.toLocaleString(locale, { maximumFractionDigits: 1 })} ms`}</span>
           <span>{text("ICMP 未回应", "ICMP non-response")} {adapter.lossRate === undefined ? "—" : `${adapter.lossRate.toLocaleString(locale, { maximumFractionDigits: 1 })}%`}</span>
+          {expanded && onAllowedChange && (
+            <Tooltip content={egressHint} relationship="description">
+              <label className="egress-permission">
+                <input type="checkbox" checked={Boolean(adapter.selected || adapter.allowed)}
+                  disabled={disabled || adapter.selected}
+                  aria-label={text(`允许 ${adapter.name} 作为指定出口`, `Allow ${adapter.name} for routing and DNS`)}
+                  onChange={event => onAllowedChange(event.currentTarget.checked)} />
+                {text("允许指定出口", "Routing & DNS")}
+              </label>
+            </Tooltip>
+          )}
           <span title={adapter.description}>{adapter.description}</span>
         </div>}
     </article>

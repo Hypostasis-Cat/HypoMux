@@ -21,11 +21,30 @@ import (
 )
 
 func readMTU(ctx context.Context, id string) (MTUInfo, error) {
-	iface, err := net.InterfaceByName(id)
+	var iface *net.Interface
+	var err error
+	stable, guidErr := windows.GUIDFromString(id)
+	if guidErr == nil {
+		for index, details := range adapterPlatformMetadata() {
+			if details.StableID != stable.String() {
+				continue
+			}
+			candidate, e := net.InterfaceByName(details.Alias)
+			if e == nil && candidate.Index == index {
+				iface = candidate
+				break
+			}
+		}
+		if iface == nil {
+			return MTUInfo{}, errors.New("网卡已断开或接口标识已更改，请刷新后重试")
+		}
+	} else {
+		iface, err = net.InterfaceByName(id)
+	}
 	if err != nil {
 		return MTUInfo{}, err
 	}
-	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(id) {
+	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(iface.Name) {
 		return MTUInfo{}, errors.New("请选择已连接的外部网卡")
 	}
 	info := MTUInfo{AdapterID: id, IfIndex: iface.Index}
@@ -57,6 +76,9 @@ func readMTU(ctx context.Context, id string) (MTUInfo, error) {
 	}
 	if err = json.Unmarshal(data, &info); err != nil {
 		return info, err
+	}
+	if guidErr == nil && !strings.EqualFold(strings.Trim(stable.String(), "{}"), strings.Trim(info.GUID, "{}")) {
+		return MTUInfo{}, errors.New("读取 MTU 期间网卡已更换")
 	}
 	if strings.TrimSpace(info.GUID) == "" || info.Current < 576 || info.Current > 65535 {
 		return info, errors.New("网卡未返回有效的 IPv4 MTU 或标识")

@@ -100,14 +100,6 @@ func writeSingBoxConfigWithOptions(
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
-	ethernetPort, err := loopbackPort(endpoints, "nic_ethernet")
-	if err != nil {
-		return "", "", clashAPIConfig{}, err
-	}
-	wifiPort, err := loopbackPort(endpoints, "nic_wifi")
-	if err != nil {
-		return "", "", clashAPIConfig{}, err
-	}
 	aggregationPort, err := loopbackPort(endpoints, "aggregation")
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -155,13 +147,16 @@ func writeSingBoxConfigWithOptions(
 		}
 	}
 	// Reserve reject rule-sets even when empty so blocking can be hot-reloaded.
-	ruleSetOutbounds := []string{"nic_ethernet", "nic_wifi", "aggregation", "direct", OutboundReject}
+	ruleSetOutbounds := []string{"aggregation", "direct", OutboundReject}
+	var nicTargets []string
 	for name := range endpoints {
 		if strings.HasPrefix(name, "nic_") {
-			ruleSetOutbounds = append(ruleSetOutbounds, name)
+			nicTargets = append(nicTargets, name)
 		}
 	}
 	usesFakeIP := tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
+	sort.Strings(nicTargets)
+	ruleSetOutbounds = append(ruleSetOutbounds, nicTargets...)
 	ruleSetPlan, err := writeSingBoxRuleSetPlan(rules, options.RuleSets, ruleSetOutbounds, usesFakeIP)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -216,22 +211,15 @@ func writeSingBoxConfigWithOptions(
 		systemDirectAdapter = *options.SystemDirectAdapter
 	}
 	outbounds := []any{
-		socksOutbound("nic_ethernet", ethernetPort),
-		socksOutbound("nic_wifi", wifiPort),
 		socksOutbound("aggregation", aggregationPort),
 		directOutbound,
 		boundSystemDirectOutbound(systemDirectAdapter),
 	}
-	for name, endpoint := range endpoints {
-		if name == "nic_ethernet" || name == "nic_wifi" || name == "aggregation" || name == "direct" ||
-			!strings.HasPrefix(name, "nic_") {
-			continue
-		}
+	for _, name := range nicTargets {
 		port, portErr := loopbackPort(endpoints, name)
 		if portErr != nil {
 			return "", "", clashAPIConfig{}, portErr
 		}
-		_ = endpoint
 		outbounds = append(outbounds, socksOutbound(name, port))
 	}
 	dnsServers := []any{upstream}

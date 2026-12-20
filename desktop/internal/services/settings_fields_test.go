@@ -57,6 +57,7 @@ func TestSettingsFieldUpdatePreservesConcurrentOwners(t *testing.T) {
 	current.Mode = "proxy"
 	current.Strategy = "latency-first"
 	current.SelectedAdapterIDs = []string{"new-nic"}
+	current.AllowedAdapterIDs = []string{"new-nic"}
 	current.AdapterWeights = map[string]int{"new-nic": 7}
 	current.RoutingRules = []RoutingRule{{MatchType: "process", Value: "cs2.exe", Outbound: "direct"}}
 	current.RoutingMatchOrder = []string{"ip", "domain", "process"}

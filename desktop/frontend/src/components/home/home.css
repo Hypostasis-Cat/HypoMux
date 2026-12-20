@@ -582,6 +582,57 @@
   color: var(--ink-muted);
   animation: details-in var(--hm-motion-normal) var(--hm-spring-snappy);
 }
+.dedicated-label {
+  margin-inline-start: 7px;
+  vertical-align: 1px;
+  font-size: 11px;
+  letter-spacing: normal;
+  font-weight: 500;
+  color: var(--hm-accent);
+}
+
+.egress-permission {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 22px;
+  cursor: pointer;
+  color: var(--ink);
+}
+
+.egress-permission input {
+  appearance: none;
+  display: grid;
+  place-items: center;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  border-radius: 50%;
+  color: var(--ink-muted);
+  box-shadow: inset 0 0 0 1px currentColor;
+  cursor: inherit;
+  transition: color var(--hm-motion-normal) ease, background-color var(--hm-motion-normal) ease;
+}
+.egress-permission input::before {
+  content: "";
+  width: 7px;
+  height: 3px;
+  border: solid white;
+  border-width: 0 0 1.6px 1.6px;
+  transform: translateY(-1px) rotate(-45deg) scale(0);
+  transition: transform var(--hm-motion-normal) var(--hm-spring-snappy);
+}
+.egress-permission input:checked { color: var(--hm-accent); background: currentColor; }
+.egress-permission input:checked::before { transform: translateY(-1px) rotate(-45deg) scale(1); }
+.egress-permission input:focus-visible { outline: 2px solid var(--hm-focus-ring); outline-offset: 3px; }
+.egress-permission input:disabled { color: color-mix(in srgb, var(--ink-muted) 58%, transparent); }
+@media (forced-colors: active) {
+  .egress-permission input { appearance: auto; }
+  .egress-permission input::before { content: none; }
+}
+
+.egress-permission:has(:disabled) { cursor: default; color: var(--ink-muted); }
+
 .link-row:has(.link-details) { padding-block: 14px; }
 .link-details > span:last-child { flex: 1; min-width: 80px; }
 @keyframes details-in { from { opacity: 0; transform: translateY(-4px); } }

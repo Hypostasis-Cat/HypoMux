@@ -251,6 +251,7 @@ export function SettingsPage({
     return () => window.removeEventListener("beforeunload", warn);
   }, [networkDirty]);
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
+  const [pendingRemoval, setPendingRemoval] = useState<string>();
   const [configPath, setConfigPath] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -265,15 +266,19 @@ export function SettingsPage({
   const { settings: appearance, update: updateAppearance, persistenceError: appearancePersistenceError } = useAppearance();
   const { locale, setLocale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
+  const unavailableLinks = (settings.allowed_adapter_ids ?? []).filter(id => !adapters.some(a => a.id === id));
   const defaultOutbound = settings.default_outbound || "aggregation";
+  const exits = adapters.filter(adapter => (adapter.selected || adapter.allowed) && adapter.operational);
   const defaultOutboundOptions = [
     { value: "aggregation", label: text("多网卡聚合（默认）", "Multi-adapter aggregation (default)") },
     { value: "direct", label: text("直连", "Direct") },
     { value: "reject", label: text("拒绝连接", "Reject connections") },
-    ...adapters.filter(adapter => adapter.selected && adapter.operational).map(adapter => ({
+    ...exits.map(adapter => ({
       value: `nic_${adapter.id}`, label: text(`指定网卡 · ${adapter.name}`, `Adapter · ${adapter.name}`),
     })),
   ];
+  if (exits.some(a => a.kind === "ethernet")) defaultOutboundOptions.push({ value: "nic_ethernet", label: text("有线网卡组", "Ethernet group") });
+  if (exits.some(a => a.kind === "wifi")) defaultOutboundOptions.push({ value: "nic_wifi", label: text("无线网卡组", "Wi-Fi group") });
   const defaultOutboundUnavailable = !defaultOutboundOptions.some(option => option.value === defaultOutbound);
   if (defaultOutboundUnavailable) {
     const name = adapters.find(adapter => `nic_${adapter.id}` === defaultOutbound)?.name ?? defaultOutbound.slice(4);
@@ -549,6 +554,22 @@ export function SettingsPage({
       notify(text("检测失败", "Check failed"), String(error), "error");
     }
   };
+
+  const forgetLink = (id: string) => enqueueSave(async () => {
+    setSaving(true);
+    try {
+      const current = await appServices.adapters.allow(id, false);
+      setAdapters(current ?? []);
+      const authoritative = await appServices.settings.get();
+      setPendingRemoval(undefined);
+      return { ok: true as const, value: undefined, authoritative };
+    } catch (error) {
+      notify(text("无法移除出口", "Could not remove exit"), String(error), "error");
+      return { ok: false as const, error: error instanceof Error ? error : new Error(String(error)), restore: null };
+    } finally {
+      setSaving(false);
+    }
+  }, ["allowed_adapter_ids", "selected_adapter_ids", "adapter_weights"]);
 
   const runMigrationAction = (): Promise<void> => {
     if (!migrationDialog) return Promise.resolve();
@@ -972,9 +993,7 @@ export function SettingsPage({
                     options={[
                       { value: "auto", label: t("settings_dns_egress_auto") },
                       { value: "system", label: t("settings_dns_egress_system") },
-                      ...adapters
-                        .filter((adapter) => adapter.selected && adapter.operational)
-                        .map((adapter) => ({
+                      ...exits.map((adapter) => ({
                           value: `adapter:${adapter.id}`,
                           label: `${t("settings_dns_egress_adapter_prefix")} · ${adapter.name}`,
                         })),
@@ -1045,6 +1064,16 @@ export function SettingsPage({
                     onChange={value => void patchAndSave({ default_outbound: value }, text("全局默认规则已保存，下次启动 TUN 生效", "Global default rule saved; applies the next time TUN starts"))} />
                 </SettingRow>
               </SettingGroup>
+              {unavailableLinks.length > 0 && <SettingGroup title={text("暂时离线的出口", "Offline exits")}>
+                {unavailableLinks.map(id => <SettingRow key={id} title={id} description={pendingRemoval === id
+                  ? text("移除会清除这张网卡的聚合选择、权重和出口权限。", "This clears pool membership, weight and permission for this device.")
+                  : text("设备重新连接后会沿用已保存的配置。", "Saved preferences will apply when this device reconnects.")}>
+                  {pendingRemoval === id && <Button appearance="subtle" disabled={saving} onClick={() => setPendingRemoval(undefined)}>{text("取消", "Cancel")}</Button>}
+                  <Button disabled={loading || loadFailed || saving} onClick={() => pendingRemoval === id ? void forgetLink(id) : setPendingRemoval(id)}>
+                    {pendingRemoval === id ? text("确认移除", "Confirm removal") : text("移除", "Remove")}
+                  </Button>
+                </SettingRow>)}
+              </SettingGroup>}
               <SettingGroup title={text("TUN 与兼容性", "TUN and compatibility")}>
                 <SettingRow
                   title={text("TUN 协议栈", "TUN stack")}

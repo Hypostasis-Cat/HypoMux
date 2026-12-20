@@ -1,6 +1,9 @@
 package services
 
 type adapterMetadata struct {
+	StableID       string
+	Alias          string
+	Kind           string
 	IsTunnel       bool
 	Description    string
 	Gateway        string

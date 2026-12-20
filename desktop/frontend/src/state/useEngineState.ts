@@ -77,6 +77,7 @@ const previewAdapter = (index: number): AdapterView => {
     metric: 25 + index,
     automatic_metric: true,
     selected: index < 2,
+    allowed: index < 2,
     weight: index === 0 ? 3 : index === 1 ? 2 : 1,
     kind: index % 2 === 0 ? "ethernet" : "wifi",
     operational: true,
@@ -172,6 +173,8 @@ export function useEngineState(
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [changingEgress, setChangingEgress] = useState(false);
+  const egressPending = useRef(false);
   const [adapterFeedback, setAdapterFeedback] = useState<AdapterFeedback | null>(null);
   const selectionChanges = useRef<AdapterFeedback["changes"]>([]);
   const [preview, setPreview] = useState(false);
@@ -363,10 +366,10 @@ export function useEngineState(
       }
     }, () => nextPoll);
     const stopAdapterPoll = startSerialPoll(async () => {
-      if (transitionRef.current || previewRef.current || adapterSaveQueue.isPending()) return;
+      if (transitionRef.current || previewRef.current || egressPending.current || adapterSaveQueue.isPending()) return;
       const requestEpoch = snapshotEpoch.current;
       const next = await appServices.adapters.list();
-      if (mounted.current && requestEpoch === snapshotEpoch.current && !adapterSaveQueue.isPending()) {
+      if (mounted.current && requestEpoch === snapshotEpoch.current && !egressPending.current && !adapterSaveQueue.isPending()) {
         setAdapters((current) => {
           const currentKey = adapterListKey(current);
           const nextKey = adapterListKey(next ?? []);
@@ -504,7 +507,29 @@ export function useEngineState(
     }
   }, [preview]);
 
+  const setEgressAllowed = useCallback(async (id: string, allowed: boolean) => {
+    if (egressPending.current || transitionRef.current || operationActive.current) return;
+    egressPending.current = true;
+    setChangingEgress(true);
+    ++snapshotEpoch.current;
+    try {
+      await adapterSaveQueue.flush();
+      const next = preview
+        ? adaptersRef.current.map(a => a.id === id ? { ...a, allowed } : a)
+        : await appServices.adapters.allow(id, allowed);
+      if (!mounted.current) return;
+      adaptersRef.current = next ?? [];
+      setAdapters(adaptersRef.current);
+    } catch (error) {
+      onErrorRef.current(error instanceof Error ? error.message : String(error));
+    } finally {
+      egressPending.current = false;
+      if (mounted.current) setChangingEgress(false);
+    }
+  }, [preview]);
+
   const toggleEngine = useCallback(async () => {
+    if (egressPending.current) return;
     const previous = operationActive.current;
     const cancelStart = phase === "starting";
     if (phase === "stopping" || (previous && (!cancelStart || previous.stopping))) return;
@@ -625,7 +650,7 @@ export function useEngineState(
   );
   const homeAdapters: HomeAdapter[] = useMemo(
     () => adapters.map((adapter, index) => {
-      const runtime = runtimeByID.get(adapter.name) ?? runtimeByID.get(adapter.id);
+      const runtime = runtimeByID.get(adapter.id) ?? runtimeByID.get(adapter.name);
       const metricFixture = isBrowserPreview() && new URLSearchParams(window.location.search).get("metrics") === "demo";
       const diagnostic = metricFixture ? {
         status: "available", received: 4, sent: 4,
@@ -634,7 +659,7 @@ export function useEngineState(
       } : currentDiagnostic(adapter, diagnosticByID.get(adapter.id));
       return {
         ...adapter,
-        samples: history.map(point => point.links[adapter.name] ?? point.links[adapter.id] ?? 0),
+        samples: history.map(point => point.links[adapter.id] ?? point.links[adapter.name] ?? 0),
         downloadBPS: runtime?.download_bps ?? 0,
         uploadBPS: runtime?.upload_bps ?? 0,
         connections: runtime?.connections ?? 0,
@@ -668,6 +693,6 @@ export function useEngineState(
     totalUpload: snapshot.upload_bps,
     totalConnections: snapshot.connections,
     sessionBytes: snapshot.session_bytes,
-    setMode, setWeighted, setStrategy, toggleEngine, toggleAdapter, updateWeight, selectAll, refreshAdapters,
+    setMode, setWeighted, setStrategy, toggleEngine, toggleAdapter, setEgressAllowed, changingEgress, updateWeight, selectAll, refreshAdapters,
   };
 }

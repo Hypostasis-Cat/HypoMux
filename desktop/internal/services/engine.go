@@ -485,6 +485,12 @@ func isWFPCompatibilityError(message string) bool {
 }
 
 func (s *EngineService) Snapshot() (EngineSnapshot, error) {
+	// An idle Agent has no Core, but a terminal transport is not an idle Agent.
+	select {
+	case <-s.client.Done():
+		return EngineSnapshot{}, errors.New("聚合核心连接已关闭")
+	default:
+	}
 	if phase := s.currentTransition(); phase != "" {
 		settings := s.settings.Cached()
 		return EngineSnapshot{
@@ -575,8 +581,15 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	snapshot.DownloadBPS = s.last.downloadBPS
 	snapshot.UploadBPS = s.last.uploadBPS
 	for _, item := range telemetry.Adapters {
+		id := item.Name
+		for _, binding := range s.runtimeBindings {
+			if binding.Name == item.Name {
+				id = binding.ID
+				break
+			}
+		}
 		runtime := AdapterRuntime{
-			ID: item.Name, Connections: item.Connections, BytesDown: item.BytesDown,
+			ID: id, Connections: item.Connections, BytesDown: item.BytesDown,
 			BytesUp: item.BytesUp, HealthState: item.HealthState, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
 		}
 		rates := s.last.adapterRates[item.Name]
@@ -806,50 +819,13 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 	if err != nil {
 		return EngineSnapshot{}, err
 	}
-	selected := make([]AdapterView, 0, len(available))
-	for _, adapter := range available {
-		if adapter.Selected {
-			selected = append(selected, adapter)
-		}
-	}
-	if len(selected) == 0 {
-		return EngineSnapshot{}, errors.New("请至少选择一张活动网卡")
-	}
-	if err := validateAdapterSources(selected); err != nil {
+	plan, err := planForStart(settings, available, mode == "tun")
+	if err != nil {
 		return EngineSnapshot{}, err
 	}
-	routingRules := []RoutingRule{}
-	compatibility := compatibilityPlan{}
-	dnsEgress := tunDNSEgressDecision{}
-	systemDirectEgress := tunDNSEgressDecision{}
+	selected, routingRules, dnsEgress, systemDirectEgress := plan.bindings, plan.rules, plan.dns, plan.bypass
+	var compatibility compatibilityPlan
 	if mode == "tun" {
-		sourceRules := settings.RoutingRules
-		if err = validateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
-			return EngineSnapshot{}, err
-		}
-		if validMatchOrder(settings.RoutingMatchOrder) {
-			sourceRules = rulesWithMatchOrder(sourceRules, settings.RoutingMatchOrder)
-		}
-		routingRules, err = normalizeRulesStrict(sourceRules)
-		if err != nil {
-			return EngineSnapshot{}, err
-		}
-		if err = validateRoutingOutbounds(routingRules, selected); err != nil {
-			return EngineSnapshot{}, err
-		}
-		if err = validateRuleSetOutbounds(settings.RuleSets, selected); err != nil {
-			return EngineSnapshot{}, err
-		}
-		systemDefaultID, systemDefaultErr := systemDefaultDNSAdapterID()
-		// Snapshot the physical default before starting TUN. A custom DNS
-		// adapter or a user CIDR rule must not move the self-process bypass.
-		systemDirectEgress = resolveAutomaticTUNDNSEgress(selected, nil, systemDefaultID, systemDefaultErr)
-		dnsEgress, err = resolveTUNDNSEgress(
-			settings, selected, routingRules, systemDefaultID, systemDefaultErr,
-		)
-		if err != nil {
-			return EngineSnapshot{}, err
-		}
 		compatibility = detectCompatibilityPlan()
 	}
 	effectiveStrictRoute := settings.StrictRoute && !wfpFallbackApplied
@@ -1022,7 +998,9 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (snapshot 
 		startPayload["http_port"] = settings.HTTPPort
 	} else {
 		startPayload["mode"] = "tun_tcp_pool"
-		startPayload["channels"] = engineChannels(selected)
+		if err := plan.setChannels(startPayload, hello.ModeFeatures["tun_tcp_pool"]); err != nil {
+			return EngineSnapshot{}, err
+		}
 	}
 	var started engineStartResult
 	s.recordStartStage("engine_starting", nil)
@@ -1467,36 +1445,6 @@ func selectedAdaptersHaveIPv4(adapters []AdapterView) bool {
 		}
 	}
 	return false
-}
-
-func engineChannels(adapters []AdapterView) []map[string]any {
-	all, wired, wireless := []string{}, []string{}, []string{}
-	for _, adapter := range adapters {
-		all = append(all, adapter.Name)
-		if adapter.Kind == "wifi" {
-			wireless = append(wireless, adapter.Name)
-		} else {
-			wired = append(wired, adapter.Name)
-		}
-	}
-	if len(wired) == 0 {
-		wired = append([]string(nil), all...)
-	}
-	if len(wireless) == 0 {
-		wireless = append([]string(nil), all...)
-	}
-	channels := []map[string]any{
-		{"name": "nic_ethernet", "port": 0, "adapter_names": wired},
-		{"name": "nic_wifi", "port": 0, "adapter_names": wireless},
-		{"name": "aggregation", "port": 0, "adapter_names": all},
-		{"name": "direct", "port": 0, "adapter_names": []string{}},
-	}
-	for _, adapter := range adapters {
-		channels = append(channels, map[string]any{
-			"name": "nic_" + adapter.Name, "port": 0, "adapter_names": []string{adapter.Name},
-		})
-	}
-	return channels
 }
 
 func max64(a int64, b int64) int64 {

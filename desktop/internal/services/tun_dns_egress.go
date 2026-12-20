@@ -64,7 +64,7 @@ func resolveTUNDNSEgress(
 		if systemDefaultErr != nil {
 			return tunDNSEgressDecision{}, fmt.Errorf("读取 Windows 默认路由失败：%w", systemDefaultErr)
 		}
-		adapter, ok := selectedAdapterByID(selected, systemDefaultID)
+		adapter, ok := adapterForSystemRoute(selected, systemDefaultID)
 		if !ok {
 			return tunDNSEgressDecision{}, fmt.Errorf(
 				"Windows 默认路由网卡 %q 未在 HypoMux 中启用，请启用该网卡或改用自动 DNS 出口",
@@ -89,7 +89,7 @@ func resolveAutomaticTUNDNSEgress(
 ) tunDNSEgressDecision {
 	var ipv4Default, ipv6Default *AdapterView
 	for _, rule := range rules {
-		if rule.MatchType != MatchIP {
+		if rule.Disabled || rule.MatchType != MatchIP {
 			continue
 		}
 		var target **AdapterView
@@ -125,7 +125,11 @@ func resolveAutomaticTUNDNSEgress(
 			Adapter: *ipv6Default, Mode: DNSEgressAuto, Source: "ipv6_default_rule",
 		}
 	}
-	if adapter, ok := selectedAdapterByID(selected, systemDefaultID); ok {
+	// A dedicated link enters automatic DNS selection only through an explicit default rule.
+	if members := poolMembers(selected); len(members) > 0 {
+		selected = members
+	}
+	if adapter, ok := adapterForSystemRoute(selected, systemDefaultID); ok {
 		return tunDNSEgressDecision{
 			Adapter: adapter, Mode: DNSEgressAuto, Source: "system_default_route",
 		}
@@ -147,6 +151,20 @@ func selectedAdapterForOutbound(selected []AdapterView, outbound string) (Adapte
 		return AdapterView{}, false
 	}
 	return selectedAdapterByID(selected, strings.TrimPrefix(outbound, "nic_"))
+}
+
+// Only a fresh OS route can identify its interface by the current alias.
+// A stored device ID must never fall back to a display name.
+func adapterForSystemRoute(adapters []AdapterView, alias string) (AdapterView, bool) {
+	if alias == "" {
+		return AdapterView{}, false
+	}
+	for _, a := range adapters {
+		if a.Operational && strings.EqualFold(a.Name, alias) {
+			return a, true
+		}
+	}
+	return selectedAdapterByID(adapters, alias)
 }
 
 func selectedAdapterByID(selected []AdapterView, id string) (AdapterView, bool) {

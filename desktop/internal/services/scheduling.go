@@ -42,6 +42,12 @@ func (s *EngineService) SaveDiagnosticSelection(ids []string) ([]AdapterView, er
 			return nil, fmt.Errorf("网卡 %s 当前不可用，请刷新网卡列表", id)
 		}
 	}
+	ids = slices.Clone(ids)
+	for _, id := range s.settings.Cached().SelectedAdapterIDs {
+		if !slices.ContainsFunc(available, func(a AdapterView) bool { return a.ID == id && a.Operational }) {
+			ids = append(ids, id)
+		}
+	}
 	if err := s.settings.updateSelectedAdapters(ids); err != nil {
 		return nil, err
 	}

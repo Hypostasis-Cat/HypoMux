@@ -37,7 +37,7 @@ type ConnectionListSnapshot struct {
 func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	if phase := s.currentTransition(); phase != "" {
 		return ConnectionListSnapshot{
-			Phase: phase, Mode: s.settings.Get().Mode, SampledAt: time.Now(), Connections: []ConnectionView{},
+			Phase: phase, Mode: s.settings.Cached().Mode, SampledAt: time.Now(), Connections: []ConnectionView{},
 		}, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -52,11 +52,11 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	}
 	result := ConnectionListSnapshot{
 		Phase:       status.Engine.State,
-		Mode:        s.settings.Get().Mode,
+		Mode:        s.settings.Cached().Mode,
 		SampledAt:   time.Now(),
 		Connections: []ConnectionView{},
 	}
-	if status.Engine.State != "running" {
+	if status.Engine.State != "running" && status.Engine.State != "degraded" {
 		return result, nil
 	}
 
