@@ -1,6 +1,9 @@
 package proxy
 
-import "fmt"
+import (
+	"fmt"
+	"reflect"
+)
 
 // SchedulingConfig changes only the aggregation pool. Explicit NIC channels
 // and established TCP flows retain their bindings. UDP flows stay bound except
@@ -41,6 +44,9 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	previous := SchedulingConfig{Strategy: s.strategy, Weighted: s.weighted, Adapters: s.adapters}
+	if reflect.DeepEqual(previous, config) {
+		return previous
+	}
 	for _, table := range []*performanceTable{s.performance, s.udpPerformance} {
 		if table == nil {
 			continue

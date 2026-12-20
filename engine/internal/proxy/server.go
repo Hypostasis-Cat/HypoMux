@@ -740,3 +740,14 @@ func (w steamTimedWriter) Write(p []byte) (int, error) {
 	}
 	return n, e
 }
+
+// InitialBindings returns the validated source addresses and interface
+// indices used by listeners. The initial set also contains explicit exits
+// that are outside the aggregation scheduler.
+func (s *Server) InitialBindings() []Adapter {
+	entries := append([]Adapter(nil), s.config.Adapters...)
+	for i := range entries {
+		entries[i].DNSServers = append([]string(nil), entries[i].DNSServers...)
+	}
+	return entries
+}

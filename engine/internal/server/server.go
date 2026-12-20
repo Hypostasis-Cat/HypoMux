@@ -405,22 +405,7 @@ func (s *Server) startProxy(request protocol.Request) protocol.Response {
 		if err == nil {
 			s.proxy = proxyServer
 			s.mode = mode
-			s.adapters = make([]wfp.Adapter, 0, len(params.Adapters))
-			for _, adapter := range params.Adapters {
-				if adapter.SourceIPv6 != "" && adapter.IPv6IfIndex == 0 {
-					adapter.IPv6IfIndex = adapter.IfIndex
-				}
-				if adapter.IfIndex <= 0 && adapter.IPv6IfIndex <= 0 {
-					continue
-				}
-				s.adapters = append(s.adapters, wfp.Adapter{
-					Name:        adapter.Name,
-					SourceIP:    adapter.SourceIP,
-					IfIndex:     uint32(adapter.IfIndex),
-					SourceIPv6:  adapter.SourceIPv6,
-					IPv6IfIndex: uint32(adapter.IPv6IfIndex),
-				})
-			}
+			s.adapters = mergeDNSBindings(nil, proxyServer.InitialBindings())
 			_, _ = s.runtime.Transition(engineRuntime.StateRunning, mode+" listeners ready")
 			return protocol.Result(request.ID, api.EngineStartResult{
 				State:     s.runtime.Snapshot(),

@@ -173,3 +173,41 @@ func TestSchedulerRoundRobinWeightedAndExclusion(t *testing.T) {
 		t.Fatalf("weighted distribution = %#v", counts)
 	}
 }
+
+func TestSparsePoolDoesNotCreateAbsentMediumOrAggregateDedicatedExit(t *testing.T) {
+	config := Config{
+		SparseNICChannels: true,
+		Adapters:          []Adapter{{Name: "a", SourceIP: "127.0.0.1"}, {Name: "dedicated", SourceIP: "127.0.0.2"}},
+		Channels: []Channel{
+			{Name: ChannelAggregation, AdapterNames: []string{"a"}},
+			{Name: "nic_dedicated", AdapterNames: []string{"dedicated"}},
+			{Name: ChannelDirect},
+		},
+	}
+	server, err := New(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if server.schedulers[ChannelWiFi] != nil || server.schedulers[ChannelEthernet] != nil {
+		t.Fatal("phantom medium")
+	}
+	if got := server.scheduler.snapshot().Adapters; len(got) != 1 || got[0].Name != "a" {
+		t.Fatalf("aggregation received dedicated adapter: %v", got)
+	}
+	if got := server.schedulers["nic_dedicated"].snapshot().Adapters; len(got) != 1 || got[0].Name != "dedicated" {
+		t.Fatalf("lost dedicated exit: %v", got)
+	}
+	config.SparseNICChannels = false
+	if _, err := New(config); err == nil {
+		t.Fatal("legacy clients must still declare all baseline channels")
+	}
+	config.SparseNICChannels = true
+	config.Channels = config.Channels[1:]
+	if _, err := New(config); err == nil {
+		t.Fatal("missing aggregation channel accepted")
+	}
+	config.Channels = nil
+	if _, err := New(config); err == nil {
+		t.Fatal("sparse pool cannot silently become proxy mode")
+	}
+}

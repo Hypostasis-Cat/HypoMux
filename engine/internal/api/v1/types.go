@@ -125,6 +125,7 @@ func NewHelloResult(
 				"adaptive_health",
 				"managed_tun_lifecycle",
 				"dynamic_nic_channels",
+				"sparse_nic_channels",
 			},
 		},
 		OS:        runtime.GOOS,
@@ -178,6 +179,7 @@ func (p DiagnosticRunParams) Config() diagnostic.Config {
 }
 
 type EngineStartParams struct {
+	SparseNICChannels     bool                         `json:"sparse_nic_channels,omitempty"`
 	SteamCDNEnabled       bool                         `json:"steam_cdn_enabled,omitempty"`
 	Mode                  string                       `json:"mode"`
 	ListenHost            string                       `json:"listen_host"`
@@ -219,6 +221,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 	// them: proxy.normalizeConfig owns the nil -> true default, and duplicating
 	// it here is how the two would drift apart.
 	return proxy.Config{
+		SparseNICChannels:     p.SparseNICChannels,
 		SteamCDNEnabled:       p.SteamCDNEnabled,
 		ListenHost:            p.ListenHost,
 		SOCKSPort:             p.SOCKSPort,

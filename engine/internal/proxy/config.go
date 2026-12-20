@@ -36,6 +36,7 @@ type Channel struct {
 }
 
 type Config struct {
+	SparseNICChannels     bool                   `json:"sparse_nic_channels,omitempty"`
 	SteamCDNEnabled       bool                   `json:"steam_cdn_enabled,omitempty"`
 	ListenHost            string                 `json:"listen_host"`
 	SOCKSPort             int                    `json:"socks_port"`
@@ -84,6 +85,9 @@ func normalizeConfig(config Config) (Config, error) {
 		return Config{}, fmt.Errorf("invalid HTTP port %d", config.HTTPPort)
 	}
 	if len(config.Channels) == 0 {
+		if config.SparseNICChannels {
+			return Config{}, fmt.Errorf("sparse NIC channels require an aggregation channel")
+		}
 		if config.SOCKSPort == 0 && config.HTTPPort != 0 || config.HTTPPort == 0 && config.SOCKSPort != 0 {
 			return Config{}, fmt.Errorf("SOCKS and HTTP ports must both be zero for automatic allocation")
 		}
@@ -118,10 +122,10 @@ func normalizeConfig(config Config) (Config, error) {
 			}
 			adapter.SourceIP = ip.To4().String()
 		}
-		if adapter.IfIndex < 0 {
+		if adapter.IfIndex < 0 || uint64(adapter.IfIndex) > 1<<32-1 {
 			return Config{}, fmt.Errorf("adapter %q has invalid interface index", adapter.Name)
 		}
-		if adapter.IPv6IfIndex < 0 {
+		if adapter.IPv6IfIndex < 0 || uint64(adapter.IPv6IfIndex) > 1<<32-1 {
 			return Config{}, fmt.Errorf("adapter %q has invalid IPv6 interface index", adapter.Name)
 		}
 		if adapter.SourceIPv6 != "" {
@@ -229,13 +233,13 @@ func normalizeChannels(config *Config) error {
 	if len(config.Channels) == 0 {
 		return nil
 	}
-	if len(config.Channels) < 3 {
-		return fmt.Errorf("TUN TCP pool requires the three baseline channels")
-	}
-	requiredChannels := map[string]bool{
-		ChannelEthernet:    false,
-		ChannelWiFi:        false,
-		ChannelAggregation: false,
+	// In negotiated sparse mode the aggregation channel is the only
+	// mandatory group. An absent medium has no listener and cannot silently
+	// send traffic through an unrelated adapter. Keep the v1 legacy contract.
+	requiredChannels := map[string]bool{ChannelAggregation: false}
+	if !config.SparseNICChannels {
+		requiredChannels[ChannelEthernet] = false
+		requiredChannels[ChannelWiFi] = false
 	}
 	knownAdapters := make(map[string]struct{}, len(config.Adapters))
 	for _, adapter := range config.Adapters {

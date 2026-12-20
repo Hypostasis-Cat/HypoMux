@@ -79,7 +79,8 @@
             "ipv6_egress",
             "adaptive_health",
             "managed_tun_lifecycle",
-            "dynamic_nic_channels"
+            "dynamic_nic_channels",
+            "sparse_nic_channels"
           ]
         },
         "os": "windows",
