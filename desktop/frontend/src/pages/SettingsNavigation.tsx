@@ -1,4 +1,3 @@
-import { Tab, TabList } from "@fluentui/react-components";
 import { Document20Regular, Globe20Regular, PaintBrush20Regular, Settings20Regular, Shield20Regular } from "@fluentui/react-icons";
 import { useEffect, useState } from "react";
 
@@ -44,18 +43,29 @@ export function SettingsNavigation({ category, onSelect, networkDirty, text }: {
   networkDirty: boolean;
   text: Translate;
 }) {
+  const items = settingsCategories(text);
   return (
-    <nav className="settings-navigation" aria-label={text("设置分类", "Settings categories")}>
-      <strong>{text("设置", "Settings")}</strong>
-      <TabList vertical selectedValue={category} aria-label={text("设置分类", "Settings categories")}
-        className="settings-category-tabs" onTabSelect={(_, data) => onSelect(data.value as SettingsCategory)}>
-        {settingsCategories(text).map(item => (
-          <Tab key={item.id} value={item.id} id={`settings-tab-${item.id}`} aria-controls="settings-category-panel"
-            aria-label={item.label} title={item.description} icon={item.icon} className="settings-category-tab">
-            <span className="settings-category-label">{item.label}{item.id === "network" && networkDirty && <span className="settings-dirty-dot" aria-hidden="true" title={text("有未保存的更改", "Unsaved changes")} />}</span>
-          </Tab>
-        ))}
-      </TabList>
+    <nav className="preference-tabs" role="tablist" aria-label={text("设置分类", "Settings categories")}>
+      {items.map(({ id, label, description, icon }, index) => (
+        <button type="button" key={id} id={`settings-tab-${id}`} role="tab"
+          aria-label={label} aria-controls="settings-category-panel" aria-selected={category === id}
+          tabIndex={category === id ? 0 : -1} title={description} onClick={() => onSelect(id)}
+          onKeyDown={event => {
+            if (event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) return;
+            const positions: Record<string, number> = {
+              ArrowLeft: index - 1, ArrowRight: index + 1, Home: 0, End: items.length - 1,
+            };
+            if (!Object.prototype.hasOwnProperty.call(positions, event.key)) return;
+            event.preventDefault();
+            const next = items[(positions[event.key] + items.length) % items.length].id;
+            document.getElementById(`settings-tab-${next}`)?.focus();
+            onSelect(next);
+          }}>
+          {icon}
+          <span>{label}</span>
+          {id === "network" && networkDirty && <i title={text("有未保存的更改", "Unsaved changes")} />}
+        </button>
+      ))}
     </nav>
   );
 }
