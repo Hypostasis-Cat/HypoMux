@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs>
+    <linearGradient id="sky" x2=".75" y2="1">
+      <stop stop-color="#80fbff"/><stop offset=".34" stop-color="#00b6fc"/>
+      <stop offset=".76" stop-color="#335dff"/><stop offset="1" stop-color="#9667fc"/>
+    </linearGradient>
+    <linearGradient id="tide" x2="1" y2=".4">
+      <stop stop-color="#e1b6ff"/><stop offset=".4" stop-color="#ae75fb"/>
+      <stop offset=".82" stop-color="#73edff"/><stop offset="1" stop-color="#d0ffff"/>
+    </linearGradient>
+    <linearGradient id="edge" x2=".2" y2="1">
+      <stop stop-color="white" stop-opacity=".8"/><stop offset=".36" stop-color="white" stop-opacity=".12"/>
+      <stop offset=".85" stop-color="white" stop-opacity=".06"/><stop offset="1" stop-color="white" stop-opacity=".56"/>
+    </linearGradient>
+    <path id="tile" d="M64 2C16 2 2 8 2 60v8c0 50 10 58 62 58s62-8 62-58v-8C126 8 112 2 64 2Z"/>
+    <clipPath id="cut"><use href="#tile"/></clipPath>
+  </defs>
+  <use href="#tile" fill="url(#sky)"/>
+  <g clip-path="url(#cut)">
+    <path fill="#0724c8" opacity=".33" d="M-10 92C35 36 79 68 137 9v126H-10Z"/>
+    <path fill="url(#tide)" opacity=".84" d="M-10 116C30 59 88 110 142 24v99L8 146Z"/>
+    <path fill="#6ee3ff" opacity=".4" d="M-5 136C36 102 101 144 138 52v86Z"/>
+    <g fill="none" stroke-linecap="round">
+      <path stroke="#1f43b1" opacity=".42" stroke-width="18" d="M53 36 34 100m60-64-19 64M17 89C41 57 87 82 112 46"/>
+      <path stroke="white" stroke-width="16" d="M53 33 34 95m60-62L75 95"/>
+      <path stroke="white" stroke-width="12" d="M16 85C41 53 87 78 112 42"/>
+    </g>
+  </g>
+  <use href="#tile" fill="none" stroke="url(#edge)" stroke-width="3"/>
+</svg>

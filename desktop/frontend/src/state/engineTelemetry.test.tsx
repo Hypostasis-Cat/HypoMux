@@ -3,16 +3,23 @@ import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useEngineState } from "./useEngineState";
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), latest: vi.fn(), polls: [] as Array<() => Promise<void>> }));
+const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), start: vi.fn(), stop: vi.fn(), preflight: vi.fn(), latest: vi.fn(), polls: [] as Array<() => Promise<void>> }));
 vi.mock("../platform/runtime", () => ({ isDesktopRuntime: () => true }));
-vi.mock("../platform/desktop", () => ({ desktopPlatform: { setEngineTrayStatus: vi.fn() } }));
 vi.mock("../platform/serialPoll", () => ({ startSerialPoll: (task: () => Promise<void>) => { mocks.polls.push(task); return () => {}; } }));
 vi.mock("../platform/services", async importOriginal => ({
   ...(await importOriginal<typeof import("../platform/services")>()),
   appServices: {
-    engine: { snapshot: mocks.snapshot },
+    engine: {
+      snapshot: mocks.snapshot,
+      start: mocks.start,
+      stop: mocks.stop,
+      view: async () => ({ sequence: 1, snapshot: await mocks.snapshot() }),
+      wait: async () => ({ sequence: 2, snapshot: await mocks.snapshot() }),
+    },
     adapters: { list: async () => [{ id: "a", name: "Ethernet", selected: true, weight: 1 }] },
     settings: { get: async () => ({ weighted: false, system_proxy_takeover: false, socks_port: 10800, http_port: 10801 }) },
+    routing: { listProcesses: async () => [] },
+    tun: { preflight: mocks.preflight },
     diagnostics: { latest: mocks.latest },
   },
 }));
@@ -78,4 +85,41 @@ it("ignores an older failed poll after a newer retry succeeds", async () => {
   await act(async () => { rejectOld(new Error("old poll failed")); await oldPoll; });
   expect(result.current.telemetryError).toBe("");
   expect(result.current.totalDownload).toBe(8192);
+});
+
+it("does not submit a cancelled start if preflight returns late", async () => {
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "stopped", mode: "tun" });
+  let release!: () => void;
+  mocks.preflight.mockImplementation(() => new Promise(resolve => {
+    release = () => resolve({ ready: true, issues: [] });
+  }));
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  let starting!: Promise<void>;
+  await act(async () => { starting = result.current.toggleEngine(); });
+  expect(mocks.preflight).toHaveBeenCalled();
+  await act(async () => result.current.toggleEngine());
+  await act(async () => { release(); await starting; });
+  expect(result.current.phase).toBe("stopped");
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(mocks.stop).not.toHaveBeenCalled();
+});
+
+it("sends Stop for an accepted start and ignores the superseded start's response", async () => {
+  const stopped = { ...snapshot, phase: "stopped" };
+  mocks.snapshot.mockResolvedValue(stopped);
+  let rejectStart!: (reason: Error) => void;
+  mocks.start.mockImplementation(() => new Promise((_, reject) => { rejectStart = reject; }));
+  mocks.stop.mockResolvedValue(stopped);
+  const onError = vi.fn();
+  const { result } = renderHook(() => useEngineState(onError));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  let starting!: Promise<void>;
+  await act(async () => { starting = result.current.toggleEngine(); });
+  expect(result.current.phase).toBe("starting");
+  await act(async () => result.current.toggleEngine());
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  await act(async () => { rejectStart(new Error("cancelled by stop")); await starting; });
+  expect(result.current.phase).toBe("stopped");
+  expect(onError).not.toHaveBeenCalled();
 });

@@ -1,99 +1,50 @@
-import { Button, Tooltip } from "@fluentui/react-components";
-import {
-  Dismiss16Regular,
-  Square16Regular,
-  SquareMultiple16Regular,
-  Subtract16Regular,
-  WeatherMoon20Regular,
-  WeatherSunny20Regular,
-} from "@fluentui/react-icons";
 import { Events } from "@wailsio/runtime";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type PropsWithChildren } from "react";
 import { useI18n } from "../../i18n/i18n";
 import { desktopPlatform } from "../../platform/desktop";
-import { productInfo } from "../../product";
-import { useAppearance } from "../../theme/appearance.store";
 import { ProductMark } from "./ProductMark";
 import { attachWindowTouchDrag } from "./windowTouchDrag";
 
-export function TitleBar() {
+export function TitleBar({ onAbout, children }: PropsWithChildren<{ onAbout: () => void }>) {
   const titlebar = useRef<HTMLElement>(null);
-  useEffect(() => {
-    if (titlebar.current) return attachWindowTouchDrag(titlebar.current, desktopPlatform);
-  }, []);
-  const { resolvedMode, update } = useAppearance();
-  const { locale } = useI18n();
+  const english = useI18n().locale === "en";
   const [maximised, setMaximised] = useState(false);
-  const nextMode = resolvedMode === "dark" ? "light" : "dark";
-  const modeLabel = locale === "en"
-    ? `Switch to ${nextMode} mode`
-    : `切换到${nextMode === "dark" ? "深色" : "浅色"}模式`;
-
   const refreshWindowState = useCallback(() => {
     void desktopPlatform.isMaximised().then(setMaximised);
   }, []);
-
+  useEffect(() => {
+    if (titlebar.current) return attachWindowTouchDrag(titlebar.current, desktopPlatform);
+  }, []);
   useEffect(() => {
     refreshWindowState();
     const offMaximise = Events.On("common:WindowMaximise", () => setMaximised(true));
     const offRestore = Events.On("common:WindowUnMaximise", () => setMaximised(false));
-    return () => {
-      offMaximise();
-      offRestore();
-    };
+    return () => { offMaximise(); offRestore(); };
   }, [refreshWindowState]);
 
-  const minimiseLabel = locale === "en" ? "Minimize" : "最小化";
-  const maximiseLabel = locale === "en"
-    ? maximised ? "Restore" : "Maximize"
-    : maximised ? "还原窗口" : "最大化";
-  const closeLabel = locale === "en" ? "Close" : "关闭窗口";
-
+  const controls = [
+    { id: "close", label: english ? "Close" : "关闭窗口", action: desktopPlatform.close, path: "M4 4l6 6m0-6-6 6" },
+    { id: "minimise", label: english ? "Minimize" : "最小化", action: desktopPlatform.minimise, path: "M3.5 7h7" },
+    { id: "zoom", label: maximised ? (english ? "Restore" : "还原窗口") : (english ? "Maximize" : "最大化"),
+      action: () => desktopPlatform.toggleMaximise().finally(refreshWindowState),
+      path: maximised ? "M3 6h3V3m5 5H8v3" : "M4 7V4h3m0 6h3V7" },
+  ];
   return (
     <header ref={titlebar} className="titlebar">
-      <div className="titlebar-identity">
-        <ProductMark />
-        <strong>HypoMux</strong>
-        <span>v{productInfo.version} · Desktop</span>
+      <div className="titlebar-leading">
+        <div className="titlebar-actions" role="group" aria-label={english ? "Window" : "窗口"}>
+          {controls.map(({ id, label, action, path }) => (
+            <button key={id} className={`window-control window-${id}`} title={label} aria-label={label} onClick={() => void action()}>
+              <svg viewBox="0 0 14 14" aria-hidden="true"><path d={path} /></svg>
+            </button>
+          ))}
+        </div>
+        <button className="titlebar-brand" onClick={onAbout} title={english ? "About HypoMux" : "关于 HypoMux"}>
+          <ProductMark />
+          <strong>HypoMux</strong>
+        </button>
       </div>
-      <div className="titlebar-drag" />
-      <div className="titlebar-actions">
-        <Tooltip content={modeLabel} relationship="label">
-          <Button
-            appearance="subtle"
-            icon={resolvedMode === "dark" ? <WeatherSunny20Regular /> : <WeatherMoon20Regular />}
-            aria-label={modeLabel}
-            onClick={() => update({ mode: nextMode })}
-          />
-        </Tooltip>
-        <Tooltip content={minimiseLabel} relationship="label">
-          <Button
-            appearance="subtle"
-            className="window-button"
-            icon={<Subtract16Regular />}
-            aria-label={minimiseLabel}
-            onClick={() => desktopPlatform.minimise()}
-          />
-        </Tooltip>
-        <Tooltip content={maximiseLabel} relationship="label">
-          <Button
-            appearance="subtle"
-            className="window-button"
-            icon={maximised ? <SquareMultiple16Regular /> : <Square16Regular />}
-            aria-label={maximiseLabel}
-            onClick={() => void desktopPlatform.toggleMaximise().finally(refreshWindowState)}
-          />
-        </Tooltip>
-        <Tooltip content={closeLabel} relationship="label">
-          <Button
-            appearance="subtle"
-            className="window-button window-close"
-            icon={<Dismiss16Regular />}
-            aria-label={closeLabel}
-            onClick={() => desktopPlatform.close()}
-          />
-        </Tooltip>
-      </div>
+      {children}
     </header>
   );
 }

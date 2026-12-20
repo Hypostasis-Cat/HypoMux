@@ -44,7 +44,7 @@ function ReleaseNotes({
         skipHtml
         components={{
           // Release notes come from the remote update channel, so apply the
-          // same handling as AI replies: degrade images to alt text and open
+          // Degrade images to alt text and open
           // links only for http(s) — other schemes must never reach the shell.
           img: ({ alt }) => <span>{alt || ""}</span>,
           a: ({ href, children }) =>
@@ -176,19 +176,16 @@ export function AboutPage() {
   return (
     <main className="about-page">
       <PageHeader
-        kicker={text("开源多链路加速器", "Open-source multi-link accelerator")}
         title={text("关于 HypoMux", "About HypoMux")}
-        description={t("about_intro")}
       />
 
       <div className="about-layout">
         <GlassSurface className="about-product">
           <div className="about-brand">
-            <Image src="/support/icon.ico" alt={text("HypoMux 图标", "HypoMux icon")} className="about-app-icon" />
+            <Image src="/brand.svg" alt={text("HypoMux 图标", "HypoMux icon")} className="about-app-icon" />
             <div>
               <h2>{productInfo.name}</h2>
               <strong>{text("当前版本", "Current version")}: v{productInfo.version}</strong>
-              <span>{productInfo.build}</span>
             </div>
           </div>
           <p>{t("about_intro")}</p>

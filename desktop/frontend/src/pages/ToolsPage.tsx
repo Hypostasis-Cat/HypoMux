@@ -1,6 +1,6 @@
 import { usePageActive } from "../components/shell/PageActivity";
 import { Badge, Button, Switch, Tooltip } from "@fluentui/react-components";
-import { ArrowLeft20Regular, ArrowRight20Regular, Games24Regular, Wifi124Regular } from "@fluentui/react-icons";
+import { ArrowRouting20Regular, Ruler20Regular, HeartPulse20Regular, ChevronRight16Regular, ArrowLeft20Regular, ArrowRight20Regular, Games24Regular, Wifi124Regular } from "@fluentui/react-icons";
 import { useEffect, useRef, useState } from "react";
 import { GlassSurface } from "../components/material/GlassSurface";
 import { SteamCDNPanel } from "../components/SteamCDNPanel";
@@ -11,7 +11,7 @@ import { useAppNotifications } from "../components/notifications/AppNotification
 import { useI18n } from "../i18n/i18n";
 import { appServices, type SteamCDNStatus } from "../platform/services";
 
-export function ToolsPage() {
+export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat" | "mtu") => void }) {
   const pageActive = usePageActive();
   const { locale } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -52,8 +52,8 @@ export function ToolsPage() {
   const navigate = (next: false | "steam" | "hotspot") => { navigated.current = true; if (next) lastDetail.current = next; setDetail(next); };
   useEffect(() => {
     const changed = () => setRevision(value => value + 1);
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("hypomux:config-changed", changed);
+    return () => window.removeEventListener("hypomux:config-changed", changed);
   }, []);
   useEffect(() => {
     if (!pageActive || saving) return;
@@ -90,8 +90,8 @@ export function ToolsPage() {
     : status.runtime_state === "unsupported" ? text("已开启 · 需要更新 Core", "Enabled · Core update required")
     : !status.enabled ? text("已开启 · 等待引擎", "Enabled · waiting for engine")
     : status.probing > 0 ? text("正在验证节点", "Checking candidates")
-    : status.entries.some(entry => entry.preferred) ? text("正在优选 · 已有优先节点", "Optimizing · preferred nodes available")
-    : status.entries.some(entry => (entry.switched_active ?? 0) > 0) ? text("正在优选 · 试用候选", "Optimizing · trying candidates")
+    : status.entries?.some(entry => entry.preferred) ? text("正在优选 · 已有优先节点", "Optimizing · preferred nodes available")
+    : status.entries?.some(entry => (entry.switched_active ?? 0) > 0) ? text("正在优选 · 试用候选", "Optimizing · trying candidates")
     : (status.recognized ?? 0) > 0 ? text("已识别下载 · 沿用原节点", "Download recognized · using original nodes")
     : text("已开启 · 等待下载", "Enabled · waiting for download");
   const control = <Switch aria-label={name} checked={enabled} disabled={loading || saving || !!error} onChange={(_, data) => void toggle(data.checked)} />;
@@ -124,11 +124,7 @@ export function ToolsPage() {
         {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
       </GlassSurface>
     </div> : <div key="overview" className={`tool-view${navigated.current ? " page-transition-layer is-entering" : ""}`} data-direction="backward">
-      <PageHeader
-        kicker={text("按需启用的网络增强", "Optional network add-ons")}
-        title={text("工具箱", "Toolbox")}
-        description={text("按需开启，让网络更适合你的应用。", "Optional tools for the apps you use.")}
-      />
+      <PageHeader title={text("工具箱", "Toolbox")} />
       <div className="toolbox-grid">
         <GlassSurface className="toolbox-tile" aria-labelledby="steam-tool-title">
           <button ref={entryRef} className="toolbox-tile-open" aria-label={text("查看 Steam 下载优选详情", "View Steam download optimization details")} onClick={() => navigate("steam")}>
@@ -156,6 +152,22 @@ export function ToolsPage() {
           <HotspotQuickControl onConfigure={() => navigate("hotspot")} />
         </GlassSurface>
       </div>
+      {onDiagnosis && <section className="diagnostic-shortcuts">
+        <h2>{text("诊断与检测", "Diagnostics")}</h2>
+        <GlassSurface className="diagnostic-list">
+          {([
+            { id: "link", icon: <HeartPulse20Regular />, name: text("链路体检", "Link diagnostics"), description: text("检查各网卡的连通性、延迟与抖动", "Check connectivity, latency and jitter per link") },
+            { id: "nat", icon: <ArrowRouting20Regular />, name: text("NAT 类型检测", "NAT type detection"), description: text("查看 UDP 映射与过滤行为", "Inspect UDP mapping and filtering behavior") },
+            { id: "mtu", icon: <Ruler20Regular />, name: text("路径 MTU", "Path MTU"), description: text("测量并调整网卡的最大传输单元", "Measure and adjust the maximum transmission unit") },
+          ] as const).map(item => (
+            <button type="button" key={item.id} onClick={() => onDiagnosis(item.id)}>
+              <span aria-hidden="true">{item.icon}</span>
+              <span>{item.name}<small>{item.description}</small></span>
+              <ChevronRight16Regular />
+            </button>
+          ))}
+        </GlassSurface>
+      </section>}
     </div>}
   </main>;
 }

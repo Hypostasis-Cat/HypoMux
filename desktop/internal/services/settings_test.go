@@ -6,10 +6,10 @@ import (
 	"testing"
 )
 
-func TestFreshInstallDefaultsExitOnClose(t *testing.T) {
+func TestFreshInstallDefaultsDetachOnClose(t *testing.T) {
 	settings := DefaultSettings()
-	if settings.CloseToTray {
-		t.Fatal("fresh installs must exit directly when the main window closes")
+	if !settings.CloseToTray {
+		t.Fatal("closing a new installation's window must leave Agent running")
 	}
 	if settings.AutoStartEngine {
 		t.Fatal("fresh installs must not start acceleration automatically")
@@ -85,7 +85,7 @@ func TestRoutingServicePersistsCanonicalRules(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
 	adapters := NewAdapterService(settings)
-	service := NewRoutingRuleService(settings, adapters, nil)
+	service := NewRoutingRuleService(settings, adapters)
 	saved, err := service.Save([]RoutingRule{
 		{MatchType: "domain", Value: "*.Example.COM.", Outbound: "direct"},
 		{MatchType: "process_name", Value: "steam.exe", Outbound: "aggregation"},
@@ -99,7 +99,7 @@ func TestRoutingServicePersistsCanonicalRules(t *testing.T) {
 	}
 
 	reloaded := NewSettingsService()
-	reloadedService := NewRoutingRuleService(reloaded, NewAdapterService(reloaded), nil)
+	reloadedService := NewRoutingRuleService(reloaded, NewAdapterService(reloaded))
 	snapshot, err := reloadedService.Snapshot()
 	if err != nil {
 		t.Fatal(err)

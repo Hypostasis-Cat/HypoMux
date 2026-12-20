@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import type { ComponentProps } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EngineHero } from "./EngineHero";
@@ -15,8 +15,6 @@ const props: ComponentProps<typeof EngineHero> = {
   selectedCount: 1,
   download: 0,
   upload: 0,
-  connections: 0,
-  history: [],
   transitioning: false,
   weighted: false,
   socksPort: 10800,
@@ -27,26 +25,34 @@ const props: ComponentProps<typeof EngineHero> = {
   onToggle: vi.fn(),
 };
 
-const modeNotes = (container: HTMLElement) =>
-  Array.from(container.querySelectorAll<HTMLElement>(".engine-mode-note > .engine-mode-note-text"));
-
 afterEach(cleanup);
 
-describe("EngineHero mode note", () => {
-  it("keeps every mode's note in one slot so the card height does not change", () => {
-    const { container, rerender } = render(<EngineHero {...props} />);
-    let notes = modeNotes(container);
-    expect(notes).toHaveLength(2);
-    expect(notes[0].textContent).toContain("Local proxy ports only");
-    expect(notes[0].getAttribute("aria-hidden")).toBeNull();
-    expect(notes[1].textContent).toContain("read-only route, WFP");
-    expect(notes[1].getAttribute("aria-hidden")).toBe("true");
+describe("connection controls", () => {
+  it("shows the proxy scope and locks mode changes while preserving stop and strategy edits", () => {
+    const { rerender } = render(<EngineHero {...props} />);
+    const mode = screen.getByRole("combobox", { name: "Aggregation mode" }) as HTMLButtonElement;
+    expect(mode.disabled).toBe(false);
+    expect(mode.textContent).toContain("Local proxy");
+    expect(screen.getByText(/Local proxy ports only/)).toBeTruthy();
+    rerender(<EngineHero {...props} mode="tun" phase="running" />);
+    expect(mode.disabled).toBe(true);
+    expect(mode.textContent).toContain("TUN");
+    expect(screen.queryByText(/Local proxy ports only/)).toBeNull();
+    expect(screen.getByRole("button", { name: "Stop network service" })).toBeTruthy();
+  });
 
-    rerender(<EngineHero {...props} mode="tun" />);
-    notes = modeNotes(container);
-    expect(notes).toHaveLength(2);
-    expect(notes[0].getAttribute("aria-hidden")).toBe("true");
-    expect(notes[1].getAttribute("aria-hidden")).toBeNull();
-    expect(notes[1].classList.contains("motion-inline-swap")).toBe(true);
+  it("lets a user cancel startup but locks an in-flight stop", () => {
+    const { rerender } = render(<EngineHero {...props} phase="starting" transitioning />);
+    expect((screen.getByRole("button", { name: "Cancel start" }) as HTMLButtonElement).disabled).toBe(false);
+    rerender(<EngineHero {...props} phase="stopping" transitioning />);
+    expect((screen.getByRole("button", { name: "Stopping" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("keeps a stale active connection stoppable and does not invent traffic", () => {
+    const { rerender } = render(<EngineHero {...props} telemetryUnavailable />);
+    expect((screen.getByRole("button", { name: "Start network service" }) as HTMLButtonElement).disabled).toBe(true);
+    rerender(<EngineHero {...props} phase="running" telemetryUnavailable />);
+    expect(screen.queryByText("0.0")).toBeNull();
+    expect((screen.getByRole("button", { name: "Stop network service" }) as HTMLButtonElement).disabled).toBe(false);
   });
 });

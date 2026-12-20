@@ -1,32 +1,29 @@
+// hypomux.exe is the ordinary-user background owner. A second launch
+// connects to this instance instead of reconstructing network services.
 package main
 
 import (
 	"context"
-	"embed"
 	"errors"
 	"fmt"
 	"log"
-	"net/http"
 	"os"
+	"os/signal"
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agent"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
-	desktopplatform "github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/startup"
-	"github.com/wailsapp/wails/v3/pkg/application"
-	"github.com/wailsapp/wails/v3/pkg/events"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/tray"
 )
-
-//go:embed all:frontend/dist
-var assets embed.FS
-
-//go:embed build/appicon.png
-var trayIcon []byte
 
 func main() {
 	if code, handled := runNativeHelper(os.Args[1:]); handled {
@@ -41,8 +38,9 @@ func main() {
 		}
 		return
 	}
+
 	if hasArgument(os.Args[1:], "--recover-network") {
-		if err := services.RecoverSystemProxy(); err != nil {
+		if err := recoverOffline(); err != nil {
 			log.Printf("recover HypoMux system proxy: %v", err)
 			os.Exit(1)
 		}
@@ -53,203 +51,138 @@ func main() {
 		return
 	}
 	if launchSecurity.Elevated {
-		log.Printf(
-			"desktop privilege compatibility fallback: proxy_safe=%t detail=%s",
-			launchSecurity.ProxyCompatible,
-			launchSecurity.Detail,
-		)
-	}
-	if !desktopplatform.WebView2Available() {
-		desktopplatform.ShowWebView2MissingMessage()
+		log.Printf("unable to obtain ordinary user token: %s", launchSecurity.Detail)
+		platform.ShowErrorMessage("HypoMux", "无法切换到普通用户权限，请以普通用户身份启动。")
 		return
 	}
-	var mainWindow application.Window
-	var desktopHost *wails.DesktopHost
-	startSilent := hasArgument(os.Args[1:], "--silent")
-	appearanceService := services.NewAppearanceService()
-	appearanceBackground := services.NewAppearanceBackgroundHandler(appearanceService)
-	frontendAssets := application.AssetFileServerFS(assets)
-	app := application.New(application.Options{
-		Name:        "HypoMux",
-		Description: "HypoMux",
-		Icon:        trayIcon,
-		Assets: application.AssetOptions{
-			Handler: http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
-				if request.URL.Path == services.AppearanceBackgroundPath {
-					appearanceBackground.ServeHTTP(response, request)
-					return
+	silent := hasArgument(os.Args[1:], "--silent")
+	background := hasArgument(os.Args[1:], "--background")
+	if err := runAgent(silent, background); err != nil {
+		log.Print(err)
+		if !silent && !background {
+			platform.ShowErrorMessage("HypoMux", err.Error())
+		}
+		os.Exit(1)
+	}
+}
+
+func recoverOffline() error {
+	release, err := storage.Claim()
+	if err != nil {
+		return err
+	}
+	defer release()
+	return services.RecoverSystemProxy()
+}
+
+func runAgent(silent, background bool) error {
+	listener, err := control.Listen()
+	if err != nil {
+		// The first process reserves the pipe before opening any user files. It
+		// may still be starting, so allow time for the first request to complete.
+		method := "agent.show"
+		if silent || background {
+			method = "agent.ping"
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+		defer cancel()
+		if connectErr := control.LocalClient().Call(ctx, method, nil); connectErr != nil {
+			return fmt.Errorf("无法启动或连接后台：%w", errors.Join(err, connectErr))
+		}
+		return nil
+	}
+	defer listener.Close()
+	release, err := storage.Claim()
+	if err != nil {
+		return err
+	}
+	defer release()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	boot, cancelBoot := context.WithCancel(ctx)
+	defer cancelBoot()
+	exit, quit := signal.NotifyContext(ctx, os.Interrupt)
+	defer quit()
+	var waiting atomic.Bool
+	cancelStartup := func() { cancelBoot(); waiting.Store(false) }
+	show := func() error { return control.LaunchSibling("hypomux-ui.exe", "--from-agent") }
+	a, err := agent.New(agent.Host{Show: show, Quit: quit, CancelBoot: cancelStartup, Approve: tray.Approve})
+	if err != nil {
+		return err
+	}
+	server := control.Server{Listener: listener, Handler: a, Identify: control.Identify}
+	fatal := make(chan error, 2)
+	go func() { fatal <- server.Serve(ctx) }()
+	go func() {
+		fatal <- tray.Run(ctx, tray.Actions{
+			Current: func() tray.Status {
+				snapshot := a.State().Snapshot
+				phase := snapshot.Phase
+				if snapshot.Stale {
+					phase = "unknown"
 				}
-				frontendAssets.ServeHTTP(response, request)
-			}),
-		},
-		Mac: application.MacOptions{
-			ApplicationShouldTerminateAfterLastWindowClosed: false,
-		},
-		SingleInstance: &application.SingleInstanceOptions{
-			UniqueID: "io.hypomux.desktop",
-			OnSecondInstanceLaunch: func(data application.SecondInstanceData) {
-				for _, argument := range data.Args {
-					if argument == "--silent" {
-						return
-					}
+				if waiting.Load() {
+					phase = "waiting_network"
 				}
-				// Route through the host so a second launch after a silent
-				// start still fits the window to the screen before showing it.
-				if desktopHost != nil {
-					desktopHost.Show()
-				} else if mainWindow != nil {
-					mainWindow.Show().Focus()
+				return tray.Status{Phase: phase, Mode: snapshot.Mode, English: a.Settings.Cached().Language == "en"}
+			},
+			Show: func() {
+				if err := show(); err != nil {
+					platform.ShowErrorMessage("HypoMux", err.Error())
 				}
 			},
-		},
-	})
-
-	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
-		Name:            "main",
-		Title:           "HypoMux",
-		Width:           wails.MainWindowWidth,
-		Height:          wails.MainWindowHeight,
-		MinWidth:        wails.MainWindowMinWidth,
-		MinHeight:       wails.MainWindowMinHeight,
-		Frameless:       true,
-		Hidden:          true,
-		InitialPosition: application.WindowCentered,
-		// Wails only applies Windows backdrops after WebView2 is ready when the
-		// window uses its translucent composition path. Using Transparent here
-		// leaves the first launch on an uninitialised fallback until a later
-		// appearance change happens to reapply the DWM material.
-		BackgroundType:   application.BackgroundTypeTranslucent,
-		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
-		URL:              "/",
-		Windows: application.WindowsWindow{
-			BackdropType:                      application.None,
-			Theme:                             application.SystemDefault,
-			DisableFramelessWindowDecorations: false,
-		},
-	})
-
-	settingsService := services.NewSettingsService()
-	if err := settingsService.StartupError(); err != nil {
-		desktopplatform.ShowErrorMessage(
-			"HypoMux - 配置加载失败",
-			fmt.Sprintf(
-				"无法安全加载设置文件：\n%s\n\n%v\n\n为避免覆盖现有配置，HypoMux 已停止启动。请备份并修复或重命名该文件后重试。",
-				settingsService.StartupErrorPath(),
-				err,
-			),
-		)
-		return
+			Command: func(start bool) {
+				cancelStartup()
+				if _, err := a.Command(ctx, start, a.Settings.Cached().Mode); err != nil {
+					platform.ShowErrorMessage("HypoMux", err.Error())
+				}
+			},
+			Quit: quit,
+		})
+	}()
+	settings := a.Settings.Get()
+	if shouldAutoStartAcceleration(silent, settings) {
+		waiting.Store(true)
+		go func() {
+			defer waiting.Store(false)
+			wait, stop := context.WithTimeout(boot, autoStartAdapterWaitTimeout)
+			defer stop()
+			wifi := startup.NewWiFiConnector()
+			err := runAutoStartAcceleration(wait, settings, func(ctx context.Context) error {
+				return waitForSelectedAdapters(ctx, settings.SelectedAdapterIDs, autoStartAdapterPollInterval, a.Adapters.List,
+					func(ctx context.Context) error {
+						return prepareBootWiFi(ctx, settings, a.Settings.Get(), wifi.TryConnect)
+					})
+			}, func(mode string) (services.EngineSnapshot, error) {
+				return a.Command(boot, true, mode)
+			}, func(phase, mode string) { waiting.Store(phase == "waiting_network") })
+			if err != nil && !errors.Is(err, context.Canceled) {
+				a.Logs.RecordEvent("auto_start", "failed", map[string]any{"reason": err.Error()})
+			}
+		}()
 	}
-	adapterService := services.NewAdapterService(settingsService)
-	supportLogs := services.NewSupportLogStore()
-	tunService := services.NewTunService(settingsService, adapterService)
-	blockedDomainService := services.NewBlockedDomainService(settingsService)
-	engineService := services.NewEngineServiceWithDomainsAndHostPrivilege(
-		settingsService,
-		adapterService,
-		blockedDomainService,
-		services.HostPrivilegeCompatibility{
-			Elevated:  launchSecurity.Elevated,
-			ProxySafe: launchSecurity.ProxyCompatible,
-			Detail:    launchSecurity.Detail,
-		},
-		supportLogs,
-	)
-	var diagnosticsService *services.DiagnosticsService
-	var aiService *services.AIService
-	desktop := wails.NewDesktopHost(app, mainWindow, startSilent, func() {
-		if aiService != nil {
-			aiService.Shutdown()
+	if !silent && !background {
+		if err := show(); err != nil {
+			platform.ShowErrorMessage("HypoMux", err.Error())
 		}
-		if diagnosticsService != nil {
-			diagnosticsService.Shutdown()
-		}
-		engineService.Shutdown()
-	}, func() bool {
-		return settingsService.Get().CloseToTray
-	})
-	desktopHost = desktop
-	updaterService := services.NewUpdaterServiceWithSettings(settingsService, desktop.Quit)
-	diagnosticsService = services.NewDiagnosticsService(
-		settingsService, adapterService, desktop, supportLogs,
-		func() error {
-			snapshot, err := engineService.Snapshot()
-			if err != nil {
-				return nil
-			}
-			switch snapshot.Phase {
-			case "starting", "running", "degraded", "stopping":
-				return fmt.Errorf("请先停止聚合再进行 NAT 类型检测；聚合运行时无法保证检测流量直连所选物理网卡")
-			default:
-				return nil
-			}
-		},
-	)
-	routingService := services.NewRoutingRuleService(settingsService, adapterService, desktop)
-	ruleSetService := services.NewRuleSetService(settingsService, adapterService)
-	aiService = services.NewAIService(settingsService, adapterService, engineService, routingService, diagnosticsService, tunService, supportLogs)
-	app.RegisterService(application.NewService(aiService))
-	app.RegisterService(application.NewService(desktop))
-	app.RegisterService(application.NewService(settingsService))
-	app.RegisterService(application.NewService(adapterService))
-	app.RegisterService(application.NewService(engineService))
-	app.RegisterService(application.NewService(routingService))
-	app.RegisterService(application.NewService(ruleSetService))
-	app.RegisterService(application.NewService(diagnosticsService))
-	app.RegisterService(application.NewService(services.NewMTUService(engineService, settingsService)))
-	app.RegisterService(application.NewService(tunService))
-	app.RegisterService(application.NewService(blockedDomainService))
-	app.RegisterService(application.NewService(updaterService))
-	app.RegisterService(application.NewService(appearanceService))
-	app.Event.OnApplicationEvent(events.Common.ApplicationStarted, func(_ *application.ApplicationEvent) {
-		if startSilent {
-			desktop.HideToTray()
-			startupSettings := settingsService.Get()
-			if shouldAutoStartAcceleration(startSilent, startupSettings) {
-				go func() {
-					waitCtx, waitCancel := context.WithTimeout(
-						context.Background(),
-						autoStartAdapterWaitTimeout,
-					)
-					defer waitCancel()
-					wifi := startup.NewWiFiConnector()
-					desktop.SetEngineTrayStatus("waiting_network", startupSettings.Mode)
-					if err := runAutoStartAcceleration(
-						waitCtx,
-						startupSettings,
-						func(ctx context.Context) error {
-							return waitForSelectedAdapters(
-								ctx,
-								startupSettings.SelectedAdapterIDs,
-								autoStartAdapterPollInterval,
-								adapterService.List,
-								func(ctx context.Context) error {
-									return prepareBootWiFi(ctx, startupSettings, settingsService.Get(), wifi.TryConnect)
-								},
-							)
-						},
-						engineService.Start,
-						desktop.SetEngineTrayStatus,
-					); err != nil {
-						if !errors.Is(err, context.Canceled) {
-							log.Printf("auto-start HypoMux acceleration: %v", err)
-							supportLogs.RecordEvent("auto_start", "failed", map[string]any{"reason": err.Error()})
-						}
-					}
-				}()
-			}
-			return
-		}
-		// The frontend normally reveals the fully rendered window. Keep a
-		// fallback so a JavaScript startup failure never leaves the app invisible.
-		time.AfterFunc(4*time.Second, desktop.ShowStartup)
-	})
-	desktop.ConfigureTray(trayIcon)
-	desktop.ConfigureCloseToTray()
-
-	if err := app.Run(); err != nil {
-		log.Fatal(err)
 	}
+	var serveErr error
+	var remaining = 2
+	select {
+	case serveErr = <-fatal:
+		remaining--
+	case <-exit.Done():
+	}
+	cancelStartup()
+	closeErr := a.Close()
+	cancel()
+	for range remaining {
+		select {
+		case <-fatal:
+		case <-time.After(time.Second):
+		}
+	}
+	return errors.Join(serveErr, closeErr)
 }
 
 func runCoreServiceSelfTest(ctx context.Context) error {

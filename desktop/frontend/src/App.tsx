@@ -1,5 +1,5 @@
 import { FluentProvider, Spinner } from "@fluentui/react-components";
-import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import "./theme/design.tokens.css";
 import "./theme/material.tokens.css";
 import "./theme/semantic.tokens.css";
@@ -7,6 +7,9 @@ import "./theme/typography.tokens.css";
 import "./theme/motion.tokens.css";
 import "./app.css";
 import "./theme/controls.css";
+import "./theme/window.css";
+import "./theme/workspaces.css";
+import "./components/home/home.css";
 import { WallpaperLayer } from "./components/material/WallpaperLayer";
 import { AppShell } from "./components/shell/AppShell";
 import { LaunchOverlay } from "./components/shell/LaunchOverlay";
@@ -19,7 +22,6 @@ import { MotionProvider } from "./theme/MotionProvider";
 import { LanguageProvider, useI18n } from "./i18n/i18n";
 import { desktopPlatform } from "./platform/desktop";
 import { resolveWallpaperBackground } from "./theme/wallpaper";
-import { TrayMenu } from "./components/tray/TrayMenu";
 import {
   AppNotificationCenter,
   AppNotificationProvider,
@@ -75,7 +77,7 @@ function HypoMuxWindow() {
   const [page, setPage] = useState<AppPage>(() => {
     const requested = new URLSearchParams(window.location.search).get("page");
     if (import.meta.env.DEV && (
-      requested === "assistant" || requested === "tools" || requested === "appearance" || requested === "routing" ||
+      requested === "tools" || requested === "appearance" || requested === "routing" ||
       requested === "health" || requested === "connections" || requested === "settings" ||
       requested === "blocked-domains" || requested === "about"
     )) {
@@ -85,20 +87,21 @@ function HypoMuxWindow() {
   });
   const [pageDirection, setPageDirection] = useState<"forward" | "backward">("forward");
   const [navigationRevision, setNavigationRevision] = useState(0);
+  const [diagnostic, setDiagnostic] = useState<{ view: "link" | "nat" | "mtu" }>();
   const [connectionsNavigation, setConnectionsNavigation] = useState({ adapter: "", revision: 0 });
   const [connectionAdapters, setConnectionAdapters] = useState<HomeAdapter[] | undefined>(undefined);
   const [enginePhase, setEnginePhase] = useState<EnginePhase | undefined>(undefined);
   const [startupRevealed, setStartupRevealed] = useState(false);
   // The launch handoff slides the first page in, like a navigation would.
   const [launchEntered, setLaunchEntered] = useState(false);
+  const enterWindow = useCallback(() => setLaunchEntered(true), []);
   const { fluentTheme, settings } = useAppearance();
   const pageOrder: AppPage[] = [
     "home",
-    "assistant",
-    "routing",
-    "health",
     "connections",
+    "routing",
     "tools",
+    "health",
     "settings",
     "blocked-domains",
     "about",
@@ -135,7 +138,7 @@ function HypoMuxWindow() {
     <FluentProvider theme={fluentTheme} className="hypomux-provider">
       <AppNotificationProvider>
         {import.meta.env.DEV && <NotificationVisualFixture />}
-        <LaunchOverlay ready={startupRevealed} onEnter={() => setLaunchEntered(true)} />
+        <LaunchOverlay ready={startupRevealed} onEnter={enterWindow} />
         <WallpaperLayer />
         <AppNotificationCenter wallpaperBackground={resolveWallpaperBackground(settings)} />
         <AppShell
@@ -158,7 +161,7 @@ function HypoMuxWindow() {
             : target === "about"
               ? <AboutPage />
               : target === "tools"
-                ? <ToolsPage />
+                ? <ToolsPage onDiagnosis={view => { setDiagnostic({ view }); navigate("health"); }} />
               : target === "settings"
                 ? <SettingsPage
                   adapterRuntime={connectionAdapters}
@@ -167,9 +170,10 @@ function HypoMuxWindow() {
                 : target === "blocked-domains"
                   ? <BlockedDomainsPage onBack={() => navigate("settings")} />
             : target === "health"
-              ? <HealthPage adapterRuntime={connectionAdapters} enginePhase={enginePhase} />
+              ? <HealthPage navigation={diagnostic} adapterRuntime={connectionAdapters} enginePhase={enginePhase} />
               : target === "connections"
                 ? <ConnectionsPage
+                  onShowHome={() => navigate("home")}
                   initialAdapter={connectionsNavigation.adapter}
                   adapterRevision={connectionsNavigation.revision}
                   adapterRuntime={connectionAdapters ?? []}
@@ -186,7 +190,6 @@ function HypoMuxWindow() {
 }
 
 export default function App() {
-  if (new URLSearchParams(window.location.search).get("tray") === "1") return <TrayMenu />;
   return (
     <LanguageProvider>
       <AppearanceProvider>

@@ -136,7 +136,7 @@ func TestRefreshRuleSetsRestoresFilesWhenSettingsCommitFails(t *testing.T) {
 func TestRoutingSaveRestoresSettingsAndRuleSetsAfterPartialPublish(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
+	service := NewRoutingRuleService(settings, NewAdapterService(settings))
 	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
 	if err := settings.saveRoutingRules(initial); err != nil {
 		t.Fatal(err)

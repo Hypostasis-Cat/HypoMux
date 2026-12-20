@@ -2,7 +2,7 @@ import type { AccentPreset, AppearancePreset, AppearanceSettings } from "./appea
 
 export const accentColours: Record<Exclude<AccentPreset, "custom">, string> = {
   system: "#0F6CBD",
-  hypomux: "#1677D2",
+  hypomux: "#0879ef",
   cyan: "#087E8B",
   purple: "#7455C3",
   orange: "#B95C18",
@@ -11,8 +11,8 @@ export const accentColours: Record<Exclude<AccentPreset, "custom">, string> = {
 
 const baseSettings: AppearanceSettings = {
   schemaVersion: 3,
-  presetId: "windows-mica",
-  mode: "system",
+  presetId: "aqua",
+  mode: "light",
   material: "mica",
   panelMaterial: "blur",
   accentPreset: "hypomux",
@@ -34,13 +34,19 @@ const baseSettings: AppearanceSettings = {
   borderBrightness: 52,
   shadowStrength: 24,
   density: "standard",
-  radius: 8,
+  radius: 14,
   motion: "standard",
 };
 
 const make = (values: Partial<AppearanceSettings>): AppearanceSettings => ({ ...baseSettings, ...values });
 
 export const appearancePresets: AppearancePreset[] = [
+  {
+    id: "aqua",
+    name: "HypoMux",
+    description: "浅色玻璃与流动的蓝紫光影。",
+    settings: make({}),
+  },
   {
     id: "windows-mica",
     name: "Windows Mica",

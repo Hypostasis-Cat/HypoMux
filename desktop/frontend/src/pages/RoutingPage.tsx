@@ -20,6 +20,11 @@ import {
   DialogTitle,
   Dropdown,
   Input,
+  Menu,
+  MenuItem,
+  MenuList,
+  MenuPopover,
+  MenuTrigger,
   MessageBar,
   MessageBarBody,
   Option,
@@ -44,6 +49,8 @@ import {
   CheckmarkCircle16Regular,
   Delete20Regular,
   ErrorCircle16Regular,
+  ArrowSync20Regular,
+  MoreHorizontal20Regular,
   Save20Regular,
 } from "@fluentui/react-icons";
 import { appServices, type RoutingBatchPreview, type RoutingRule, type RoutingSnapshot, type RunningProcess } from "../platform/services";
@@ -162,12 +169,6 @@ export function RoutingPage() {
   const [activeType, setActiveType] = useState<MatchType>("process");
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Set<TableRowId>>(new Set());
-  useEffect(() => {
-    if (!pageActive) return;
-    const selection = rules.filter(rule => selected.has(rule.id)).slice(0, 10).map(rule => ({ type: rule.match_type, value: rule.value, outbound: rule.outbound }));
-    window.dispatchEvent(new CustomEvent("hypomux:ai-selection", { detail: { page: "routing", selection: selection.length ? JSON.stringify(selection) : "" } }));
-    return () => { window.dispatchEvent(new CustomEvent("hypomux:ai-selection", { detail: { page: "routing", selection: "" } })); };
-  }, [rules, selected, pageActive]);
   const [newValue, setNewValue] = useState("");
   const [newOutbound, setNewOutbound] = useState("aggregation");
   const [loading, setLoading] = useState(true);
@@ -312,13 +313,13 @@ export function RoutingPage() {
   useEffect(() => {
     const changed = () => {
       if (pendingSave || saving) {
-        notify(text("AI 已更新配置", "AI updated the configuration"), text("当前仍有本地编辑，请先核对最新规则，避免覆盖 AI 的修改。", "Local edits are pending. Review the latest rules before overwriting AI changes."), "warning");
+        notify(text("分流配置已更新", "Routing configuration changed"), text("当前仍有本地编辑，请先核对最新规则，以免覆盖其他修改。", "Local edits are pending. Review the latest rules before overwriting other changes."), "warning");
       } else {
         void load();
       }
     };
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("hypomux:config-changed", changed);
+    return () => window.removeEventListener("hypomux:config-changed", changed);
   }, [load, pendingSave, saving, notify, text]);
 
   useEffect(() => () => {
@@ -760,13 +761,16 @@ export function RoutingPage() {
   return (
     <main className={`routing-page${ruleView === "sets" ? " routing-page-sets" : ""}`}>
       <PageHeader
-        kicker={t("routing_title")}
-        title={text("决定每类流量从哪条链路离开", "Choose the exit path for each type of traffic")}
+        title={text("分流规则", "Routing")}
+        segments={<TabList className="page-tabs" aria-label={text("规则管理", "Rule management")} selectedValue={ruleView} onTabSelect={(_, data) => setRuleView(data.value as "manual" | "sets")}>
+        <Tab value="manual">{text("手动规则", "Manual rules")}</Tab>
+        <Tab value="sets">{text("规则集订阅", "Rule set subscriptions")}</Tab>
+      </TabList>}
         description={t("routing_hint")}
         actions={ruleView === "manual" && <div className="routing-save-state">
-          <Button disabled={saving || loading} onClick={() => {
+          <Button className="routing-reload" appearance="subtle" aria-label={text("重新载入", "Reload")} title={text("重新载入", "Reload")} icon={<ArrowSync20Regular />} disabled={saving || loading} onClick={() => {
             if (!pendingSave || window.confirm(text("重新载入会丢弃当前未保存的规则编辑，是否继续？", "Reloading discards unsaved rule edits. Continue?"))) void load();
-          }}>{text("重新载入", "Reload")}</Button>
+          }} />
           <span key={saving ? "saving" : pendingSave ? "pending" : savedAt ? "saved" : "loading"} className="motion-inline-swap">{saving
             ? text("正在保存…", "Saving…")
             : pendingSave
@@ -779,10 +783,6 @@ export function RoutingPage() {
           </Button>
         </div>}
       />
-      <TabList className="page-tabs" aria-label={text("规则管理", "Rule management")} selectedValue={ruleView} onTabSelect={(_, data) => setRuleView(data.value as "manual" | "sets")}>
-        <Tab value="manual">{text("手动规则", "Manual rules")}</Tab>
-        <Tab value="sets">{text("规则集订阅", "Rule set subscriptions")}</Tab>
-      </TabList>
 
       <div className="routing-notice-slot">
         {engineRuntime.mode !== "tun" ? (
@@ -868,11 +868,11 @@ export function RoutingPage() {
           <Button appearance="primary" icon={<Add20Regular />} disabled={!newValue.trim()} onClick={() => void addRule()}>
             {t("routing_add")}
           </Button>
-          <Button icon={<Add20Regular />} onClick={openBatch}>
+          <Button onClick={openBatch}>
             {text("批量添加", "Batch add")}
           </Button>
           {activeType === "process" && (
-            <Button className="routing-process-button" icon={<AppsList20Regular />} onClick={() => void openProcesses()}>{t("routing_select_process")}</Button>
+            <Button className="routing-process-button" aria-label={t("routing_select_process")} title={t("routing_select_process")} icon={<AppsList20Regular />} onClick={() => void openProcesses()}><span>{t("routing_select_process")}</span></Button>
           )}
         </div>
         <Toolbar className="routing-actions" aria-label={text("规则操作", "Rule actions")}>
@@ -883,13 +883,22 @@ export function RoutingPage() {
           <ToolbarButton icon={<Delete20Regular />} disabled={selected.size === 0} onClick={() => setDeleteOpen(true)}>
             {text(`删除选中 (${selected.size})`, `Delete selected (${selected.size})`)}
           </ToolbarButton>
-          <ToolbarButton icon={<ArrowDownload20Regular />} onClick={() => void importRules()}>{text("导入备份", "Import backup")}</ToolbarButton>
-          <ToolbarButton icon={<ArrowUpload20Regular />} onClick={() => void appServices.routing.exportRules(
-            rules.map(serializeRule), orderRef.current.split(","),
-          ).then((path) => path && notify(text("导出完成", "Export complete"), path, "success")).catch((error) =>
-            notify(text("导出失败", "Export failed"), error instanceof Error ? error.message : String(error), "error"))}>
-            {text("导出 / 分享", "Export / Share")}
-          </ToolbarButton>
+          <Menu>
+            <MenuTrigger disableButtonEnhancement>
+              <ToolbarButton icon={<MoreHorizontal20Regular />} title={text("备份与分享", "Backup & sharing")} aria-label={text("备份与分享", "Backup & sharing")} />
+            </MenuTrigger>
+            <MenuPopover>
+              <MenuList>
+                <MenuItem icon={<ArrowDownload20Regular />} onClick={() => void importRules()}>{text("导入备份", "Import backup")}</MenuItem>
+                <MenuItem icon={<ArrowUpload20Regular />} onClick={() => void appServices.routing.exportRules(
+                  rules.map(serializeRule), orderRef.current.split(","),
+                ).then((path) => path && notify(text("导出完成", "Export complete"), path, "success")).catch((error) =>
+                  notify(text("导出失败", "Export failed"), error instanceof Error ? error.message : String(error), "error"))}>
+                  {text("导出 / 分享", "Export / Share")}
+                </MenuItem>
+              </MenuList>
+            </MenuPopover>
+          </Menu>
           </div>
         </Toolbar>
       </GlassSurface>

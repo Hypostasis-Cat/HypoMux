@@ -92,9 +92,11 @@ const previewResult = (adapter: AdapterView, index: number): DiagnosticResult =>
 export function HealthPage({
   adapterRuntime,
   enginePhase,
+  navigation,
 }: {
   adapterRuntime?: readonly AdapterView[];
   enginePhase?: EnginePhase;
+  navigation?: { view: "link" | "nat" | "mtu" };
 }) {
   const { locale } = useI18n();
   const text = useCallback((zh: string, en: string) => locale === "en" ? en : zh, [locale]);
@@ -142,7 +144,8 @@ export function HealthPage({
   const [refreshing, setRefreshing] = useState(false);
   const [preview, setPreview] = useState(false);
   const [engineRunning, setEngineRunning] = useState(false);
-  const [healthView, setHealthView] = useState<"link" | "nat" | "mtu">("link");
+  const [healthView, setHealthView] = useState<"link" | "nat" | "mtu">(navigation?.view ?? "link");
+  useEffect(() => { if (navigation) setHealthView(navigation.view); }, [navigation]);
   const adaptersRef = useRef<AdapterView[]>([]);
   const adapterRuntimeRef = useRef(adapterRuntime);
   const adapterRuntimeKeyRef = useRef<string>();
@@ -400,9 +403,16 @@ export function HealthPage({
       <PageHeader
         copyKey={healthView}
         copyClassName="health-heading-copy"
-        kicker={healthView === "link"
-          ? text("逐接口真实出口验证", "Per-interface exit verification")
-          : healthView === "mtu" ? text("IPv4 路径探测", "IPv4 path probing") : text("UDP 映射与过滤行为", "UDP mapping and filtering behavior")}
+        segments={<nav className="health-subnav page-tabs" aria-label={text("网络体检页面", "Network diagnostic pages")}>
+        <TabList
+          selectedValue={healthView}
+          onTabSelect={(_, data) => setHealthView(data.value as "link" | "nat" | "mtu")}
+        >
+          <Tab value="link">{text("链路体检", "Link diagnostics")}</Tab>
+          <Tab value="nat">{text("NAT 类型检测", "NAT type detection")}</Tab>
+          <Tab value="mtu">{text("MTU 检测", "MTU detection")}</Tab>
+        </TabList>
+      </nav>}
         title={healthView === "link" ? text("网络体检", "Network diagnostics") : healthView === "mtu" ? text("MTU 检测", "MTU detection") : text("NAT 类型检测", "NAT type detection")}
         description={healthView === "link" ? text(
           "分网卡验证 TCP 与 TLS；ICMP 未回应率仅针对探测目标，不等于实际业务丢包。",
@@ -428,16 +438,6 @@ export function HealthPage({
         </div>}
       />
 
-      <nav className="health-subnav page-tabs" aria-label={text("网络体检页面", "Network diagnostic pages")}>
-        <TabList
-          selectedValue={healthView}
-          onTabSelect={(_, data) => setHealthView(data.value as "link" | "nat" | "mtu")}
-        >
-          <Tab value="link">{text("链路体检", "Link diagnostics")}</Tab>
-          <Tab value="nat">{text("NAT 类型检测", "NAT type detection")}</Tab>
-          <Tab value="mtu">{text("MTU 检测", "MTU detection")}</Tab>
-        </TabList>
-      </nav>
 
       {healthView === "link" ? (
         <div className="health-link-page health-view-enter">

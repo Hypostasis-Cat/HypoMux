@@ -5,10 +5,10 @@ import {
   type AdapterView,
   type DiagnosticResult,
   type EngineSnapshot,
+  type TrafficPoint,
   type TunPreflightSnapshot,
   withServiceTimeout,
 } from "../platform/services";
-import { desktopPlatform } from "../platform/desktop";
 import { isDesktopRuntime } from "../platform/runtime";
 import { adapterSaveInput, adapterSaveQueue } from "../platform/adapterSaveQueue";
 import { startSerialPoll } from "../platform/serialPoll";
@@ -33,6 +33,7 @@ export const shouldPollEngineSnapshot = (
 ) => (!transitioning || !localOperationActive) && !preview && !adapterSavePending;
 
 export type HomeAdapter = AdapterView & {
+  samples?: number[];
   downloadBPS: number;
   uploadBPS: number;
   connections: number;
@@ -42,8 +43,8 @@ export type HomeAdapter = AdapterView & {
   latencyMS?: number;
   jitterMS?: number;
   lossRate?: number;
-	 ipv4Health?: string;
-	 ipv6Health?: string;
+  ipv4Health?: string;
+  ipv6Health?: string;
 };
 
 const emptySnapshot = (mode: EngineMode = "proxy"): EngineSnapshot => ({
@@ -96,7 +97,7 @@ function browserFixturePhase(): EnginePhase {
 
 function browserThroughputFixture() {
   if (new URLSearchParams(window.location.search).get("throughput") !== "demo") return undefined;
-  return [2.6, 3.1, 4.8, 4.2, 6.5, 8.4, 7.8, 11.2, 13.6, 12.4, 17.8, 20.2, 18.9, 24.6, 27.2, 25.8, 31.4, 34.8];
+  return [27, 21, 55, 49, 39, 50, 33, 58, 80, 76, 51, 49, 61, 56, 78, 80, 75, 105, 126, 107, 88, 116, 103, 112, 129, 120, 114, 128.6];
 }
 
 const isBrowserPreview = () => {
@@ -177,14 +178,15 @@ export function useEngineState(
   const [ports, setPorts] = useState({ socks: 10800, http: 10801 });
   const [systemProxyTakeover, setSystemProxyTakeover] = useState(true);
   const [hideVirtualAdapters, setHideVirtualAdapters] = useState(true);
-  const [history, setHistory] = useState<number[]>(Array.from({ length: 18 }, () => 0));
+  const [history, setHistory] = useState<TrafficPoint[]>([]);
+  const sequence = useRef(0);
   const [diagnostics, setDiagnostics] = useState<DiagnosticResult[]>([]);
   const mounted = useRef(true);
   const modeRef = useRef<EngineMode>(mode);
   const weightedRef = useRef(weighted);
   const adaptersRef = useRef<AdapterView[]>(adapters);
   const lastRuntimeFailure = useRef("");
-  const operationActive = useRef(false);
+  const operationActive = useRef<{ stopping: boolean; submitted: boolean } | null>(null);
   const snapshotEpoch = useRef(0);
   const telemetryRequest = useRef(0);
   const transition = phase === "starting" || phase === "stopping";
@@ -217,6 +219,7 @@ export function useEngineState(
     next: EngineSnapshot,
     acceptDuringOperation = false,
     requestEpoch = snapshotEpoch.current,
+    samples: TrafficPoint[] = [],
   ) => {
     if (
       !mounted.current ||
@@ -227,16 +230,15 @@ export function useEngineState(
       ? next.phase
       : "failed") as EnginePhase;
     setSnapshot(next);
-    setTelemetryError("");
+    setTelemetryError(next.stale ? next.reason || "Agent sample is stale" : "");
     setPhase(nextPhase);
     if (next.mode === "proxy" || next.mode === "tun") {
       setModeState(next.mode);
     }
-    void desktopPlatform.setEngineTrayStatus(nextPhase, next.mode);
     setWeightedState(next.weighted);
     const nextStrategy = next.strategy ?? (next.weighted ? "weighted" : "round-robin");
     setStrategyState(nextStrategy); strategyRef.current = nextStrategy;
-    setHistory((current) => [...current.slice(-17), next.download_bps / (1024 * 1024)]);
+    setHistory(samples);
     const compatibilityNotice = next.reason?.startsWith("提示：") === true;
     if ((nextPhase === "failed" || nextPhase === "degraded" || compatibilityNotice) && next.reason && next.reason !== lastRuntimeFailure.current) {
       lastRuntimeFailure.current = next.reason;
@@ -246,14 +248,19 @@ export function useEngineState(
     }
   }, []);
 
-  const refreshTelemetry = useCallback(async () => {
+  const refreshTelemetry = useCallback(async (wait = false) => {
     const requestEpoch = snapshotEpoch.current;
     const requestID = ++telemetryRequest.current;
     try {
-      const next = await withServiceTimeout(appServices.engine.snapshot(), 8_000, "读取聚合遥测 / Loading engine telemetry");
-      if (requestID === telemetryRequest.current) applySnapshot(next, false, requestEpoch);
+      const request = wait && sequence.current ? appServices.engine.wait(sequence.current) : appServices.engine.view();
+      const view = await withServiceTimeout(request, 8_000, "读取聚合遥测 / Loading engine telemetry");
+      if (requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && mounted.current && !operationActive.current) {
+        sequence.current = view.sequence;
+        applySnapshot(view.snapshot, false, requestEpoch, view.history);
+      }
     } catch (error) {
       if (mounted.current && requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && !operationActive.current) {
+        sequence.current = 0;
         setTelemetryError(error instanceof Error ? error.message : String(error));
       }
     }
@@ -268,14 +275,29 @@ export function useEngineState(
       setPreview(true);
       setSystemProxyTakeover(new URLSearchParams(window.location.search).get("system_proxy") !== "manual");
       const throughputFixture = browserThroughputFixture();
-      if (throughputFixture) setHistory(throughputFixture.slice(0, -1));
+      const phase = browserFixturePhase();
+      const traffic = throughputFixture && (phase === "running" || phase === "degraded");
+      const unit = 1024 ** 2;
+      const history = traffic ? throughputFixture.map((rate, i) => ({
+        at: new Date(Date.now() - (throughputFixture.length - 1 - i) * 1000).toISOString(),
+        download_bps: rate * unit, upload_bps: 4.6 * unit,
+        links: { Ethernet: rate * unit * (0.66 + Math.sin(i / 2) * .07), WLAN: rate * unit * (0.34 - Math.sin(i / 2) * .07) },
+      })) : [];
+      const latest = history[history.length - 1];
       applySnapshot({
-        ...emptySnapshot(modeRef.current),
-        phase: browserFixturePhase(),
-        download_bps: (throughputFixture?.[throughputFixture.length - 1] ?? 0) * 1024 * 1024,
-        upload_bps: (throughputFixture ? 4.6 : 0) * 1024 * 1024,
-        connections: throughputFixture ? 36 : 0,
-      });
+        ...emptySnapshot(new URLSearchParams(location.search).get("modeType") === "proxy" ? "proxy" : "tun"),
+        phase,
+        strategy: "adaptive-throughput",
+        started_at: traffic ? new Date(Date.now() - 1578000).toISOString() : undefined,
+        download_bps: latest?.download_bps ?? 0,
+        upload_bps: latest?.upload_bps ?? 0,
+        connections: traffic ? 36 : 0,
+        session_bytes: traffic ? 18.6 * 1024 ** 3 : 0,
+        adapters: traffic ? Object.entries(latest.links).map(([id, rate], index) => ({
+          id, download_bps: rate, upload_bps: (index ? 1.8 : 2.8) * unit, connections: index ? 13 : 23,
+          bytes_down: 0, bytes_up: 0, health_state: "healthy",
+        })) : [],
+      }, false, snapshotEpoch.current, history);
       setLoading(false);
       return;
     }
@@ -304,6 +326,7 @@ export function useEngineState(
       if (!mounted.current || requestEpoch !== snapshotEpoch.current) return;
       setAdapters(nextAdapters ?? []);
       adaptersRef.current = nextAdapters ?? [];
+      if (settings.mode === "tun" || settings.mode === "proxy") setModeState(settings.mode);
       setWeightedState(settings.weighted);
       const savedStrategy = settings.strategy ?? (settings.weighted ? "weighted" : "round-robin");
       setStrategyState(savedStrategy); strategyRef.current = savedStrategy;
@@ -325,16 +348,20 @@ export function useEngineState(
   useEffect(() => {
     mounted.current = true;
     void load();
+    let nextPoll = HOME_TELEMETRY_POLL_MS;
     const stopSnapshotPoll = startSerialPoll(async () => {
+      nextPoll = HOME_TELEMETRY_POLL_MS;
       if (shouldPollEngineSnapshot(
         transitionRef.current,
-        operationActive.current,
+        operationActive.current !== null,
         previewRef.current,
         adapterSaveQueue.isPending(),
       )) {
-        await refreshTelemetry();
+        await refreshTelemetry(true);
+        // state.wait blocks at the Agent. Back off locally only while disconnected.
+        if (sequence.current) nextPoll = 48;
       }
-    }, HOME_TELEMETRY_POLL_MS);
+    }, () => nextPoll);
     const stopAdapterPoll = startSerialPoll(async () => {
       if (transitionRef.current || previewRef.current || adapterSaveQueue.isPending()) return;
       const requestEpoch = snapshotEpoch.current;
@@ -369,8 +396,8 @@ export function useEngineState(
     const changed = () => {
       if (!operationActive.current && !adapterSaveQueue.isPending()) void load();
     };
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("hypomux:config-changed", changed);
+    return () => window.removeEventListener("hypomux:config-changed", changed);
   }, [load]);
 
   useEffect(() => {
@@ -478,15 +505,27 @@ export function useEngineState(
   }, [preview]);
 
   const toggleEngine = useCallback(async () => {
-    if (transition || operationActive.current) return;
-    operationActive.current = true;
+    const previous = operationActive.current;
+    const cancelStart = phase === "starting";
+    if (phase === "stopping" || (previous && (!cancelStart || previous.stopping))) return;
     const operationEpoch = ++snapshotEpoch.current;
-    const stopping = phase === "running" || phase === "degraded";
+    const stopping = cancelStart || phase === "running" || phase === "degraded";
+    // During a local save or TUN preflight no start has reached the Agent yet.
+    // Invalidating the ticket here keeps a late completion from starting it.
+    if (cancelStart && previous && !previous.submitted) {
+      operationActive.current = null;
+      setPhase("stopped");
+      return;
+    }
+    const ticket = { stopping, submitted: false };
+    operationActive.current = ticket;
+    const current = () => mounted.current && operationActive.current === ticket;
     let operationFailed = false;
     setPhase(stopping ? "stopping" : "starting");
     try {
       if (!stopping && !preview) {
         await adapterSaveQueue.flush();
+        if (!current()) return;
       }
       if (!stopping && mode === "tun") {
         let preflight: TunPreflightSnapshot;
@@ -496,10 +535,12 @@ export function useEngineState(
         } else {
           preflight = await appServices.tun.preflight(selectedAdapters.map((adapter) => adapter.id));
         }
+        if (!current()) return;
         const hasRisks = (preflight.issues ?? []).some((issue) => issue.level !== "info");
         const confirmed = hasRisks && onTunPreflight
           ? await onTunPreflight(preflight)
           : preflight.ready;
+        if (!current()) return;
         if (!preflight.ready || !confirmed) {
           setPhase("stopped");
           return;
@@ -511,11 +552,20 @@ export function useEngineState(
           throw new Error("用户取消了管理员权限请求");
         }
       }
+      ticket.submitted = true;
+      if (preview) {
+        // Browser-only previews never issue a native network command.
+        await new Promise(resolve => window.setTimeout(resolve, 620));
+        applySnapshot({ ...emptySnapshot(mode), phase: stopping ? "stopped" : "running",
+          weighted: weightedRef.current, strategy: strategyRef.current,
+          started_at: stopping ? undefined : new Date().toISOString() }, true, operationEpoch);
+        return;
+      }
       if (!stopping && mode === "proxy") {
         // The Steam notice is advisory and must never sit on the engine's
         // critical startup path. Process discovery continues independently.
         void appServices.routing.listProcesses().then((processes) => {
-          if (mounted.current && (processes ?? []).some((name) => name.toLowerCase() === "steam.exe")) {
+          if (mounted.current && operationEpoch === snapshotEpoch.current && (processes ?? []).some((name) => name.toLowerCase() === "steam.exe")) {
             onError("检测到 Steam 正在运行，请重启 Steam 客户端以使多链路加速完全生效。");
           }
         }).catch(() => undefined);
@@ -525,9 +575,13 @@ export function useEngineState(
         stopping ? 40_000 : 55_000,
         stopping ? "Stopping aggregation" : "Starting aggregation",
       );
+      if (!current()) return;
       applySnapshot(next, true, operationEpoch);
-      await load(false);
+      sequence.current = 0;
+      operationActive.current = null;
+      void load(false);
     } catch (error) {
+      if (!current()) return;
       operationFailed = true;
       setPhase(stopping ? "running" : "stopped");
       const message = error instanceof Error ? error.message : String(error);
@@ -541,8 +595,8 @@ export function useEngineState(
         onError(message, () => void toggleEngine());
       }
     } finally {
-      operationActive.current = false;
-      if (operationFailed && mounted.current) {
+      if (operationActive.current === ticket) operationActive.current = null;
+      if (operationFailed && mounted.current && !preview) {
         const recoveryEpoch = ++snapshotEpoch.current;
         try {
           const recovered = await withServiceTimeout(
@@ -552,11 +606,13 @@ export function useEngineState(
           );
           applySnapshot(recovered, true, recoveryEpoch);
         } catch {
-          if (mounted.current) setPhase(stopping ? "running" : "stopped");
+          if (mounted.current && recoveryEpoch === snapshotEpoch.current) {
+            setTelemetryError("无法确认当前运行状态 / Unable to confirm current state");
+          }
         }
       }
     }
-  }, [adapters, applySnapshot, load, mode, onError, onTunPreflight, phase, preview, transition]);
+  }, [adapters, applySnapshot, load, mode, onError, onTunPreflight, phase, preview]);
 
   const selected = useMemo(() => adapters.filter((adapter) => adapter.selected), [adapters]);
   const runtimeByID = useMemo(
@@ -578,6 +634,7 @@ export function useEngineState(
       } : currentDiagnostic(adapter, diagnosticByID.get(adapter.id));
       return {
         ...adapter,
+        samples: history.map(point => point.links[adapter.name] ?? point.links[adapter.id] ?? 0),
         downloadBPS: runtime?.download_bps ?? 0,
         uploadBPS: runtime?.upload_bps ?? 0,
         connections: runtime?.connections ?? 0,
@@ -591,7 +648,7 @@ export function useEngineState(
         lossRate: diagnostic && diagnostic.sent > 0 && diagnostic.loss_rate >= 0 ? diagnostic.loss_rate : undefined,
       };
     }),
-    [adapters, diagnosticByID, runtimeByID],
+    [adapters, diagnosticByID, runtimeByID, history],
   );
   const totalWeight = selected.reduce((sum, adapter) => sum + adapter.weight, 0);
   const visibleAdapters = useMemo(() => visibleHomeAdapters(homeAdapters, hideVirtualAdapters), [homeAdapters, hideVirtualAdapters]);
@@ -601,7 +658,7 @@ export function useEngineState(
     adapterFeedback,
     hiddenAdapterCount: homeAdapters.length - visibleAdapters.length,
     hiddenSelectedCount: hideVirtualAdapters ? selected.filter((adapter) => adapter.is_virtual).length : 0,
-    phase, mode, weighted, strategy, adapters: homeAdapters, selected, totalWeight, history,
+    phase, mode, weighted, strategy, adapters: homeAdapters, selected, totalWeight, startedAt: snapshot.started_at,
     loading, refreshing, preview, transitioning: transition,
     coreConnected: snapshot.core_connected, coreVersion: snapshot.core_version ?? "—",
     coreElevated: snapshot.core_elevated,

@@ -59,6 +59,7 @@ type response struct {
 }
 
 type Event struct {
+	origin   *coreSession
 	Name     string
 	Sequence uint64
 	Data     json.RawMessage
@@ -93,6 +94,7 @@ type Client struct {
 	normalLauncher   coreLauncher
 	elevatedLauncher coreLauncher
 	events           chan Event
+	logs             chan Event
 	done             chan struct{}
 	closed           atomic.Bool
 	lastLaunch       LaunchReport
@@ -125,12 +127,23 @@ func newClient(normal, elevated coreLauncher) *Client {
 		normalLauncher:   normal,
 		elevatedLauncher: elevated,
 		events:           make(chan Event, 64),
+		logs:             make(chan Event, 64),
 		done:             make(chan struct{}),
 	}
 }
 
 func (c *Client) Events() <-chan Event {
 	return c.events
+}
+
+// Logs have a separate budget so high volume diagnostics cannot evict a
+// recovery notification. Queued events are rechecked at consumption time.
+func (c *Client) Logs() <-chan Event { return c.logs }
+
+func (c *Client) Current(event Event) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return event.origin != nil && c.session == event.origin
 }
 
 // Done closes when the client is permanently shut down. Event consumers
@@ -489,11 +502,16 @@ func (c *Client) readLoop(session *coreSession) {
 			continue
 		}
 		if message.Event != "" {
+			event := Event{origin: session, Name: message.Event, Sequence: message.Sequence, Data: message.Data}
+			if !c.Current(event) {
+				return
+			}
+			queue := c.events
+			if message.Event == "log.record" {
+				queue = c.logs
+			}
 			select {
-			case c.events <- Event{
-				Name: message.Event, Sequence: message.Sequence,
-				Data: append(json.RawMessage(nil), message.Data...),
-			}:
+			case queue <- event:
 			default:
 			}
 			continue

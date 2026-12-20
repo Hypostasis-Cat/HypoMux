@@ -14,8 +14,7 @@ import {
 } from "@fluentui/react-components";
 import {
   ArrowSync20Regular,
-  CheckmarkCircle20Regular,
-  Dismiss20Regular,
+  Options20Regular,
   ShieldError20Regular,
   Warning20Regular,
 } from "@fluentui/react-icons";
@@ -129,10 +128,13 @@ export function HomePage({
   const warningCount = preflightIssues.filter((issue) => issue.level === "warning").length;
   const aggregating = engine.phase === "running" || engine.phase === "degraded";
   const feedback = engine.adapterFeedback;
+  const visibleCount = engine.visibleAdapters.filter(adapter => adapter.selected).length;
+  const allVisible = visibleCount > 0 && visibleCount === engine.visibleAdapters.length;
+  const [expanded, setExpanded] = useState(false);
   const applyingAdapters = feedback?.status === "pending";
 
   return (
-    <main className="home-page">
+    <main className="home-page" data-count={Math.min(engine.visibleAdapters.length, 4)} data-expanded={expanded}>
       <EngineHero
         telemetryUnavailable={Boolean(engine.telemetryError)}
         phase={engine.phase}
@@ -140,8 +142,7 @@ export function HomePage({
         selectedCount={engine.selected.length}
         download={engine.totalDownload / (1024 * 1024)}
         upload={engine.totalUpload / (1024 * 1024)}
-        connections={engine.totalConnections}
-        history={engine.history}
+        startedAt={engine.startedAt}
         transitioning={engine.transitioning}
         weighted={engine.weighted}
         socksPort={engine.ports.socks}
@@ -154,73 +155,55 @@ export function HomePage({
         onToggle={engine.toggleEngine}
       />
 
-      {engine.telemetryError && <div className="hm-card" role="alert">
+      {engine.telemetryError && <div className="live-alert" role="alert">
         <strong>{text("实时统计暂不可用", "Live telemetry unavailable")}</strong>
         <p>{text("无法读取核心统计，不能将当前速度或连接数判定为 0。", "Unable to read Core telemetry; current throughput and connection counts are unknown.")} {engine.telemetryError}</p>
         <Button onClick={() => void engine.refreshTelemetry()}>{text("重试读取统计", "Retry telemetry")}</Button>
       </div>}
 
-      <section className="network-section" aria-labelledby="network-section-title">
-        <div className="network-section-heading">
-          <div>
-            <span className="section-kicker">{text("参与聚合的链路", "Links participating in aggregation")}</span>
-            <div className="network-section-title-row">
-              <h1 id="network-section-title">{text("网络适配器", "Network adapters")}</h1>
+      <section className="links-panel" aria-labelledby="network-section-title">
+        <div className="links-heading">
+          <div className="links-title">
+            <h1 id="network-section-title">{text("网络链路", "Network links")}</h1>
+            <span className="link-summary">{visibleCount} / {engine.visibleAdapters.length} {text("已启用", "enabled")}</span>
               {engine.hiddenAdapterCount > 0 && (
                 <Tooltip content={text(
                   `已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡${engine.hiddenSelectedCount ? `，其中 ${engine.hiddenSelectedCount} 张已选中` : ""}。可在设置中关闭“首页隐藏虚拟网卡”以显示。`,
                   `${engine.hiddenAdapterCount} virtual adapter(s) hidden${engine.hiddenSelectedCount ? `, including ${engine.hiddenSelectedCount} selected` : ""}. Turn off “Hide virtual adapters on Home” in Settings to show them.`,
                 )} relationship="description">
-                  <button type="button" className="network-hidden-hint">
+                  <button type="button" className="hidden-links" onClick={() => onNavigate?.("settings")}>
                     {text(`已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡`, `${engine.hiddenAdapterCount} virtual hidden`)}
                     {engine.hiddenSelectedCount > 0 && text(` · ${engine.hiddenSelectedCount} 张已选`, ` · ${engine.hiddenSelectedCount} selected`)}
                   </button>
                 </Tooltip>
               )}
-            </div>
           </div>
-          <div className="network-section-actions">
-            <span>{engine.visibleAdapters.filter((adapter) => adapter.selected).length} / {engine.visibleAdapters.length} {text("已启用", "enabled")}</span>
-            <Button
-              size="small"
-              appearance="subtle"
-              icon={<CheckmarkCircle20Regular />}
-              disabled={engine.loading || engine.transitioning || applyingAdapters || engine.visibleAdapters.length === 0}
-              onClick={() => engine.selectAll(true)}
-            >
-              {t("home_select_all")}
-            </Button>
-            <Button
-              size="small"
-              appearance="subtle"
-              icon={<Dismiss20Regular />}
-              disabled={engine.loading || engine.transitioning || applyingAdapters || !engine.visibleAdapters.some((adapter) => adapter.selected)}
-              onClick={() => engine.selectAll(false)}
-            >
-              {t("home_deselect_all")}
-            </Button>
-            <Button
-              size="small"
-              appearance="subtle"
-              icon={engine.refreshing ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
-              disabled={engine.refreshing || engine.transitioning || applyingAdapters}
-              onClick={engine.refreshAdapters}
-            >
-              {t("home_refresh_tip")}
-            </Button>
+          <div className="link-actions">
+            <button type="button" disabled={engine.loading || engine.transitioning || applyingAdapters || !engine.visibleAdapters.length}
+              onClick={() => engine.selectAll(!allVisible)}>
+              {t(allVisible ? "home_deselect_all" : "home_select_all")}
+            </button>
+            <button type="button" className="rescan" disabled={engine.refreshing || engine.transitioning || applyingAdapters}
+              title={t("home_refresh_tip")} aria-label={t("home_refresh_tip")} onClick={engine.refreshAdapters}>
+              {engine.refreshing ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
+            </button>
+            <button type="button" className="manage-links" aria-expanded={expanded} aria-controls="network-links"
+              onClick={() => setExpanded(open => !open)}>
+              <Options20Regular />{expanded ? text("收起详情", "Hide details") : text("链路详情", "Link details")}
+            </button>
           </div>
         </div>
-        <div className="network-adapter-list">
+        <div className="links-list" id="network-links">
           {engine.loading ? (
-            <div className="adapter-empty hm-card"><Spinner label={text("正在扫描活动网络适配器", "Scanning active network adapters")} /></div>
+            <div className="adapter-empty"><Spinner label={text("正在扫描活动网络适配器", "Scanning active network adapters")} /></div>
           ) : engine.visibleAdapters.length === 0 ? (
-            <div className="adapter-empty hm-card">
+            <div className="adapter-empty">
               <strong>{engine.hiddenAdapterCount > 0
                 ? text("当前活动网卡均已隐藏", "All active adapters are hidden")
                 : text("未发现可参与聚合的活动网卡", "No active adapters can participate in aggregation")}</strong>
               <span>{engine.hiddenAdapterCount > 0 ? text("请在设置中关闭“首页隐藏虚拟网卡”以查看和选择。", "Turn off “Hide virtual adapters on Home” in Settings to view and select adapters.") : text(
-                "请检查网卡是否已连接并具有可用 IPv4 地址，然后重新扫描。",
-                "Check that an adapter is connected and has a usable IPv4 address, then scan again.",
+                "请检查网卡是否已连接并具有可用的 IP 地址，然后重新扫描。",
+                "Check that an adapter is connected and has a usable IP address, then scan again.",
               )}</span>
               <Button appearance="primary" icon={<ArrowSync20Regular />} onClick={engine.refreshAdapters}>
                 {t("home_refresh_tip")}
@@ -230,6 +213,7 @@ export function HomePage({
             <NetworkAdapterItem
               key={adapter.id}
               adapter={adapter}
+              expanded={expanded}
               telemetryUnavailable={Boolean(engine.telemetryError)}
               weighted={engine.weighted}
               percentage={adapter.selected ? Math.round((adapter.weight / engine.totalWeight) * 100) || 0 : 0}
@@ -248,7 +232,8 @@ export function HomePage({
       <RuntimeStatusBar
         telemetryUnavailable={Boolean(engine.telemetryError)}
         phase={engine.phase}
-        sessionTraffic={engine.sessionBytes > 0 ? formatBytes(engine.sessionBytes) : "—"}
+        sessionTraffic={formatBytes(engine.sessionBytes)}
+        connections={engine.totalConnections}
         coreVersion={engine.coreVersion}
         preview={engine.preview}
         onOpenConnections={() => onNavigate?.("connections")}

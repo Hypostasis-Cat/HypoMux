@@ -121,28 +121,49 @@ func (s *MTUService) Current(id string) (MTUInfo, error) {
 	return s.read(ctx, id)
 }
 
-// Hold the same lifecycle gate as Start/Stop for the whole operation.
 func (s *MTUService) stopped(ctx context.Context) (func(), error) {
-	if err := s.engine.acquireLifecycle(ctx); err != nil {
+	return s.engine.acquireIdle(ctx)
+}
+
+// Both NAT and MTU must have an idle engine for the entire test. A stale
+// telemetry view or checking before the operation is not sufficient.
+func (s *EngineService) RunStoppedNAT(run func() (NATDetectionResult, error)) (NATDetectionResult, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	release, err := s.acquireIdle(ctx)
+	if err != nil {
+		return NATDetectionResult{}, err
+	}
+	defer release()
+	return run()
+}
+
+func (s *EngineService) acquireIdle(ctx context.Context) (func(), error) {
+	if err := s.acquireLifecycle(ctx); err != nil {
 		return nil, err
 	}
-	release := s.engine.releaseLifecycle
-	s.engine.mu.Lock()
-	closing := s.engine.closing
-	s.engine.mu.Unlock()
+	release := s.releaseLifecycle
+	s.mu.Lock()
+	closing := s.closing
+	active := s.runtimeBindingEnabled || s.runtimeBindingRecovery != nil || s.proxyRecoveryError != ""
+	s.mu.Unlock()
 	if closing {
 		release()
 		return nil, errors.New("HypoMux 正在退出")
 	}
-	if s.engine.client.Hello().ProtocolVersion != 0 {
+	if active {
+		release()
+		return nil, errors.New("请先停止聚合并完成网络恢复")
+	}
+	if s.client.Hello().ProtocolVersion != 0 {
 		var status engineStatusResult
-		if err := s.engine.client.Request(ctx, "engine.status", nil, &status); err != nil {
+		if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
 			release()
 			return nil, err
 		}
 		if status.Engine.State != "stopped" && status.Engine.State != "failed" {
 			release()
-			return nil, errors.New("请先停止网络服务，再检测或修改 MTU")
+			return nil, errors.New("请先停止聚合，再检测或修改网络")
 		}
 	}
 	return release, nil

@@ -7,7 +7,7 @@ import (
 
 func TestCheckedQuickAddPreservesOrderAndRejectsConcurrentWrites(t *testing.T) {
 	sets, _ := auditRuleSetService(t)
-	routing := NewRoutingRuleService(sets.settings, sets.adapters, nil)
+	routing := NewRoutingRuleService(sets.settings, sets.adapters)
 	order := []string{"ip", "domain", "process"}
 	initial, err := routing.SaveOrdered([]RoutingRule{{MatchType: "process", Value: "existing.exe", Outbound: "direct"}}, order)
 	if err != nil {

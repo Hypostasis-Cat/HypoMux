@@ -88,7 +88,7 @@ func TestRejectInvalidRulesWithoutPartialSave(t *testing.T) {
 func TestPreviewRoutingBatchClassifiesNormalizedValues(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
+	service := NewRoutingRuleService(settings, NewAdapterService(settings))
 	preview, err := service.PreviewBatch(
 		MatchDomain,
 		[]string{"New.Example.", "new.example", "same.example", "move.example", "https://invalid/path"},
@@ -130,7 +130,7 @@ func TestPreviewRoutingBatchClassifiesNormalizedValues(t *testing.T) {
 func TestPreviewRoutingBatchRejectsOversizedInput(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
+	service := NewRoutingRuleService(settings, NewAdapterService(settings))
 	values := make([]string, RoutingBatchMaxValues+1)
 	if _, err := service.PreviewBatch(MatchIP, values, "direct", nil); err == nil {
 		t.Fatal("expected oversized batch to be rejected")
@@ -140,7 +140,7 @@ func TestPreviewRoutingBatchRejectsOversizedInput(t *testing.T) {
 func TestRoutingPreferencesRoundTripAndDisabledOutbound(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
+	service := NewRoutingRuleService(settings, NewAdapterService(settings))
 	rules, err := parseRoutingRulesJSON([]byte(`[{"match_type":"process","value":"old.exe","outbound":"nic_missing","disabled":true,"priority":80},{"match_type":"ip","value":"192.0.2.1","outbound":"direct","priority":90}]`))
 	if err != nil {
 		t.Fatal(err)
@@ -185,7 +185,7 @@ func TestRoutingPreferenceValidation(t *testing.T) {
 func TestSaveRoutingOrderPersistsWithEmptyListAndAppliesToNewRules(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
+	service := NewRoutingRuleService(settings, NewAdapterService(settings))
 	order := []string{MatchIP, MatchDomain, MatchProcess}
 	if _, err := service.SaveOrdered(nil, order); err != nil {
 		t.Fatal(err)
@@ -204,5 +204,18 @@ func TestSaveRoutingOrderPersistsWithEmptyListAndAppliesToNewRules(t *testing.T)
 	snapshot, err := service.Snapshot()
 	if err != nil || len(snapshot.Rules) != 2 {
 		t.Fatal("failed save changed rules")
+	}
+}
+
+func TestRoutingStaleClientSaveRejected(t *testing.T) {
+	settings := &SettingsService{settings: DefaultSettings(), autostartEnabled: func() (bool, error) { return false, nil }}
+	routing := &RoutingRuleService{settings: settings}
+	old := routingRevision(settings.Get())
+	settings.settings.RoutingRules = []RoutingRule{{MatchType: "process", Value: "cs2.exe", Outbound: "direct"}}
+	if _, err := routing.SaveOrderedChecked(nil, []string{"process", "domain", "ip"}, old); err == nil {
+		t.Fatal("stale draft overwrote new rule")
+	}
+	if len(settings.Get().RoutingRules) != 1 {
+		t.Fatal("rule lost")
 	}
 }

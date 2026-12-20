@@ -1,10 +1,13 @@
+import { Tooltip } from "@fluentui/react-components";
+import { Info16Regular } from "@fluentui/react-icons";
+import { useI18n } from "../../i18n/i18n";
 import type { ReactNode, Ref } from "react";
 
 type PageHeaderProps = {
   title: ReactNode;
-  kicker?: ReactNode;
+  segments?: ReactNode;
   description?: ReactNode;
-  /** Rendered above the copy, e.g. a back button in nested tool views. */
+  /** Back action for a nested tool. */
   leading?: ReactNode;
   /** Right-aligned page actions; pages keep their own action wrapper. */
   actions?: ReactNode;
@@ -17,15 +20,18 @@ type PageHeaderProps = {
 };
 
 /** The one page heading used by every top-level page and tool view. */
-export function PageHeader({ title, kicker, description, leading, actions, copyKey, copyClassName, titleRef, titleFocusable }: PageHeaderProps) {
+export function PageHeader({ title, segments, description, leading, actions, copyKey, copyClassName, titleRef, titleFocusable }: PageHeaderProps) {
+  const { locale } = useI18n();
   return (
     <header className="page-heading">
       <div key={copyKey} className={copyClassName ? `page-heading-copy ${copyClassName}` : "page-heading-copy"}>
         {leading}
-        {kicker && <span className="section-kicker">{kicker}</span>}
         <h1 ref={titleRef} tabIndex={titleFocusable ? -1 : undefined}>{title}</h1>
-        {description && <p>{description}</p>}
+        {description && <Tooltip content={<>{description}</>} relationship="description" positioning="below-start">
+          <button className="workspace-hint" type="button" aria-label={locale === "en" ? "Page information" : "页面说明"}><Info16Regular /></button>
+        </Tooltip>}
       </div>
+      {segments}
       {actions}
     </header>
   );

@@ -5,14 +5,13 @@ import { useEngineState } from "./useEngineState";
 
 const mocks = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), diagnosticResults: [] as any[], runtimeAdapters: [] as any[] }));
 vi.mock("../platform/runtime", () => ({ isDesktopRuntime: () => true }));
-vi.mock("../platform/desktop", () => ({ desktopPlatform: { setEngineTrayStatus: vi.fn() } }));
 vi.mock("../platform/serialPoll", () => ({ startSerialPoll: () => () => {} }));
 vi.mock("../platform/services", () => ({
   appServices: {
     adapters: mocks,
     settings: { get: async () => ({ weighted: false, hide_virtual_adapters: false }) },
     diagnostics: { latest: async () => ({ results: mocks.diagnosticResults }) },
-    engine: { snapshot: async () => ({ phase: "running", mode: "proxy", adapters: mocks.runtimeAdapters, download_bps: 0 }) },
+    engine: { view: async () => ({ sequence: 1, snapshot: { phase: "running", mode: "proxy", adapters: mocks.runtimeAdapters, download_bps: 0 } }) },
   },
   withServiceTimeout: (task: Promise<unknown>) => task,
 }));

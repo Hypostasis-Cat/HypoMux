@@ -160,11 +160,24 @@ function ConnectionDuration({ startedAt }: { startedAt: string }) {
   return <strong ref={ref}>{formatDuration(startedAt, now)}</strong>;
 }
 
+// Stable initials let the eye follow a process through sort and filter changes.
+// Do not fetch executable resources or expose a process path to the web view.
+function ProcessMark({ name }: { name?: string }) {
+  const stem = name?.trim().replace(/\.exe$/i, "") ?? "";
+  const initial = Array.from(stem)[0];
+  const tint = Array.from(stem.toLowerCase()).reduce((n, ch) => (n * 31 + ch.charCodeAt(0)) >>> 0, 0) % 6;
+  return <span className="connection-process-icon" data-tone-index={tint} aria-hidden="true">
+    {initial ? initial.toUpperCase() : <AppsListDetail24Regular />}
+  </span>;
+}
+
 export function ConnectionsPage({
+  onShowHome,
   initialAdapter = "",
   adapterRevision = 0,
   adapterRuntime = [],
 }: {
+  onShowHome?: () => void;
   initialAdapter?: string;
   adapterRevision?: number;
   adapterRuntime?: readonly HomeAdapter[];
@@ -418,7 +431,7 @@ export function ConnectionsPage({
     setQuickRuleSaveError("");
     setQuickRuleSaving(true);
     try {
-      // Preserve the order and compare the revision at commit time: AI/MCP or
+      // Preserve the order and compare the revision at commit time: another editor or
       // another editor can still write while the preview is being calculated.
       const latest = await appServices.routing.snapshot();
       const latestRules = latest.rules ?? [];
@@ -547,7 +560,7 @@ export function ConnectionsPage({
         }}
       >
         <div className="connection-process">
-          <span className="connection-process-icon"><AppsListDetail24Regular /></span>
+          <ProcessMark name={connection.process} />
           <span>
             <strong>{identity || text("未识别连接", "Unidentified connection")}</strong>
             <small>{identitySource}</small>
@@ -596,7 +609,7 @@ export function ConnectionsPage({
           onClick={() => toggleProcess(key)}>
           <span className="connection-process">
             <ChevronRight16Regular className="connection-group-chevron" />
-            <span className="connection-process-icon"><AppsListDetail24Regular /></span>
+            <ProcessMark name={group.summary.process} />
             <span><strong title={group.summary.process}>{group.summary.process}</strong><small>{text(`${group.connections.length} 条连接 · ${expanded ? "点击收起" : "点击展开"}`, `${group.connections.length} connections · ${expanded ? "Collapse" : "Expand"}`)}</small></span>
           </span>
           <span className="connection-destination"><strong>{text(`${targets.size} 个目标`, `${targets.size} destinations`)}</strong><small>{[...new Set(group.connections.map((connection) => connection.protocol.toUpperCase()))].join(" / ")}</small></span>
@@ -620,7 +633,6 @@ export function ConnectionsPage({
   return (
     <main className="connections-page">
       <PageHeader
-        kicker={text("当前加速会话的实时网络流", "Live network flows in this acceleration session")}
         title={text("活动连接", "Active connections")}
         description={text(
           "按进程查看目标域名、远端 IP、实际出口网卡、分流策略与会话流量。",
@@ -779,6 +791,7 @@ export function ConnectionsPage({
               <AppsListDetail24Regular />
               <strong>{text("聚合引擎尚未运行", "The aggregation engine is not running")}</strong>
               <span>{text("启动聚合后，这里会实时显示本次会话正在处理的连接。", "Start aggregation to see the connections handled in this session.")}</span>
+              {onShowHome && <Button appearance="secondary" onClick={onShowHome}>{text("前往聚合", "Go to Aggregate")}</Button>}
             </div>
           ) : filtered.length === 0 ? (
             <div key={hasViewFilter ? "connections-no-match" : "connections-idle"} className="connections-empty motion-state-content">

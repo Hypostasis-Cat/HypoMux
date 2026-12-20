@@ -42,8 +42,9 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if _, err := s.client.Ensure(ctx); err != nil {
-		return ConnectionListSnapshot{}, fmt.Errorf("无法连接聚合核心：%w", err)
+	if s.client.Hello().ProtocolVersion == 0 {
+		state, err := s.Snapshot()
+		return ConnectionListSnapshot{Phase: state.Phase, Mode: state.Mode, SampledAt: state.SampledAt, Connections: []ConnectionView{}}, err
 	}
 	var status engineStatusResult
 	if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {

@@ -20,7 +20,6 @@ const (
 )
 
 type AppSettings struct {
-	AIEnabled           bool                  `json:"ai_enabled"`
 	RoutingMatchOrder   []string              `json:"routing_match_order,omitempty"`
 	DefaultOutbound     string                `json:"default_outbound"`
 	SteamCDNEnabled     bool                  `json:"steam_cdn_enabled"`
@@ -64,7 +63,6 @@ type WFPCompatibilityState struct {
 
 func DefaultSettings() AppSettings {
 	return AppSettings{
-		AIEnabled:           true,
 		DefaultOutbound:     "aggregation",
 		Mode:                "tun",
 		Language:            "zh",
@@ -75,7 +73,7 @@ func DefaultSettings() AppSettings {
 		StrictRoute:         true,
 		TUNStack:            "system",
 		BlockedDomainExpiry: true,
-		CloseToTray:         false,
+		CloseToTray:         true,
 		HideVirtualAdapters: true,
 		DNSServer:           "223.5.5.5",
 		DNSPolicy:           "auto",
@@ -87,10 +85,7 @@ func DefaultSettings() AppSettings {
 }
 
 type SettingsService struct {
-	mu sync.RWMutex
-	// Tool execution takes a read lease; changing AI availability takes the
-	// write lease before mu so no tool can start after a disable commit.
-	aiExecution      sync.RWMutex
+	mu               sync.RWMutex
 	path             string
 	settings         AppSettings
 	migration        ConfigMigrationStatus
@@ -98,8 +93,6 @@ type SettingsService struct {
 	loadErrorPath    string
 	setAutostart     func(bool) error
 	autostartEnabled func() (bool, error)
-	// Called under mu after a successful commit; must not call settings methods.
-	aiEnabledChanged func(bool)
 }
 
 type ConfigMigrationStatus struct {
@@ -144,26 +137,15 @@ func (s *SettingsService) StartupErrorPath() string {
 	return s.path
 }
 
-func settingsDirectory() string {
-	if configured := os.Getenv("HYPOMUX_DATA_DIR"); configured != "" {
-		if expanded, err := filepath.Abs(os.ExpandEnv(configured)); err == nil {
-			return expanded
-		}
-	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		if root, configErr := os.UserConfigDir(); configErr == nil && root != "" {
-			return filepath.Join(root, "HypoMux")
-		}
-		return filepath.Join(os.TempDir(), "HypoMux")
-	}
-	return filepath.Join(home, ".hypomux")
+// Cached reads in-memory preferences without querying the Windows registry.
+func (s *SettingsService) Cached() AppSettings {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return cloneSettings(s.settings)
 }
 
 func (s *SettingsService) Get() AppSettings {
-	s.mu.RLock()
-	result := cloneSettings(s.settings)
-	s.mu.RUnlock()
+	result := s.Cached()
 	// 注册表查询可能因系统负载或安全软件变慢，放到锁外避免阻塞写入。
 	if enabled, err := s.autostartEnabled(); err == nil {
 		result.Autostart = enabled
@@ -185,8 +167,6 @@ func (s *SettingsService) MigrationStatus() ConfigMigrationStatus {
 }
 
 func (s *SettingsService) MigrateLegacy() (AppSettings, error) {
-	s.aiExecution.Lock()
-	defer s.aiExecution.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	legacyPath, err := legacyConfigPath()
@@ -201,8 +181,6 @@ func (s *SettingsService) MigrateLegacy() (AppSettings, error) {
 	if err != nil {
 		return AppSettings{}, err
 	}
-	// Network migration must not opt a user back into AI.
-	migrated.AIEnabled = s.settings.AIEnabled
 	backup := ""
 	if current, readErr := os.ReadFile(s.path); readErr == nil {
 		backup = filepath.Join(settingsDirectory(), "settings.before-legacy-migration.json")
@@ -229,8 +207,6 @@ func (s *SettingsService) MigrateLegacy() (AppSettings, error) {
 }
 
 func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
-	s.aiExecution.Lock()
-	defer s.aiExecution.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.migration.Applied {
@@ -261,7 +237,6 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 	} else {
 		restored = DefaultSettings()
 	}
-	restored.AIEnabled = s.settings.AIEnabled
 	if err := s.commitLocked(restored); err != nil {
 		return AppSettings{}, err
 	}
@@ -273,8 +248,6 @@ func (s *SettingsService) RollbackLegacyMigration() (AppSettings, error) {
 // Update is the legacy full-replacement interface. Interactive preference
 // edits use UpdateFields so a stale page cannot overwrite unrelated state.
 func (s *SettingsService) Update(next AppSettings) (AppSettings, error) {
-	s.aiExecution.Lock()
-	defer s.aiExecution.Unlock()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.updateLocked(next)
@@ -283,20 +256,11 @@ func (s *SettingsService) Update(next AppSettings) (AppSettings, error) {
 // UpdateFields merges only Settings-page preferences under the persistence
 // lock. Routing, scheduling and startup registration have dedicated services.
 func (s *SettingsService) UpdateFields(values AppSettings, fields []string) (AppSettings, error) {
-	for _, field := range fields {
-		if field == "ai_enabled" {
-			s.aiExecution.Lock()
-			defer s.aiExecution.Unlock()
-			break
-		}
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	next := cloneSettings(s.settings)
 	for _, field := range fields {
 		switch field {
-		case "ai_enabled":
-			next.AIEnabled = values.AIEnabled
 		case "default_outbound":
 			next.DefaultOutbound = values.DefaultOutbound
 		case "language":
@@ -558,9 +522,6 @@ func (s *SettingsService) reload() error {
 	if _, exists := storedFields["hide_virtual_adapters"]; !exists {
 		loaded.HideVirtualAdapters = defaults.HideVirtualAdapters
 	}
-	if _, exists := storedFields["ai_enabled"]; !exists {
-		loaded.AIEnabled = defaults.AIEnabled
-	}
 	if loaded.Mode != "proxy" && loaded.Mode != "tun" {
 		loaded.Mode = defaults.Mode
 	}
@@ -818,11 +779,7 @@ func (s *SettingsService) commitLocked(next AppSettings) error {
 	if err := writeSettingsFile(s.path, next); err != nil {
 		return err
 	}
-	aiChanged := s.settings.AIEnabled != next.AIEnabled
 	s.settings = next
-	if aiChanged && s.aiEnabledChanged != nil {
-		s.aiEnabledChanged(next.AIEnabled)
-	}
 	return nil
 }
 

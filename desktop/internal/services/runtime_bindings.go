@@ -213,6 +213,10 @@ func usableRuntimeBinding(adapter AdapterView) bool {
 func (s *EngineService) cancelRuntimeBindingRefresh() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.recoveryIntent++
+	if s.compatCancel != nil {
+		s.compatCancel()
+	}
 	s.runtimeBindingEnabled = false
 	s.runtimeBindingRecovery = nil
 	s.runtimeBindingRestarts = nil

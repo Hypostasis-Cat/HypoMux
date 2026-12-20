@@ -5,15 +5,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"golang.org/x/net/idna"
 )
 
@@ -184,11 +181,10 @@ type Outbound struct {
 type RoutingRuleService struct {
 	settings *SettingsService
 	adapters *AdapterService
-	desktop  platform.DesktopHost
 }
 
-func NewRoutingRuleService(settings *SettingsService, adapters *AdapterService, desktop platform.DesktopHost) *RoutingRuleService {
-	return &RoutingRuleService{settings: settings, adapters: adapters, desktop: desktop}
+func NewRoutingRuleService(settings *SettingsService, adapters *AdapterService) *RoutingRuleService {
+	return &RoutingRuleService{settings: settings, adapters: adapters}
 }
 
 func (s *RoutingRuleService) Snapshot() (RoutingSnapshot, error) {
@@ -376,7 +372,7 @@ func routingRevision(settings AppSettings) string {
 	return fmt.Sprintf("%x", sha256.Sum256(data))
 }
 
-// SaveOrderedChecked prevents a stale desktop draft from overwriting external AI edits.
+// SaveOrderedChecked prevents a stale desktop draft from overwriting concurrent changes.
 func (s *RoutingRuleService) SaveOrderedChecked(rules []RoutingRule, order []string, revision string) (RoutingSnapshot, error) {
 	routingMutationMu.Lock()
 	defer routingMutationMu.Unlock()
@@ -449,18 +445,9 @@ func (s *RoutingRuleService) ListProcessChoices() ([]RunningProcess, error) {
 	return listRunningProcessChoices()
 }
 
-func (s *RoutingRuleService) Import() (RoutingSnapshot, error) {
-	path, err := s.desktop.OpenJSONFile("导入 HypoMux 分流规则")
-	if err != nil {
-		return RoutingSnapshot{}, fmt.Errorf("打开导入文件失败：%w", err)
-	}
-	if path == "" {
-		return s.Snapshot()
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return RoutingSnapshot{}, fmt.Errorf("读取规则文件失败：%w", err)
-	}
+// ImportContent parses bytes already selected by the user in the UI.
+func (s *RoutingRuleService) ImportContent(content string) (RoutingSnapshot, error) {
+	data := []byte(content)
 	rules, err := parseRoutingBackup(data)
 	if err != nil {
 		return RoutingSnapshot{}, err
@@ -480,11 +467,7 @@ func (s *RoutingRuleService) Import() (RoutingSnapshot, error) {
 	return RoutingSnapshot{Rules: rules, Outbounds: outbounds, MatchOrder: order}, nil
 }
 
-func (s *RoutingRuleService) Export(rules []RoutingRule) (string, error) {
-	return s.ExportOrdered(rules, routingMatchOrder(s.settings.Get()))
-}
-
-func (s *RoutingRuleService) ExportOrdered(rules []RoutingRule, order []string) (string, error) {
+func (s *RoutingRuleService) ExportContent(rules []RoutingRule, order []string) (string, error) {
 	if !validMatchOrder(order) {
 		return "", fmt.Errorf("匹配顺序无效")
 	}
@@ -492,16 +475,6 @@ func (s *RoutingRuleService) ExportOrdered(rules []RoutingRule, order []string) 
 	normalized, err := normalizeRulesStrict(rules)
 	if err != nil {
 		return "", err
-	}
-	path, err := s.desktop.SaveJSONFile("导出 HypoMux 分流规则", "hypomux-rules.json")
-	if err != nil {
-		return "", fmt.Errorf("打开导出位置失败：%w", err)
-	}
-	if path == "" {
-		return "", nil
-	}
-	if filepath.Ext(path) == "" {
-		path += ".json"
 	}
 	payload := struct {
 		Format     string        `json:"format"`
@@ -514,10 +487,7 @@ func (s *RoutingRuleService) ExportOrdered(rules []RoutingRule, order []string) 
 	if err != nil {
 		return "", fmt.Errorf("生成规则备份失败：%w", err)
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return "", fmt.Errorf("导出规则失败：%w", err)
-	}
-	return path, nil
+	return string(data), nil
 }
 
 func parseRoutingBackup(data []byte) ([]RoutingRule, error) {

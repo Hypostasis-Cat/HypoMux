@@ -39,7 +39,7 @@ export type AppearanceSettings = {
   motion: MotionMode;
 };
 
-export type AppearancePresetId = "fluent-solid" | "windows-mica" | "pure-performance";
+export type AppearancePresetId = "aqua" | "fluent-solid" | "windows-mica" | "pure-performance";
 
 export type AppearancePreset = {
   id: AppearancePresetId;

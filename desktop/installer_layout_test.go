@@ -453,7 +453,7 @@ func TestPreviewPublishingIsIsolatedFromStable(t *testing.T) {
 }
 
 func TestApplicationIdentityAndSingleInstanceAreStable(t *testing.T) {
-	mainData, err := os.ReadFile("main.go")
+	mainData, err := os.ReadFile("cmd/hypomux-ui/main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -534,85 +534,38 @@ func TestFrontendUsesWailsV3RuntimeDetection(t *testing.T) {
 	}
 }
 
-func TestHomeEngineStatePersistsAcrossPageNavigation(t *testing.T) {
-	appData, err := os.ReadFile("frontend/src/App.tsx")
+// Runtime event delivery and page lifetime are exercised by the frontend
+// and Agent suites. Here we verify the deployment boundary that connects them.
+func TestDesktopFrontendUsesAgentBridge(t *testing.T) {
+	services, err := os.ReadFile("frontend/src/platform/services.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
-	shellData, err := os.ReadFile("frontend/src/components/shell/AppShell.tsx")
+	source := string(services)
+	if !strings.Contains(source, "desktop/internal/ui.Bridge.Invoke") || strings.Contains(source, "bindings/") {
+		t.Fatal("desktop requests must pass through the Agent bridge")
+	}
+	agent, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	homeData, err := os.ReadFile("frontend/src/pages/HomePage.tsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	connectionsData, err := os.ReadFile("frontend/src/pages/ConnectionsPage.tsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	appSource := string(appData)
-	shellSource := string(shellData)
-	homeSource := string(homeData)
-	connectionsSource := string(connectionsData)
-	for _, required := range []string{
-		`persistentPage="home"`,
-		`persistentChildren={(`,
-		`<HomePage`,
-		`onNavigate={navigate}`,
-		`onAdapterRuntimeChange={setConnectionAdapters}`,
-		`adapterRuntime={connectionAdapters}`,
-		`hidden={page !== persistentPage}`,
-		`page !== persistentPage && page !== "assistant" ? (`,
-		`hidden={aiEnabled === true && page === "assistant"}`,
-	} {
-		if !strings.Contains(appSource+shellSource, required) {
-			t.Fatalf("persistent home-page state wiring is missing %q", required)
-		}
-	}
-	if strings.Contains(appSource, `: <HomePage onNavigate={navigate} />}`) {
-		t.Fatal("HomePage is still conditionally mounted and will lose an in-flight engine transition")
-	}
-	if !strings.Contains(homeSource, `engine.loading ? undefined : engine.adapters`) {
-		t.Fatal("HomePage does not propagate its authoritative adapter telemetry after loading")
-	}
-	if strings.Contains(connectionsSource, `appServices.engine.snapshot()`) ||
-		strings.Contains(connectionsSource, `setAdapterRuntime`) {
-		t.Fatal("ConnectionsPage must reuse HomePage telemetry instead of sampling engine state")
+	if strings.Contains(string(agent), "pkg/application") || strings.Contains(string(agent), "frontend/dist") {
+		t.Fatal("the always-on Agent must be independent of WebView")
 	}
 }
 
-func TestHomeThroughputUsesLightweightFastTelemetryAndSynchronizedLayers(t *testing.T) {
-	stateData, err := os.ReadFile("frontend/src/state/useEngineState.ts")
+func TestHomeTelemetryExcludesConnectionDetails(t *testing.T) {
+	engine, err := os.ReadFile("internal/services/engine.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	engineData, err := os.ReadFile("internal/services/engine.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	cssData, err := os.ReadFile("frontend/src/app.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	stateSource := string(stateData)
-	engineSource := string(engineData)
-	css := strings.ReplaceAll(string(cssData), "\r\n", "\n")
-	for _, required := range []string{
-		`export const HOME_TELEMETRY_POLL_MS = 800`,
-		`}, HOME_TELEMETRY_POLL_MS);`,
-		`map[string]any{"include_connections": false}`,
-		`.throughput-line,` + "\n" + `.throughput-line-glow,` + "\n" + `.throughput-fill {`,
-		`transition: d 680ms cubic-bezier(0.22, 1, 0.36, 1);`,
-	} {
-		if !strings.Contains(stateSource+engineSource+css, required) {
-			t.Fatalf("home throughput synchronization is missing %q", required)
-		}
+	if !strings.Contains(string(engine), `map[string]any{"include_connections": false}`) {
+		t.Fatal("summary sampling must not require a full connection listing")
 	}
 }
 
 func TestFrontendFreshInstallAppearanceDefaults(t *testing.T) {
-	mainData, err := os.ReadFile("main.go")
+	mainData, err := os.ReadFile("cmd/hypomux-ui/main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -634,8 +587,8 @@ func TestFrontendFreshInstallAppearanceDefaults(t *testing.T) {
 	preset := string(presetData)
 	for _, required := range []string{
 		`schemaVersion: 3`,
-		`presetId: "windows-mica"`,
-		`mode: "system"`,
+		`presetId: "aqua"`,
+		`mode: "light"`,
 		`material: "mica"`,
 		`panelOpacity: 50`,
 		`panelBlur: 20`,
@@ -663,8 +616,8 @@ func TestFrontendFreshInstallAppearanceDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(settingsPageData), `close_to_tray: false`) {
-		t.Fatal("settings page fallback does not exit directly on close")
+	if !strings.Contains(string(settingsPageData), `close_to_tray: true`) {
+		t.Fatal("fresh installs should preserve the session when the UI closes")
 	}
 	settingsPage := string(settingsPageData)
 	for _, required := range []string{
@@ -693,13 +646,13 @@ func TestWindowsTaskManagerUsesProductName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mainData, err := os.ReadFile("main.go")
+	mainData, err := os.ReadFile("cmd/hypomux-ui/main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for path, source := range map[string]string{
 		"build/windows/info.json": string(infoData),
-		"main.go":                 string(mainData),
+		"cmd/hypomux-ui/main.go":  string(mainData),
 	} {
 		if !strings.Contains(source, `Description": "HypoMux"`) &&
 			!strings.Contains(source, `Description: "HypoMux"`) {

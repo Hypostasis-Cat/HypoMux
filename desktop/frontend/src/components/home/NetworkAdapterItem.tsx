@@ -1,16 +1,14 @@
 import { useEffect, useState } from "react";
-import { Button, Checkbox, Input, Tooltip } from "@fluentui/react-components";
+import { Button, Input, Tooltip } from "@fluentui/react-components";
 import {
   Add16Regular,
   Warning16Regular,
   ArrowDownload20Regular,
   ArrowUpload20Regular,
-  PlugConnected20Regular,
-  Router24Regular,
   Subtract16Regular,
-  Wifi124Regular,
 } from "@fluentui/react-icons";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
+import { Sparkline } from "./ThroughputDisplay";
 import { NetworkHealthBadge } from "./NetworkHealthBadge";
 import { useI18n } from "../../i18n/i18n";
 
@@ -27,6 +25,7 @@ export function NetworkAdapterItem({
   disabled,
   aggregating = false,
   telemetryUnavailable = false,
+  expanded = false,
   feedback,
   feedbackToken,
   onOpenConnections,
@@ -39,6 +38,7 @@ export function NetworkAdapterItem({
   disabled: boolean;
   aggregating?: boolean;
   telemetryUnavailable?: boolean;
+  expanded?: boolean;
   feedback?: AdapterFeedback["status"];
   feedbackToken?: AdapterFeedback;
   onOpenConnections: () => void;
@@ -74,72 +74,52 @@ export function NetworkAdapterItem({
     setInputValue(String(normalized));
     onWeightChange(normalized);
   };
+  const wifi = adapter.kind === "wifi";
+  const address = [adapter.address, adapter.source_ipv6 && `IPv6 ${adapter.source_ipv6}`].filter(Boolean);
+  const linkLabel = text(`查看 ${adapter.name} 的活动连接`, `View active connections for ${adapter.name}`);
+  const alert = ["failed", "cooldown", "unstable"].includes(adapter.health);
+  const inactive = !adapter.selected;
   return (
-    <article
-      className={`network-adapter hm-card${adapter.selected ? " is-selected" : " is-muted"}${disabled ? " is-selection-disabled" : " is-selectable"}${visualFeedback ? ` has-${visualFeedback}` : ""}`}
+    <article className={`link-row${inactive ? " is-muted" : ""}${weighted ? " has-weight" : ""}${visualFeedback ? ` has-${visualFeedback}` : ""}`}
+      data-kind={wifi ? "wifi" : adapter.is_virtual ? "virtual" : "ethernet"}
       aria-busy={feedback === "pending"}
-      onClick={toggleSelection}
-    >
+      onClick={() => { if (window.getSelection()?.isCollapsed !== false) toggleSelection(); }}>
       {visualFeedback && <span key={resultSignal.sequence} className={`adapter-operation-glow is-${visualFeedback}`} aria-hidden="true" />}
       <span className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{feedback ? `${adapter.name}: ${feedbackLabel}` : ""}</span>
-      <div className="adapter-primary">
-        <span className="adapter-selection-control" onClick={(event) => event.stopPropagation()}>
-          <Checkbox
-            checked={adapter.selected}
-            disabled={disabled}
-            onChange={(_, data) => onSelectedChange(data.checked === true)}
-            aria-label={`${adapter.selected ? text("停用", "Disable") : text("启用", "Enable")} ${adapter.name}`}
-          />
+      <div className="link-main">
+        <span className="link-icon" title={feedback ? feedbackLabel : adapter.description}>
+          <svg className="adapter-device-icon" viewBox="0 0 32 32" aria-hidden="true">
+            {wifi ? <>
+              <path d="M2 11c7.7-7.7 20.3-7.7 28 0M6.5 15.7a13.4 13.4 0 0 1 19 0M11 20.4a7.1 7.1 0 0 1 10 0" />
+              <circle cx="16" cy="25" r="2.3" fill="currentColor" stroke="none" />
+            </> : <path d="M5 5h22a2 2 0 0 1 2 2v13h-5v4h-4v4h-8v-4H8v-4H3V7a2 2 0 0 1 2-2Zm4 1v6m4.7-6v6m4.6-6v6M23 6v6" />}
+          </svg>
+          {visualFeedback && (
+            <span key={resultSignal.sequence} className={`adapter-operation-icon is-${visualFeedback}`} aria-hidden="true">
+              {visualFeedback === "pending" ? <span className="adapter-operation-ring" />
+                : visualFeedback === "error" ? <Warning16Regular />
+                  : <svg viewBox="0 0 24 24" fill="none"><path d="m5 12 4 4 10-10" /></svg>}
+            </span>
+          )}
         </span>
-        <Tooltip content={feedback ? feedbackLabel : text("网络适配器", "Network adapter")} relationship="description">
-          <span className="adapter-icon">
-            <span className="adapter-device-icon" aria-hidden="true">{adapter.kind === "wifi" ? <Wifi124Regular /> : <Router24Regular />}</span>
-            {visualFeedback && (
-              <span key={resultSignal.sequence} className={`adapter-operation-icon is-${visualFeedback}`} aria-hidden="true">
-                {visualFeedback === "pending" ? <span className="adapter-operation-ring" />
-                  : visualFeedback === "error" ? <Warning16Regular />
-                    : <svg viewBox="0 0 24 24" fill="none"><path d="m5 12 4 4 10-10" /></svg>}
-              </span>
-            )}
-          </span>
-        </Tooltip>
-        <span className="adapter-name">
+        <span className="link-name">
           <strong title={adapter.name}>{adapter.name}</strong>
-          <span title={[adapter.address, adapter.source_ipv6].filter(Boolean).join(" · ")}>{[adapter.address, adapter.source_ipv6 && `IPv6 ${adapter.source_ipv6}`].filter(Boolean).join(" · ")}</span>
+          <span title={[adapter.address, adapter.source_ipv6].filter(Boolean).join(" · ")}>{address.join(" · ") || "—"}</span>
         </span>
+        {alert && !expanded && <NetworkHealthBadge health={adapter.health} />}
       </div>
-
-      <Tooltip
-        content={text(`查看 ${adapter.name} 的活动连接`, `View active connections for ${adapter.name}`)}
-        relationship="description"
-      >
-        <button
-          type="button"
-          className="adapter-live"
-          aria-label={text(`查看 ${adapter.name} 的活动连接`, `View active connections for ${adapter.name}`)}
-          onClick={(event) => {
-            event.stopPropagation();
-            onOpenConnections();
-          }}
-        >
-          <span><ArrowDownload20Regular /><strong>{telemetryUnavailable ? "—" : formatRate(adapter.downloadBPS)}</strong><small>{text("下载", "Down")}</small></span>
-          <span><ArrowUpload20Regular /><strong>{telemetryUnavailable ? "—" : formatRate(adapter.uploadBPS)}</strong><small>{text("上传", "Up")}</small></span>
-          <span><PlugConnected20Regular /><strong>{telemetryUnavailable ? "—" : adapter.connections}</strong><small>{text("连接", "Conn")}</small></span>
-        </button>
-      </Tooltip>
-
-      <div className="adapter-quality">
-        <NetworkHealthBadge health={adapter.health} />
-        <div className="adapter-quality-values">
-          <span>{text("延迟", "Latency")} {adapter.latencyMS === undefined ? "—" : `${adapter.latencyMS.toLocaleString(locale, { maximumFractionDigits: 1, useGrouping: false })} ms`}</span>
-          <span>{text("ICMP 未回应", "ICMP non-response")} {adapter.lossRate === undefined ? "—" : `${adapter.lossRate.toLocaleString(locale, { maximumFractionDigits: 1, useGrouping: false })}%`}</span>
-          {adapter.address && <span>IPv4 {familyHealthLabel(adapter.ipv4Health)}</span>}
-          {adapter.source_ipv6 && <span>IPv6 {familyHealthLabel(adapter.ipv6Health)}</span>}
-        </div>
-      </div>
-
-      <div className={`adapter-weight${weighted ? "" : " is-automatic"}`} onClick={(event) => event.stopPropagation()}>
-        {weighted ? <>
+      <button type="button" className="link-activity" aria-label={linkLabel} title={linkLabel}
+        onClick={event => { event.stopPropagation(); onOpenConnections(); }}>
+        <Sparkline samples={telemetryUnavailable ? [] : adapter.samples} />
+        <span className="link-rates">
+          <span><ArrowDownload20Regular aria-label={text("下载", "Down")} />{telemetryUnavailable ? "—" : formatRate(adapter.downloadBPS)}</span>
+          <span><ArrowUpload20Regular aria-label={text("上传", "Up")} />{telemetryUnavailable ? "—" : formatRate(adapter.uploadBPS)}</span>
+        </span>
+        <span className="link-count">{telemetryUnavailable ? "—" : adapter.connections}
+          <span>{text(" 个连接", adapter.connections === 1 ? " connection" : " connections")}</span>
+        </span>
+      </button>
+      {weighted && <div className="adapter-weight" onClick={event => event.stopPropagation()}>
         <div>
           <span>{t("home_bw_column")}</span>
           <strong title={text("新连接占比", "Share of new connections")} aria-label={text(`新连接占比 ${percentage}%`, `${percentage}% of new connections`)}>{percentage}%</strong>
@@ -192,11 +172,22 @@ export function NetworkAdapterItem({
             }}
           />
         </Tooltip>
-        </> : <div>
-          <span>{text("自动分配连接", "Automatic connection distribution")}</span>
-          <span>{text("无需设置权重", "No weights needed")}</span>
+      </div>}
+      <label className="link-toggle" onClick={event => event.stopPropagation()}>
+        <input type="checkbox" checked={adapter.selected} disabled={disabled}
+          onChange={event => onSelectedChange(event.currentTarget.checked)}
+          aria-label={`${adapter.selected ? text("停用", "Disable") : text("启用", "Enable")} ${adapter.name}`} />
+        <span aria-hidden="true" />
+      </label>
+      {(expanded || adapter.ipv4Health === "cooldown" || adapter.ipv6Health === "cooldown") &&
+        <div className="link-details" onClick={event => event.stopPropagation()}>
+          <NetworkHealthBadge health={adapter.health} />
+          {adapter.address && <span>IPv4 {familyHealthLabel(adapter.ipv4Health)}</span>}
+          {adapter.source_ipv6 && <span>IPv6 {familyHealthLabel(adapter.ipv6Health)}</span>}
+          <span>{text("延迟", "Latency")} {adapter.latencyMS === undefined ? "—" : `${adapter.latencyMS.toLocaleString(locale, { maximumFractionDigits: 1 })} ms`}</span>
+          <span>{text("ICMP 未回应", "ICMP non-response")} {adapter.lossRate === undefined ? "—" : `${adapter.lossRate.toLocaleString(locale, { maximumFractionDigits: 1 })}%`}</span>
+          <span title={adapter.description}>{adapter.description}</span>
         </div>}
-      </div>
     </article>
   );
 }

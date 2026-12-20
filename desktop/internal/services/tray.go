@@ -19,7 +19,9 @@ func (s *EngineService) TrayStatus() (TraySnapshot, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if _, err := s.client.Ensure(ctx); err != nil {
+	if s.client.Hello().ProtocolVersion == 0 {
+		state, err := s.Snapshot()
+		result.Phase = state.Phase
 		return result, err
 	}
 	var status engineStatusResult

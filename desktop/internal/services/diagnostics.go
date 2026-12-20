@@ -5,13 +5,10 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
 	"time"
-
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 )
 
 const diagnosticTargetIPv4 = "223.5.5.5"
@@ -73,7 +70,6 @@ type DiagnosticsService struct {
 	mu           sync.Mutex
 	settings     *SettingsService
 	adapters     *AdapterService
-	desktop      platform.DesktopHost
 	logs         *SupportLogStore
 	probe        diagnosticProbe
 	listAdapters func() ([]AdapterView, error)
@@ -90,12 +86,11 @@ type DiagnosticsService struct {
 func NewDiagnosticsService(
 	settings *SettingsService,
 	adapters *AdapterService,
-	desktop platform.DesktopHost,
 	logs *SupportLogStore,
 	natRunGuard func() error,
 ) *DiagnosticsService {
 	return &DiagnosticsService{
-		settings: settings, adapters: adapters, desktop: desktop, logs: logs,
+		settings: settings, adapters: adapters, logs: logs,
 		probe:        newDiagnosticProbe(),
 		natRunGuard:  natRunGuard,
 		detectNAT:    detectAdapterNAT,
@@ -383,27 +378,14 @@ func (s *DiagnosticsService) ExportLogs() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("读取诊断日志失败：%w", err)
 	}
-	path, err := s.desktop.SaveTextFile("导出 HypoMux 诊断日志", "hypomux-support.log")
-	if err != nil {
-		return "", fmt.Errorf("打开导出位置失败：%w", err)
-	}
-	if path == "" {
-		return "", nil
-	}
-	if filepath.Ext(path) == "" {
-		path += ".log"
-	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
-		return "", fmt.Errorf("写入诊断日志失败：%w", err)
+	return string(data), nil
+}
+func (s *DiagnosticsService) LogDirectory() (string, error) {
+	path := s.logs.Directory()
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		return "", err
 	}
 	return path, nil
-}
-
-func (s *DiagnosticsService) OpenLogDirectory() error {
-	if err := os.MkdirAll(s.logs.Directory(), 0o755); err != nil {
-		return fmt.Errorf("创建日志目录失败：%w", err)
-	}
-	return s.desktop.OpenDirectory(s.logs.Directory())
 }
 
 func (s *DiagnosticsService) Shutdown() {

@@ -10,7 +10,7 @@ info:
   productIdentifier: "io.hypomux.desktop"
   description: "HypoMux"
   copyright: "Copyright 2026 HypoMux contributors"
-  comments: "HypoMux Wails v3 desktop client"
+  comments: "HypoMux for Windows"
   version: "2.9.0-beta.1"
   # cfBundleIconName: "appicon" # The macOS icon name in Assets.car icon bundles (optional)
   #                               # Should match the name of your .icon file without the extension

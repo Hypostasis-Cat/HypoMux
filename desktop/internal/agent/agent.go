@@ -1,0 +1,237 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/session"
+)
+
+type Host struct {
+	Show       func() error
+	Quit       func()
+	CancelBoot func()
+	Approve    func(context.Context, string) bool
+}
+
+// Agent owns one set of application services, regardless of how many clients
+// are connected. Construction must follow successful single-instance election.
+type Agent struct {
+	router      *Router
+	host        Host
+	Settings    *services.SettingsService
+	Adapters    *services.AdapterService
+	Engine      *services.EngineService
+	Logs        *services.SupportLogStore
+	diagnostics *services.DiagnosticsService
+	mtu         *services.MTUService
+	state       *observe.Store
+	operations  *session.Manager
+	closing     atomic.Bool
+	quitSignal  chan struct{}
+	cancel      context.CancelFunc
+	workers     sync.WaitGroup
+	approving   atomic.Bool
+}
+
+func New(host Host) (*Agent, error) {
+	settings := services.NewSettingsService()
+	if err := settings.StartupError(); err != nil {
+		return nil, fmt.Errorf("无法安全加载配置 %s，已保留原文件：%w", settings.StartupErrorPath(), err)
+	}
+	adapters := services.NewAdapterService(settings)
+	logs := services.NewSupportLogStore()
+	blocked := services.NewBlockedDomainService(settings)
+	engine := services.NewEngineServiceWithDomains(settings, adapters, blocked, logs)
+	d := services.NewDiagnosticsService(settings, adapters, logs, nil)
+	mtu := services.NewMTUService(engine, settings)
+	initial, _ := engine.Snapshot()
+	ctx, cancel := context.WithCancel(context.Background())
+	a := &Agent{
+		router: NewRouter(), host: host, Settings: settings, Adapters: adapters, Engine: engine, Logs: logs,
+		diagnostics: d, mtu: mtu, state: observe.New(initial), cancel: cancel, quitSignal: make(chan struct{}),
+	}
+	a.operations = session.New(a.state.Refresh)
+	a.registerControl()
+	a.registerDesktop(desktopServices{
+		diagnostics: d, mtu: mtu, blocked: blocked,
+		routing:  services.NewRoutingRuleService(settings, adapters),
+		ruleSets: services.NewRuleSetService(settings, adapters),
+		updater:  services.NewUpdaterServiceWithSettings(settings, host.Quit),
+	})
+	a.workers.Go(func() { a.state.Run(ctx, engine.Snapshot) })
+	a.workers.Go(func() {
+		ticker := time.NewTicker(5 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				engine.CheckConnectivity(ctx)
+			}
+		}
+	})
+	return a, nil
+}
+
+func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) control.Response {
+	if a.closing.Load() {
+		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("closing", "后台正在退出")}
+	}
+	return a.router.Handle(ctx, p, r)
+}
+
+func (a *Agent) State() observe.View { return a.state.Read() }
+
+func (a *Agent) registerControl() {
+	on := a.router.register
+	all := []control.Role{control.Desktop, control.Launcher, control.CLI, control.MCP}
+	on("agent.show", zero(func() (any, error) { return nil, a.host.Show() }), control.Launcher)
+	on("agent.wait", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+		if err := params(r); err != nil {
+			return nil, err
+		}
+		select {
+		case <-a.quitSignal:
+			return true, nil
+		case <-ctx.Done():
+			return false, ctx.Err()
+		case <-time.After(12 * time.Second):
+			return false, nil
+		}
+	})
+	on("agent.ping", get(func() bool { return true }), control.Launcher, control.Desktop)
+	on("agent.quit", get(func() bool { a.host.Quit(); return true }), control.Launcher, control.Desktop)
+	on("state.get", get(func() services.EngineSnapshot { return a.State().Snapshot }))
+	on("state.view", get(a.State))
+	on("state.wait", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+		var since uint64
+		if err := params(r, &since); err != nil {
+			return nil, err
+		}
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return a.state.Wait(wait, since), nil
+	})
+	on("network.start", a.network, all...)
+	on("network.stop", a.network, all...)
+	on("operation.get", func(ctx context.Context, p control.Peer, r control.Request) (any, error) {
+		var id string
+		var wait bool
+		if err := params(r, &id, &wait); err != nil {
+			return nil, err
+		}
+		return a.operations.Get(ctx, p.Role, id, wait)
+	}, all...)
+	on("operation.current", get(a.operations.Current))
+	a.registerAutomation()
+}
+
+func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) (any, error) {
+	if r.AgentID != a.router.id {
+		return nil, control.Failure("stale", "请先核对后台身份再执行命令")
+	}
+	if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
+		return prior, err
+	}
+	settings := a.Settings.Cached()
+	mode := settings.Mode
+	start := r.Method == "network.start"
+	if start && p.Role == control.Desktop {
+		if err := params(r, &mode); err != nil {
+			return nil, err
+		}
+		if mode != "proxy" && mode != "tun" {
+			return nil, control.Failure("invalid", "不支持的聚合模式")
+		}
+	} else if err := params(r); err != nil {
+		return nil, err
+	}
+	if external(p.Role) {
+		message := "停止聚合，断开当前连接并还原网络设置"
+		if start {
+			message = fmt.Sprintf("按已保存设置启动 %s 聚合，使用 %d 张网卡", mode, len(settings.SelectedAdapterIDs))
+		}
+		if err := a.approve(ctx, p, message, settings); err != nil {
+			return nil, err
+		}
+	}
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if a.host.CancelBoot != nil {
+		a.host.CancelBoot()
+	}
+	return a.submit(p.Role, r, mode)
+}
+
+func (a *Agent) submit(role control.Role, r control.Request, mode string) (session.Operation, error) {
+	return a.operations.Submit(role, r, func(ctx context.Context) (any, error) {
+		var snap services.EngineSnapshot
+		var err error
+		if r.Method == "network.start" {
+			snap, err = a.Engine.StartContext(ctx, mode)
+		} else {
+			snap, err = a.Engine.Stop()
+		}
+		if err != nil {
+			return nil, err
+		}
+		a.state.Publish(snap)
+		if external(role) {
+			return publicStatus(snap), nil
+		}
+		return snap, nil
+	})
+}
+
+// Command is for the native tray and login startup only. They take the same
+// execution path and retain operation IDs, without relying on a WebView.
+func (a *Agent) Command(ctx context.Context, start bool, mode string) (services.EngineSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return services.EngineSnapshot{}, err
+	}
+	method := "network.stop"
+	if start {
+		method = "network.start"
+	}
+	req, _ := control.NewRequest(method)
+	op, err := a.submit(control.Launcher, req, mode)
+	if err != nil {
+		return services.EngineSnapshot{}, err
+	}
+	result, err := a.operations.Get(ctx, control.Launcher, op.ID, true)
+	if err != nil {
+		return services.EngineSnapshot{}, err
+	}
+	if result.Error != nil {
+		return services.EngineSnapshot{}, result.Error
+	}
+	return a.State().Snapshot, nil
+}
+
+func (a *Agent) Close() error {
+	if !a.closing.CompareAndSwap(false, true) {
+		return nil
+	}
+	if a.host.CancelBoot != nil {
+		a.host.CancelBoot()
+	}
+	close(a.quitSignal)
+	a.cancel()
+	a.diagnostics.Shutdown()
+	a.mtu.Cancel()
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+	defer cancel()
+	closeErr := a.operations.Close(ctx)
+	a.workers.Wait()
+	return errors.Join(closeErr, a.Engine.Close())
+}

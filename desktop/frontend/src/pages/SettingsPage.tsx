@@ -26,7 +26,6 @@ import {
 } from "@fluentui/react-icons";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { GlassSurface } from "../components/material/GlassSurface";
-import { savePreferences, useSkins } from "../components/ai/skins/store";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { PageHeader } from "../components/shell/PageHeader";
 import { ProxyChainDialog } from "../components/ProxyChainDialog";
@@ -36,7 +35,6 @@ import { SettingsSaveQueue, type SaveOutcome } from "../platform/settingsQueue";
 import { adapterListKey } from "../state/adapterRuntime";
 import { SYSTEM_PROXY_TAKEOVER_EVENT } from "../state/systemProxyTakeover";
 import { ADAPTER_VISIBILITY_EVENT } from "../state/adapterVisibility";
-import { publishAIAvailability } from "../state/aiAvailability";
 import { accentColours } from "../theme/appearance.presets";
 import { useAppearance } from "../theme/appearance.store";
 import { backgroundService } from "../theme/background.service";
@@ -48,7 +46,6 @@ import { SettingsNavigation, settingsCategories, useSettingsCategory } from "./S
 import { validDNSAddress, validDoHAddress, validDoTAddress } from "./dnsSettings";
 
 const emptySettings: CompleteAppSettings = {
-  ai_enabled: true,
   default_outbound: "aggregation",
   steam_cdn_enabled: false,
   mode: "tun",
@@ -63,7 +60,7 @@ const emptySettings: CompleteAppSettings = {
   force_tun_connectivity_bypass: false,
   blocked_domain_bypass: false,
   blocked_domain_expiry: true,
-  close_to_tray: false,
+  close_to_tray: true,
   hide_virtual_adapters: true,
   autostart: false,
   auto_start_engine: false,
@@ -253,12 +250,10 @@ export function SettingsPage({
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
   }, [networkDirty]);
-  const [savingCompanion, setSavingCompanion] = useState(false);
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
   const [configPath, setConfigPath] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
-  const { preferences: companionPreferences, loaded: companionLoaded } = useSkins(!loading && !loadFailed && settings.ai_enabled !== false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [saving, setSaving] = useState(false);
   const [wfpStatus, setWfpStatus] = useState("");
@@ -303,7 +298,7 @@ export function SettingsPage({
   adapterRuntimeRef.current = adapterRuntime;
 
   useEffect(() => {
-    settingsPageRef.current?.scrollTo?.({ top: 0 });
+    settingsPageRef.current?.querySelector(".settings-category-panel")?.scrollTo?.({ top: 0 });
   }, [category]);
   // Serialize settings persistence and track per-field ownership: concurrent
   // saves would otherwise let an earlier response overwrite a newer optimistic
@@ -375,7 +370,6 @@ export function SettingsPage({
         if (cancelled) return;
         if (revision === settingsRevision.current) {
           setSettings(current => saveQueue.mergeAuthoritative({ ...emptySettings, ...loaded }, current));
-          publishAIAvailability(loaded.ai_enabled !== false);
         }
         setConfigPath(path);
         setMigration(migrationStatus);
@@ -392,8 +386,8 @@ export function SettingsPage({
 
   useEffect(() => {
     const changed = () => setLoadRevision(value => value + 1);
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("hypomux:config-changed", changed);
+    return () => window.removeEventListener("hypomux:config-changed", changed);
   }, []);
 
   const save = (next: CompleteAppSettings, success: string | undefined, fields: string[]): Promise<boolean> => {
@@ -402,13 +396,11 @@ export function SettingsPage({
       setSaving(true);
       try {
         const persisted = await appServices.settings.update(next, fields);
-        publishAIAvailability(persisted.ai_enabled !== false);
         setLocale(persisted.language);
         notify(t("infobar_success"), success ?? text("设置已保存", "Settings saved"));
         return { ok: true as const, value: true, authoritative: persisted };
       } catch (error) {
         const restored = await appServices.settings.get().catch(() => settings);
-        publishAIAvailability(restored.ai_enabled !== false);
         setLocale(restored.language);
         notify(text("保存失败", "Save failed"), String(error), "error");
         return {
@@ -569,7 +561,6 @@ export function SettingsPage({
         const next = migrationDialog === "migrate"
           ? await appServices.settings.migrateLegacy()
           : await appServices.settings.rollbackLegacy();
-        publishAIAvailability(next.ai_enabled !== false);
         setLocale(next.language);
         setMigration(await appServices.settings.migrationStatus());
         notify(
@@ -600,38 +591,31 @@ export function SettingsPage({
 
   return (
     <main ref={settingsPageRef} className="settings-page" aria-busy={loading || saving}>
-      <PageHeader
-        kicker={text("偏好、外观与网络配置", "Preferences, appearance and network")}
-        title={t("settings_title")}
-        description={text(
-          "调整应用偏好，让 HypoMux 更合你的习惯。",
-          "Make HypoMux work the way you like.",
-        )}
-        actions={<div className="settings-save-feedback">
-          <span key={loading ? "loading" : loadFailed ? "error" : saving ? "saving" : networkDirty ? "dirty" : "synced"} className="save-state motion-inline-swap" data-error={loadFailed || undefined} role="status" aria-live="polite">{loading
-            ? text("正在读取…", "Loading…")
-            : loadFailed
-              ? text("配置未读取", "Settings unavailable")
-              : saving
-                ? text("正在保存…", "Saving…")
-                : networkDirty ? text("端口与 DNS 有未保存的更改", "Unsaved port and DNS changes") : text("配置已同步", "Settings synced")}</span>
-          {networkDirty && category !== "network" && <Button size="small" appearance="subtle" onClick={() => selectCategory("network")}>{text("去保存", "Review changes")}</Button>}
-          {category === "network" && <Button appearance="primary" icon={<Save20Regular />} disabled={loading || loadFailed || saving || !networkDirty} onClick={() => void saveNetwork()}>
-            {saving ? text("正在保存…", "Saving…") : text("保存端口与 DNS", "Save ports and DNS")}
-          </Button>}
-          {loadFailed && <Button size="small" appearance="subtle" icon={<ArrowSync20Regular />} onClick={() => setLoadRevision(value => value + 1)}>{text("重试", "Retry")}</Button>}
-        </div>}
-      />
-
       <div className="settings-workspace">
         <SettingsNavigation category={category} onSelect={selectCategory} networkDirty={networkDirty} text={text} />
         <div className="settings-category-body">
+          <PageHeader title={activeCategory.label}
+            actions={<div className="settings-save-feedback">
+              <span key={loading ? "loading" : loadFailed ? "error" : saving ? "saving" : networkDirty ? "dirty" : "synced"} className="save-state motion-inline-swap" data-error={loadFailed || undefined} role="status" aria-live="polite">{loading
+                ? text("正在读取…", "Loading…")
+                : loadFailed
+                  ? text("配置未读取", "Settings unavailable")
+                  : saving
+                    ? text("正在保存…", "Saving…")
+                    : networkDirty ? text("端口与 DNS 有未保存的更改", "Unsaved port and DNS changes") : text("配置已同步", "Settings synced")}</span>
+              {networkDirty && category !== "network" && <Button size="small" appearance="subtle" onClick={() => selectCategory("network")}>{text("去保存", "Review changes")}</Button>}
+              {category === "network" && <Button appearance="primary" icon={<Save20Regular />} disabled={loading || loadFailed || saving || !networkDirty} onClick={() => void saveNetwork()}>
+                {saving ? text("正在保存…", "Saving…") : text("保存端口与 DNS", "Save ports and DNS")}
+              </Button>}
+              {loadFailed && <Button size="small" appearance="subtle" icon={<ArrowSync20Regular />} onClick={() => setLoadRevision(value => value + 1)}>{text("重试", "Retry")}</Button>}
+            </div>}
+          />
           <div className="settings-category-panel" role="tabpanel" id="settings-category-panel"
             aria-labelledby={`settings-tab-${category}`} tabIndex={0}>
             <div className="settings-category-content" key={category}>
             <header className="settings-category-heading">
               <p>{category === "network"
-                  ? text("端口与 DNS 保存后重启聚合生效；系统代理开关即时保存。", "Save ports and DNS, then restart aggregation. The system proxy switch saves immediately.")
+                  ? text("保存端口与 DNS 后，重启聚合生效。系统代理开关即时保存。", "Save ports and DNS, then restart aggregation. The system proxy switch saves immediately.")
                   : activeCategory.description}</p>
               <span className="settings-persistence-label">{category === "network" ? text("手动保存", "Manual save") : category === "configuration" ? text("配置维护", "Maintenance") : text("自动保存", "Auto save")}</span>
             </header>
@@ -653,8 +637,8 @@ export function SettingsPage({
                   />
                 </SettingRow>
                 <SettingRow title={t("settings_close_behavior")} description={text(
-                  "关闭主窗口时隐藏到托盘，或直接退出并恢复运行状态",
-                  "Hide the main window to the tray, or exit and restore the active network state.",
+                  "关闭界面后，可让后台继续聚合，或同时停止聚合并恢复网络设置。",
+                  "Keep aggregation running in the background, or stop and restore network settings on close.",
                 )}>
                   <SettingDropdown
                     value={settings.close_to_tray ? "tray" : "exit"}
@@ -1047,29 +1031,6 @@ export function SettingsPage({
                 onClose={() => setProxyChainOpen(false)}
                 onEnableChainMode={() => patchAndSave({ system_proxy_takeover: false }, t("settings_system_proxy_takeover_off"))}
               />
-            </>}
-            {category === "ai" && <>
-              <SettingGroup title={text("AI 与小 Mux", "AI and Mux")}>
-                <SettingRow title={text("启用 AI 功能", "Enable AI features")}
-                  description={text("关闭 AI 对话、工具操作和外部 AI 连接，隐藏侧栏入口与小 Mux。模型配置与历史保留，已执行的修改不会撤销。", "Turn off AI chat and tool actions, disconnect external AI access, and hide the AI sidebar entry and Mux. Model settings and history are kept; completed changes are not undone.")}>
-                  <SettingSwitch checked={settings.ai_enabled !== false} disabled={loading || loadFailed || saving}
-                    onChange={enabled => void patchAndSave({ ai_enabled: enabled })} />
-                </SettingRow>
-                {!loading && !loadFailed && settings.ai_enabled !== false && <SettingRow title={text("显示 AI 小精灵", "Show AI companion")}
-                  description={text("在页面角落显示小精灵。隐藏后仍可从侧栏打开 AI 助手。", "Show the companion in the corner. You can still open AI Assistant from the sidebar when hidden.")}>
-                  <SettingSwitch checked={companionPreferences.visible !== false} disabled={!companionLoaded || savingCompanion}
-                    onChange={(visible) => {
-                      setSavingCompanion(true);
-                      void savePreferences({ visible }).catch((error) => {
-                        notify(text("无法保存小精灵设置", "Unable to save companion preference"), String(error), "error");
-                      }).finally(() => setSavingCompanion(false));
-                    }} />
-                </SettingRow>}
-                {!loading && !loadFailed && settings.ai_enabled !== false && <SettingRow title={text("模型与连接", "Models and connections")}
-                  description={text("管理 AI 服务、模型和连接方式。", "Manage AI providers, models and connections.")}>
-                  <Button onClick={() => window.dispatchEvent(new Event("hypomux:ai-settings"))}>{text("AI 助手设置", "AI assistant settings")}</Button>
-                </SettingRow>}
-              </SettingGroup>
             </>}
             {category === "advanced" && <>
               <SettingGroup title={text("全局规则", "Global routing")}>

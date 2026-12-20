@@ -30,6 +30,9 @@ func withTUNFallbackNotice(reason string, ipv4Only bool) string {
 }
 
 type engineStatusResult struct {
+	Proxy *struct {
+		Telemetry *telemetryResult `json:"telemetry"`
+	} `json:"proxy"`
 	Engine engineState `json:"engine"`
 }
 
@@ -131,6 +134,8 @@ type FamilyRuntimeHealth struct {
 }
 
 type EngineSnapshot struct {
+	StartedAt        time.Time        `json:"started_at"`
+	Stale            bool             `json:"stale,omitempty"`
 	Phase            string           `json:"phase"`
 	Mode             string           `json:"mode"`
 	Strategy         string           `json:"strategy,omitempty"`
@@ -196,6 +201,8 @@ type EngineService struct {
 	runtimeBindingMode     string
 	runtimeBindingNotice   string
 	runtimeBindingCancel   context.CancelFunc
+	recoveryIntent         uint64
+	compatCancel           context.CancelFunc
 	runtimeBindingRefresh  bool
 	runtimeBindingEnabled  bool
 	runtimeBindingRecovery *runtimeBindingRecovery
@@ -309,6 +316,9 @@ func newEngineService(
 	return service
 }
 
+// PreflightService is shared by explicit checks and the actual start.
+func (s *EngineService) PreflightService() *TunService { return s.tun }
+
 func (s *EngineService) consumeCoreEvents() {
 	events := s.client.Events()
 	done := s.client.Done()
@@ -316,8 +326,12 @@ func (s *EngineService) consumeCoreEvents() {
 		var event engineclient.Event
 		select {
 		case event = <-events:
+		case event = <-s.client.Logs():
 		case <-done:
 			return
+		}
+		if !s.client.Current(event) {
+			continue
 		}
 		switch event.Name {
 		case "dns.fallback_required":
@@ -340,15 +354,46 @@ func (s *EngineService) consumeCoreEvents() {
 	}
 }
 
+// A compatibility restart holds the same execution right as a rebind. It
+// cannot re-enable a session after the user's stop has revoked its intent.
+func (s *EngineService) recoverCompatibility(intent uint64) (error, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
+	defer cancel()
+	s.mu.Lock()
+	if intent != s.recoveryIntent || !s.runtimeBindingEnabled || s.closing {
+		s.mu.Unlock()
+		return context.Canceled, nil
+	}
+	s.compatCancel = cancel
+	s.mu.Unlock()
+	defer func() { s.mu.Lock(); s.compatCancel = nil; s.mu.Unlock() }()
+	if err := s.acquireLifecycle(ctx); err != nil {
+		return err, nil
+	}
+	defer s.releaseLifecycle()
+	if err := ctx.Err(); err != nil {
+		return err, nil
+	}
+	if _, err := s.stopLocked(ctx); err != nil {
+		return err, nil
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	_, err := s.startLocked(ctx, "tun")
+	return nil, err
+}
+
 func (s *EngineService) handleDNSFallback(event dnsFallbackEvent) {
 	s.mu.Lock()
 	settings := s.settings.Get()
-	if s.closing || settings.Mode != "tun" || settings.DNSPolicy == "custom" || event.Policy == "custom" || settings.DNSPolicy == "dot" || event.Policy == "dot" || s.dnsFallbackApplied || s.compatRestarting {
+	if s.closing || !s.runtimeBindingEnabled || settings.Mode != "tun" || settings.DNSPolicy == "custom" || event.Policy == "custom" || settings.DNSPolicy == "dot" || event.Policy == "dot" || s.dnsFallbackApplied || s.compatRestarting {
 		s.mu.Unlock()
 		return
 	}
 	s.dnsFallbackApplied = true
 	s.compatRestarting = true
+	intent := s.recoveryIntent
 	s.compatibilityNotice = ""
 	if s.logs != nil {
 		s.logs.RecordEvent("dns_compatibility", "restart_requested", map[string]any{
@@ -357,12 +402,14 @@ func (s *EngineService) handleDNSFallback(event dnsFallbackEvent) {
 	}
 	s.mu.Unlock()
 
-	_, stopErr := s.Stop()
-	_, startErr := s.Start("tun")
+	stopErr, startErr := s.recoverCompatibility(intent)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.compatRestarting = false
+	if s.recoveryIntent != intent {
+		return
+	}
 	if stopErr != nil || startErr != nil {
 		s.compatibilityNotice = "提示：DoH 兼容模式重启失败，聚合已停止；请检查日志后重试"
 		if s.logs != nil {
@@ -383,13 +430,14 @@ func (s *EngineService) handleDNSFallback(event dnsFallbackEvent) {
 func (s *EngineService) handleWFPCompatibility(status tunStatus) {
 	s.mu.Lock()
 	settings := s.settings.Get()
-	if s.closing || settings.Mode != "tun" || !settings.StrictRoute ||
+	if s.closing || !s.runtimeBindingEnabled || settings.Mode != "tun" || !settings.StrictRoute ||
 		s.wfpFallbackApplied || s.compatRestarting {
 		s.mu.Unlock()
 		return
 	}
 	s.wfpFallbackApplied = true
 	s.compatRestarting = true
+	intent := s.recoveryIntent
 	s.compatibilityNotice = ""
 	_ = s.settings.RememberWFPCompatibilityFailure(status.LastError)
 	if s.logs != nil {
@@ -399,12 +447,14 @@ func (s *EngineService) handleWFPCompatibility(status tunStatus) {
 	}
 	s.mu.Unlock()
 
-	_, stopErr := s.Stop()
-	_, startErr := s.Start("tun")
+	stopErr, startErr := s.recoverCompatibility(intent)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.compatRestarting = false
+	if s.recoveryIntent != intent {
+		return
+	}
 	if stopErr != nil || startErr != nil {
 		s.compatibilityNotice = "提示：WFP 兼容模式重启失败，聚合已停止；请检查日志后重试"
 		if s.logs != nil {
@@ -436,7 +486,7 @@ func isWFPCompatibilityError(message string) bool {
 
 func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	if phase := s.currentTransition(); phase != "" {
-		settings := s.settings.Get()
+		settings := s.settings.Cached()
 		return EngineSnapshot{
 			Phase: phase, Mode: settings.Mode, Weighted: settings.Weighted, Strategy: effectiveSchedulingStrategy(settings),
 			CoreConnected: s.client.Hello().ProtocolVersion != 0, SampledAt: time.Now(),
@@ -444,15 +494,30 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 	defer cancel()
-	hello, err := s.client.Ensure(ctx)
-	if err != nil {
-		return EngineSnapshot{}, err
+	hello := s.client.Hello()
+	if hello.ProtocolVersion == 0 {
+		settings := s.settings.Cached()
+		s.mu.Lock()
+		reason := s.proxyRecoveryNotice
+		if s.proxyRecoveryError != "" {
+			reason = "系统代理恢复失败：" + s.proxyRecoveryError
+		}
+		wasActive := s.runtimeBindingEnabled
+		s.mu.Unlock()
+		if wasActive {
+			return EngineSnapshot{}, errors.New("聚合核心失去连接，正在核对网络状态")
+		}
+		return EngineSnapshot{Phase: "stopped", Mode: settings.Mode, Strategy: effectiveSchedulingStrategy(settings), Weighted: settings.Weighted, Reason: reason, SampledAt: time.Now()}, nil
+	}
+	var quarantineToken uint64
+	if s.blockedDomains != nil {
+		quarantineToken = s.blockedDomains.runtimeSampleToken()
 	}
 	var status engineStatusResult
 	if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
 		return EngineSnapshot{}, fmt.Errorf("读取聚合核心状态失败：%w", err)
 	}
-	settings := s.settings.Get()
+	settings := s.settings.Cached()
 	snapshot := EngineSnapshot{
 		Phase: status.Engine.State, Mode: settings.Mode, Weighted: settings.Weighted, Strategy: effectiveSchedulingStrategy(settings), Reason: status.Engine.Reason,
 		CoreConnected: true, CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated,
@@ -472,7 +537,7 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	}
 	snapshot.IPv4OnlyFallback = s.ipv4OnlyFallback && status.Engine.State == "running"
 	snapshot.Reason = withTUNFallbackNotice(snapshot.Reason, snapshot.IPv4OnlyFallback)
-	if status.Engine.State != "running" {
+	if status.Engine.State != "running" && status.Engine.State != "degraded" {
 		s.last = telemetrySample{}
 		s.lastCDNLog = time.Time{}
 		s.lastPerformanceLog = time.Time{}
@@ -480,14 +545,11 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 		return snapshot, nil
 	}
 	s.mu.Unlock()
-	var quarantineToken uint64
-	if s.blockedDomains != nil {
-		quarantineToken = s.blockedDomains.runtimeSampleToken()
+	telemetry, err := sampleTelemetry(ctx, status, s.client.Request)
+	if err != nil {
+		return EngineSnapshot{}, err
 	}
-	var telemetry telemetryResult
-	if err := s.client.Request(ctx, "engine.telemetry", map[string]any{"include_connections": false}, &telemetry); err != nil {
-		return EngineSnapshot{}, fmt.Errorf("读取聚合遥测失败：%w", err)
-	}
+	snapshot.StartedAt = telemetry.StartedAt
 	s.mu.Lock()
 	logCDN := s.logs != nil && telemetry.SteamCDN.Enabled && time.Since(s.lastCDNLog) >= 10*time.Second
 	if logCDN {
@@ -554,16 +616,23 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 	if s.blockedDomains != nil && settings.BlockedDomainBypass {
 		syncDomainQuarantines(ctx, s.client.Request, s.blockedDomains, hello.Capabilities, settings.BlockedDomainExpiry, quarantineToken, telemetry)
 	}
+	return snapshot, nil
+}
+
+// CheckConnectivity runs on the Agent's slower schedule, never in a snapshot
+// handler. Discard probes when stop or reassignment retired the endpoint.
+func (s *EngineService) CheckConnectivity(ctx context.Context) {
+	settings := s.settings.Cached()
 	shouldCheckTUN := false
 	s.mu.Lock()
-	if settings.Mode == "tun" && !settings.ForceTUNBypass && time.Since(s.lastTUNHealthCheck) >= 30*time.Second {
+	if s.runtimeBindingEnabled && s.tunAggregationEndpoint != "" && settings.Mode == "tun" && !settings.ForceTUNBypass && time.Since(s.lastTUNHealthCheck) >= 30*time.Second {
 		s.lastTUNHealthCheck = time.Now()
 		shouldCheckTUN = true
 	}
 	s.mu.Unlock()
 	if shouldCheckTUN {
 		s.recordTUNNetworkEnvironment(false)
-		probeContext, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+		probeContext, cancel := context.WithTimeout(ctx, 12*time.Second)
 		s.mu.Lock()
 		aggregationEndpoint := s.tunAggregationEndpoint
 		dnsBootstrap := s.tunDNSBootstrap
@@ -580,6 +649,13 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 				Stage: "aggregation_data", Endpoint: "aggregation-channel", Outbound: "aggregation", Error: tunErr.Error(),
 			}}}
 		}
+		s.mu.Lock()
+		active := s.runtimeBindingEnabled && s.tunAggregationEndpoint == aggregationEndpoint && s.transitionPhase == ""
+		s.mu.Unlock()
+		if !active || ctx.Err() != nil {
+			cancel()
+			return
+		}
 		if s.logs != nil && len(tunReport.Checks) > 0 {
 			s.logs.RecordEvent("tun_connectivity", "watchdog_check", map[string]any{
 				"checks": tunReport.Checks, "error": errorText(tunErr),
@@ -588,12 +664,19 @@ func (s *EngineService) Snapshot() (EngineSnapshot, error) {
 		cancel()
 		// Public endpoints and adapter-bound probes can be blocked independently
 		// of user traffic. They are diagnostic evidence, never a stop command.
-		notice := s.recordTUNConnectivityOutcome(tunErr)
-		if notice != "" {
-			snapshot.Reason = withTUNFallbackNotice(notice, snapshot.IPv4OnlyFallback)
-		}
+		s.recordTUNConnectivityOutcome(tunErr)
 	}
-	return snapshot, nil
+}
+
+func sampleTelemetry(ctx context.Context, status engineStatusResult, request func(context.Context, string, any, any) error) (telemetryResult, error) {
+	if status.Proxy != nil && status.Proxy.Telemetry != nil {
+		return *status.Proxy.Telemetry, nil
+	}
+	var telemetry telemetryResult
+	if err := request(ctx, "engine.telemetry", map[string]any{"include_connections": false}, &telemetry); err != nil {
+		return telemetryResult{}, fmt.Errorf("读取聚合遥测失败：%w", err)
+	}
+	return telemetry, nil
 }
 
 // RepairWFP is an explicit settings action. It never elevates the WebView2
@@ -646,17 +729,38 @@ func (s *EngineService) RepairWFP() (WFPRepairResult, error) {
 	return result, nil
 }
 
-func (s *EngineService) Start(mode string) (snapshot EngineSnapshot, returnErr error) {
+func (s *EngineService) Start(mode string) (EngineSnapshot, error) {
+	return s.StartContext(context.Background(), mode)
+}
+
+func (s *EngineService) StartContext(parent context.Context, mode string) (snapshot EngineSnapshot, returnErr error) {
 	if mode != "proxy" && mode != "tun" {
 		return EngineSnapshot{}, fmt.Errorf("不支持的运行模式：%s", mode)
 	}
-	s.cancelRuntimeBindingRefresh()
-	ctx, cancel := context.WithTimeout(context.Background(), 75*time.Second)
+	if err := parent.Err(); err != nil {
+		return EngineSnapshot{}, err
+	}
+	ctx, cancel := context.WithTimeout(parent, 75*time.Second)
 	defer cancel()
 	if err := s.acquireLifecycle(ctx); err != nil {
 		return EngineSnapshot{}, err
 	}
 	defer s.releaseLifecycle()
+	// Duplicate callers must never take down a working pool or reset its
+	// recovery eligibility while asking for the same mode.
+	if s.client.Hello().ProtocolVersion != 0 {
+		var status engineStatusResult
+		if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
+			return EngineSnapshot{}, err
+		}
+		if status.Engine.State == "running" || status.Engine.State == "degraded" {
+			if s.settings.Cached().Mode != mode {
+				return EngineSnapshot{}, errors.New("请先停止聚合再切换运行模式")
+			}
+			return s.Snapshot()
+		}
+	}
+	s.cancelRuntimeBindingRefresh()
 	return s.startLocked(ctx, mode)
 }
 
@@ -1238,9 +1342,12 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	if s.logs != nil {
 		s.logs.RecordEvent("engine", "stop_requested", nil)
 	}
-	hello, ensureErr := s.client.Ensure(ctx)
-	var firstError error
-	if ensureErr == nil {
+	hello := s.client.Hello()
+	connected := hello.ProtocolVersion != 0
+	// Restore the owned proxy before closing its listener. Never launch
+	// another Core merely to stop an idle or already lost session.
+	firstError := restoreSystemProxy()
+	if connected {
 		if slices.Contains(hello.Capabilities, "steam_cdn.configure") && s.logs != nil {
 			var status SteamCDNStatus
 			if err := s.client.Request(ctx, "steam_cdn.configure", map[string]any{}, &status); err == nil {
@@ -1253,23 +1360,21 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 		if err := s.client.Request(ctx, "tun.deactivate", nil, &tunResult); err != nil {
 			var remote *engineclient.RemoteError
 			if !errors.As(err, &remote) || remote.Code != "invalid_state" {
-				firstError = fmt.Errorf("停止 TUN 失败：%w", err)
+				firstError = errors.Join(firstError, fmt.Errorf("停止 TUN 失败：%w", err))
 			}
 		}
 		var stopResult any
 		if err := s.client.Request(ctx, "engine.stop", nil, &stopResult); err != nil {
 			var remote *engineclient.RemoteError
 			if !errors.As(err, &remote) || remote.Code != "invalid_state" {
-				if firstError == nil {
-					firstError = fmt.Errorf("停止聚合核心失败：%w", err)
-				}
+				firstError = errors.Join(firstError, fmt.Errorf("停止聚合核心失败：%w", err))
 			}
 		}
 	}
-	if err := restoreSystemProxy(); err != nil && firstError == nil {
-		firstError = err
-	}
 	s.mu.Lock()
+	if firstError == nil {
+		s.proxyRecoveryError = ""
+	}
 	s.last = telemetrySample{}
 	s.lastCDNLog = time.Time{}
 	s.lastPerformanceLog = time.Time{}
@@ -1292,11 +1397,9 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 		s.compatibilityNotice = ""
 	}
 	s.mu.Unlock()
-	if ensureErr != nil && firstError == nil {
-		firstError = ensureErr
-	}
+
 	snapshot := EngineSnapshot{
-		Phase: "stopped", Mode: s.settings.Get().Mode, Weighted: s.settings.Get().Weighted, Strategy: effectiveSchedulingStrategy(s.settings.Get()), CoreConnected: ensureErr == nil,
+		Phase: "stopped", Mode: s.settings.Get().Mode, Weighted: s.settings.Get().Weighted, Strategy: effectiveSchedulingStrategy(s.settings.Get()), CoreConnected: connected,
 		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(),
 	}
 	if s.logs != nil {
@@ -1312,11 +1415,13 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	return snapshot, errors.Join(firstError, hotspotErr)
 }
 
-func (s *EngineService) Shutdown() {
+func (s *EngineService) Shutdown() { _ = s.Close() }
+
+func (s *EngineService) Close() error {
 	s.mu.Lock()
 	s.closing = true
 	s.mu.Unlock()
-	_, _ = s.Stop()
+	_, stopErr := s.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	s.client.Shutdown(ctx)
@@ -1324,6 +1429,7 @@ func (s *EngineService) Shutdown() {
 	if s.bindingMonitorDone != nil {
 		<-s.bindingMonitorDone
 	}
+	return stopErr
 }
 
 func errorText(err error) string {

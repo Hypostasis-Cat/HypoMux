@@ -71,3 +71,32 @@ func TestRequestDeadlineInterruptsBlockedTransportWrite(t *testing.T) {
 		t.Fatalf("blocked write returned too late: %s", elapsed)
 	}
 }
+
+func TestQueuedEventsRespectConnectionAndLogBudget(t *testing.T) {
+	client := New()
+	session := &coreSession{}
+	client.session = session
+	for i := 0; i < cap(client.logs); i++ {
+		client.logs <- Event{origin: session, Name: "log.record"}
+	}
+	session.reader = bytes.NewBufferString("{\"event\":\"dns.fallback_required\"}\n")
+	session.close = func() error { return nil }
+	client.readLoop(session)
+	select {
+	case evt := <-client.Events():
+		if client.Current(evt) {
+			t.Fatal("dead session event still valid")
+		}
+		client.session = &coreSession{}
+		if client.Current(evt) {
+			t.Fatal("old recovery crossed session boundary")
+		}
+	default:
+		t.Fatal("logs displaced a recovery event")
+	}
+	session.reader = bytes.NewBufferString("{\"event\":\"dns.fallback_required\"}\n")
+	client.readLoop(session)
+	if len(client.events) != 0 {
+		t.Fatal("retired session published an event")
+	}
+}

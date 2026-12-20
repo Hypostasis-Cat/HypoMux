@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { animate } from "motion/react";
-import { ArrowUpload20Regular, PlugConnected20Regular } from "@fluentui/react-icons";
 import { useI18n } from "../../i18n/i18n";
 import { prefersReducedMotion, springs } from "../../theme/motion";
 
@@ -8,14 +7,6 @@ type ThroughputPoint = { x: number; y: number };
 
 const CHART_TOP = 6;
 const CHART_BASELINE = 41;
-
-function niceCeiling(value: number) {
-  if (!Number.isFinite(value) || value <= 0) return 1;
-  const exponent = 10 ** Math.floor(Math.log10(value));
-  const normalized = value / exponent;
-  const step = normalized <= 1 ? 1 : normalized <= 2 ? 2 : normalized <= 5 ? 5 : 10;
-  return step * exponent;
-}
 
 function smoothValues(values: number[]) {
   const sanitized = values.map((value) => Number.isFinite(value) ? Math.max(0, value) : 0);
@@ -40,7 +31,7 @@ function createPath(points: ThroughputPoint[]) {
 
 export function createThroughputChart(values: number[]) {
   const smoothed = smoothValues(values.length >= 2 ? values : [0, ...(values.length === 0 ? [0] : values)]);
-  const scale = niceCeiling(Math.max(1, ...smoothed) * 1.12);
+  const scale = Math.max(1, ...smoothed) * 1.1;
   const points = smoothed.map((value, index) => {
     const ratio = Math.min(1, value / scale);
     return {
@@ -60,7 +51,7 @@ function useRollingNumber(value: number) {
   const [shown, setShown] = useState(value);
   const current = useRef(value);
   useEffect(() => {
-    if (!Number.isFinite(value) || prefersReducedMotion()) {
+    if (!Number.isFinite(value) || value === current.current || prefersReducedMotion()) {
       current.current = value;
       setShown(value);
       return;
@@ -77,77 +68,52 @@ function useRollingNumber(value: number) {
   return shown;
 }
 
-export function ThroughputDisplay({
-  download,
-  upload,
-  connections,
-  history,
-  active,
-  unavailable = false,
-}: {
-  download: number;
-  upload: number;
-  connections: number;
-  history: number[];
-  active: boolean;
-  unavailable?: boolean;
-}) {
-  const { locale, t } = useI18n();
-  const chartID = useId().replace(/:/g, "");
-  const { areaPath, linePath } = createThroughputChart(history);
-  const rollingDownload = useRollingNumber(download);
-  const fillID = `${chartID}-throughput-fill`;
-  const lineID = `${chartID}-throughput-line`;
-  const live = active && !unavailable;
+export function Sparkline({ samples = [] }: { samples?: number[] }) {
+  const id = useId().replace(/:/g, "");
+  const { linePath, areaPath } = createThroughputChart(samples.slice(-32));
   return (
-    <div className={live ? "throughput-display" : "throughput-display is-idle"}>
-      <div className="throughput-label">{t("home_total_speed")}</div>
-      <div className="throughput-value">
-        <strong>{unavailable ? "—" : Math.max(0, rollingDownload).toFixed(1)}</strong>
-        <span>MB/s</span>
+    <svg className="sparkline" viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true" data-empty={samples.length < 2}>
+      <defs>
+        <linearGradient id={id} x1="0" x2="0" y1="0" y2="1">
+          <stop stopColor="currentColor" stopOpacity=".34" />
+          <stop offset="1" stopColor="currentColor" stopOpacity=".02" />
+        </linearGradient>
+      </defs>
+      <path className="throughput-fill" d={areaPath} fill={`url(#${id})`} />
+      <path className="throughput-line-glow" d={linePath} vectorEffect="non-scaling-stroke" />
+      <path className="throughput-line" d={linePath} vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+}
+
+export function rateUnits(mib: number) {
+  if (!Number.isFinite(mib) || mib <= 0) return { number: 0, unit: "MB/s", digits: 1 };
+  if (mib >= 1024) return { number: mib / 1024, unit: "GB/s", digits: 2 };
+  if (mib >= 1) return { number: mib, unit: "MB/s", digits: mib >= 1000 ? 0 : 1 };
+  if (mib >= 1 / 1024) return { number: mib * 1024, unit: "KB/s", digits: 0 };
+  return { number: mib * 1024 * 1024, unit: "B/s", digits: 0 };
+}
+
+function Numeral({ number, digits }: { number: number; digits: number }) {
+  const shown = useRollingNumber(number);
+  return <strong>{Math.max(0, shown).toFixed(digits)}</strong>;
+}
+
+export function Rate({ direction, rate, unavailable }: { direction: "down" | "up"; rate: number; unavailable: boolean }) {
+  const { locale } = useI18n();
+  const down = direction === "down";
+  const label = locale === "en" ? (down ? "Download" : "Upload") : (down ? "下载" : "上传");
+  const { number, unit, digits } = rateUnits(rate);
+  return (
+    <div className={`throughput-display is-${direction}`}>
+      <div className="rate-label">
+        <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M10 3v14M3.5 10.5 10 17l6.5-6.5" /></svg>
+        {label}
       </div>
-      <div className="throughput-meta">
-        <span><ArrowUpload20Regular /> {unavailable ? "—" : upload.toFixed(1)} MB/s</span>
-        <span><PlugConnected20Regular /> {unavailable ? (locale === "en" ? "Connection count unknown" : "连接数未知") : locale === "en" ? `${connections} active connections` : `${connections} 个活动连接`}</span>
+      <div className="rate-value">
+        {unavailable ? <strong>—</strong> : <Numeral key={unit} number={number} digits={digits} />}
+        <span>{unit}</span>
       </div>
-      {live ? (
-        <svg className="throughput-graph" viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true">
-          <defs>
-            <linearGradient id={fillID} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="var(--hm-accent)" stopOpacity=".2" />
-              <stop offset="58%" stopColor="var(--hm-accent)" stopOpacity=".055" />
-              <stop offset="100%" stopColor="var(--hm-accent)" stopOpacity="0" />
-            </linearGradient>
-            <linearGradient id={lineID} x1="0" y1="0" x2="1" y2="0">
-              <stop offset="0%" stopColor="var(--hm-accent)" stopOpacity=".16" />
-              <stop offset="55%" stopColor="var(--hm-accent)" stopOpacity=".62" />
-              <stop offset="100%" stopColor="var(--hm-accent-strong)" stopOpacity=".96" />
-            </linearGradient>
-          </defs>
-          <g className="throughput-grid">
-            <line x1="0" x2="100" y1="13" y2="13" />
-            <line x1="0" x2="100" y1="27" y2="27" />
-            <line x1="0" x2="100" y1="41" y2="41" />
-          </g>
-          <path className="throughput-fill" d={areaPath} fill={`url(#${fillID})`} />
-          <path className="throughput-line-glow" d={linePath} />
-          <path className="throughput-line" d={linePath} stroke={`url(#${lineID})`} />
-        </svg>
-      ) : (
-        <div className="throughput-idle">
-          {/* The empty chart frame previews where live throughput will draw. */}
-          <svg className="throughput-idle-grid" viewBox="0 0 100 44" preserveAspectRatio="none" aria-hidden="true">
-            <g className="throughput-grid">
-              <line x1="0" x2="100" y1="13" y2="13" />
-              <line x1="0" x2="100" y1="27" y2="27" />
-              <line x1="0" x2="100" y1="41" y2="41" />
-            </g>
-          </svg>
-          <p>{unavailable
-            ? (locale === "en" ? "Live telemetry unavailable" : "实时统计暂不可用")
-            : locale === "en" ? "Start the network service to see live throughput here" : "启动网络服务后，这里会显示实时吞吐"}</p>
-        </div>
-      )}
     </div>
   );
 }

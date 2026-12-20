@@ -46,12 +46,7 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   builtinBackground: value.builtinBackground === "soft-bloom" ? "soft-bloom" : "soft-dots",
   material: value.material === "solid" ? "solid" : "mica",
   panelMaterial: value.panelMaterial === "solid" ? "solid" : "blur",
-  presetId:
-    value.presetId === "windows-mica" ||
-    value.presetId === "pure-performance" ||
-    value.presetId === "fluent-solid"
-      ? value.presetId
-      : "windows-mica",
+  presetId: getAppearancePreset(value.presetId).id,
   panelOpacity: clamp(value.panelOpacity, 0, 100),
   panelBlur: clamp(value.panelBlur, 0, 40),
   backgroundBlur: 0,
@@ -78,6 +73,7 @@ const getInitialAppearance = (): AppearanceSettings => {
 const applyDocumentTokens = (settings: AppearanceSettings, resolvedMode: ResolvedAppearance, accent: string) => {
   const root = document.documentElement;
   root.dataset.appearance = resolvedMode;
+  root.dataset.preset = settings.presetId;
   root.dataset.material = settings.material;
   root.dataset.panelMaterial = settings.panelMaterial;
   root.dataset.backgroundSource = settings.backgroundSource;

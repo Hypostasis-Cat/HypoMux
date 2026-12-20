@@ -1,0 +1,239 @@
+/* Window materials and the common toolbar. */
+:root {
+  --chrome-height: clamp(54px, 8vh, 67px);
+  --window-gutter: clamp(14px, 2.5vw, 36px);
+  --ui-font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI", sans-serif;
+  --display-font: -apple-system, BlinkMacSystemFont, "Segoe UI Variable Display", "Segoe UI", "Microsoft YaHei UI", sans-serif;
+  --ink: #1c2338;
+  --ink-secondary: #49536a;
+  --ink-muted: #606c83;
+  --hairline: rgb(59 81 132 / 12%);
+  --rim: rgb(255 255 255 / 84%);
+  --glass: rgb(255 255 255 / 54%);
+  --frost: rgb(255 255 255 / 78%);
+  --wash: rgb(246 250 255 / 34%);
+  --glass-shadow: 0 5px 14px rgb(43 74 142 / 7%), 0 1px 3px rgb(43 74 142 / 5%), inset 0 1px 0 var(--rim);
+  --focus-blue: color-mix(in srgb, var(--hm-accent), #003daa 12%);
+}
+
+[data-appearance="dark"] {
+  --ink: #f5f7ff;
+  --ink-secondary: #d0d9eb;
+  --ink-muted: #a1aec9;
+  --hairline: rgb(203 220 255 / 13%);
+  --rim: rgb(255 255 255 / 15%);
+  --glass: rgb(42 52 76 / 74%);
+  --frost: rgb(65 78 104 / 84%);
+  --wash: rgb(21 28 48 / 45%);
+  --glass-shadow: 0 6px 16px rgb(4 9 18 / 17%), inset 0 1px 0 var(--rim);
+  --focus-blue: color-mix(in srgb, var(--hm-accent), white 46%);
+}
+
+.hypomux-provider {
+  --fontFamilyBase: var(--ui-font);
+  font-family: var(--ui-font);
+  text-rendering: optimizeLegibility;
+}
+
+.app-shell {
+  isolation: isolate;
+  color: var(--ink);
+  font-family: var(--ui-font);
+}
+
+[data-material="mica"][data-background-source="system"] .app-shell {
+  background:
+    radial-gradient(ellipse 48% 84% at 1% 65%, rgb(209 213 255 / 46%), transparent 92%),
+    radial-gradient(ellipse 55% 53% at 96% 15%, rgb(229 217 255 / 65%), transparent 89%),
+    radial-gradient(ellipse 50% 65% at 98% 96%, rgb(175 214 255 / 51%), transparent),
+    radial-gradient(ellipse 50% 50% at 40% 0, rgb(200 231 255 / 61%), transparent),
+    linear-gradient(160deg, rgb(245 249 255 / 97%), rgb(248 249 255 / 94%) 54%, rgb(232 240 255 / 95%));
+}
+
+[data-appearance="dark"][data-material="mica"][data-background-source="system"] .app-shell {
+  background:
+    radial-gradient(ellipse 52% 74% at 12% 28%, rgb(48 80 141 / 31%), transparent),
+    radial-gradient(ellipse 54% 60% at 93% 44%, rgb(92 69 153 / 29%), transparent),
+    linear-gradient(145deg, rgb(26 34 54 / 97%), rgb(14 19 35 / 95%));
+}
+
+:is([data-background-source="local"], [data-background-source="builtin"], [data-background-source="gradient"]) .app-shell {
+  --glass: rgba(var(--hm-surface-secondary-rgb), max(.57, var(--hm-panel-opacity)));
+}
+
+.titlebar {
+  --wails-draggable: drag;
+  position: relative;
+  z-index: 3;
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  padding: 0 max(12px, calc(var(--window-gutter) - 7px));
+  border-bottom: 1px solid var(--hairline);
+  background-color: var(--wash);
+  box-shadow: inset 0 -1px var(--rim);
+  touch-action: none;
+}
+
+[data-material="mica"]:not([data-background-source="system"]) .titlebar {
+  backdrop-filter: blur(var(--hm-panel-blur)) saturate(var(--hm-panel-saturation));
+  background: var(--glass);
+}
+
+.titlebar[data-touch-window-drag], .titlebar[data-touch-window-drag] *,
+.titlebar button, .titlebar button *, .titlebar [data-no-window-drag] {
+  --wails-draggable: no-drag;
+}
+
+.titlebar button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+  cursor: default;
+  border: 0;
+  background: none;
+  touch-action: manipulation;
+}
+
+.titlebar-leading, .titlebar-actions, .nav-utilities {
+  display: flex;
+  align-items: center;
+}
+
+.titlebar-leading { gap: clamp(10px, 1.6vw, 24px); }
+.titlebar-actions { gap: 1px; }
+.titlebar .window-control { width: 21px; height: 30px; border-radius: 8px; }
+.window-control svg {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--dot);
+  box-shadow: inset 0 0 0 .85px rgb(0 0 0 / 10%), 0 1px 1px rgb(255 255 255 / 14%);
+  transition: transform var(--hm-motion-fast) var(--hm-spring-snappy);
+}
+.window-close { --dot: #ff6059; }
+.window-minimise { --dot: #ffbf2f; }
+.window-zoom { --dot: #2bce51; }
+.window-control path {
+  fill: none;
+  stroke: rgb(23 21 27 / 69%);
+  stroke-width: 1.45;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+.titlebar-actions:is(:hover, :focus-within) path { opacity: 1; }
+.titlebar .window-control:active svg { transform: scale(.84); }
+.titlebar-brand { gap: 9px; border-radius: 8px; }
+.titlebar-brand strong {
+  font: 680 18px/1 var(--display-font);
+  letter-spacing: -.6px;
+}
+.product-mark {
+  display: block;
+  width: 29px;
+  height: 29px;
+  filter: drop-shadow(0 2px 3px rgb(57 124 237 / 18%));
+  transition: opacity 150ms ease-out, transform var(--hm-spring-smooth-duration) var(--hm-spring-smooth);
+}
+.titlebar-brand:hover .product-mark { transform: scale(1.07); }
+.titlebar-brand:active .product-mark { transform: scale(.94); }
+.compact-navigation { display: contents; }
+.nav-track {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  height: clamp(36px, 5vh, 42px);
+  width: clamp(352px, 39vw, 466px);
+  padding: 3px;
+  border-radius: 100px;
+  background: color-mix(in srgb, var(--ink-secondary) 7%, var(--wash));
+  box-shadow: inset 0 0 0 1px rgb(115 135 185 / 9%), 0 1px var(--rim);
+}
+:lang(en) .nav-track { width: clamp(440px, 45vw, 500px); }
+.nav-lens {
+  position: absolute;
+  inset: 3px auto 3px 3px;
+  width: calc((100% - 6px) / 4);
+  border-radius: inherit;
+  background: linear-gradient(175deg, var(--frost), var(--glass)), var(--wash);
+  box-shadow: 0 3px 7px rgb(48 78 147 / 12%), 0 1px 2px rgb(42 73 140 / 9%), inset 0 0 0 1px var(--rim);
+  transition: transform var(--hm-spring-smooth-duration) var(--hm-spring-smooth), opacity 180ms ease-out;
+}
+.titlebar .nav-destination {
+  position: relative;
+  min-width: 0;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 560;
+  border-radius: 80px;
+  color: var(--ink-secondary);
+  transition: background 160ms ease, color 160ms ease, transform var(--hm-motion-normal) var(--hm-spring-snappy);
+}
+:lang(en) .nav-destination { font-size: 13px; gap: 5px; }
+.nav-destination svg, .nav-utilities button:first-child svg {
+  width: 19px;
+  height: 19px;
+  flex: none;
+  fill: none;
+  stroke: currentcolor;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-width: 1.85;
+}
+.nav-destination[aria-current] svg { animation: nav-icon-in var(--hm-spring-snappy-duration) var(--hm-spring-snappy); }
+.titlebar button[aria-current] { color: var(--focus-blue); }
+.nav-utilities { justify-self: end; gap: 5px; }
+.nav-utilities button {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  color: var(--ink-secondary);
+  transition: background 160ms ease, color 160ms ease, transform var(--hm-motion-normal) var(--hm-spring-snappy);
+}
+.nav-utilities button svg { width: 22px; height: 22px; }
+.nav-utilities button[aria-current] { background: var(--glass); box-shadow: var(--glass-shadow); }
+.nav-destination:hover:not([aria-current]), .nav-utilities button:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink-secondary) 7%, transparent);
+}
+.nav-destination:active, .nav-utilities button:active { transform: scale(.94); }
+.nav-utilities button:last-child svg { transition: transform var(--hm-spring-smooth-duration) var(--hm-spring-smooth); }
+.nav-utilities button:last-child:hover svg { transform: rotate(28deg); }
+.page-viewport { overflow: auto; }
+.skip-to-content {
+  position: absolute;
+  z-index: 10;
+  top: -100px;
+  left: var(--window-gutter);
+  padding: 6px 14px;
+  background: var(--frost);
+  border-radius: 9px;
+}
+.skip-to-content:focus { top: 8px; }
+@media (width < 895px) {
+  .titlebar-brand strong { display: none; }
+  .nav-utilities { gap: 0; }
+  .titlebar-leading { gap: 6px; }
+}
+@media (width < 730px) {
+  .nav-track, :lang(en) .nav-track { width: 288px; }
+  :lang(en) .nav-track span:not(.nav-lens) { display: none; }
+  .titlebar .nav-destination { gap: 4px; font-size: 13px; }
+}
+@media (height < 600px) {
+  :root { --chrome-height: 48px; }
+  .nav-track { height: 34px; }
+}
+@media (any-pointer: coarse) {
+  .titlebar .window-control { width: 26px; height: 36px; }
+  .window-control svg { width: 15px; height: 15px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .page-transition-layer.is-entering, .titlebar *, .titlebar *::before { animation: none !important; transition: none !important; }
+}
+:is([data-motion="reduced"], [data-motion="off"]) .titlebar * { animation: none !important; transition: none !important; }

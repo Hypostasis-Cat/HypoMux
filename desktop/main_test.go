@@ -58,8 +58,8 @@ func TestPrivilegeNormalizationPrecedesDesktopSideEffects(t *testing.T) {
 		t.Fatal("desktop entry point does not exit after a successful standard-permission relaunch")
 	}
 	for _, sideEffect := range []string{
-		"desktopplatform.WebView2Available",
-		"application.New(",
+		"control.Listen()",
+		"agent.New(",
 	} {
 		sideEffectAt := strings.Index(source, sideEffect)
 		if sideEffectAt < 0 || prepareAt >= sideEffectAt {
@@ -85,12 +85,12 @@ func TestOrdinaryStartupDoesNotRunDestructiveRecovery(t *testing.T) {
 			t.Fatalf("ordinary desktop startup still contains destructive recovery %q", forbidden)
 		}
 	}
-	if !strings.Contains(source, "SingleInstance:") {
+	if !strings.Contains(source, "control.Listen()") || !strings.Contains(source, "storage.Claim()") {
 		t.Fatal("desktop startup lost its single-instance boundary")
 	}
 }
 
-func TestElevatedCompatibilityFallbackDoesNotShowStartupModal(t *testing.T) {
+func TestPrivilegedLaunchCannotBecomeAgent(t *testing.T) {
 	sourceBytes, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
@@ -99,32 +99,32 @@ func TestElevatedCompatibilityFallbackDoesNotShowStartupModal(t *testing.T) {
 	if strings.Contains(source, "ShowElevationCompatibilityMessage") || strings.Contains(source, "MessageBoxW") {
 		t.Fatal("startup compatibility fallback must not show a modal message box")
 	}
-	if !strings.Contains(source, "desktop privilege compatibility fallback") {
-		t.Fatal("startup compatibility fallback must be recorded in the process log")
+	if !strings.Contains(source, "if launchSecurity.Elevated") || strings.Index(source, "launchSecurity.Elevated") > strings.Index(source, "runAgent(silent") {
+		t.Fatal("a privileged user agent must not start")
 	}
 }
 
-func TestTrayUsesPopupWithNativeFallback(t *testing.T) {
-	hostSource, err := os.ReadFile("internal/platform/wails/desktop.go")
+func TestDesktopAndAgentHaveSeparateLifetimes(t *testing.T) {
+	agent, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := strings.Join(strings.Fields(string(hostSource)), " ")
-	for _, required := range []string{
-		"menu := d.app.Menu.New()",
-		"d.trayStatus = menu.Add",
-		"d.tray.OnClick",
-		"d.tray.SetMenu(menu)",
-		"d.tray.OnRightClick",
-		"HideOnFocusLost: true",
-		"HiddenOnTaskbar: true",
-		"DisableFramelessWindowDecorations: true",
-		"CloseButtonState: application.ButtonHidden",
-		"d.tray.ShowMenu()",
-	} {
-		if !strings.Contains(host, required) {
-			t.Fatalf("tray popup or fallback is missing %q", required)
+	ui, err := os.ReadFile("cmd/hypomux-ui/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"application.New(", "WebView2Available", "/platform/wails"} {
+		if strings.Contains(string(agent), forbidden) {
+			t.Fatal("agent depends on UI", forbidden)
 		}
+	}
+	for _, forbidden := range []string{"NewEngineService", "NewSettingsService", "RestoreSystemProxy", "/engineclient"} {
+		if strings.Contains(string(ui), forbidden) {
+			t.Fatal("UI owns network state", forbidden)
+		}
+	}
+	if !strings.Contains(string(ui), "SingleInstance:") || !strings.Contains(string(agent), "tray.Run(") {
+		t.Fatal("missing native tray or single window boundary")
 	}
 }
 

@@ -1,0 +1,136 @@
+// Package observe publishes a single immutable network view to desktop,
+// tray and automation. Readers never sample the engine themselves.
+package observe
+
+import (
+	"context"
+	"sync"
+	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
+)
+
+type Point struct {
+	At       time.Time          `json:"at"`
+	Download float64            `json:"download_bps"`
+	Upload   float64            `json:"upload_bps"`
+	Links    map[string]float64 `json:"links"`
+}
+
+type View struct {
+	Sequence uint64                  `json:"sequence"`
+	Snapshot services.EngineSnapshot `json:"snapshot"`
+	History  []Point                 `json:"history,omitempty"`
+}
+
+const HistorySize = 60
+
+type Store struct {
+	mu       sync.Mutex
+	revision uint64
+	view     View
+	changed  chan struct{}
+	wake     chan struct{}
+}
+
+func New(initial services.EngineSnapshot) *Store {
+	return &Store{view: View{Sequence: 1, Snapshot: initial}, changed: make(chan struct{}), wake: make(chan struct{}, 1)}
+}
+
+func (s *Store) Read() View {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.view
+}
+
+// Wait returns the most recent full snapshot. Slow observers can skip samples
+// without maintaining a per-client queue or losing operation results.
+func (s *Store) Wait(ctx context.Context, sequence uint64) View {
+	s.mu.Lock()
+	if s.view.Sequence != sequence {
+		v := s.view
+		s.mu.Unlock()
+		return v
+	}
+	changed := s.changed
+	s.mu.Unlock()
+	select {
+	case <-ctx.Done():
+	case <-changed:
+	}
+	return s.Read()
+}
+
+func (s *Store) publishLocked(next services.EngineSnapshot) {
+	prev := s.view.Snapshot
+	if next.Phase == "stopped" || next.Phase == "starting" || !prev.StartedAt.Equal(next.StartedAt) || next.SessionBytes < prev.SessionBytes {
+		s.view.History = nil
+	}
+	if !next.Stale && (next.Phase == "running" || next.Phase == "degraded") && !next.SampledAt.IsZero() &&
+		(len(s.view.History) == 0 || next.SampledAt.After(s.view.History[len(s.view.History)-1].At)) {
+		point := Point{At: next.SampledAt, Download: next.DownloadBPS, Upload: next.UploadBPS, Links: make(map[string]float64, len(next.Adapters))}
+		for _, link := range next.Adapters {
+			point.Links[link.ID] = link.DownloadBPS
+		}
+		prior := s.view.History
+		if len(prior) >= HistorySize {
+			prior = prior[len(prior)-HistorySize+1:]
+		}
+		// Copy on publish because earlier snapshots may be in flight to a client.
+		s.view.History = append(append(make([]Point, 0, len(prior)+1), prior...), point)
+	}
+	s.view.Snapshot = next
+	s.view.Sequence++
+	close(s.changed)
+	s.changed = make(chan struct{})
+}
+
+// Publish invalidates any sample that started before this lifecycle commit.
+func (s *Store) Publish(next services.EngineSnapshot) {
+	s.mu.Lock()
+	s.revision++
+	s.publishLocked(next)
+	s.mu.Unlock()
+}
+
+func (s *Store) Refresh() {
+	s.mu.Lock()
+	s.revision++
+	s.mu.Unlock()
+	select {
+	case s.wake <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Store) sample(read func() (services.EngineSnapshot, error)) {
+	s.mu.Lock()
+	revision := s.revision
+	s.mu.Unlock()
+	snap, err := read()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if revision != s.revision {
+		return
+	}
+	if err != nil {
+		snap = s.view.Snapshot
+		snap.Stale = true
+		snap.Reason = err.Error()
+	}
+	s.publishLocked(snap)
+}
+
+func (s *Store) Run(ctx context.Context, read func() (services.EngineSnapshot, error)) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		s.sample(read)
+		select {
+		case <-ctx.Done():
+			return
+		case <-s.wake:
+		case <-ticker.C:
+		}
+	}
+}

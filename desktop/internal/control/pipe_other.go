@@ -15,3 +15,5 @@ func Identify(net.Conn) (Peer, error) { return Peer{}, errPlatform }
 func LocalClient() Client {
 	return Client{Dial: func(context.Context) (net.Conn, error) { return nil, errPlatform }}
 }
+
+func roleForImage(string, string) (Role, error) { return "", errPlatform }
