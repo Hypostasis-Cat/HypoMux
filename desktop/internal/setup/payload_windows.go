@@ -13,12 +13,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// payloadDigestNames lists the Core binaries the installer stages and the
+// payloadDigestNames lists the client and Core binaries the installer stages and the
 // setup helper copies into place. The helper process itself (hypomux.exe)
 // cannot appear here — it is the party doing the verification; its integrity
 // rests on the hardened staging directory instead (see the
 // HypoMuxHardenStagingDirectory macro in project.nsi).
-var payloadDigestNames = []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"}
+var clientPayload = []string{"hypomux-ui.exe", "hypomux-cli.exe"}
+var corePayload = []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"}
+var payloadDigestNames = append(append([]string{}, clientPayload...), corePayload...)
 
 // verifyPayloadIntegrity proves the staged payload still contains exactly the
 // bytes the installer embedded at compile time. The digests travel on the

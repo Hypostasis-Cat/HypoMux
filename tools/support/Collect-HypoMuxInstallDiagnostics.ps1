@@ -93,6 +93,8 @@ Inspect 'HypoMux process paths (no processes are stopped)' {
 $files = [Collections.Generic.List[string]]::new()
 foreach ($root in $roots) {
     $files.Add([IO.Path]::Combine($root, 'hypomux.exe'))
+    $files.Add([IO.Path]::Combine($root, 'hypomux-ui.exe'))
+    $files.Add([IO.Path]::Combine($root, 'hypomux-cli.exe'))
     $files.Add([IO.Path]::Combine($root, 'bin\hypomux-engine.exe'))
 }
 $files.Add([IO.Path]::Combine([Environment]::GetFolderPath('CommonApplicationData'), 'HypoMux\Core\bin\hypomux-engine.exe'))

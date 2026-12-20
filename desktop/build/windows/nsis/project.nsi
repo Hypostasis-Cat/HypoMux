@@ -256,7 +256,7 @@ FunctionEnd
 
 !include "install-directory.nsh"
 
-; Payload integrity: compute the SHA-256 of every staged Core binary while
+; Payload integrity: compute the SHA-256 of every staged client and Core binary while
 ; compiling and embed the digests into the (signed) installer. The elevated
 ; setup helper re-hashes the staged files against these digests before it
 ; mutates anything, so bytes swapped inside the user-writable staging
@@ -358,21 +358,15 @@ closeRetry:
     SetDetailsPrint textonly
     DetailPrint "$(RunningAppClosing)"
     SetDetailsPrint both
-    ; taskkill is native and exits with 128 once no matching process remains.
-    ; A cold PowerShell start could outlast its timeout after the app had
-    ; already been killed, so a retry then appeared to "close it by itself".
-    StrCpy $2 0
-closePoll:
-    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "${PRODUCT_EXECUTABLE}"'
+    ; Ask only this installation's windows to close. The Agent restores
+    ; network state before exiting. The next transaction preflight verifies
+    ; that every executable can actually be replaced.
+    StrCpy $HypoMuxSetupOperation "close"
+    nsExec::ExecToStack /TIMEOUT=55000 '"$HypoMuxSetupHelper" --setup-transaction close --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\." --previous-dir "$HypoMuxPreviousInstallDir\."'
     Pop $0
     Pop $1
-    ${If} $0 == 128
+    ${If} $0 == 0
         Return
-    ${EndIf}
-    IntOp $2 $2 + 1
-    ${If} $2 < 20
-        Sleep 250
-        Goto closePoll
     ${EndIf}
     DetailPrint "Result: $0; $1"
     IfSilent closeAbort 0
@@ -747,6 +741,8 @@ Function StageSetupPayload
     ; is ~80 MB) is deferred to the install section so the wizard opens at once.
     Call StageSetupHelper
     SetOutPath "$PLUGINSDIR\payload"
+    File /oname=hypomux-ui.exe "..\..\..\bin\hypomux-ui.exe"
+    File /oname=hypomux-cli.exe "..\..\..\bin\hypomux-cli.exe"
     File /oname=hypomux-engine.exe "..\..\..\bin\hypomux-engine.exe"
     File /oname=sing-box.exe "..\..\..\bin\sing-box.exe"
     File /oname=wintun.dll "..\..\..\bin\wintun.dll"
@@ -975,12 +971,19 @@ SectionEnd
 Section "uninstall"
     !insertmacro wails.setShellContext
 
+    unCloseRetry:
+    nsExec::ExecToStack /TIMEOUT=55000 '"$HypoMuxSetupHelper" --setup-transaction close --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\."'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+        IfSilent unCloseAbort 0
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(RunningAppCloseFailed)$\r$\n$1" IDRETRY unCloseRetry
+        unCloseAbort:
+        SetErrorLevel 68
+        Abort "$(RunningAppCloseFailed)"
+    ${EndIf}
     Call un.RemoveLegacyAutostartTask
 
-    ; Stop the ordinary-permission UI first, then recover the current user's
-    ; proxy snapshot and the machine-owned TUN state before files disappear.
-    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "${PRODUCT_EXECUTABLE}" /T /F'
-    Pop $0
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         SetRegView 64
         DetailPrint "$(CoreServiceRemoving)"
@@ -1064,6 +1067,8 @@ Section "uninstall"
     Delete "$INSTDIR\bin\sing-box.exe"
     Delete "$INSTDIR\bin\hypomux-engine.exe"
     RMDir "$INSTDIR\bin"
+    Delete "$INSTDIR\hypomux-cli.exe"
+    Delete "$INSTDIR\hypomux-ui.exe"
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
     RMDir "$INSTDIR"
 SectionEnd

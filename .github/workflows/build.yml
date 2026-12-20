@@ -157,11 +157,6 @@ jobs:
         shell: pwsh
         run: pnpm --dir desktop/frontend install --frozen-lockfile
 
-      - name: Generate Wails frontend bindings
-        working-directory: desktop
-        shell: pwsh
-        run: wails3 generate bindings -clean=true -ts -i
-
       - name: Lint frontend styles
         shell: pwsh
         run: pnpm --dir desktop/frontend lint:css
@@ -228,6 +223,8 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path signing-input | Out-Null
           Copy-Item desktop\bin\hypomux.exe signing-input\hypomux-unsigned.exe -Force
+          Copy-Item desktop\bin\hypomux-ui.exe signing-input\hypomux-ui-unsigned.exe -Force
+          Copy-Item desktop\bin\hypomux-cli.exe signing-input\hypomux-cli-unsigned.exe -Force
           Copy-Item desktop\bin\hypomux-engine.exe signing-input\hypomux-engine-unsigned.exe -Force
 
       - name: Upload desktop executable for SignPath
@@ -252,6 +249,54 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 3600
           output-artifact-directory: signed-desktop
+          skip-decompress: true
+
+      - name: Upload UI executable for SignPath
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        id: upload-ui
+        uses: actions/upload-artifact@v7
+        with:
+          path: signing-input/hypomux-ui-unsigned.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Sign UI executable
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 4463263d-e740-4262-ae16-7eac788453ea
+          project-slug: HypoMux
+          signing-policy-slug: ${{ inputs.signing_mode == 'test' && 'test-signing' || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-ui.outputs.artifact-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-ui
+          skip-decompress: true
+
+      - name: Upload CLI executable for SignPath
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        id: upload-cli
+        uses: actions/upload-artifact@v7
+        with:
+          path: signing-input/hypomux-cli-unsigned.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Sign CLI executable
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 4463263d-e740-4262-ae16-7eac788453ea
+          project-slug: HypoMux
+          signing-policy-slug: ${{ inputs.signing_mode == 'test' && 'test-signing' || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-cli.outputs.artifact-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-cli
           skip-decompress: true
 
       - name: Upload Core executable for SignPath
@@ -283,6 +328,8 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item signed-desktop\hypomux-unsigned.exe desktop\bin\hypomux.exe -Force
+          Copy-Item signed-ui\hypomux-ui-unsigned.exe desktop\bin\hypomux-ui.exe -Force
+          Copy-Item signed-cli\hypomux-cli-unsigned.exe desktop\bin\hypomux-cli.exe -Force
           Copy-Item signed-core\hypomux-engine-unsigned.exe desktop\bin\hypomux-engine.exe -Force
           Push-Location desktop\build\windows\nsis
           & $env:MAKENSIS "-DARG_WAILS_AMD64_BINARY=..\..\..\bin\hypomux.exe" project.nsi
@@ -343,6 +390,8 @@ jobs:
           name: ${{ steps.artifact_name.outputs.name }}
           path: |
             desktop/bin/hypomux.exe
+            desktop/bin/hypomux-ui.exe
+            desktop/bin/hypomux-cli.exe
             desktop/bin/hypomux-engine.exe
             ${{ env.INSTALLER_PATH }}
           if-no-files-found: error
