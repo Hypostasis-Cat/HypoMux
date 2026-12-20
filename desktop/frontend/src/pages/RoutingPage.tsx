@@ -1,17 +1,11 @@
+import { RuleTable, type DraftRule } from "./routing/RuleTable";
+import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Badge,
   Button,
   Checkbox,
-  checkboxClassNames,
-  createTableColumn,
-  DataGrid,
-  DataGridBody,
-  DataGridCell,
-  DataGridHeader,
-  DataGridHeaderCell,
-  DataGridRow,
   Dialog,
   DialogActions,
   DialogBody,
@@ -21,6 +15,7 @@ import {
   Dropdown,
   Input,
   Menu,
+  MenuDivider,
   MenuItem,
   MenuList,
   MenuPopover,
@@ -30,13 +25,9 @@ import {
   Option,
   SearchBox,
   Spinner,
-  Switch,
   Tab,
   TabList,
   Textarea,
-  Toolbar,
-  ToolbarButton,
-  type TableColumnDefinition,
   type TableRowId,
 } from "@fluentui/react-components";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
@@ -48,7 +39,9 @@ import {
   AppsList20Regular,
   CheckmarkCircle16Regular,
   Delete20Regular,
-  ErrorCircle16Regular,
+  Globe20Regular,
+  PlugConnected20Regular,
+  Search20Regular,
   ArrowSync20Regular,
   MoreHorizontal20Regular,
   Save20Regular,
@@ -68,14 +61,9 @@ import {
 import { routingApplyState } from "./routingEffect";
 
 type MatchType = "process" | "domain" | "ip";
+const typeIcons = { process: <AppGeneric20Regular />, domain: <Globe20Regular />, ip: <PlugConnected20Regular /> };
 const matchOrders = ["process,domain,ip", "process,ip,domain", "domain,process,ip", "domain,ip,process", "ip,process,domain", "ip,domain,process"];
 const normalizeOrder = (order?: string[] | null) => matchOrders.includes(order?.join(",") ?? "") ? order!.join(",") : matchOrders[0];
-type DraftRule = RoutingRule & {
-  id: string;
-  error?: string;
-  validating?: boolean;
-  dirty?: boolean;
-};
 
 const newID = () => globalThis.crypto?.randomUUID?.() ?? `rule-${Date.now()}-${Math.random()}`;
 
@@ -157,6 +145,7 @@ export function RoutingPage() {
     domain: t("routing_tab_domain"),
     ip: t("routing_tab_ip"),
   }), [t]);
+  const typeName = (kind: string) => kind === "ip" ? "IP" : kind === "domain" ? text("域名", "Domain") : text("进程", "Process");
   const placeholders = useMemo<Record<MatchType, string>>(() => ({
     process: t("routing_placeholder_process"),
     domain: t("routing_placeholder_domain"),
@@ -214,6 +203,19 @@ export function RoutingPage() {
     });
   }
   const addRuleInputRef = useRef<HTMLInputElement>(null);
+  const composeButtonRef = useRef<HTMLButtonElement>(null);
+  const filterRef = useRef<HTMLInputElement>(null);
+  const [composing, setComposing] = useState(false);
+  const showComposer = useCallback(() => {
+    setComposing(true);
+    addRuleInputRef.current?.focus();
+  }, []);
+  useEffect(() => {
+    if (composing) addRuleInputRef.current?.focus();
+  }, [composing]);
+
+  useListShortcuts(pageActive && ruleView === "manual", filterRef, showComposer);
+
   const addRulePending = useRef(false);
   const { notify: pushNotification } = useAppNotifications();
 
@@ -293,7 +295,7 @@ export function RoutingPage() {
         rulesRef.current = nextRules;
         setRules(nextRules);
         setOutbounds(fixture.outbounds ?? []);
-        setSavedAt(text("浏览器容量预览", "Browser capacity preview"));
+        setSavedAt("");
         loaded.current = true;
       } else {
         notify(text("无法读取分流规则", "Unable to load routing rules"), error instanceof Error ? error.message : String(error), "error");
@@ -670,6 +672,16 @@ export function RoutingPage() {
       (outbounds ?? []).find((outbound) => outbound.id === rule.outbound)?.label.toLowerCase().includes(keyword);
   }), [activeType, filter, outbounds, rules]);
 
+  // Filtering, a background refresh or editing a match can hide a selected row.
+  // Destructive actions must only target what the user can still see.
+  useEffect(() => {
+    setSelected((previous) => {
+      if (previous.size === 0) return previous;
+      const remaining = activeRules.filter((rule) => previous.has(rule.id)).map((rule) => rule.id);
+      return remaining.length === previous.size ? previous : new Set<TableRowId>(remaining);
+    });
+  }, [activeRules]);
+
   const outboundLabel = useCallback((id: string) => {
     if (id === "aggregation") return t("routing_outbound_aggregation");
     if (id === "direct") return t("routing_outbound_direct");
@@ -695,57 +707,6 @@ export function RoutingPage() {
       setCheckingOutbounds(false);
     }
   }, [notify, text, updateRule]);
-
-  const columns: TableColumnDefinition<DraftRule>[] = useMemo(() => [
-    createTableColumn<DraftRule>({
-      columnId: "enabled",
-      renderHeaderCell: () => text("启用", "Enabled"),
-      renderCell: (item) => <Switch checked={!item.disabled} aria-label={text(`启用规则 ${item.value}`, `Enable rule ${item.value}`)} onChange={(_, data) => updateRule(item.id, { disabled: !data.checked })} />,
-    }),
-    createTableColumn<DraftRule>({
-      columnId: "value",
-      renderHeaderCell: () => text("匹配值", "Match value"),
-      renderCell: (item) => (
-        <Input
-          aria-label={text(`匹配值：${item.value}`, `Match value: ${item.value}`)} spellCheck={false} autoComplete="off" className="routing-cell-input"
-          value={item.value}
-          appearance="filled-darker"
-          aria-invalid={Boolean(item.error)}
-          onChange={(_, data) => updateRule(item.id, { value: data.value })}
-        />
-      ),
-    }),
-    createTableColumn<DraftRule>({
-      columnId: "outbound",
-      renderHeaderCell: () => t("routing_col_nic"),
-      renderCell: (item) => (
-        <Dropdown
-          aria-label={text(`出口：${item.value}`, `Egress: ${item.value}`)} className="routing-cell-dropdown"
-          appearance="filled-darker"
-          value={outboundLabel(item.outbound)}
-          selectedOptions={[item.outbound]}
-          onOptionSelect={(_, data) => data.optionValue && updateRule(item.id, { outbound: data.optionValue })}
-        >
-          {(outbounds ?? []).map((outbound) => (
-            <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
-          ))}
-          {!(outbounds ?? []).some((outbound) => outbound.id === item.outbound) && (
-            <Option value={item.outbound}>{outboundLabel(item.outbound)}</Option>
-          )}
-        </Dropdown>
-      ),
-    }),
-    createTableColumn<DraftRule>({
-      columnId: "status",
-      renderHeaderCell: () => text("状态", "Status"),
-      renderCell: (item) => item.validating
-        ? <span className="routing-rule-status is-validating"><Spinner size="tiny" />{text("校验中", "Validating")}</span>
-        : item.error
-          ? <span className="routing-rule-status is-error" title={item.error}><ErrorCircle16Regular /><span>{item.error}</span></span>
-          : item.disabled ? <span className="routing-rule-status">{text("已禁用", "Disabled")}</span>
-          : <span className="routing-rule-status is-valid"><CheckmarkCircle16Regular />{text("有效", "Valid")}</span>,
-    }),
-  ], [outboundLabel, outbounds, t, text, updateRule]);
 
   const counts = useMemo(() => ({
     process: rules.filter((rule) => rule.match_type === "process").length,
@@ -777,10 +738,11 @@ export function RoutingPage() {
               ? text("有未保存更改", "Unsaved changes")
             : savedAt
               ? text(`已保存 ${savedAt}`, `Saved ${savedAt}`)
-              : text("读取当前配置", "Loading current configuration")}</span>
-          <Button appearance={pendingSave ? "primary" : "secondary"} icon={saving ? <Spinner size="tiny" /> : <Save20Regular />} disabled={saving || !pendingSave} onClick={() => void saveRules(true)}>
+              : import.meta.env.DEV && !isDesktopRuntime() && !loading ? text("预览 · 示例数据", "Preview · Sample data")
+              : loading ? text("正在读取…", "Loading…") : text("未加载", "Not loaded")}</span>
+          {(pendingSave || saving) && <Button appearance="primary" icon={saving ? <Spinner size="tiny" /> : <Save20Regular />} disabled={saving || !pendingSave} onClick={() => void saveRules(true)}>
             {text("保存更改", "Save changes")}
-          </Button>
+          </Button>}
         </div>}
       />
 
@@ -813,20 +775,128 @@ export function RoutingPage() {
       </div>
 
       {ruleView === "manual" ? <>
-      <GlassSurface className="routing-toolbar-surface" tone="secondary">
+      <GlassSurface className="routing-workspace">
         <div className="routing-type-bar">
-        <TabList selectedValue={activeType} onTabSelect={(_, data) => {
-          setActiveType(data.value as MatchType);
-          setSelected(new Set());
-        }}>
-          {(Object.keys(matchLabels) as MatchType[]).map((type) => (
-            <Tab key={type} value={type}>{matchLabels[type]} · {counts[type]}</Tab>
-          ))}
-        </TabList>
+          <TabList aria-label={text("匹配类型", "Rule type")} selectedValue={activeType} onTabSelect={(_, data) => {
+            setActiveType(data.value as MatchType);
+            setSelected(new Set());
+          }}>
+            {(Object.keys(matchLabels) as MatchType[]).map((type) => (
+              <Tab key={type} value={type} aria-label={`${matchLabels[type]} · ${counts[type]}`} icon={typeIcons[type]}>
+                {typeName(type)} <span className="routing-type-count">{counts[type]}</span>
+              </Tab>
+            ))}
+          </TabList>
+          <div className="routing-actions">
+            <SearchBox ref={filterRef} aria-label={text("筛选当前类型规则", "Filter current rules")}
+              aria-keyshortcuts="Control+f" value={filter} spellCheck={false}
+              dismiss={{ "aria-label": text("清除筛选", "Clear filter") }}
+              placeholder={text("搜索规则", "Search rules")} onChange={(_, data) => setFilter(data.value)} />
+            {selected.size > 0 && <Button appearance="subtle" icon={<Delete20Regular />}
+              className="routing-delete motion-inline-swap"
+              aria-label={text(`删除选中 (${selected.size})`, `Delete selected (${selected.size})`)}
+              title={text("删除选中", "Delete selected")} onClick={() => setDeleteOpen(true)}>{selected.size}</Button>}
+            <Menu>
+              <MenuTrigger disableButtonEnhancement>
+                <Button appearance="subtle" icon={<MoreHorizontal20Regular />} title={text("更多规则操作", "More rule actions")} aria-label={text("更多规则操作", "More rule actions")} />
+              </MenuTrigger>
+              <MenuPopover>
+                <MenuList>
+                  <MenuItem icon={<AppsList20Regular />} onClick={openBatch}>{text("批量添加", "Batch add")}</MenuItem>
+                  <MenuItem icon={<ArrowSync20Regular />} disabled={loading || checkingOutbounds} onClick={() => void disableUnavailableRules()}>
+                    {text(checkingOutbounds ? "正在检查出口…" : "禁用失效出口的规则", checkingOutbounds ? "Checking egress…" : "Disable unavailable rules")}
+                  </MenuItem>
+                  <MenuDivider />
+                  <MenuItem icon={<ArrowDownload20Regular />} onClick={() => void importRules()}>{text("导入备份", "Import backup")}</MenuItem>
+                  <MenuItem icon={<ArrowUpload20Regular />} onClick={() => void appServices.routing.exportRules(
+                    rules.map(serializeRule), orderRef.current.split(","),
+                  ).then((path) => path && notify(text("导出完成", "Export complete"), path, "success")).catch((error) =>
+                    notify(text("导出失败", "Export failed"), error instanceof Error ? error.message : String(error), "error"))}>
+                    {text("导出 / 分享", "Export / Share")}
+                  </MenuItem>
+                </MenuList>
+              </MenuPopover>
+            </Menu>
+            <Button ref={composeButtonRef} className="routing-compose" appearance={composing ? "secondary" : "primary"}
+              aria-expanded={composing} aria-controls="rule-composer" aria-keyshortcuts="Control+n" icon={<Add20Regular />}
+              title={composing ? text("收起 (Esc)", "Close (Esc)") : text("新建规则 (Ctrl+N)", "New rule (Ctrl+N)")}
+              aria-label={composing ? text("收起新建规则", "Close rule editor") : text("新建规则", "New rule")}
+              onClick={() => setComposing(!composing)}>
+              <span>{composing ? text("收起编辑", "Close editor") : text("新建规则", "New rule")}</span>
+            </Button>
+          </div>
+        </div>
+        <div id="rule-composer" className="routing-composer" aria-hidden={!composing}
+          onKeyDown={(event) => {
+            if (event.key !== "Escape" || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.defaultPrevented) return;
+            event.stopPropagation();
+            setComposing(false);
+            composeButtonRef.current?.focus();
+          }}>
+          {composing && <div className="routing-add-row">
+            <Input
+              aria-label={text("新规则匹配值", "New rule match value")} spellCheck={false} autoComplete="off" ref={addRuleInputRef}
+              value={newValue} contentBefore={typeIcons[activeType]} placeholder={placeholders[activeType]}
+              onChange={(_, data) => setNewValue(data.value)}
+              onKeyDown={(event) => {
+                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                if (event.key === "Enter" && newValue.trim()) {
+                  event.preventDefault();
+                  void addRule();
+                }
+              }}
+            />
+            {activeType === "process" && (
+              <Button className="routing-process-button" aria-label={t("routing_select_process")} title={t("routing_select_process")}
+                icon={<AppsList20Regular />} onClick={() => void openProcesses()}><span>{t("routing_select_process")}</span></Button>
+            )}
+            <Dropdown
+              aria-label={text("新规则出口", "New rule egress")} value={outboundLabel(newOutbound)}
+              selectedOptions={[newOutbound]}
+              onOptionSelect={(_, data) => data.optionValue && setNewOutbound(data.optionValue)}
+            >
+              {(outbounds ?? []).map((outbound) => (
+                <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
+              ))}
+            </Dropdown>
+            <Button appearance="primary" disabled={!newValue.trim()} onClick={() => void addRule()}>
+              {t("routing_add")}
+            </Button>
+          </div>}
+        </div>
+
+        <div className="routing-grid-surface">
+          {loading ? (
+            <div key="routing-loading" className="routing-empty motion-state-content"><Spinner label={text("正在读取规则", "Loading rules")} /></div>
+          ) : activeRules.length === 0 ? (
+            <div key={`routing-empty-${activeType}-${filter ? "filtered" : "plain"}`} className="routing-empty motion-state-content">
+              {filter ? <Search20Regular /> : typeIcons[activeType]}
+              <strong>{filter
+                ? text("没有符合条件的规则", "No matching rules")
+                : text(`还没有${matchLabels[activeType]}`, `No ${matchLabels[activeType].toLowerCase()} yet`)}</strong>
+              {filter
+                ? <Button appearance="subtle" onClick={() => setFilter("")}>{text("清除筛选", "Clear filter")}</Button>
+                : <>
+                  <span>{activeType === "process" ? text("为指定应用选择网络出口。", "Choose how an application connects.")
+                    : activeType === "domain" ? text("让指定域名使用单独的出口。", "Route traffic for a domain through a specific egress.")
+                    : text("为 IP 地址或网段指定出口。", "Choose an egress for an IP address or subnet.")}</span>
+                  {!composing && <Button appearance="primary" icon={<Add20Regular />} onClick={showComposer}>
+                    {text("添加第一条规则", "Add first rule")}
+                  </Button>}
+                </>}
+            </div>
+          ) : (
+            <RuleTable activeRules={activeRules} outbounds={outbounds} outboundLabel={outboundLabel}
+              selected={selected} setSelected={setSelected} updateRule={updateRule} />
+          )}
+        </div>
+      </GlassSurface>
+
+      <footer className="routing-footer">
         <div className="routing-order-control">
           <span id="routing-order-label">{text("匹配顺序", "Match order")}</span>
           <Dropdown aria-labelledby="routing-order-label" aria-describedby="routing-order-hint"
-            value={matchOrder.split(",").map((kind) => kind === "ip" ? "IP" : kind === "domain" ? text("域名", "Domain") : text("进程", "Process")).join(" → ")}
+            value={matchOrder.split(",").map(typeName).join(" → ")}
             selectedOptions={[matchOrder]} disabled={loading || saving || batchApplying}
             onOptionSelect={(_, data) => {
               if (!data.optionValue) return;
@@ -837,133 +907,12 @@ export function RoutingPage() {
               // debounce expires. The save queue remains alive after unmount.
               void saveRules(true);
             }}>
-            {matchOrders.map((order) => <Option key={order} value={order}>{order.split(",").map((kind) => kind === "ip" ? "IP" : kind === "domain" ? text("域名", "Domain") : text("进程", "Process")).join(" → ")}</Option>)}
+            {matchOrders.map((order) => <Option key={order} value={order}>{order.split(",").map(typeName).join(" → ")}</Option>)}
           </Dropdown>
           <span id="routing-order-hint">{text("从左到右优先", "Leftmost first")}</span>
         </div>
-        </div>
-        <div className="routing-add-row">
-          <Input
-            aria-label={text("新规则匹配值", "New rule match value")} spellCheck={false} autoComplete="off" ref={addRuleInputRef}
-            value={newValue}
-            placeholder={placeholders[activeType]}
-            onChange={(_, data) => setNewValue(data.value)}
-            onKeyDown={(event) => {
-              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-              if (event.key === "Enter" && newValue.trim()) {
-                event.preventDefault();
-                void addRule();
-              }
-            }}
-          />
-          <Dropdown
-            aria-label={text("新规则出口", "New rule egress")} value={outboundLabel(newOutbound)}
-            selectedOptions={[newOutbound]}
-            onOptionSelect={(_, data) => data.optionValue && setNewOutbound(data.optionValue)}
-          >
-            {(outbounds ?? []).map((outbound) => (
-              <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
-            ))}
-          </Dropdown>
-          <Button appearance="primary" icon={<Add20Regular />} disabled={!newValue.trim()} onClick={() => void addRule()}>
-            {t("routing_add")}
-          </Button>
-          <Button onClick={openBatch}>
-            {text("批量添加", "Batch add")}
-          </Button>
-          {activeType === "process" && (
-            <Button className="routing-process-button" aria-label={t("routing_select_process")} title={t("routing_select_process")} icon={<AppsList20Regular />} onClick={() => void openProcesses()}><span>{t("routing_select_process")}</span></Button>
-          )}
-        </div>
-        <Toolbar className="routing-actions" aria-label={text("规则操作", "Rule actions")}>
-          <SearchBox aria-label={text("筛选当前类型规则", "Filter current rules")} value={filter} placeholder={text("筛选当前类型", "Filter current type")} onChange={(_, data) => setFilter(data.value)} />
-          <span>{text(`${activeRules.length} 条显示 · ${rules.length} 条总计`, `${activeRules.length} shown · ${rules.length} total`)}</span>
-          <div className="routing-action-buttons">
-          <ToolbarButton disabled={loading || checkingOutbounds} onClick={() => void disableUnavailableRules()}>{text(checkingOutbounds ? "正在检查出口…" : "一键禁用无效规则", checkingOutbounds ? "Checking egress…" : "Disable unavailable rules")}</ToolbarButton>
-          <ToolbarButton icon={<Delete20Regular />} disabled={selected.size === 0} onClick={() => setDeleteOpen(true)}>
-            {text(`删除选中 (${selected.size})`, `Delete selected (${selected.size})`)}
-          </ToolbarButton>
-          <Menu>
-            <MenuTrigger disableButtonEnhancement>
-              <ToolbarButton icon={<MoreHorizontal20Regular />} title={text("备份与分享", "Backup & sharing")} aria-label={text("备份与分享", "Backup & sharing")} />
-            </MenuTrigger>
-            <MenuPopover>
-              <MenuList>
-                <MenuItem icon={<ArrowDownload20Regular />} onClick={() => void importRules()}>{text("导入备份", "Import backup")}</MenuItem>
-                <MenuItem icon={<ArrowUpload20Regular />} onClick={() => void appServices.routing.exportRules(
-                  rules.map(serializeRule), orderRef.current.split(","),
-                ).then((path) => path && notify(text("导出完成", "Export complete"), path, "success")).catch((error) =>
-                  notify(text("导出失败", "Export failed"), error instanceof Error ? error.message : String(error), "error"))}>
-                  {text("导出 / 分享", "Export / Share")}
-                </MenuItem>
-              </MenuList>
-            </MenuPopover>
-          </Menu>
-          </div>
-        </Toolbar>
-      </GlassSurface>
-
-      <GlassSurface className={`routing-grid-surface${loading || activeRules.length === 0 ? " is-empty" : ""}`}>
-        {loading ? (
-          <div key="routing-loading" className="routing-empty motion-state-content"><Spinner label={text("正在读取真实规则配置", "Loading routing configuration")} /></div>
-        ) : activeRules.length === 0 ? (
-          <div key={`routing-empty-${activeType}-${filter ? "filtered" : "plain"}`} className="routing-empty motion-state-content">
-            <strong>{filter
-              ? text("没有匹配筛选条件的规则", "No rules match the filter")
-              : text(`尚未添加${matchLabels[activeType]}`, `No ${matchLabels[activeType]} have been added`)}</strong>
-            <span>{filter
-              ? text("清除筛选后查看全部规则。", "Clear the filter to see every rule.")
-              : text(`使用上方输入框添加第一条规则，${placeholders[activeType]}。`, `Use the field above to add the first rule. ${placeholders[activeType]}.`)}</span>
-            {!filter && (
-              <Button
-                appearance="primary"
-                icon={<Add20Regular />}
-                onClick={() => addRuleInputRef.current?.focus()}
-              >
-                {text("添加第一条规则", "Add first rule")}
-              </Button>
-            )}
-          </div>
-        ) : (
-          <DataGrid
-            className="routing-grid"
-            items={activeRules}
-            columns={columns}
-            getRowId={(item) => item.id}
-            selectionMode="multiselect"
-            selectedItems={selected}
-            onSelectionChange={(event, data) => {
-              // DataGrid also selects on row clicks; only accept checkbox interactions.
-              if (event.target instanceof Element && event.target.closest(`.${checkboxClassNames.root}`)) {
-                setSelected(data.selectedItems);
-              }
-            }}
-            sortable={false}
-
-          >
-            <DataGridHeader>
-              <DataGridRow className="routing-grid-header" selectionCell={{ checkboxIndicator: { "aria-label": text("全选当前规则", "Select all current rules") } }}>
-                {({ renderHeaderCell }) => <DataGridHeaderCell>{renderHeaderCell()}</DataGridHeaderCell>}
-              </DataGridRow>
-            </DataGridHeader>
-            <DataGridBody<DraftRule>>
-              {({ item, rowId }) => (
-                <DataGridRow<DraftRule>
-                  key={rowId}
-                  className={`routing-row${selected.has(rowId) ? " is-selected" : ""}${item.error ? " has-error" : ""}${item.disabled ? " is-disabled" : ""}`}
-                  selectionCell={{ checkboxIndicator: { "aria-label": text(`选择 ${item.value}`, `Select ${item.value}`) } }}
-                >
-                  {({ renderCell, columnId }) => (
-                    // Control cells hand focus straight to their labelled switch, input or dropdown.
-                    <DataGridCell focusMode={columnId === "status" ? "cell" : "none"}>{renderCell(item)}</DataGridCell>
-                  )}
-                </DataGridRow>
-              )}
-            </DataGridBody>
-          </DataGrid>
-        )}
-      </GlassSurface>
-
+        <span>{text(`显示 ${activeRules.length} 条 · 共 ${rules.length} 条`, `${activeRules.length} shown · ${rules.length} total`)}</span>
+      </footer>
       </> : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()} onChanged={() => {
         void appServices.routing.snapshot().then((snapshot) => {
           setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });

@@ -9,6 +9,7 @@ import "./app.css";
 import "./theme/controls.css";
 import "./theme/window.css";
 import "./theme/workspaces.css";
+import "./pages/routing/rules.css";
 import "./components/home/home.css";
 import { WallpaperLayer } from "./components/material/WallpaperLayer";
 import { AppShell } from "./components/shell/AppShell";

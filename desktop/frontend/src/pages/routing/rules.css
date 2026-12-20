@@ -1,0 +1,196 @@
+/* Manual rules stay inside one sheet. Its heading, controls, and status
+   footer remain in place while the rule list scrolls independently. */
+.app-shell main.routing-page { grid-template-rows: auto auto minmax(194px, 1fr) auto; }
+.app-shell main.routing-page-sets { grid-template-rows: auto auto minmax(184px, 1fr); }
+.routing-notice-slot:empty { margin-bottom: calc(-1 * var(--work-gap)); }
+.routing-save-state { min-width: 0; flex-wrap: wrap; }
+.app-shell .routing-save-state .routing-reload { padding: 4px; }
+.routing-workspace {
+  display: grid;
+  grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+  padding: 0;
+}
+.routing-type-bar, .routing-actions, .routing-footer, .routing-order-control {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+}
+.routing-type-bar {
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 16px;
+  background: var(--wash);
+}
+.routing-type-bar .fui-TabList { flex: none; }
+.routing-type-bar .fui-Tab__icon { margin-right: 6px; color: var(--ink-secondary); }
+.routing-type-bar .fui-Tab__icon > svg { width: 17px; height: 17px; }
+.routing-type-bar .fui-Tab[aria-selected="true"] .fui-Tab__icon { color: var(--focus-blue); }
+.routing-type-count { color: var(--ink-muted); font-size: 12px; margin-left: 3px; font-variant-numeric: tabular-nums; }
+.app-shell .routing-actions .fui-SearchBox { width: clamp(110px, 22vw, 276px); min-width: 0; }
+.app-shell :is(.routing-actions, .routing-add-row) .fui-Button { padding: 5px 11px; min-width: auto; flex: none; white-space: nowrap; }
+.app-shell .routing-actions .routing-delete { color: var(--hm-danger); }
+.app-shell :is(.routing-actions, .routing-add-row) .fui-Button:has(.fui-Button__icon:only-child) { padding: 5px; }
+.app-shell .routing-compose .fui-Button__icon { transition: transform var(--hm-spring-smooth-duration) var(--hm-spring-smooth); }
+.app-shell .routing-compose[aria-expanded="true"] .fui-Button__icon { transform: rotate(45deg); }
+.routing-composer {
+  height: 0;
+  overflow: hidden;
+  transition: height var(--hm-spring-snappy-duration) var(--hm-spring-snappy);
+}
+.routing-composer[aria-hidden="false"] { height: 54px; }
+.routing-add-row {
+  display: flex;
+  padding: 6px 16px 14px;
+  background: var(--wash);
+  gap: 8px;
+  animation: motion-inline-swap var(--hm-motion-normal) var(--hm-motion-ease-out) backwards;
+}
+.routing-add-row > :is(.fui-Input, .fui-Dropdown) { min-width: 0; }
+.routing-add-row .fui-Input { flex: 1; }
+.routing-add-row .fui-Dropdown { width: clamp(180px, 23vw, 270px); }
+.routing-add-row .fui-Dropdown__button, .routing-cell-dropdown .fui-Dropdown__button {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.routing-footer { justify-content: space-between; gap: 16px; padding: 0 3px; color: var(--ink-secondary); font-size: 13px; }
+.routing-footer .routing-order-control .fui-Dropdown { min-width: 186px; }
+.routing-order-control .fui-Dropdown__button { font-size: 13px; white-space: nowrap; }
+#routing-order-hint { color: var(--ink-muted); font-size: 12px; }
+.routing-grid-surface {
+  min-height: 0;
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--ink-muted) 32%, transparent) transparent;
+  border-top: 1px solid var(--hairline);
+  scroll-padding-top: 40px;
+}
+.routing-grid { width: 100%; color: var(--ink); }
+.routing-grid [role="rowgroup"]:first-child {
+  position: sticky;
+  z-index: 3;
+  top: 0;
+  background: rgb(var(--hm-surface-secondary-rgb));
+}
+.routing-grid .routing-grid-header, .routing-grid .routing-row {
+  display: grid;
+  grid-template-columns: 46px 84px minmax(0, 1.65fr) minmax(0, 1fr) minmax(122px, .48fr);
+  box-sizing: border-box;
+  min-height: 46px;
+  width: 100%;
+  border-bottom: 1px solid var(--hairline);
+}
+.routing-grid .routing-grid-header {
+  min-height: 37px;
+  font-size: 12px;
+  font-weight: 560;
+  color: var(--ink-muted);
+}
+.routing-grid :is(.routing-grid-header, .routing-row) > :is([role="columnheader"], [role="gridcell"]) {
+  padding: 5px 10px;
+  width: auto;
+  min-width: 0;
+  background: transparent;
+  box-sizing: border-box;
+}
+.routing-grid :is(.routing-grid-header, .routing-row) > :is(:first-child, :nth-child(2)) { justify-content: center; }
+.routing-grid .routing-grid-header > [role="columnheader"]:nth-child(2) > * { justify-content: center; }
+.routing-grid .routing-grid-header > [role="columnheader"]:nth-child(3) { padding-left: 23px; }
+.routing-grid .routing-grid-header > [role="columnheader"]:nth-child(4) { padding-left: 13px; }
+.routing-grid .routing-row {
+  background: transparent;
+  transition: background var(--hm-motion-fast) ease, box-shadow var(--hm-motion-fast) ease;
+  animation: motion-row-enter var(--hm-motion-normal) var(--hm-motion-ease-out) backwards;
+}
+.routing-grid .routing-row:nth-child(2) { animation-delay: var(--hm-motion-stagger); }
+.routing-grid .routing-row:nth-child(3) { animation-delay: calc(var(--hm-motion-stagger) * 2); }
+.routing-grid .routing-row:nth-child(n + 4) { animation-delay: calc(var(--hm-motion-stagger) * 3); }
+.routing-grid .routing-row:last-child { border-bottom: none; }
+.routing-grid .routing-row:is(:hover, :focus-within) { background: var(--wash); }
+.routing-grid .routing-row.is-selected {
+  background: color-mix(in srgb, var(--focus-blue) 10%, transparent);
+  box-shadow: inset 3px 0 var(--focus-blue);
+}
+.routing-grid .routing-row.has-error {
+  background: color-mix(in srgb, var(--hm-danger) 8%, transparent);
+  box-shadow: inset 3px 0 var(--hm-danger);
+}
+.app-shell main:not(.home-page) .routing-row:not(:hover, :focus-within) :is(.fui-Input, .fui-Dropdown) {
+  background: transparent;
+  border-color: transparent;
+}
+.routing-grid .routing-egress { display: flex; width: 100%; min-width: 0; align-items: center; gap: 0; }
+.routing-grid :is(.routing-cell-dropdown, .routing-cell-input) { min-width: 0; width: 100%; }
+.routing-grid .fui-Input__input { min-width: 0; text-overflow: ellipsis; }
+.routing-grid .routing-row.is-disabled :is(.fui-Input__input, .fui-Dropdown__button) { color: var(--ink-muted); }
+.routing-grid .routing-row.is-disabled .egress-icon { color: var(--ink-muted); }
+.routing-grid .fui-Switch { margin: 0; }
+.routing-rule-status {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 100%;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--ink-muted);
+  animation: motion-status-swap var(--hm-motion-fast) var(--hm-motion-ease-out) backwards;
+}
+.routing-rule-status > svg { flex: none; }
+.routing-rule-status.is-valid > svg { color: #12b46a; }
+.routing-rule-status.is-validating { color: var(--focus-blue); }
+.routing-rule-status.is-error { color: var(--hm-danger); line-height: 1.4; overflow-wrap: anywhere; }
+.routing-empty {
+  display: flex;
+  min-height: min-content;
+  height: 100%;
+  padding: 16px;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 10px;
+  color: var(--ink-muted);
+  text-align: center;
+  font-size: 13px;
+}
+.routing-empty strong { color: var(--ink); font-size: 16px; }
+.routing-empty button { margin-top: 5px; }
+.app-shell .routing-empty > svg { background: linear-gradient(145deg, #b699ff, #6864fa 70%, #4279ff); }
+@media (width < 950px) {
+  .routing-type-bar { padding: 9px 12px; gap: 8px; }
+  .routing-actions { gap: 5px; }
+  .routing-type-bar .fui-Tab { padding-inline: 9px; }
+  .app-shell .routing-add-row, .app-shell .routing-actions .fui-Button { padding-inline: 8px; }
+  .app-shell .routing-add-row .routing-process-button > span:not(.fui-Button__icon),
+  .app-shell .routing-actions .routing-compose > span:not(.fui-Button__icon) { display: none; }
+  .app-shell :is(.routing-process-button, .routing-compose) .fui-Button__icon { margin: 0; }
+  .routing-grid .routing-grid-header, .routing-grid .routing-row {
+    grid-template-columns: 39px 68px minmax(0, 1fr) minmax(202px, .96fr) minmax(83px, .39fr);
+  }
+  .routing-grid :is(.routing-grid-header, .routing-row) > :is([role="columnheader"], [role="gridcell"]) { padding-inline: 5px; }
+  .routing-grid .routing-grid-header > [role="columnheader"]:nth-child(3) { padding-left: 18px; }
+  .routing-grid .routing-grid-header > [role="columnheader"]:nth-child(4) { padding-left: 8px; }
+  .routing-grid .fui-Dropdown__button, .routing-add-row .fui-Dropdown__button { font-size: 13px; padding-inline: 7px; }
+  .routing-grid .routing-rule-status { gap: 3px; }
+  #routing-order-hint { display: none; }
+}
+@media (width < 820px) {
+  .app-shell .routing-page .page-heading .page-tabs { order: 0; }
+  .app-shell .routing-save-state .motion-inline-swap { display: none; }
+  .routing-type-bar .fui-Tab, .page-heading .fui-Tab { padding: 5px 8px; }
+  .routing-type-bar .fui-Tab__icon { display: none; }
+  .routing-type-bar:has(.routing-delete) .routing-type-count { display: none; }
+  .app-shell .routing-add-row .fui-Button { padding-inline: 6px; font-size: 13px; }
+  .routing-order-control { gap: 5px; }
+  .routing-footer { font-size: 12px; }
+}
+@media (height < 600px) {
+  .routing-type-bar { padding-block: 6px; }
+  .routing-empty { gap: 5px; padding-block: 8px; }
+  .app-shell .routing-empty > svg { width: 40px; height: 40px; padding: 9px; border-radius: 13px; }
+  .app-shell main.routing-page { grid-template-rows: auto auto minmax(208px, 1fr) auto; }
+  .app-shell main.routing-page-sets { grid-template-rows: auto auto minmax(184px, 1fr); }
+}

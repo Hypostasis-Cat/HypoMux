@@ -1284,7 +1284,6 @@ svg {
   min-height: 0;
   margin: 0 auto;
   padding: calc(18px * var(--hm-density-space));
-  grid-template-rows: auto auto auto minmax(0, 1fr);
   gap: calc(12px * var(--hm-density-space));
 }
 
@@ -1401,215 +1400,6 @@ svg {
   margin: 0;
   color: var(--hm-text-tertiary);
   font-size: var(--fontSizeBase200);
-}
-
-.routing-toolbar-surface {
-  display: grid;
-  padding: 12px 12px 10px;
-  grid-template: auto auto / minmax(0, 1fr);
-  gap: 10px;
-}
-
-.routing-toolbar-surface > .fui-TabList {
-  justify-self: start;
-}
-
-.routing-add-row {
-  display: grid;
-  grid-template-columns: minmax(120px, 1fr) minmax(140px, 220px) repeat(3, auto);
-  gap: 8px;
-}
-
-.routing-actions {
-  display: flex;
-  min-height: 34px;
-  padding: 0 !important;
-  align-items: center;
-  gap: 4px;
-}
-
-.routing-actions .fui-SearchBox {
-  width: min(320px, 34vw);
-  margin-right: 8px;
-}
-
-.routing-actions > span {
-  margin-right: auto;
-  color: var(--hm-text-tertiary);
-  font-size: var(--fontSizeBase200);
-}
-
-.routing-grid-surface {
-  position: relative;
-  min-height: 0;
-  padding: 0;
-  overflow: auto;
-  isolation: isolate;
-  scrollbar-color: color-mix(in srgb, var(--hm-text-tertiary) 34%, transparent) transparent;
-  scrollbar-width: thin;
-}
-
-.routing-grid-surface::-webkit-scrollbar {
-  width: 7px;
-  height: 7px;
-}
-
-.routing-grid-surface::-webkit-scrollbar-thumb {
-  border: 2px solid transparent;
-  border-radius: var(--borderRadiusCircular);
-  background: color-mix(in srgb, var(--hm-text-tertiary) 38%, transparent);
-  background-clip: padding-box;
-}
-
-.routing-grid-surface::-webkit-scrollbar-corner {
-  background: transparent;
-}
-
-.routing-grid {
-  min-width: 0;
-  width: 100%;
-  color: var(--hm-text-secondary);
-}
-
-.routing-grid-surface [role="rowgroup"]:first-child {
-  position: sticky;
-  z-index: 3;
-  top: 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--hm-outer-border) 86%, transparent);
-  background: rgb(var(--hm-surface-secondary-rgb));
-  backdrop-filter: none;
-  box-shadow: 0 1px 3px rgba(var(--hm-shadow-colour), 0.035);
-}
-
-.routing-grid-header {
-  min-height: 42px !important;
-  color: var(--hm-text-tertiary) !important;
-  background: transparent !important;
-  font-size: var(--fontSizeBase200);
-  font-weight: var(--fontWeightSemibold);
-  letter-spacing: 0.015em;
-}
-
-.routing-grid-header > [role="columnheader"],
-.routing-row > [role="gridcell"] {
-  min-width: 0;
-  padding: 6px 16px !important;
-  background: transparent !important;
-}
-
-.routing-grid-header > [role="columnheader"]:first-child,
-.routing-row > [role="gridcell"]:first-child {
-  padding-right: 4px !important;
-  padding-left: 16px !important;
-}
-
-.routing-row {
-  position: relative;
-  min-height: 50px !important;
-  border-bottom: 1px solid color-mix(in srgb, var(--hm-outer-border) 68%, transparent);
-  background: transparent !important;
-  transition:
-    background var(--hm-motion-fast) var(--hm-motion-ease-out),
-    box-shadow var(--hm-motion-fast) var(--hm-motion-ease-out);
-  animation: motion-row-enter var(--hm-motion-normal) var(--hm-motion-ease-out) backwards;
-}
-
-.routing-row:nth-child(2) { animation-delay: var(--hm-motion-stagger); }
-.routing-row:nth-child(3) { animation-delay: var(--hm-motion-stagger); }
-.routing-row:nth-child(4) { animation-delay: calc(var(--hm-motion-stagger) * 2); }
-.routing-row:nth-child(n + 5) { animation-delay: calc(var(--hm-motion-stagger) * 3); }
-
-.routing-row:last-child {
-  border-bottom: 0;
-}
-
-.routing-row:hover:not(.is-selected, .has-error) {
-  background: color-mix(in srgb, var(--hm-row-hover) 68%, transparent) !important;
-}
-
-.routing-row.is-selected {
-  background: color-mix(in srgb, var(--hm-accent-soft) 58%, transparent) !important;
-  box-shadow: inset 3px 0 color-mix(in srgb, var(--hm-accent) 72%, transparent);
-}
-
-.routing-row.has-error {
-  background: color-mix(in srgb, var(--colorPaletteRedBackground1) 42%, transparent) !important;
-  box-shadow: inset 3px 0 color-mix(in srgb, var(--colorPaletteRedBorder2) 74%, transparent);
-}
-
-.routing-cell-input {
-  width: 100%;
-  min-width: 0;
-}
-
-.routing-cell-dropdown {
-  width: 100%;
-  min-width: 0;
-  max-width: 100%;
-}
-
-.routing-cell-input,
-.routing-cell-dropdown { min-height: 32px; }
-
-.routing-rule-status {
-  display: inline-flex;
-  width: max-content;
-  max-width: 100%;
-  min-height: 26px;
-  padding: 0 10px;
-  align-items: center;
-  gap: 6px;
-  overflow: hidden;
-  border: 1px solid color-mix(in srgb, var(--hm-outer-border) 76%, transparent);
-  border-radius: var(--borderRadiusCircular);
-  color: var(--hm-text-secondary);
-  background: color-mix(in srgb, var(--hm-row-hover) 48%, transparent);
-  font-size: var(--fontSizeBase200);
-  font-weight: var(--fontWeightSemibold);
-  line-height: 1;
-  white-space: nowrap;
-  animation: motion-status-swap var(--hm-motion-fast) var(--hm-motion-ease-out) backwards;
-}
-
-.routing-rule-status > svg {
-  flex: 0 0 auto;
-}
-
-.routing-rule-status > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.routing-rule-status.is-valid > svg {
-  color: var(--colorPaletteGreenForeground1);
-}
-
-.routing-rule-status.is-validating {
-  color: var(--hm-accent-strong);
-  background: color-mix(in srgb, var(--hm-accent-soft) 48%, transparent);
-}
-
-.routing-rule-status.is-error {
-  border-color: color-mix(in srgb, var(--colorPaletteRedBorder2) 30%, var(--hm-outer-border));
-  color: var(--colorPaletteRedForeground1);
-  background: color-mix(in srgb, var(--colorPaletteRedBackground1) 48%, transparent);
-}
-
-.routing-empty {
-  display: flex;
-  min-height: 250px;
-  height: 100%;
-  align-items: center;
-  justify-content: center;
-  flex-direction: column;
-  gap: 8px;
-  color: var(--hm-text-tertiary);
-  text-align: center;
-}
-
-.routing-empty strong {
-  color: var(--hm-text-primary);
-  font-size: var(--fontSizeBase300);
 }
 
 .process-dialog {
@@ -5122,27 +4912,6 @@ svg {
 .tool-node-table td { vertical-align: top; }
 
 
-.routing-row.is-disabled .routing-cell-input { color: var(--hm-text-secondary); }
-
-.routing-type-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; min-width: 0; }
-.routing-order-control { display: flex; align-items: center; gap: 8px; color: var(--hm-text-secondary); font-size: var(--fontSizeBase200); flex-wrap: wrap; }
-.routing-order-control .fui-Dropdown { min-width: 184px; }
-#routing-order-hint { color: var(--hm-text-tertiary); font-size: var(--fontSizeBase200); }
-.routing-grid-header, .routing-row { display: grid !important; grid-template-columns: 40px 76px minmax(0, 1.7fr) minmax(0, 1fr) minmax(100px, .65fr); width: 100%; box-sizing: border-box; }
-.routing-grid-header > *, .routing-row > * { width: auto !important; min-width: 0 !important; box-sizing: border-box; }
-.routing-grid-surface { min-width: 0; }
-.routing-grid .routing-rule-status { max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
-.routing-grid .fui-Switch { margin: 0; }
-.routing-actions { flex-wrap: wrap; row-gap: 6px; }
-.routing-actions .fui-SearchBox { width: clamp(160px, 22vw, 260px); min-width: 0; }
-.routing-add-row > .fui-Dropdown, .routing-add-row > .fui-Input { min-width: 0; }
-
-
-/* Keep the decorative glow inside the scroll container. */
-.routing-grid-surface.hm-card::before { inset: 0; }
-
-.routing-action-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-left: auto; }
-
 /* Keep hotspot state changes within stable card regions. */
 .hotspot-summary { min-height: 24px; }
 .hotspot-feedback { max-height: 160px; flex-shrink: 0; overflow: auto; scrollbar-gutter: stable; display: flex; flex-direction: column; gap: 8px; }
@@ -5234,8 +5003,6 @@ svg {
 /* Window chrome and controls remain draggable/clickable; content can be copied. */
 button, [role="button"], [role="tab"], .compact-navigation, .titlebar { user-select: none; -webkit-user-select: none; }
 /* Rule subscriptions have their own view; manual edits keep their page state. */
-.routing-page { grid-template-rows: auto auto auto minmax(0, 1fr); }
-.routing-page-sets { grid-template-rows: auto auto minmax(0, 1fr); }
 .routing-page-sets > .routing-rulesets-surface { align-self: stretch; overflow-y: auto; overflow-x: hidden; min-width: 0; min-height: 0; align-content: start; padding: 20px; gap: 16px; }
 .ruleset-source { color: var(--hm-text-secondary); font-size: var(--fontSizeBase200); overflow-wrap: anywhere; user-select: text; }
 .routing-page-sets .routing-rulesets-row { padding: 12px; flex-wrap: wrap; }

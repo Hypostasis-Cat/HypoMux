@@ -17,6 +17,11 @@ const outbounds = [{ id: "direct", label: "Direct" }, { id: "aggregation", label
 // Match App's portal and focus-management context rather than using the
 // fallback Tabster root, which can hide the dialog as preview controls change.
 const renderPage = () => render(<FluentProvider theme={webLightTheme}><RoutingPage /></FluentProvider>);
+const compose = () => fireEvent.click(screen.getByRole("button", { name: "New rule" }));
+const chooseAction = (name: RegExp) => {
+  fireEvent.click(screen.getByRole("button", { name: "More rule actions" }));
+  fireEvent.click(screen.getByRole("menuitem", { name }));
+};
 beforeEach(() => {
   vi.clearAllMocks();
   vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
@@ -36,6 +41,7 @@ it.each([
 ])("keeps IME candidate confirmation separate from rule submission (%j)", async (compositionKey) => {
   renderPage();
   await screen.findByDisplayValue("browser.exe");
+  compose();
   const input = screen.getByRole("textbox", { name: "New rule match value" });
   fireEvent.compositionStart(input);
   fireEvent.change(input, { target: { value: "中文.exe" } });
@@ -54,6 +60,7 @@ it.each([
 it("reports a failed add validation and allows retry", async () => {
   renderPage();
   await screen.findByDisplayValue("browser.exe");
+  compose();
   const input = screen.getByRole("textbox", { name: "New rule match value" });
   fireEvent.change(input, { target: { value: "new.exe" } });
   mocks.validate.mockRejectedValueOnce(new Error("Service unavailable"));
@@ -69,6 +76,7 @@ it("prevents duplicate submissions while add validation is pending", async () =>
   await screen.findByDisplayValue("browser.exe");
   let resolveValidation!: (result: unknown) => void;
   mocks.validate.mockImplementationOnce(() => new Promise(resolve => { resolveValidation = resolve; }));
+  compose();
   const input = screen.getByRole("textbox", { name: "New rule match value" });
   fireEvent.change(input, { target: { value: "new.exe" } });
   fireEvent.keyDown(input, { key: "Enter" });
@@ -104,6 +112,7 @@ it("offers reject in browser preview for new, existing, and batch rules", async 
   mocks.snapshot.mockRejectedValueOnce(new Error("Browser preview has no desktop bridge"));
   renderPage();
   const input = await screen.findByDisplayValue("application-01.exe");
+  compose();
   const newEgress = screen.getByRole("combobox", { name: "New rule egress" });
   fireEvent.click(newEgress);
   fireEvent.click(screen.getByRole("option", { name: "routing_outbound_reject" }));
@@ -115,7 +124,7 @@ it("offers reject in browser preview for new, existing, and batch rules", async 
   expect(screen.getByRole("option", { name: "routing_outbound_reject" })).toBeTruthy();
   fireEvent.keyDown(rowEgress, { key: "Escape" });
 
-  fireEvent.click(screen.getByRole("button", { name: /Batch add/ }));
+  chooseAction(/Batch add/);
   const dialog = within(await screen.findByRole("dialog"));
   const batchEgress = dialog.getByRole("combobox", { name: "Egress policy" });
   expect(batchEgress.textContent).toContain("routing_outbound_reject");
@@ -147,7 +156,7 @@ it("keeps selected rows deletable after normalized settings are saved", async ()
 it("disables unavailable rules across tabs and persists priority without deleting rules", async () => {
   renderPage();
   await screen.findByRole("switch", { name: "Enable rule old.exe" });
-  fireEvent.click(screen.getByRole("button", { name: "Disable unavailable rules" }));
+  chooseAction(/Disable unavailable rules/);
   await waitFor(() => expect(mocks.save).toHaveBeenCalled(), { timeout: 4000 });
   const saved = mocks.save.mock.calls[mocks.save.mock.calls.length - 1][0];
   expect(saved).toHaveLength(3);
@@ -166,7 +175,7 @@ it("keeps rules unchanged when refreshing adapter availability fails", async () 
   renderPage();
   await screen.findByRole("switch", { name: "Enable rule old.exe" });
   mocks.snapshot.mockRejectedValueOnce(new Error("Adapter enumeration failed"));
-  fireEvent.click(screen.getByRole("button", { name: "Disable unavailable rules" }));
+  chooseAction(/Disable unavailable rules/);
   await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Egress check failed" })));
   expect(mocks.save).not.toHaveBeenCalled();
   expect((screen.getByRole("switch", { name: "Enable rule old.exe" }) as HTMLInputElement).checked).toBe(true);
@@ -212,7 +221,7 @@ it("keeps a disabled conflict disabled when a batch replaces its egress", async 
   }));
   renderPage();
   await screen.findByRole("switch", { name: "Enable rule app.exe" });
-  fireEvent.click(screen.getByRole("button", { name: /Batch add/ }));
+  chooseAction(/Batch add/);
   const surface = await screen.findByRole("dialog");
   const dialog = within(surface);
   await waitFor(() => expect(surface.contains(document.activeElement)).toBe(true));
@@ -257,6 +266,7 @@ it("refreshes cached rules on return without clearing filters, selection, or the
   const rule = await screen.findByDisplayValue("browser.exe");
   fireEvent.click(screen.getByRole("checkbox", { name: "Select browser.exe" }));
   fireEvent.change(screen.getByRole("searchbox", { name: "Filter current rules" }), { target: { value: "browser" } });
+  compose();
   fireEvent.change(screen.getByRole("textbox", { name: "New rule match value" }), { target: { value: "draft.exe" } });
   view.rerender(page(false));
   mocks.snapshot.mockResolvedValueOnce({ rules: [{ match_type: "process", value: "browser.exe", outbound: "aggregation" }], outbounds, restart_required: false });
@@ -266,4 +276,37 @@ it("refreshes cached rules on return without clearing filters, selection, or the
   expect(screen.getByRole("checkbox", { name: "Select browser.exe" })).toHaveProperty("checked", true);
   expect(screen.getByRole("searchbox", { name: "Filter current rules" })).toHaveProperty("value", "browser");
   expect(screen.getByRole("textbox", { name: "New rule match value" })).toHaveProperty("value", "draft.exe");
+});
+
+it("opens a focused editor, keeps drafts on Escape and supports quick filtering", async () => {
+  renderPage();
+  await screen.findByDisplayValue("browser.exe");
+  const editor = { name: "New rule match value" };
+  expect(screen.queryByRole("textbox", editor)).toBeNull();
+  fireEvent.keyDown(window, { key: "n", ctrlKey: true });
+  const input = screen.getByRole("textbox", editor);
+  expect(document.activeElement).toBe(input);
+  fireEvent.change(input, { target: { value: "draft.exe" } });
+  fireEvent.keyDown(input, { key: "Escape", isComposing: true });
+  expect(document.activeElement).toBe(input);
+  fireEvent.keyDown(input, { key: "Escape" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "New rule" }));
+  compose();
+  expect(screen.getByRole("textbox", editor)).toHaveProperty("value", "draft.exe");
+  fireEvent.keyDown(window, { key: "f", ctrlKey: true });
+  expect(document.activeElement).toBe(screen.getByRole("searchbox", { name: "Filter current rules" }));
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("removes hidden rules from a selection before deleting", async () => {
+  renderPage();
+  fireEvent.click(await screen.findByRole("checkbox", { name: "Select browser.exe" }));
+  fireEvent.click(screen.getByRole("checkbox", { name: "Select old.exe" }));
+  expect(screen.getByRole("button", { name: /Delete selected \(2\)/ })).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox", { name: "Filter current rules" }), { target: { value: "browser" } });
+  fireEvent.click(screen.getByRole("button", { name: /Delete selected \(1\)/ }));
+  fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+  fireEvent.change(screen.getByRole("searchbox", { name: "Filter current rules" }), { target: { value: "" } });
+  expect(screen.getByDisplayValue("old.exe")).toBeTruthy();
+  expect(screen.queryByDisplayValue("browser.exe")).toBeNull();
 });

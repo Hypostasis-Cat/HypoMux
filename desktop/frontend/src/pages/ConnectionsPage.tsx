@@ -37,6 +37,8 @@ import {
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { GlassSurface } from "../components/material/GlassSurface";
 import { VirtualRows, type VirtualRow } from "../components/VirtualRows";
+import { EgressIcon } from "../components/EgressIcon";
+import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
@@ -211,6 +213,8 @@ export function ConnectionsPage({
   const [quickRuleLoading, setQuickRuleLoading] = useState(false);
   const [quickRuleSaving, setQuickRuleSaving] = useState(false);
   const [quickRuleSaveError, setQuickRuleSaveError] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  useListShortcuts(pageActive, searchRef);
   const requestActive = useRef(false);
   const connectionListRef = useRef<HTMLDivElement>(null);
   const contextMenuTargetRef = useRef<HTMLSpanElement>(null);
@@ -318,17 +322,14 @@ export function ConnectionsPage({
     return next;
   });
 
-  const policy = (connection: ConnectionView) => {
+  const policyName = (connection: ConnectionView) => {
     if (connection.outbound === "direct") {
-      return { label: text("直连", "Direct"), color: "success" as const };
+      return text("直连", "Direct");
     }
     if (connection.outbound === "adapter") {
-      return {
-        label: text(`单网卡分流 · ${connection.outbound_detail || connection.adapter || "—"}`, `Single-NIC route · ${connection.outbound_detail || connection.adapter || "—"}`),
-        color: "informative" as const,
-      };
+      return text(`单网卡分流 · ${connection.outbound_detail || connection.adapter || "—"}`, `Single-NIC route · ${connection.outbound_detail || connection.adapter || "—"}`);
     }
-    return { label: text("多网卡聚合", "Aggregated"), color: "brand" as const };
+    return text("多网卡聚合", "Aggregated");
   };
 
   const matchTypeLabel = useCallback((matchType: QuickRuleMatchType) => ({
@@ -528,7 +529,7 @@ export function ConnectionsPage({
   );
 
   const renderConnection = (connection: ConnectionView) => {
-    const outbound = policy(connection);
+    const outbound = policyName(connection);
     const identity = connection.process || connection.domain || connection.remote_ip || connection.target;
     const identitySource = connection.process
       ? `${connection.protocol.toUpperCase()} · ${connection.client || "—"}`
@@ -571,14 +572,14 @@ export function ConnectionsPage({
           <small>{connection.remote_ip && connection.domain ? `${connection.remote_ip}:${connection.remote_port || ""}` : connection.target || "—"}</small>
         </div>
         <div className="connection-policy">
-          <Badge appearance="tint" color={outbound.color}>{outbound.label}</Badge>
+          <span className="connection-egress"><EgressIcon outbound={connection.outbound} /><strong title={outbound}>{outbound}</strong></span>
           <small>{connection.adapter
             ? text(`实际出口：${connection.adapter}`, `Actual egress: ${connection.adapter}`)
             : text("出口待建立", "Egress pending")}</small>
         </div>
         <div className="connection-traffic">
-          <span><ArrowUpload20Regular /> {formatBytes(connection.bytes_up)}</span>
-          <span><ArrowDownload20Regular /> {formatBytes(connection.bytes_down)}</span>
+          <span><ArrowUpload20Regular aria-label={text("上传", "Uploaded")} /> {formatBytes(connection.bytes_up)}</span>
+          <span><ArrowDownload20Regular aria-label={text("下载", "Downloaded")} /> {formatBytes(connection.bytes_down)}</span>
         </div>
         <div className="connection-duration">
           <ConnectionDuration startedAt={connection.started_at} />
@@ -598,9 +599,9 @@ export function ConnectionsPage({
     const key = `${scope}/${group.key}`;
     const expanded = expandedProcesses.has(key);
     const targets = new Set(group.connections.map((connection) => connection.domain || connection.remote_ip || connection.target));
-    const policies = new Set(group.connections.map((connection) => policy(connection).label));
+    const policies = new Set(group.connections.map(policyName));
     const adapters = [...new Set(group.connections.map((connection) => connection.adapter).filter(Boolean))];
-    const outbound = policy(group.summary);
+    const outbound = policyName(group.summary);
     return [{ key: `process:${key}`, estimate: 73, render: () => (
       <section className={`connection-process-group${expanded ? " is-expanded" : ""}`} key={group.key}>
         <button type="button" className="connection-row connection-group-toggle"
@@ -613,8 +614,14 @@ export function ConnectionsPage({
             <span><strong title={group.summary.process}>{group.summary.process}</strong><small>{text(`${group.connections.length} 条连接 · ${expanded ? "点击收起" : "点击展开"}`, `${group.connections.length} connections · ${expanded ? "Collapse" : "Expand"}`)}</small></span>
           </span>
           <span className="connection-destination"><strong>{text(`${targets.size} 个目标`, `${targets.size} destinations`)}</strong><small>{[...new Set(group.connections.map((connection) => connection.protocol.toUpperCase()))].join(" / ")}</small></span>
-          <span className="connection-policy"><Badge appearance="tint" color={policies.size === 1 ? outbound.color : "informative"}>{policies.size === 1 ? outbound.label : text(`${policies.size} 种出口策略`, `${policies.size} egress policies`)}</Badge><small title={adapters.join(" / ")}>{adapters.join(" / ") || text("出口待建立", "Egress pending")}</small></span>
-          <span className="connection-traffic"><span><ArrowUpload20Regular /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDownload20Regular /> {formatBytes(group.summary.bytes_down)}</span></span>
+          <span className="connection-policy">
+            <span className="connection-egress">
+              <EgressIcon outbound={policies.size === 1 ? group.summary.outbound : "mixed"} />
+              <strong>{policies.size === 1 ? outbound : text(`${policies.size} 种出口策略`, `${policies.size} egress policies`)}</strong>
+            </span>
+            <small title={adapters.join(" / ")}>{adapters.join(" / ") || text("出口待建立", "Egress pending")}</small>
+          </span>
+          <span className="connection-traffic"><span><ArrowUpload20Regular aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDownload20Regular aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
           <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} /><small>{text("最长连接", "Longest")}</small></span>
         </button>
       </section>
@@ -625,7 +632,7 @@ export function ConnectionsPage({
     key: `adapter:${group.adapter}`, estimate: 38,
     render: () => <div className="connection-adapter-heading">
       <span><PlugConnected20Regular /><strong>{group.adapter || text("出口待分配", "Egress pending")}</strong><small>{text(`${group.connections.length} 条连接`, `${group.connections.length} connection(s)`)}</small></span>
-      <span className="connection-adapter-speed"><span><ArrowDownload20Regular /> {formatBytes(Math.round(group.downloadBPS))}/s</span><span><ArrowUpload20Regular /> {formatBytes(Math.round(group.uploadBPS))}/s</span></span>
+      <span className="connection-adapter-speed"><span><ArrowDownload20Regular aria-label={text("下载", "Downloaded")} /> {formatBytes(Math.round(group.downloadBPS))}/s</span><span><ArrowUpload20Regular aria-label={text("上传", "Uploaded")} /> {formatBytes(Math.round(group.uploadBPS))}/s</span></span>
     </div>,
   }, ...groupProcesses ? processRows(groupConnectionsByProcess(group.connections, sort), group.adapter) : connectionRows(group.connections, group.adapter)])
     : groupProcesses ? processRows(processGroups) : connectionRows(filtered);
@@ -639,7 +646,8 @@ export function ConnectionsPage({
           "Inspect destination domains, remote IPs, actual egress adapters, routing policy, and session traffic by process.",
         )}
         actions={<div className="connections-heading-actions">
-          <SearchBox
+          <SearchBox ref={searchRef} aria-keyshortcuts="Control+f"
+            title={text("搜索进程、域名、IP 或网卡 (Ctrl+F)", "Search process, domain, IP, or adapter (Ctrl+F)")}
             aria-label={text("搜索活动连接", "Search active connections")}
             dismiss={{ "aria-label": text("清空搜索", "Clear search") }}
             autoComplete="off"
@@ -654,22 +662,20 @@ export function ConnectionsPage({
             onChange={(_, data) => setLive(data.checked)}
           />
           <Button
-            appearance="secondary"
+            appearance="subtle"
+            title={text("刷新", "Refresh")} aria-label={text("刷新", "Refresh")}
             icon={refreshing ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
             disabled={refreshing}
             onClick={() => void load(true)}
-          >
-            {text("刷新", "Refresh")}
-          </Button>
+          />
         </div>}
       />
 
       <GlassSurface className="connection-summary" tone="secondary">
-        {preview && <Badge appearance="tint" color="warning">{text("预览 · 示例数据", "Preview · Sample data")}</Badge>}
-        <span>
-          <Badge key={!hasSnapshot ? "unknown" : engineRunning ? "running" : "stopped"} className="motion-status-swap" appearance="tint" color={loadError ? "warning" : engineRunning ? "success" : "informative"}>
+        {preview && <span className="preview-sample">{text("预览 · 示例数据", "Preview · Sample data")}</span>}
+        <span key={!hasSnapshot ? "unknown" : engineRunning ? "running" : "stopped"}
+          className="connection-engine-state motion-status-swap" data-state={loadError ? "warning" : engineRunning ? "running" : "idle"}>
             {!hasSnapshot ? text("引擎状态未知", "Engine status unknown") : engineRunning ? text("聚合运行中", "Engine running") : text("聚合未运行", "Engine stopped")}
-          </Badge>
         </span>
         <span><PlugConnected20Regular /> <strong>{hasSnapshot ? snapshot.connections.length : "—"}</strong> {text("条活动连接", "active")}</span>
         <span><ArrowUpload20Regular /> <strong>{hasSnapshot ? formatBytes(totals.up) : "—"}</strong> {text("上传", "uploaded")}</span>
@@ -698,7 +704,7 @@ export function ConnectionsPage({
           <div className="connection-view-controls">
             <Switch checked={groupProcesses} label={text("合并同名进程", "Group by process")}
               onChange={(_, data) => setGroupProcesses(data.checked)} />
-            {groupProcesses && filtered.length > 0 && <Button size="small" appearance="subtle"
+            {groupProcesses && expandedProcesses.size > 0 && filtered.length > 0 && <Button size="small" appearance="subtle"
               onClick={() => setExpandedProcesses(new Set())}>{text("全部收起", "Collapse all")}</Button>}
             {groupedByAdapter && (
               <div

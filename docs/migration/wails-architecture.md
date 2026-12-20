@@ -1,5 +1,7 @@
 # HypoMux Wails v3 架构
 
+> 本文记录早期 Wails 迁移过程。现行的进程边界及 UI 设计参见[后端架构](../architecture/backend-redesign.md)和[桌面体验](../architecture/frontend-redesign.md)。
+
 > 正式候选栈：Wails v3 + React + TypeScript + Vite + Fluent UI React v9。
 >
 > Wails v3 当前仍为 Alpha。采用它是明确的产品决策，因此必须通过版本锁定、适配层和可替换边界控制风险。
