@@ -72,7 +72,13 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 	on("tun.latest", get(tun.Latest))
 	on("tun.preflight", one(tun.Preflight))
 	on("config.get", get(settings.Get))
-	on("config.patch", two(settings.UpdateFields))
+	on("config.patch", two(func(value services.AppSettings, fields []string) (services.AppSettings, error) {
+		current, err := settings.UpdateFields(value, fields)
+		if err == nil && current.DisableExternalControl {
+			a.revokeApproval()
+		}
+		return current, err
+	}))
 	on("config.autostart", one(settings.SetAutostart))
 	on("config.autoconnect", one(settings.SetAutoStartEngine))
 	on("config.path", get(settings.ConfigPath))

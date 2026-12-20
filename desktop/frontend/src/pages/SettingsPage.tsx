@@ -1121,6 +1121,16 @@ export function SettingsPage({
                   <Button onClick={onOpenBlockedDomains}>{t("settings_blocked_domains_open")}</Button>
                 </SettingRow>
               </SettingGroup>
+              <SettingGroup title={text("本地自动化", "Local automation")}>
+                <SettingRow title={text("允许外部工具连接", "Allow external tools")}
+                  description={text(
+                    "CLI 和独立的 MCP 工具可读取脱敏状态。CLI 启停聚合或调整调度时，需要你逐次确认。关闭后会取消待确认请求。",
+                    "The CLI and optional MCP tool can read a limited status summary. CLI changes require your approval each time. Turning this off cancels pending requests.",
+                  )}>
+                  <SettingSwitch checked={!settings.disable_external_control} disabled={loading || loadFailed || saving}
+                    onChange={checked => void patchAndSave({ disable_external_control: !checked })} />
+                </SettingRow>
+              </SettingGroup>
               <SettingGroup title={text("缓存", "Cache")}>
                 <SettingRow
                   title={text("FakeIP 与规则集缓存", "FakeIP and rule-set cache")}

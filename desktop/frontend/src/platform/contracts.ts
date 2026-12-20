@@ -55,6 +55,7 @@ export interface CompleteAppSettings {
   blocked_domain_bypass: boolean;
   blocked_domain_expiry: boolean;
   close_to_tray: boolean;
+  disable_external_control?: boolean;
   hide_virtual_adapters?: boolean;
   autostart: boolean;
   auto_start_engine: boolean;

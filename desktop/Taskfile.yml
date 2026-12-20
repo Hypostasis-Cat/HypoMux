@@ -22,6 +22,15 @@ tasks:
     cmds:
       - task: windows:build
 
+  mcp:
+    summary: Build only the optional read-only stdio client next to the local Agent
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-s -w" -o "{{.BIN_DIR}}/hypomux-mcp.exe" ./cmd/hypomux-mcp
+    env:
+      CGO_ENABLED: '0'
+      GOOS: windows
+      GOARCH: '{{.ARCH | default ARCH}}'
+
   package:
     summary: Packages a production Windows build
     cmds:

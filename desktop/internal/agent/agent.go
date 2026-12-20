@@ -24,21 +24,23 @@ type Host struct {
 // Agent owns one set of application services, regardless of how many clients
 // are connected. Construction must follow successful single-instance election.
 type Agent struct {
-	router      *Router
-	host        Host
-	Settings    *services.SettingsService
-	Adapters    *services.AdapterService
-	Engine      *services.EngineService
-	Logs        *services.SupportLogStore
-	diagnostics *services.DiagnosticsService
-	mtu         *services.MTUService
-	state       *observe.Store
-	operations  *session.Manager
-	closing     atomic.Bool
-	quitSignal  chan struct{}
-	cancel      context.CancelFunc
-	workers     sync.WaitGroup
-	approving   atomic.Bool
+	router         *Router
+	host           Host
+	Settings       *services.SettingsService
+	Adapters       *services.AdapterService
+	Engine         *services.EngineService
+	Logs           *services.SupportLogStore
+	diagnostics    *services.DiagnosticsService
+	mtu            *services.MTUService
+	state          *observe.Store
+	operations     *session.Manager
+	closing        atomic.Bool
+	quitSignal     chan struct{}
+	cancel         context.CancelFunc
+	workers        sync.WaitGroup
+	approvalMu     sync.Mutex
+	cancelApproval context.CancelFunc
+	linkIDs        sync.Map
 }
 
 func New(host Host) (*Agent, error) {
@@ -89,14 +91,31 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 	if a.closing.Load() {
 		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("closing", "后台正在退出")}
 	}
-	return a.router.Handle(ctx, p, r)
+	if !external(p.Role) {
+		return a.router.Handle(ctx, p, r)
+	}
+	disabled, revision := a.Settings.AutomationState()
+	forbidden := func() control.Response {
+		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("forbidden", "后台已停用外部控制")}
+	}
+	if disabled {
+		return forbidden()
+	}
+	out := a.router.Handle(ctx, p, r)
+	if off, now := a.Settings.AutomationState(); off || now != revision {
+		return forbidden()
+	}
+	if out.Error != nil && out.Error.Code == "execution" {
+		out.Error = control.Failure("execution", "请求失败，请在 HypoMux 中查看详情")
+	}
+	return out
 }
 
 func (a *Agent) State() observe.View { return a.state.Read() }
 
 func (a *Agent) registerControl() {
 	on := a.router.register
-	all := []control.Role{control.Desktop, control.Launcher, control.CLI, control.MCP}
+	operators := []control.Role{control.Desktop, control.Launcher, control.CLI}
 	on("agent.show", zero(func() (any, error) { return nil, a.host.Show() }), control.Launcher)
 	on("agent.wait", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		if err := params(r); err != nil {
@@ -124,16 +143,17 @@ func (a *Agent) registerControl() {
 		defer cancel()
 		return a.state.Wait(wait, since), nil
 	})
-	on("network.start", a.network, all...)
-	on("network.stop", a.network, all...)
+	on("network.start", a.network, operators...)
+	on("network.stop", a.network, operators...)
 	on("operation.get", func(ctx context.Context, p control.Peer, r control.Request) (any, error) {
 		var id string
 		var wait bool
 		if err := params(r, &id, &wait); err != nil {
 			return nil, err
 		}
-		return a.operations.Get(ctx, p.Role, id, wait)
-	}, all...)
+		op, err := a.operations.Get(ctx, p.Role, id, wait)
+		return projectOperation(p.Role, op), err
+	}, operators...)
 	on("operation.current", get(a.operations.Current))
 	a.registerAutomation()
 }
@@ -143,9 +163,9 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 		return nil, control.Failure("stale", "请先核对后台身份再执行命令")
 	}
 	if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
-		return prior, err
+		return projectOperation(p.Role, prior), err
 	}
-	settings := a.Settings.Cached()
+	settings, revision := a.Settings.Read()
 	mode := settings.Mode
 	start := r.Method == "network.start"
 	if start && p.Role == control.Desktop {
@@ -163,7 +183,7 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 		if start {
 			message = fmt.Sprintf("按已保存设置启动 %s 聚合，使用 %d 张网卡", mode, len(settings.SelectedAdapterIDs))
 		}
-		if err := a.approve(ctx, p, message, settings); err != nil {
+		if err := a.approve(ctx, p, message, revision, mode); err != nil {
 			return nil, err
 		}
 	}
@@ -173,16 +193,26 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 	if a.host.CancelBoot != nil {
 		a.host.CancelBoot()
 	}
-	return a.submit(p.Role, r, mode)
+	var expected *services.SettingsRevisions
+	if external(p.Role) {
+		expected = &revision
+	}
+	op, err := a.submit(p.Role, r, mode, expected)
+	return projectOperation(p.Role, op), err
 }
 
-func (a *Agent) submit(role control.Role, r control.Request, mode string) (session.Operation, error) {
+func (a *Agent) submit(role control.Role, r control.Request, mode string, expected *services.SettingsRevisions) (session.Operation, error) {
 	return a.operations.Submit(role, r, func(ctx context.Context) (any, error) {
 		var snap services.EngineSnapshot
 		var err error
 		if r.Method == "network.start" {
-			snap, err = a.Engine.StartContext(ctx, mode)
+			snap, err = a.Engine.StartChecked(ctx, mode, expected)
 		} else {
+			if expected != nil {
+				if disabled, version := a.Settings.AutomationState(); disabled || version != expected.Automation {
+					return nil, control.Failure("denied", "外部控制已停用")
+				}
+			}
 			snap, err = a.Engine.Stop()
 		}
 		if err != nil {
@@ -207,7 +237,7 @@ func (a *Agent) Command(ctx context.Context, start bool, mode string) (services.
 		method = "network.start"
 	}
 	req, _ := control.NewRequest(method)
-	op, err := a.submit(control.Launcher, req, mode)
+	op, err := a.submit(control.Launcher, req, mode, nil)
 	if err != nil {
 		return services.EngineSnapshot{}, err
 	}
@@ -228,6 +258,7 @@ func (a *Agent) Close() error {
 	if a.host.CancelBoot != nil {
 		a.host.CancelBoot()
 	}
+	a.revokeApproval()
 	close(a.quitSignal)
 	a.cancel()
 	a.diagnostics.Shutdown()

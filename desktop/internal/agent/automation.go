@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"fmt"
-	"reflect"
 	"slices"
 	"time"
 
@@ -36,6 +35,7 @@ func publicStatus(s services.EngineSnapshot) status {
 type link struct {
 	ID          string  `json:"id"`
 	Kind        string  `json:"kind"`
+	Allowed     bool    `json:"allowed"`
 	Selected    bool    `json:"selected"`
 	Weight      int     `json:"weight"`
 	Download    float64 `json:"download_bps"`
@@ -51,7 +51,7 @@ func (a *Agent) publicLinks() ([]link, error) {
 	current := a.State().Snapshot
 	result := make([]link, 0, len(adapters))
 	for _, adapter := range adapters {
-		l := link{ID: adapter.ID, Kind: adapter.Kind, Selected: adapter.Selected, Weight: adapter.Weight}
+		l := link{ID: a.linkID(adapter.ID), Kind: adapter.Kind, Allowed: adapter.Allowed, Selected: adapter.Selected, Weight: adapter.Weight}
 		for _, runtime := range current.Adapters {
 			if runtime.ID == adapter.ID || runtime.ID == adapter.Name {
 				l.Download = runtime.DownloadBPS
@@ -65,21 +65,59 @@ func (a *Agent) publicLinks() ([]link, error) {
 	return result, nil
 }
 
-func (a *Agent) approve(ctx context.Context, p control.Peer, action string, expected services.AppSettings) error {
+func (a *Agent) linkID(id string) string {
+	if value, ok := a.linkIDs.Load(id); ok {
+		return value.(string)
+	}
+	value, _ := a.linkIDs.LoadOrStore(id, "link-"+control.NewID()[:16])
+	return value.(string)
+}
+
+func projectOperation(role control.Role, op control.Operation) control.Operation {
+	if external(role) && op.Error != nil {
+		// Internal failures can include native paths or link names. The
+		// interactive client may inspect the original error via its own view.
+		op.Error = control.Failure(op.Error.Code, "操作未完成，请在 HypoMux 中查看详情")
+	}
+	return op
+}
+
+func (a *Agent) revokeApproval() {
+	a.approvalMu.Lock()
+	defer a.approvalMu.Unlock()
+	if a.cancelApproval != nil {
+		a.cancelApproval()
+	}
+}
+
+func (a *Agent) approve(ctx context.Context, p control.Peer, action string, expected services.SettingsRevisions, mode string) error {
 	if a.host.Approve == nil {
 		return control.Failure("approval_required", "没有可用的确认界面")
 	}
-	if !a.approving.CompareAndSwap(false, true) {
+	a.approvalMu.Lock()
+	if a.cancelApproval != nil {
+		a.approvalMu.Unlock()
 		return control.Failure("busy", "已有外部请求等待确认")
 	}
-	defer a.approving.Store(false)
+	if disabled, rev := a.Settings.AutomationState(); disabled || rev != expected.Automation || a.closing.Load() {
+		a.approvalMu.Unlock()
+		return control.Failure("denied", "外部控制已停用")
+	}
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
-	defer cancel()
+	a.cancelApproval = cancel
+	a.approvalMu.Unlock()
+	defer func() {
+		cancel()
+		a.approvalMu.Lock()
+		a.cancelApproval = nil
+		a.approvalMu.Unlock()
+	}()
 	text := fmt.Sprintf("来源 %s · PID %d\n\n%s\n\n仅允许本次操作？", p.Role, p.PID, action)
 	if !a.host.Approve(wait, text) || wait.Err() != nil {
 		return control.Failure("denied", "用户未批准此次操作或确认已过期")
 	}
-	if !reflect.DeepEqual(expected, a.Settings.Cached()) {
+	current := a.Settings.Revisions()
+	if current.Automation != expected.Automation || !current.SamePlan(expected, mode) {
 		return control.Failure("stale", "确认期间设置已改变，请重新查询后再试")
 	}
 	return nil
@@ -98,7 +136,7 @@ func (a *Agent) registerAutomation() {
 		if !slices.Contains([]string{"round-robin", "weighted", "adaptive-throughput", "latency-first"}, strategy) {
 			return nil, control.Failure("invalid", "不支持的调度策略")
 		}
-		settings := a.Settings.Cached()
+		settings, revision := a.Settings.Read()
 		if preview {
 			return map[string]any{"strategy": strategy, "current": a.State().Snapshot.Strategy, "requires_approval": true, "existing_connections": "retained"}, nil
 		}
@@ -106,23 +144,17 @@ func (a *Agent) registerAutomation() {
 			return nil, control.Failure("stale", "后台已更换，请重新查询")
 		}
 		if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
-			return prior, err
+			return projectOperation(p.Role, prior), err
 		}
-		if err := a.approve(ctx, p, "将新聚合连接的调度策略改为 "+strategy, settings); err != nil {
+		if err := a.approve(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode); err != nil {
 			return nil, err
 		}
-		return a.operations.Submit(p.Role, r, func(ctx context.Context) (any, error) {
-			adapters, err := a.Adapters.List()
-			if err != nil {
-				return nil, err
-			}
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			if _, err = a.Engine.SaveScheduling(settings.Mode, strategy, adapters); err != nil {
+		op, err := a.operations.Submit(p.Role, r, func(ctx context.Context) (any, error) {
+			if err := a.Engine.ApplyStrategy(ctx, strategy, revision); err != nil {
 				return nil, err
 			}
 			return map[string]string{"strategy": strategy}, nil
 		})
-	}, control.CLI, control.MCP)
+		return projectOperation(p.Role, op), err
+	}, control.CLI)
 }
