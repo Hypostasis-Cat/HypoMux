@@ -41,18 +41,13 @@ func (c *udpHotPathConn) Write(payload []byte) (int, error) {
 func TestUDPExistingFlowForwardDoesNotAllocate(t *testing.T) {
 	for _, strategy := range []string{StrategyRoundRobin, StrategyAdaptive, StrategyLatency} {
 		for _, silent := range []bool{false, true} {
-			// Latency-first silent flows enter the comparative-probe recovery
-			// path, whose candidate selection has separate allocations.
-			if strategy == StrategyLatency && silent {
-				continue
-			}
 			name := strategy + "/responsive"
 			if silent {
 				name = strategy + "/silent"
 			}
 			t.Run(name, func(t *testing.T) {
 				addr := netip.MustParseAddrPort("192.0.2.1:443")
-				s := newScheduler([]Adapter{{Name: "a", SourceIP: "127.0.0.1"}}, false)
+				s := newScheduler([]Adapter{{Name: "a", SourceIP: "127.0.0.1"}, {Name: "b", SourceIP: "127.0.0.2"}}, false)
 				s.setLatency(newLatencyTable())
 				s.setStrategy(strategy)
 				conn := &udpHotPathConn{}
@@ -61,7 +56,7 @@ func TestUDPExistingFlowForwardDoesNotAllocate(t *testing.T) {
 					scheduler: s,
 					flows:     make(map[netip.AddrPort]*udpFlow),
 				}
-				flow := &udpFlow{association: a, addr: addr, target: addr.String(), adapter: s.adapters[0], connection: conn, session: &connection{}}
+				flow := &udpFlow{association: a, addr: addr, host: addr.Addr().String(), adapter: s.adapters[0], connection: conn, session: &connection{}}
 				replied := time.Now()
 				if silent {
 					replied = replied.Add(-time.Hour)

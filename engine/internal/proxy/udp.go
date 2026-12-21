@@ -49,7 +49,7 @@ type udpAssociation struct {
 type udpFlow struct {
 	association *udpAssociation
 	addr        netip.AddrPort
-	target      string // Cached at flow creation for latency failover checks.
+	host        string // Canonical IP without a port, cached for latency failover.
 	adapter     Adapter
 	connection  net.Conn
 	session     *connection
@@ -203,7 +203,7 @@ func (a *udpAssociation) forward(clientAddress netip.AddrPort, packet socksUDPPa
 		// Outbound writes are not proof of connectivity. Require missing replies
 		// AND comparative probes before retiring a silent flow. Never replay a
 		// datagram already written to the old path.
-		if a.scheduler != nil && time.Since(time.Unix(0, flow.lastReply.Load())) >= 3*time.Second && a.scheduler.latencyFailover(flow.adapter, flow.target) {
+		if a.scheduler != nil && time.Since(time.Unix(0, flow.lastReply.Load())) >= 3*time.Second && a.scheduler.latencyFailover(flow.adapter, flow.addr.Addr(), flow.host) {
 			exclude = flow.adapter.Name
 			flow.close()
 		} else {
@@ -270,7 +270,7 @@ func (a *udpAssociation) createFlow(
 	if a.channel == ChannelDirect {
 		return a.createDirectFlow(clientAddress, addr, network, firstPayload)
 	}
-	adapters := a.scheduler.snapshot().Adapters
+	adapters := a.scheduler.adapterPool()
 	excluded := make(map[string]struct{}, len(adapters))
 	for _, name := range skip {
 		for _, adapter := range adapters {
@@ -369,7 +369,7 @@ func (a *udpAssociation) createFlow(
 		flow := &udpFlow{
 			association: a,
 			addr:        addr,
-			target:      target,
+			host:        host,
 			adapter:     adapter,
 			connection:  upstream,
 			session:     telemetry,
@@ -427,7 +427,6 @@ func (a *udpAssociation) createDirectFlow(
 	flow := &udpFlow{
 		association: a,
 		addr:        addr,
-		target:      target,
 		connection:  upstream,
 		session:     telemetry,
 	}

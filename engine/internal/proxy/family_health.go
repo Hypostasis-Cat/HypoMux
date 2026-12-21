@@ -34,13 +34,15 @@ func (h *healthTable) recordFamily(a Adapter, network string, success bool) {
 		h.families = make(map[familyHealthKey]FamilyHealthSnapshot)
 	}
 	k := familyHealthKey{performanceKey(a), networkFamily(network)}
-	// Keep at most the current binding per adapter/family across renumbering.
-	for old := range h.families {
-		if old.binding.name == a.Name && old.family == k.family && old != k {
-			delete(h.families, old)
+	v, known := h.families[k]
+	// Only a new binding can displace the current address for this family.
+	if !known {
+		for old := range h.families {
+			if old.binding.name == a.Name && old.family == k.family {
+				delete(h.families, old)
+			}
 		}
 	}
-	v := h.families[k]
 	if success {
 		v.Successes++
 		v.ConsecutiveFailures = 0

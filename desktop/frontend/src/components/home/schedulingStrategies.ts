@@ -7,8 +7,8 @@ export const schedulingStrategies = [
     strategy: "round-robin",
     label: { zh: "最大速度优先", en: "Maximum speed first" },
     description: {
-      zh: "无需设置权重，轮流向可用链路分配新连接。实际速度取决于链路和应用。",
-      en: "No weights needed. New connections rotate across available links. Actual speed depends on your links and apps.",
+      zh: "新连接轮流使用各张网卡。网速相差较大时，多连接下载建议试用“自适应速度”。",
+      en: "New connections rotate across links. If their speeds differ widely, try Adaptive speed for downloads with multiple connections.",
     },
   },
   {
@@ -25,8 +25,8 @@ export const schedulingStrategies = [
     id: "adaptive-throughput", strategy: "adaptive-throughput", weighted: false,
     label: { zh: "自适应速度", en: "Adaptive speed" },
     description: {
-      zh: "先均匀分配，持续观测后缓慢调整新连接比例，并保留每张可用网卡的最低份额。总吞吐明显下降时撤回调整；已有连接不迁移。",
-      en: "Start evenly, then gradually adjust new-connection shares from sustained observations while keeping a minimum share per eligible link. Roll back on a marked aggregate-throughput drop. Established connections stay bound.",
+      zh: "根据各网卡正在下载的连接数和持续速度分配新连接。总吞吐明显下降时恢复均分。并发很少时，单用快网卡可能更快。",
+      en: "Place new connections based on active downloads and sustained speeds. A marked throughput drop restores equal shares. With few connections, the fastest link alone may work better.",
     },
   },
   {

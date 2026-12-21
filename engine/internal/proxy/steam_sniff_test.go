@@ -48,7 +48,13 @@ func TestSteamSniffHTTPHeaderLimit(t *testing.T) {
 			client, peer := net.Pipe()
 			defer client.Close()
 			defer peer.Close()
-			reader := bufio.NewReaderSize(strings.NewReader(payload), 64*1024)
+			// SOCKS consumes its handshake before peeking at the first request.
+			// A header right at the limit must survive a buffer refill.
+			const handshake = "\x05\x01\x00\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50"
+			reader := bufio.NewReaderSize(strings.NewReader(handshake+payload), steamSniffLimit)
+			if _, err := reader.Discard(len(handshake)); err != nil {
+				t.Fatal(err)
+			}
 			want := ""
 			if size == steamSniffLimit {
 				want = testSteamHost

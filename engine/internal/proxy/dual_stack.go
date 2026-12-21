@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
@@ -35,15 +36,55 @@ type targetDialResult struct {
 	err        error
 }
 
+func (s *Server) dialTarget(ctx context.Context, adapter Adapter, ip net.IP, port string, tune bool) targetDialResult {
+	if err := ctx.Err(); err != nil {
+		return targetDialResult{ip: ip, err: err}
+	}
+	dialer, err := boundNetworkDialer(adapter, s.config.ConnectTimeout, networkForIP("tcp", ip))
+	if err != nil {
+		return targetDialResult{ip: ip, err: err}
+	}
+	if tune {
+		enableTCPDialerTuning(dialer)
+	}
+	dialCtx, stop := context.WithTimeout(ctx, s.config.ConnectTimeout)
+	defer stop()
+	conn, err := s.dialTCP(dialCtx, dialer, net.JoinHostPort(ip.String(), port))
+	return targetDialResult{conn, ip, err}
+}
+
+func (r targetDialResult) finish(ctx context.Context, adapter Adapter, scheduler *scheduler, tune bool) (net.Conn, error) {
+	network := networkForIP("tcp", r.ip)
+	if err := ctx.Err(); err != nil {
+		r.err = err
+	}
+	if r.err == nil && r.connection != nil {
+		scheduler.health.recordFamily(adapter, network, true)
+		if tune {
+			tuneTCPConnection(r.connection)
+		}
+		if addr, ok := netip.AddrFromSlice(r.ip); ok {
+			scheduler.watchLatencyAddr(addr)
+		}
+		return r.connection, nil
+	}
+	if r.connection != nil {
+		r.connection.Close()
+	}
+	if r.err == nil {
+		r.err = errors.New("dial returned no connection")
+	}
+	if ctx.Err() == nil && isLocalConnectFailure(r.err) {
+		scheduler.health.recordFamily(adapter, network, false)
+	}
+	return nil, fmt.Errorf("%s: %w", r.ip, r.err)
+}
+
 // DNS and dials overlap: a slow A/AAAA lookup cannot hold up the other family.
 // Two in-flight sockets and eight addresses per family bound each attempt.
 func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, port string, literal net.IP, scheduler *scheduler, tune bool) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, adapterConnectionBudget(s.config, adapter, literal))
 	defer cancel()
-	batches := make(chan targetBatch, 2)
-	resolving := 0
-	var queue []net.IP
-	var requestNAT64 chan struct{}
 	if literal != nil {
 		if literal.To4() != nil && adapter.SourceIP == "" {
 			translated, err := s.resolver.TranslateIPv4(ctx, adapterDNSBinding(adapter), literal)
@@ -52,106 +93,113 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 			}
 			literal = translated
 		}
-		queue = append(queue, literal)
-	} else {
-		if s.resolver == nil {
-			return nil, errors.New("DNS resolver is unavailable")
-		}
-		ready4 := adapter.SourceIP != "" && scheduler.health.familyAvailable(adapter, "tcp4")
-		ready6 := adapter.SourceIPv6 != "" && scheduler.health.familyAvailable(adapter, "tcp6")
-		if adapter.SourceIP == "" && adapter.SourceIPv6 != "" && len(adapter.DNSServers) > 0 {
-			// RFC 8305: let native IPv6 win, then synthesize A records using
-			// this network's prefix when a public resolver does not do DNS64.
-			requestNAT64 = make(chan struct{}, 1)
-			resolving++
-			go func() {
-				timer := time.NewTimer(nat64AttemptDelay)
-				defer timer.Stop()
-				select {
-				case <-timer.C:
-				case <-requestNAT64:
-				case <-ctx.Done():
-					return
-				}
-				answer, err := s.resolver.Resolve(ctx, dns.Query{Domain: host, RecordType: dns.RecordA, Binding: adapterDNSBinding(adapter)})
-				batch := targetBatch{err: err}
-				if err == nil {
-					addresses := answer.Addresses
-					if len(addresses) == 0 {
-						addresses = []string{answer.Address}
-					}
-					for _, address := range addresses {
-						ip := net.ParseIP(address)
-						if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
-							continue
-						}
-						translated, err := s.resolver.TranslateIPv4(ctx, adapterDNSBinding(adapter), ip)
-						if err != nil {
-							batch.err = err
-							break
-						}
-						batch.addresses = append(batch.addresses, translated)
-						if len(batch.addresses) == maxTargetAddressesPerFamily {
-							break
-						}
-					}
-					if len(batch.addresses) == 0 && batch.err == nil {
-						batch.err = errors.New("no IPv4 target available for NAT64")
-					}
-				}
-				select {
-				case batches <- batch:
-				case <-ctx.Done():
-				}
-			}()
-		}
-		for _, record := range []dns.RecordType{dns.RecordA, dns.RecordAAAA} {
-			if (record == dns.RecordA && adapter.SourceIP == "") || (record == dns.RecordAAAA && adapter.SourceIPv6 == "") {
-				continue
+		// A literal has no competing DNS families or fallback addresses. Dial
+		// it directly under the same timeout and cancellation as a race.
+		return s.dialTarget(ctx, adapter, literal, port, tune).finish(ctx, adapter, scheduler, tune)
+	}
+	batches := make(chan targetBatch, 2)
+	resolving := 0
+	var queue []net.IP
+	var requestNAT64 chan struct{}
+	if s.resolver == nil {
+		return nil, errors.New("DNS resolver is unavailable")
+	}
+	ready4 := adapter.SourceIP != "" && scheduler.health.familyAvailable(adapter, "tcp4")
+	ready6 := adapter.SourceIPv6 != "" && scheduler.health.familyAvailable(adapter, "tcp6")
+	if adapter.SourceIP == "" && adapter.SourceIPv6 != "" && len(adapter.DNSServers) > 0 {
+		// RFC 8305: let native IPv6 win, then synthesize A records using
+		// this network's prefix when a public resolver does not do DNS64.
+		requestNAT64 = make(chan struct{}, 1)
+		resolving++
+		go func() {
+			timer := time.NewTimer(nat64AttemptDelay)
+			defer timer.Stop()
+			select {
+			case <-timer.C:
+			case <-requestNAT64:
+			case <-ctx.Done():
+				return
 			}
-			if (ready4 || ready6) && ((record == dns.RecordA && !ready4) || (record == dns.RecordAAAA && !ready6)) {
-				continue
+			answer, err := s.resolver.Resolve(ctx, dns.Query{Domain: host, RecordType: dns.RecordA, Binding: adapterDNSBinding(adapter)})
+			batch := targetBatch{err: err}
+			if err == nil {
+				addresses := answer.Addresses
+				if len(addresses) == 0 {
+					addresses = []string{answer.Address}
+				}
+				for _, address := range addresses {
+					ip := net.ParseIP(address)
+					if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+						continue
+					}
+					translated, err := s.resolver.TranslateIPv4(ctx, adapterDNSBinding(adapter), ip)
+					if err != nil {
+						batch.err = err
+						break
+					}
+					batch.addresses = append(batch.addresses, translated)
+					if len(batch.addresses) == maxTargetAddressesPerFamily {
+						break
+					}
+				}
+				if len(batch.addresses) == 0 && batch.err == nil {
+					batch.err = errors.New("no IPv4 target available for NAT64")
+				}
 			}
-			resolving++
-			go func(record dns.RecordType) {
-				answer, err := s.resolver.Resolve(ctx, dns.Query{Domain: host, RecordType: record, Binding: adapterDNSBinding(adapter)})
-				batch := targetBatch{err: err}
-				if err == nil {
-					addresses := answer.Addresses
-					if len(addresses) == 0 {
-						addresses = []string{answer.Address}
-					}
-					seen := make(map[string]bool)
-					for _, text := range addresses {
-						ip := net.ParseIP(text)
-						if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || seen[ip.String()] || (record == dns.RecordA) != (ip.To4() != nil) {
-							continue
-						}
-						seen[ip.String()] = true
-						batch.addresses = append(batch.addresses, ip)
-						if len(batch.addresses) == maxTargetAddressesPerFamily {
-							break
-						}
-					}
-					if len(batch.addresses) == 0 {
-						batch.err = fmt.Errorf("no usable %s target address", record)
-					}
-				}
-				select {
-				case batches <- batch:
-				case <-ctx.Done():
-				}
-			}(record)
+			select {
+			case batches <- batch:
+			case <-ctx.Done():
+			}
+		}()
+	}
+	for _, record := range []dns.RecordType{dns.RecordA, dns.RecordAAAA} {
+		if (record == dns.RecordA && adapter.SourceIP == "") || (record == dns.RecordAAAA && adapter.SourceIPv6 == "") {
+			continue
 		}
+		if (ready4 || ready6) && ((record == dns.RecordA && !ready4) || (record == dns.RecordAAAA && !ready6)) {
+			continue
+		}
+		resolving++
+		go func(record dns.RecordType) {
+			answer, err := s.resolver.Resolve(ctx, dns.Query{Domain: host, RecordType: record, Binding: adapterDNSBinding(adapter)})
+			batch := targetBatch{err: err}
+			if err == nil {
+				addresses := answer.Addresses
+				if len(addresses) == 0 {
+					addresses = []string{answer.Address}
+				}
+				seen := make(map[netip.Addr]bool)
+				for _, text := range addresses {
+					ip := net.ParseIP(text)
+					addr, ok := netip.AddrFromSlice(ip)
+					if !ok || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || seen[addr] || (record == dns.RecordA) != (ip.To4() != nil) {
+						continue
+					}
+					seen[addr] = true
+					batch.addresses = append(batch.addresses, ip)
+					if len(batch.addresses) == maxTargetAddressesPerFamily {
+						break
+					}
+				}
+				if len(batch.addresses) == 0 {
+					batch.err = fmt.Errorf("no usable %s target address", record)
+				}
+			}
+			select {
+			case batches <- batch:
+			case <-ctx.Done():
+			}
+		}(record)
 	}
 	results := make(chan targetDialResult)
 	active := 0
 	lastAttempt := time.Time{}
-	timer := time.NewTimer(connectionAttemptDelay)
-	if !timer.Stop() {
-		<-timer.C
-	}
-	defer timer.Stop()
+	var timer *time.Timer
+	defer func() {
+		if timer != nil {
+			timer.Stop()
+		}
+	}()
 	var failures []error
 	launch := func() {
 		ip := queue[0]
@@ -159,23 +207,12 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 		active++
 		lastAttempt = time.Now()
 		go func() {
-			network := networkForIP("tcp", ip)
-			dialer, err := boundNetworkDialer(adapter, s.config.ConnectTimeout, network)
-			var connection net.Conn
-			if err == nil {
-				if tune {
-					enableTCPDialerTuning(dialer)
-				}
-				dialCtx, stop := context.WithTimeout(ctx, s.config.ConnectTimeout)
-				connection, err = s.dialTCP(dialCtx, dialer, net.JoinHostPort(ip.String(), port))
-				stop()
-			}
-			outcome := targetDialResult{connection, ip, err}
+			outcome := s.dialTarget(ctx, adapter, ip, port, tune)
 			select {
 			case results <- outcome:
 			case <-ctx.Done():
-				if connection != nil {
-					connection.Close()
+				if outcome.connection != nil {
+					outcome.connection.Close()
 				}
 			}
 		}()
@@ -190,7 +227,11 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 				launch()
 				continue
 			}
-			timer.Reset(wait)
+			if timer == nil {
+				timer = time.NewTimer(wait)
+			} else {
+				timer.Reset(wait)
+			}
 			tick = timer.C
 		}
 		select {
@@ -204,21 +245,11 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 			queue = append(batch.addresses, queue...)
 		case result := <-results:
 			active--
-			if result.err == nil && result.connection != nil {
-				scheduler.health.recordFamily(adapter, networkForIP("tcp", result.ip), true)
-				if tune {
-					tuneTCPConnection(result.connection)
-				}
-				scheduler.watchLatency(result.ip.String())
-				return result.connection, nil
+			connection, err := result.finish(ctx, adapter, scheduler, tune)
+			if err == nil {
+				return connection, nil
 			}
-			if result.connection != nil {
-				result.connection.Close()
-			}
-			if ctx.Err() == nil && isLocalConnectFailure(result.err) {
-				scheduler.health.recordFamily(adapter, networkForIP("tcp", result.ip), false)
-			}
-			failures = append(failures, fmt.Errorf("%s: %w", result.ip, result.err))
+			failures = append(failures, err)
 		case <-tick:
 			launch()
 		case <-ctx.Done():
@@ -230,7 +261,7 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 			default:
 			}
 		}
-		if !timer.Stop() {
+		if tick != nil && !timer.Stop() {
 			select {
 			case <-timer.C:
 			default:

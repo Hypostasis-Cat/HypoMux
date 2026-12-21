@@ -38,13 +38,13 @@ func (s *Server) shouldTuneUDP(channel string) bool {
 		return true
 	}
 	if channel == "" {
-		return len(s.scheduler.snapshot().Adapters) >= 2
+		return len(s.scheduler.adapterPool()) >= 2
 	}
 	if channel != ChannelAggregation {
 		return false
 	}
 	scheduler := s.schedulers[channel]
-	return scheduler != nil && len(scheduler.snapshot().Adapters) >= 2
+	return scheduler != nil && len(scheduler.adapterPool()) >= 2
 }
 
 func (s *Server) udpProfileName() string {

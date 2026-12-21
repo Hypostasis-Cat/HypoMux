@@ -784,9 +784,9 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 				if s.shouldTuneTCP(session.channel) {
 					tuneTCPConnection(replacement)
 				}
-				if _, tracked := original.(*leasedConn); tracked && s.performance != nil {
+				if prior, tracked := original.(*leasedConn); tracked && s.performance != nil {
 					_, lease := s.performance.acquire([]Adapter{adapter}, false, adapter)
-					lease.attach()
+					lease.attachReplacing(prior.lease)
 					replacement = &leasedConn{Conn: replacement, lease: lease}
 				}
 				session.upstream, session.remote = replacement, replacement.RemoteAddr().String()

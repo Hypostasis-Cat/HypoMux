@@ -83,11 +83,11 @@ func TestAdaptiveMultiLinkFloorAndLegacyIsolation(t *testing.T) {
 	for range 100 {
 		*now = now.Add(time.Second)
 		p.allocation.allocations += 32
-		p.allocation.observe(p.links, *now)
+		p.allocation.observe(p.links, *now, false)
 	}
 	counts := make(map[string]int)
 	for range 8000 {
-		counts[p.allocation.choose(adapters, adapters[0], *now).Name]++
+		counts[p.allocation.choose(adapters, adapters[0]).Name]++
 	}
 	for _, a := range adapters {
 		if counts[a.Name] < 499 {
@@ -121,10 +121,10 @@ func TestAdaptiveSharesBoundedAndGuarded(t *testing.T) {
 	for second := 1; second <= 60; second++ {
 		*now = now.Add(time.Second)
 		for range 8 {
-			p.allocation.choose(adapters, adapters[second%2], *now)
+			p.allocation.choose(adapters, adapters[second%2])
 		}
 		before := p.allocation.shares[0]
-		p.allocation.observe(p.links, *now)
+		p.allocation.observe(p.links, *now, false)
 		if math.Abs(p.allocation.shares[0]-before) > 0.050001 {
 			t.Fatal("abrupt allocation change")
 		}
@@ -134,7 +134,7 @@ func TestAdaptiveSharesBoundedAndGuarded(t *testing.T) {
 	}
 	counts := map[string]int{}
 	for range 400 {
-		counts[p.allocation.choose(adapters, adapters[0], *now).Name]++
+		counts[p.allocation.choose(adapters, adapters[0]).Name]++
 	}
 	if counts["slow"] < 100 || counts["fast"] <= 200 {
 		t.Fatal("share floor or adaptation failed", counts)
@@ -146,7 +146,7 @@ func TestAdaptiveSharesBoundedAndGuarded(t *testing.T) {
 	}
 	for range 5 {
 		*now = now.Add(time.Second)
-		p.allocation.observe(p.links, *now)
+		p.allocation.observe(p.links, *now, false)
 	}
 	if p.allocation.state != "throughput-guard" || p.allocation.shares[0] != 0.5 {
 		t.Fatal("missing throughput guard", p.allocation)
@@ -154,7 +154,7 @@ func TestAdaptiveSharesBoundedAndGuarded(t *testing.T) {
 	for range 20 {
 		*now = now.Add(time.Second)
 		p.allocation.allocations += 8
-		p.allocation.observe(p.links, *now)
+		p.allocation.observe(p.links, *now, false)
 	}
 	if p.allocation.state != "throughput-guard" {
 		t.Fatal("guard did not hold cooldown")
@@ -172,16 +172,150 @@ func TestAdaptiveRequiresDemandAndConnectionTurnover(t *testing.T) {
 	}
 	for range 40 {
 		*now = now.Add(time.Second)
-		p.allocation.observe(p.links, *now)
+		p.allocation.observe(p.links, *now, false)
 	}
 	if p.allocation.state == "adapting" {
 		t.Fatal("adapted without natural arrivals")
 	}
 	p.link(adapters[1]).windowBlocked = true
 	p.allocation.allocations = 100
-	p.allocation.observe(p.links, *now)
+	p.allocation.observe(p.links, *now, false)
 	if p.allocation.state != "insufficient-demand" || p.allocation.reference != 0 {
 		t.Fatal("learned from blocked client")
+	}
+}
+
+func TestAdaptiveTCPReplenishesActiveTransfers(t *testing.T) {
+	p, pool, now := adaptiveFixture()
+	s := newScheduler(pool, false)
+	s.performance = p
+	s.setStrategy(StrategyAdaptive)
+	var active []*performanceLease
+	for i := range 12 {
+		var excluded map[string]struct{}
+		if i >= 8 {
+			excluded = map[string]struct{}{pool[0].Name: {}}
+		}
+		_, l, _ := s.acquireTCP(excluded, "")
+		l.attach()
+		defer l.finish()
+		active = append(active, l)
+	}
+	sample := func() {
+		for _, l := range active {
+			if !l.finished {
+				l.bytes.Add(128 * 1024)
+				l.link.bytes.Add(128 * 1024)
+			}
+		}
+		*now = now.Add(time.Second)
+		p.sample()
+	}
+	for range 5 {
+		sample()
+	}
+	if p.allocation.slots[0].open != 4 || p.allocation.slots[1].open != 4 || s.performanceSnapshot().EffectiveTCPStrategy != StrategyAdaptive {
+		t.Fatal("constrained connections counted as available slots", p.allocation)
+	}
+	// Two downloads complete on the first link. Both replacements should
+	// return there. A third dial must see the reservations even before attach.
+	active[0].finish()
+	active[2].finish()
+	for _, want := range []string{"fast", "fast", "fast", "slow"} {
+		got, l, _ := s.acquireTCP(nil, "")
+		defer l.finish()
+		if got.Name != want {
+			t.Fatalf("reserved %s, want %s (slots %v)", got.Name, want, p.allocation.slots)
+		}
+	}
+	sample()
+	if p.allocation.slots[0].open != 2 || p.allocation.slots[1].open != 4 {
+		t.Fatal("pending dials counted as downloads", p.allocation.slots)
+	}
+	active[4].finish()
+	sample()
+	if p.allocation.slotSamples != 0 || s.performanceSnapshot().EffectiveTCPStrategy != StrategyRoundRobin {
+		t.Fatal("continued balancing after demand disappeared")
+	}
+}
+
+func TestAdaptivePendingDialCannotOccupyNewPool(t *testing.T) {
+	p, pool, now := adaptiveFixture()
+	s := newScheduler(pool, false)
+	s.performance = p
+	s.setStrategy(StrategyAdaptive)
+	_, old, _ := s.acquireTCP(nil, "")
+	defer old.finish()
+	pool[1].SourceIP = "127.0.0.3"
+	s.update(SchedulingConfig{Strategy: StrategyAdaptive, Adapters: pool})
+	_, current, _ := s.acquireTCP(nil, "")
+	defer current.finish()
+	*now = now.Add(time.Second)
+	old.attach()
+	current.attach()
+	for _, l := range []*performanceLease{old, current} {
+		l.bytes.Add(128 * 1024)
+		l.link.bytes.Add(128 * 1024)
+	}
+	p.sample()
+	if p.allocation.slots[0].open != 1 || old.slot == current.slot {
+		t.Fatal("old dial affected the new pool", p.allocation.slots)
+	}
+	old.finish()
+	if p.allocation.slots[0].open != 1 {
+		t.Fatal("old release affected the new pool")
+	}
+}
+
+func TestSteamReplacementKeepsOneAdaptiveSlot(t *testing.T) {
+	p, pool, _ := adaptiveFixture()
+	adapter, old := p.acquire(pool, true, pool[0])
+	old.attach()
+	_, next := p.acquire([]Adapter{adapter}, false, adapter)
+	next.attachReplacing(old)
+	old.finish()
+	if p.allocation.slots[0].open != 1 || next.slot == nil || old.slot != nil || p.allocation.allocations != 1 {
+		t.Fatal("CDN replacement lost or duplicated the reservation")
+	}
+	next.finish()
+	if p.allocation.slots[0].open != 0 {
+		t.Fatal("CDN replacement leaked its reservation")
+	}
+}
+
+func TestAdaptiveTCPReplenishmentTiesAndBackpressure(t *testing.T) {
+	p, pool, now := adaptiveFixture()
+	a := &p.allocation
+	a.reset(pool, *now)
+	for i, adapter := range pool {
+		l := p.link(adapter)
+		l.windowRate = 256 * 1024
+		// The second link is crowded, with less than 64 KiB per stream.
+		l.windowTransfers = 2
+		a.slots[i] = tcpOccupancy{open: 2, bytes: 256 * 1024}
+	}
+	a.observe(p.links, *now, false)
+	for _, fallback := range pool {
+		if got := a.choose(pool, fallback); got.Name != fallback.Name {
+			t.Fatal("tie did not respect the rotation")
+		}
+	}
+	p.link(pool[1]).windowTransfers = 0
+	for i := range a.slots {
+		a.slots[i].bytes = 256 * 1024
+	}
+	a.slots[1].open = 8
+	a.observe(p.links, *now, false)
+	if a.state != "insufficient-demand" || a.shares[0] != 0.5 || a.choose(pool, pool[1]).Name != pool[0].Name {
+		t.Fatal("slow streams should permit equal replenishment without rate learning")
+	}
+	p.link(pool[1]).windowBlocked = true
+	for i := range a.slots {
+		a.slots[i].bytes = 256 * 1024
+	}
+	a.observe(p.links, *now, false)
+	if a.balancingTCP() || a.choose(pool, pool[1]).Name != pool[1].Name {
+		t.Fatal("client backpressure should restore legacy selection")
 	}
 }
 
@@ -194,9 +328,33 @@ type allocationSimulationResult struct {
 	adapting int
 }
 
-func simulateAllocation(t *testing.T, strategy string, capacity [2]float64, startup bool, rotating bool) allocationSimulationResult {
+type downloadWorkload struct {
+	name              string
+	capacity          [2]float64
+	startup, rotating bool
+	swapAt            int
+	parallel          int
+	chunkMB           float64
+	ticksPerSecond    int
+}
+
+func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload) allocationSimulationResult {
 	t.Helper()
 	p, adapters, now := adaptiveFixture()
+	secondName := adapters[1].Name
+	if strategy == "single" {
+		if workload.capacity[1] > workload.capacity[0] {
+			adapters = adapters[1:]
+		} else {
+			adapters = adapters[:1]
+		}
+	}
+	if workload.parallel == 0 {
+		workload.parallel = 16
+	}
+	if workload.chunkMB == 0 {
+		workload.chunkMB = 64
+	}
 	s := newScheduler(adapters, false)
 	s.performance = p
 	if strategy == "adaptive" {
@@ -250,15 +408,17 @@ func simulateAllocation(t *testing.T, strategy string, capacity [2]float64, star
 		}
 		lease.attach()
 		idx := 0
-		if chosen.Name == adapters[1].Name {
+		if chosen.Name == secondName {
 			idx = 1
 		}
-		streams = append(streams, &stream{lease: lease, link: idx, remaining: 64})
+		streams = append(streams, &stream{lease: lease, link: idx, remaining: workload.chunkMB})
 	}
-	for second := 0; second < 180; second++ {
-		desired := 4
+	ticks := max(1, workload.ticksPerSecond)
+	for tick := range 180 * ticks {
+		second := tick / ticks
+		desired := min(4, workload.parallel)
 		if second >= 6 {
-			desired = 16
+			desired = workload.parallel
 		}
 		for len(streams) < desired {
 			spawn()
@@ -267,13 +427,16 @@ func simulateAllocation(t *testing.T, strategy string, capacity [2]float64, star
 		for _, f := range streams {
 			counts[f.link]++
 		}
-		limits := capacity
-		if startup && second < 15 {
+		limits := workload.capacity
+		if workload.swapAt > 0 && second >= workload.swapAt {
+			limits[0], limits[1] = limits[1], limits[0]
+		}
+		if workload.startup && second < 15 {
 			limits[1] = 2
 		}
 		for _, f := range streams {
-			delivered := math.Min(8, limits[f.link]/float64(counts[f.link]))
-			if rotating {
+			delivered := math.Min(8, limits[f.link]/float64(counts[f.link])) / float64(ticks)
+			if workload.rotating {
 				delivered = math.Min(delivered, f.remaining)
 				f.remaining -= delivered
 			}
@@ -285,12 +448,14 @@ func simulateAllocation(t *testing.T, strategy string, capacity [2]float64, star
 				result.perLink[f.link] += float64(amount)
 			}
 		}
-		*now = now.Add(time.Second)
-		p.sample()
-		if p.allocation.state == "adapting" {
-			result.adapting++
+		*now = now.Add(time.Second / time.Duration(ticks))
+		if (tick+1)%ticks == 0 {
+			p.sample()
+			if p.allocation.state == "adapting" {
+				result.adapting++
+			}
 		}
-		if rotating {
+		if workload.rotating {
 			alive := streams[:0]
 			for _, f := range streams {
 				if f.remaining <= 0 {
@@ -309,29 +474,66 @@ func simulateAllocation(t *testing.T, strategy string, capacity [2]float64, star
 }
 
 func TestAdaptiveDownloadModelAgainstRoundRobin(t *testing.T) {
-	for _, tc := range []struct {
-		name              string
-		capacity          [2]float64
-		startup, rotating bool
-	}{
-		{"startup-long-streams", [2]float64{35, 35}, true, false},
-		{"symmetric-chunks", [2]float64{35, 35}, false, true},
-		{"asymmetric-chunks", [2]float64{60, 10}, false, true},
+	for _, tc := range []downloadWorkload{
+		{name: "startup-long-streams", capacity: [2]float64{35, 35}, startup: true},
+		{name: "symmetric-chunks", capacity: [2]float64{35, 35}, rotating: true},
+		{name: "asymmetric-chunks", capacity: [2]float64{60, 10}, rotating: true},
+		{name: "reversed-chunks", capacity: [2]float64{10, 60}, rotating: true},
+		{name: "capacity-swap", capacity: [2]float64{60, 10}, rotating: true, swapAt: 70},
+		{name: "smaller-chunks", capacity: [2]float64{60, 10}, rotating: true, chunkMB: 16},
+		{name: "fewer-connections", capacity: [2]float64{60, 10}, rotating: true, parallel: 8},
+		{name: "more-connections", capacity: [2]float64{80, 10}, rotating: true, parallel: 32},
+		{name: "very-slow-secondary", capacity: [2]float64{50, 1}, rotating: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			rr := simulateAllocation(t, "rr", tc.capacity, tc.startup, tc.rotating)
-			adaptive := simulateAllocation(t, "adaptive", tc.capacity, tc.startup, tc.rotating)
-			old := simulateAllocation(t, "old", tc.capacity, tc.startup, tc.rotating)
-			t.Logf("delivered MB: round-robin=%.2f old=%.2f adaptive=%.2f; adaptive link MB=%v, adapting seconds=%d", rr.bytes/1e6, old.bytes/1e6, adaptive.bytes/1e6, [2]float64{adaptive.perLink[0] / 1e6, adaptive.perLink[1] / 1e6}, adaptive.adapting)
+			rr := simulateAllocation(t, "rr", tc)
+			adaptive := simulateAllocation(t, "adaptive", tc)
+			old := simulateAllocation(t, "old", tc)
+			single := simulateAllocation(t, "single", tc)
+			t.Logf("delivered MB: single=%.2f round-robin=%.2f old=%.2f adaptive=%.2f; adaptive link MB=%v, adapting seconds=%d", single.bytes/1e6, rr.bytes/1e6, old.bytes/1e6, adaptive.bytes/1e6, [2]float64{adaptive.perLink[0] / 1e6, adaptive.perLink[1] / 1e6}, adaptive.adapting)
 			if adaptive.bytes < rr.bytes*0.98 {
 				t.Fatal("regressed against round-robin in controlled workload")
 			}
 			if tc.startup && old.bytes >= rr.bytes*0.9 {
 				t.Fatal("model did not reproduce old allocation regression")
 			}
-			if tc.name == "asymmetric-chunks" && adaptive.adapting == 0 {
-				t.Fatal("adaptive selector never activated")
+			if tc.name == "asymmetric-chunks" || tc.name == "reversed-chunks" || tc.name == "more-connections" {
+				if adaptive.bytes < single.bytes*1.05 {
+					t.Fatal("insufficient gain over the fast link alone")
+				}
+			}
+			if tc.rotating && tc.capacity[0] != tc.capacity[1] && tc.swapAt == 0 {
+				if adaptive.adapting == 0 || adaptive.bytes < rr.bytes*1.2 {
+					t.Fatal("fast link still starved as slower chunks accumulated")
+				}
 			}
 		})
 	}
+}
+
+// A grid, not a distribution of users. Refill every 100 ms while the
+// performance sampler runs at its normal one-second interval.
+func TestAdaptiveDownloadSweep(t *testing.T) {
+	var wins, losses, cases int
+	for _, secondary := range []float64{0.4, 1, 5, 10, 30, 60} {
+		for _, parallel := range []int{4, 8, 16, 32} {
+			for _, chunk := range []float64{8, 16, 64, 256} {
+				w := downloadWorkload{capacity: [2]float64{60, secondary}, parallel: parallel, chunkMB: chunk, rotating: true, ticksPerSecond: 10}
+				single := simulateAllocation(t, "single", w)
+				adaptive := simulateAllocation(t, "adaptive", w)
+				gain := adaptive.bytes / single.bytes
+				t.Logf("secondary=%.1f parallel=%d chunk=%.0f relative=%.4f", secondary, parallel, chunk, gain)
+				cases++
+				if gain > 1.05 {
+					wins++
+				} else if gain < 0.95 {
+					losses++
+					if parallel >= 16 {
+						t.Errorf("fast link starved despite ample concurrency: %+v, gain %.4f", w, gain)
+					}
+				}
+			}
+		}
+	}
+	t.Logf("versus single: %d faster, %d within 5%%, %d slower (%d workloads)", wins, cases-wins-losses, losses, cases)
 }

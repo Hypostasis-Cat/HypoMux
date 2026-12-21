@@ -537,14 +537,13 @@ func (s *Server) handleClient(protocol string, client net.Conn, session *connect
 	}()
 	defer s.registry.Finish(session)
 
-	reader := bufio.NewReaderSize(client, 64*1024)
-	var adapter *Adapter
 	if protocol == "socks5" {
-		adapter = s.handleSOCKS(reader, client, session)
+		// SOCKS may peek at a full Steam HTTP header or TLS ClientHello.
+		s.handleSOCKS(bufio.NewReaderSize(client, steamSniffLimit), client, session)
 	} else {
-		adapter = s.handleHTTP(reader, client, session)
+		// readHTTPHeader assembles fragments up to its own limit.
+		s.handleHTTP(bufio.NewReader(client), client, session)
 	}
-	_ = adapter
 }
 
 // Ordinary SOCKS and HTTP use the live pool. Named channels retain their
@@ -609,20 +608,14 @@ func (s *Server) dialDirectTCP(ctx context.Context, target string) (net.Conn, er
 
 func (s *Server) relay(clientReader io.Reader, client net.Conn, upstream net.Conn, session *connection) {
 	s.relayTransfers(client, upstream, session,
-		func(writer io.Writer, buffer []byte) error {
-			_, err := io.CopyBuffer(writer, readerOnly{Reader: clientReader}, buffer)
-			return err
-		},
-		func(writer io.Writer, buffer []byte) error {
-			_, err := io.CopyBuffer(writer, readerOnly{Reader: upstream}, buffer)
-			return err
-		})
+		func(writer io.Writer) error { return copyTCPRelay(writer, clientReader) },
+		func(writer io.Writer) error { return copyTCPRelay(writer, upstream) })
 }
 
 // HTTP framing and byte tunnels share the same accounting and CDN observation
 // boundary. Transfers may finish at a message boundary rather than TCP EOF.
 func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *connection,
-	upload, download func(io.Writer, []byte) error,
+	upload, download func(io.Writer) error,
 ) {
 	if session.cdnObserver == nil {
 		session.cdnObserver = s.newSteamObserver(session)
@@ -636,8 +629,6 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 	relay.Add(2)
 	go func() {
 		defer relay.Done()
-		pooled, buffer := acquireTCPRelayBuffer()
-		defer releaseTCPRelayBuffer(pooled)
 		var writer io.Writer = upstream
 		if session.cdnObserver != nil {
 			writer = steamObserverWriter{Writer: upstream, observer: session.cdnObserver, up: true}
@@ -645,13 +636,11 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 		_ = upload(accountingWriter{
 			Writer: writer,
 			add:    func(amount uint64) { s.registry.AddUp(session, amount) },
-		}, buffer)
+		})
 		closeWrite(upstream)
 	}()
 	go func() {
 		defer relay.Done()
-		pooled, buffer := acquireTCPRelayBuffer()
-		defer releaseTCPRelayBuffer(pooled)
 		sampleAt := time.Now()
 		sampleIdle := session.cdnObserver.idleTime(sampleAt)
 		var sampleBytes uint64
@@ -705,7 +694,7 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 					}
 				}
 			},
-		}, buffer)
+		})
 		if session.cdnKey.domain != "" {
 			failed := steamUpstreamFailed(copyErr, clientWriteFailed, session.cdnResponseFailed) && session.cdnTrial
 			s.cdn.accountTransfer(session.cdnKey, session.cdnGeneration, 0, 0, session.cdnTrial, failed)

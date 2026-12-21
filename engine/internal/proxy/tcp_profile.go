@@ -47,13 +47,13 @@ func (s *Server) shouldTuneTCP(channel string) bool {
 		return true
 	}
 	if channel == "" {
-		return len(s.scheduler.snapshot().Adapters) >= 2
+		return len(s.scheduler.adapterPool()) >= 2
 	}
 	if channel != ChannelAggregation {
 		return false
 	}
 	scheduler := s.schedulers[channel]
-	return scheduler != nil && len(scheduler.snapshot().Adapters) >= 2
+	return scheduler != nil && len(scheduler.adapterPool()) >= 2
 }
 
 func (s *Server) tcpProfileName() string {
@@ -81,13 +81,13 @@ func tuneTCPConnection(connection net.Conn) {
 	_ = tcp.SetNoDelay(true)
 }
 
-func acquireTCPRelayBuffer() (*[]byte, []byte) {
+// Only byte tunnels need large relay buffers. Framed HTTP transfers use
+// net/http's own buffers unless both peers agree to an upgrade.
+func copyTCPRelay(dst io.Writer, src io.Reader) error {
 	pooled := tcpRelayBufferPool.Get().(*[]byte)
-	return pooled, (*pooled)[:tcpRelayBufferSize]
-}
-
-func releaseTCPRelayBuffer(pooled *[]byte) {
-	tcpRelayBufferPool.Put(pooled)
+	defer tcpRelayBufferPool.Put(pooled)
+	_, err := io.CopyBuffer(dst, readerOnly{Reader: src}, *pooled)
+	return err
 }
 
 // readerOnly prevents io.CopyBuffer from selecting an upstream WriterTo

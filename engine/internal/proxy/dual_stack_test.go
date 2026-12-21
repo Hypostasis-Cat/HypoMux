@@ -422,6 +422,38 @@ func TestLiveIPv6OnlyPoolReservesNAT64LookupTime(t *testing.T) {
 	}
 }
 
+func TestLiteralCancellationClosesLateSocketAndReleasesReservation(t *testing.T) {
+	_, pool, _ := adaptiveFixture()
+	s, err := New(Config{Adapters: pool, Strategy: StrategyAdaptive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	dials := 0
+	s.dialTCP = func(context.Context, *net.Dialer, string) (net.Conn, error) {
+		dials++
+		cancel()
+		return client, nil
+	}
+	conn, _, err := s.dialUpstream(ctx, "192.0.2.3:443", s.scheduler, true, false)
+	if !errors.Is(err, context.Canceled) || conn != nil || dials != 1 {
+		t.Fatalf("canceled dial: connection=%v calls=%d error=%v", conn, dials, err)
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("late socket not closed: %v", err)
+	}
+	for _, l := range s.performance.links {
+		if l.load != 0 || len(l.leases) != 0 {
+			t.Fatal("reservation leaked on cancellation")
+		}
+	}
+}
+
 func TestIPv6OnlyNAT64LiteralKeepsSelectedSource(t *testing.T) {
 	server, err := New(Config{Adapters: []Adapter{{Name: "v6", SourceIPv6: "::1", DNSServers: []string{"::1"}}}})
 	if err != nil {

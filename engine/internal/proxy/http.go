@@ -51,7 +51,11 @@ func (s *Server) handleHTTP(reader *bufio.Reader, client net.Conn, session *conn
 		writeHTTPError(client, "502 Bad Gateway")
 		return nil
 	}
-	upstream = s.prepareSteamCDN(session, upstream, adapter, request.host, strconv.Itoa(request.port), steamChunkPath(request.forwardHeader))
+	var chunkPath string
+	if !request.connect && request.port == 80 && steamDownloadHost(request.host) {
+		chunkPath = steamChunkPath(request.forwardHeader)
+	}
+	upstream = s.prepareSteamCDN(session, upstream, adapter, request.host, strconv.Itoa(request.port), chunkPath)
 	session.cdnObserver = s.newSteamObserver(session)
 	defer session.cdnObserver.close()
 	if request.connect {
@@ -141,7 +145,7 @@ func (s *Server) relayHTTP(request *http.Request, requestReader *bufio.Reader, c
 	upgradeDecision := make(chan bool, 1)
 	upstreamReader := bufio.NewReader(upstream)
 	s.relayTransfers(client, upstream, session,
-		func(writer io.Writer, buffer []byte) error {
+		func(writer io.Writer) error {
 			outgoing := *request
 			if request.Body != nil {
 				// Request.Write closes its body internally. Keep cancellation in
@@ -156,12 +160,11 @@ func (s *Server) relayHTTP(request *http.Request, requestReader *bufio.Reader, c
 			// Wait for the response even without an upgrade: returning earlier
 			// half-closes the upstream and makes some HTTP CDNs abort the reply.
 			if <-upgradeDecision && wantsUpgrade {
-				_, err := io.CopyBuffer(writer, readerOnly{requestReader}, buffer)
-				return err
+				return copyTCPRelay(writer, requestReader)
 			}
 			return nil
 		},
-		func(writer io.Writer, buffer []byte) error {
+		func(writer io.Writer) error {
 			defer func() {
 				select {
 				case upgradeDecision <- false:
@@ -208,8 +211,7 @@ func (s *Server) relayHTTP(request *http.Request, requestReader *bufio.Reader, c
 				}
 				if upgraded {
 					upgradeDecision <- true
-					_, err := io.CopyBuffer(writer, readerOnly{upstreamReader}, buffer)
-					return err
+					return copyTCPRelay(writer, upstreamReader)
 				}
 				if final {
 					return nil
