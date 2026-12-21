@@ -126,6 +126,9 @@ func parse(args []string) (options, error) {
 		return o, invalid
 	}
 	if len(words) == 0 || words[0] == "help" {
+		if len(words) == 0 && !o.help && (o.wait || o.dry || flags["--strategy"] || flags["--agent-id"]) {
+			return o, errors.New("命令专属选项需要指定命令，请使用 hypomux-cli --help")
+		}
 		o.help = true
 		if len(words) > 0 {
 			words = words[1:]

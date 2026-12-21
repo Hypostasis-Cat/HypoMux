@@ -3,6 +3,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ func TestFailedStopPublishesCleanupForReattachedClientsAndTrayRetry(t *testing.T
 	if err := os.Mkdir(marker, 0700); err != nil {
 		t.Fatal(err)
 	}
-	a := testAgentInProfile(t, dir, nil)
+	a := testAgentInProfile(t, dir, func(context.Context, string) bool { return true })
 	if !a.State().Snapshot.CleanupPending {
 		t.Fatal("initial recovery failure not reported")
 	}
@@ -43,6 +44,18 @@ func TestFailedStopPublishesCleanupForReattachedClientsAndTrayRetry(t *testing.T
 		}
 	}
 	checkPending()
+	stop := reqFor(a, "network.stop")
+	receipt := ask(a, control.CLI, stop)
+	if receipt.Error != nil {
+		t.Fatal(receipt.Error)
+	}
+	finished := ask(a, control.CLI, reqFor(a, "operation.get", stop.ID, true))
+	var op control.Operation
+	if finished.Error != nil || json.Unmarshal(finished.Result, &op) != nil ||
+		op.State != "failed" || op.Error == nil || op.Error.Code != "cleanup" ||
+		strings.Contains(op.Error.Message, "proxy-owned") {
+		t.Fatalf("missing public cleanup error: %s, %v", finished.Result, finished.Error)
+	}
 	if _, err := a.Command(t.Context(), true, "proxy"); err == nil {
 		t.Fatal("start ignored unfinished restoration")
 	}

@@ -96,6 +96,9 @@ func projectOperation(role control.Role, op control.Operation) control.Operation
 		// Internal failures can include native paths or link names. The
 		// interactive client may inspect the original error via its own view.
 		op.Error = control.Failure(op.Error.Code, "操作未完成，请在 HypoMux 中查看详情")
+		if op.Error.Code == "cleanup" {
+			op.Error.Message = "网络清理未完成，请重试停止并在 HypoMux 中查看详情"
+		}
 	}
 	return op
 }

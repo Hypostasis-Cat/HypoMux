@@ -329,7 +329,10 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 			a.state.Publish(snap)
 		}
 		if err != nil {
-			if external(role) && !snap.CleanupPending {
+			if external(role) {
+				if snap.CleanupPending {
+					return nil, control.Failure("cleanup", "网络清理未完成")
+				}
 				return nil, operationFailure(err)
 			}
 			return nil, err

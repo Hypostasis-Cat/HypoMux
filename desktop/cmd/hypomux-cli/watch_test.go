@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -13,6 +14,37 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
+
+func TestTrafficReconnectPreservesOfflineError(t *testing.T) {
+	app := testApplication("agent", func(control.Request) (any, *control.Error) {
+		return json.RawMessage(`{"sequence":"1"}`), nil
+	})
+	dial := app.Client.Dial
+	sent := false
+	app.Client.Dial = func(ctx context.Context) (net.Conn, error) {
+		if sent {
+			return nil, agentclient.ErrAgentAbsent
+		}
+		sent = true
+		return dial(ctx)
+	}
+	connects := 0
+	b := backend{connect: func(ctx context.Context) (agentclient.Application, control.Hello, error) {
+		connects++
+		if connects == 1 {
+			return testBackend(app, "status").connect(ctx)
+		}
+		return agentclient.Application{}, control.Hello{}, agentclient.ErrAgentAbsent
+	}}
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	var out, logs bytes.Buffer
+	code := watchTraffic(ctx, b, options{json: true, timeout: 450 * time.Millisecond}, &out, &logs)
+	if code != 3 || connects < 3 || logs.Len() != 0 || !strings.Contains(out.String(), `"sequence":"1"`) ||
+		!strings.Contains(out.String(), `"code":"offline"`) {
+		t.Fatal(code, connects, out.String(), logs.String())
+	}
+}
 
 type sampleOutput struct {
 	bytes.Buffer

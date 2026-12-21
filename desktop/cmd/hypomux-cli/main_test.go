@@ -48,6 +48,40 @@ func TestScriptErrorsAreUnpollutedJSON(t *testing.T) {
 	}
 }
 
+func TestCommandOptionsRequireSubcommand(t *testing.T) {
+	for _, option := range []string{"--wait", "--dry-run", "--strategy=weighted", "--agent-id=agent"} {
+		var out, logs bytes.Buffer
+		if code := runWithBackend(t.Context(), []string{option, "--json"}, &out, &logs, backend{}); code != 2 ||
+			!strings.Contains(out.String(), `"code":"invalid"`) || logs.Len() != 0 {
+			t.Fatal(option, code, out.String(), logs.String())
+		}
+	}
+	for _, args := range [][]string{nil, {"--help", "--wait"}} {
+		if o, err := parse(args); err != nil || !o.help {
+			t.Fatal(args, o, err)
+		}
+	}
+}
+
+func TestAgentStartWaitsForExistingBusyAgent(t *testing.T) {
+	attempts := 0
+	b := backend{connect: func(ctx context.Context) (agentclient.Application, control.Hello, error) {
+		attempts++
+		if attempts == 1 {
+			return agentclient.Application{}, control.Hello{}, control.Failure("busy", "initializing")
+		}
+		return testBackend(agentclient.Application{AgentID: "existing"}, "hello").connect(ctx)
+	}, start: func(context.Context) (<-chan error, error) {
+		t.Fatal("started a second agent")
+		return nil, nil
+	}}
+	var out, logs bytes.Buffer
+	if code := runWithBackend(t.Context(), []string{"agent", "start", "--json"}, &out, &logs, b); code != 0 ||
+		attempts != 2 || !strings.Contains(out.String(), `"agent_id":"existing"`) {
+		t.Fatal(code, attempts, out.String(), logs.String())
+	}
+}
+
 func testApplication(id string, reply func(control.Request) (any, *control.Error)) agentclient.Application {
 	return agentclient.Application{AgentID: id, Client: agentclient.Client{Dial: func(context.Context) (net.Conn, error) {
 		client, server := net.Pipe()

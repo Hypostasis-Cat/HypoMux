@@ -32,8 +32,12 @@ func (b backend) connectCLI(ctx context.Context) (agentclient.Application, contr
 // awaitAgent waits within the caller's budget after a launch or a watch
 // disconnect. A clean child exit can mean a concurrent launch won the pipe.
 func (b backend) awaitAgent(ctx context.Context, exited <-chan error) (agentclient.Application, control.Hello, error) {
+	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && lastErr != nil {
+				err = lastErr
+			}
 			return agentclient.Application{}, control.Hello{}, err
 		}
 		select {
@@ -48,6 +52,7 @@ func (b backend) awaitAgent(ctx context.Context, exited <-chan error) (agentclie
 		if err == nil || !reconnectable(err) {
 			return app, hello, err
 		}
+		lastErr = err
 		timer := time.NewTimer(200 * time.Millisecond)
 		select {
 		case <-ctx.Done():
@@ -75,6 +80,10 @@ func command(ctx context.Context, b backend, o options) output {
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	app, hello, err := b.connectCLI(ctx)
+	var detail *control.Error
+	if o.command.mode == launch && errors.As(err, &detail) && detail.Code == "busy" {
+		app, hello, err = b.awaitAgent(ctx, nil)
+	}
 	if o.command.mode == launch && errors.Is(err, agentclient.ErrAgentAbsent) {
 		if ctx.Err() != nil {
 			return failed(ctx.Err(), "offline")
