@@ -1,0 +1,160 @@
+/* One scroll surface keeps the release title and update controls in view. */
+.update-dialog.modal__dialog {
+  --update-color: var(--focus-blue);
+  --inset: clamp(18px, 3.25vh, 28px);
+  padding: 0;
+  gap: 0;
+  overflow: hidden;
+  width: 100%;
+  max-width: min(624px, 100%);
+  max-height: min(720px, calc(100dvh - 48px));
+  background: var(--paper);
+  box-shadow: var(--overlay-shadow);
+}
+.update-dialog[data-view="checked"] { --update-color: var(--hm-success); }
+.update-dialog[data-view="failure"] { --update-color: var(--symbol-amber); max-width: min(494px, 100%); }
+.update-dialog[data-view="offer"] { max-height: min(78dvh, 690px); }
+.update-dialog .modal__header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  flex-direction: row;
+  gap: 14px;
+  padding: calc(var(--inset) - 3px) var(--inset);
+  border-bottom: 1px solid var(--hairline);
+  background: radial-gradient(ellipse 85% 160% at 8% 5%, color-mix(in srgb, var(--update-color) 7%, transparent), transparent);
+}
+.update-dialog .modal__header .button { --symbol: currentColor; color: var(--ink-muted); margin-inline-end: -6px; }
+.update-dialog .modal__header .button:hover { color: var(--ink); }
+.update-symbol {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border-radius: calc(4px + var(--field-radius));
+  color: var(--update-color);
+  background-color: color-mix(in srgb, currentColor 11%, transparent);
+}
+.update-heading { flex: 1; min-width: 0; }
+.update-heading .modal__heading { margin: 0; outline: none; width: fit-content; }
+.update-version {
+  margin-top: 4px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px 9px;
+  align-items: center;
+  color: var(--ink-muted);
+  font: 500 13px/1.5 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.update-version strong { color: var(--focus-blue); font-weight: 630; }
+.update-size { padding-inline-start: 10px; border-inline-start: 1px solid var(--hairline); }
+.update-dialog .modal__body {
+  margin: 0;
+  padding: calc(var(--inset) - 4px) var(--inset);
+  overscroll-behavior: contain;
+  display: block;
+  font-size: 14px;
+  line-height: 1.77;
+}
+.update-dialog .update-notes {
+  max-height: min(55dvh, 510px);
+  text-align: start;
+  scrollbar-gutter: stable;
+  overflow-wrap: anywhere;
+}
+/* The end of the first screen can coincide with the end of a list. Leave a
+   quiet, draggable indication of the remaining text even on overlay systems. */
+@media (forced-colors: none) {
+  .update-dialog .update-notes { scrollbar-width: auto; scrollbar-color: auto; }
+  .update-notes::-webkit-scrollbar { width: 14px; }
+  .update-notes::-webkit-scrollbar-thumb {
+    background: color-mix(in srgb, var(--ink-muted) 40%, transparent) padding-box;
+    border: 5px solid transparent;
+    border-radius: 12px;
+    min-height: 32px;
+  }
+  .update-notes::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--ink-muted) 72%, transparent); }
+}
+.update-dialog[data-view="offer"] .update-notes { max-height: none; }
+.update-dialog .update-notes:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--focus-blue) 35%, transparent);
+  outline-offset: -3px;
+}
+.update-notes :is(h1, h2, h3, h4, h5, h6) {
+  margin: 1.4em 0 .55em;
+  font: 650 16px/1.5 var(--display-font);
+  letter-spacing: -.01em;
+  color: var(--ink);
+}
+.update-notes :is(h1, h2) { font-size: 17px; }
+.update-notes :is(h4, h5, h6) { font-size: 14px; }
+.update-notes strong { color: var(--ink); font-weight: 630; }
+.update-notes > :first-child { margin-top: 0; }
+.update-notes > :last-child { margin-bottom: 0; }
+.update-notes :is(ul, ol) { list-style: revert; padding-inline-start: 1.45em; margin-block: .6em; }
+.update-notes li + li { margin-top: .4em; }
+.update-notes li::marker { color: var(--focus-blue); }
+.update-notes .contains-task-list { list-style: none; padding-inline-start: 0; }
+.update-notes input[type="checkbox"] { margin-inline-end: 3px; }
+.update-notes blockquote {
+  margin-block: 1em;
+  border-inline-start: 3px solid color-mix(in srgb, var(--focus-blue) 60%, transparent);
+  background: color-mix(in srgb, var(--focus-blue) 6%, transparent);
+  border-radius: 2px var(--field-radius) var(--field-radius) 2px;
+  padding: 11px 15px;
+  font-size: 13px;
+}
+.update-notes code { padding: .08em .3em; border-radius: 4px; background: var(--wash); font-size: .93em; }
+.update-notes pre, .notes-table { max-width: 100%; overflow-x: auto; margin-block: 12px; }
+.update-notes pre { border-radius: var(--field-radius); padding: 12px 14px; background: var(--wash); }
+.update-notes pre code { padding: 0; }
+.update-notes table { min-width: 100%; font-size: 13px; border-collapse: collapse; }
+.update-notes :is(th, td) { border: 1px solid var(--hairline); padding: 5px 10px; min-width: 6em; }
+.update-notes th { background: var(--wash); font-weight: 600; }
+.update-notes hr { margin: 1em 0; border-color: var(--hairline); }
+.update-notes .inline-link { display: inline; font: inherit; color: var(--focus-blue); }
+.release-notes-empty { display: grid; justify-items: start; gap: 8px; }
+.update-dialog .modal__footer {
+  flex: none;
+  width: 100%;
+  align-items: center;
+  margin: 0;
+  border-top: 1px solid var(--hairline);
+  padding: calc(var(--inset) * .65) var(--inset);
+  gap: 8px;
+}
+.update-dialog .modal__footer .button { height: 37px; }
+.update-dialog .modal__footer .button--primary { font-weight: 590; padding-inline: 17px; }
+.update-dialog .modal__footer .button--primary[disabled] { opacity: 1; cursor: progress; min-width: 14em; }
+.update-hint, .update-transfer { flex: 1 1 220px; padding-inline-end: 14px; color: var(--ink-muted); font-size: 12px; line-height: 1.6; }
+.update-error {
+  width: 100%;
+  flex: none;
+  max-height: 16vh;
+  overflow: auto;
+  padding: 11px 13px;
+  font-size: 13px;
+  line-height: 1.65;
+  color: color-mix(in srgb, var(--hm-danger) 76%, var(--ink));
+  background: color-mix(in srgb, currentColor 7%, transparent);
+  border-radius: var(--field-radius);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.update-transfer { display: grid; gap: 7px; font-variant-numeric: tabular-nums; }
+.update-transfer > div:first-child { display: flex; justify-content: space-between; gap: 8px; }
+.update-transfer b { color: var(--ink-secondary); font-weight: 570; margin-inline-end: 9px; }
+.update-transfer strong { color: var(--focus-blue); }
+.update-transfer .progress-bar__track { height: 5px; }
+@media (height < 570px), (width < 600px) {
+  .update-dialog.modal__dialog { --inset: 16px; max-height: calc(100dvh - 36px); }
+  .update-dialog .modal__body { font-size: 13px; }
+  .update-dialog .update-notes { max-height: none; }
+  .update-symbol { width: 38px; height: 38px; }
+}
+@media (width < 520px) {
+  .update-hint, .update-transfer { flex-basis: 100%; padding-inline-end: 0; }
+}

@@ -4,6 +4,7 @@ import type { CompleteAppSettings, NATDetectionResult, RoutingSnapshot } from ".
 import { emptySettings } from "../pages/preferences/usePreferences";
 import { createTraffic, diagnostics, newAdapters } from "./traffic";
 import { designPreviewEnabled } from "./enabled";
+import { previewUpdater } from "./updater";
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -57,6 +58,7 @@ export function installDesignPreview() {
   };
   const processes = ["cs2.exe", "msedge.exe", "Discord.exe", "steam.exe", "OneDrive.exe"];
   const services: { [K in keyof typeof appServices]?: Partial<typeof appServices[K]> } = {
+    updater: previewUpdater(en),
     adapters: {
       list: async () => links,
       refresh: async () => { await delay(480); return links; },

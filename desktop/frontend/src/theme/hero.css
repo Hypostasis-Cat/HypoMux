@@ -7,10 +7,17 @@
   font-weight: 100 900;
   font-display: swap;
 }
+@font-face {
+  font-family: "HypoMux SC";
+  src: url("/noto-sans-sc-ui.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF01-FFEF;
+}
 
 /* Keep these tokens at document level. HeroUI renders overlays in body. */
 :root {
-  --ui-font: Inter, "Microsoft YaHei UI", "PingFang SC", "Segoe UI Variable Text", system-ui, sans-serif;
+  --ui-font: Inter, "HypoMux SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --display-font: var(--ui-font);
   --font-sans: var(--ui-font);
   --chrome-height: 48px;
@@ -18,7 +25,7 @@
   --radius: calc(var(--hm-radius, 14px) * .57);
   --ink: #191c23;
   --ink-secondary: #505968;
-  --ink-muted: #687283;
+  --ink-muted: #606b7d;
   --rim: rgb(255 255 255 / 80%);
   --focus-blue: color-mix(in srgb, var(--hm-accent), #003daa 12%);
   --down: var(--hm-accent);
@@ -92,6 +99,8 @@ body {
   color: var(--ink);
   -webkit-font-smoothing: antialiased;
 }
+/* Keep form controls and portalled pickers on the same bilingual face. */
+:where(button, input, select, textarea) { font-family: inherit; }
 
 button { cursor: pointer; }
 button:disabled { cursor: default; }
@@ -132,6 +141,6 @@ button svg { flex-shrink: 0; }
 }
 
 .button[aria-disabled="true"] { cursor: default; opacity: .5; }
-.link-weight .input { background: none; box-shadow: none; height: 26px; padding: 0; }
+.link-weight .input { background: none; box-shadow: none; border: 0; outline: none; height: 26px; padding: 0; }
 .link-weight .button { min-width: 0; padding: 0; }
 .egress-permission .checkbox__content { font-size: 12px; }

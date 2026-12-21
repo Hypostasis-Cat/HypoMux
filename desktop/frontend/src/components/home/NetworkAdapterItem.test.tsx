@@ -51,6 +51,34 @@ const renderAdapter = (disabled = false) => {
 describe("NetworkAdapterItem interactions", () => {
   afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+  it("keeps an IP available to copy without toggling aggregation", () => {
+    const { onSelectedChange } = renderAdapter();
+    const ip = screen.getByText(adapter.address);
+    expect(ip.hasAttribute("data-copyable")).toBe(true);
+    fireEvent.click(ip);
+    expect(onSelectedChange).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByText(adapter.name));
+    expect(onSelectedChange).toHaveBeenCalledWith(false);
+  });
+
+  it("keeps the adapter identity at two lines when it becomes egress-only", () => {
+    const item = (selected: boolean, live = false) => (
+      <NetworkAdapterItem
+        adapter={{ ...adapter, selected, allowed: true, downloadBPS: live ? 50 : 0, uploadBPS: 0, connections: live ? 1 : 0 }}
+        weighted={false} percentage={0} disabled={false} onOpenConnections={vi.fn()}
+        onSelectedChange={vi.fn()} onWeightChange={vi.fn()} />
+    );
+    const { container, rerender } = render(item(true));
+    const name = container.querySelector(".device-name")!;
+    expect(name.children).toHaveLength(2);
+    rerender(item(false));
+    expect(name.children).toHaveLength(2);
+    expect(screen.getByText("Egress only").closest(".link-activity")).toBeTruthy();
+    rerender(item(false, true));
+    expect(name.children).toHaveLength(2);
+    expect(screen.getByText("Egress only").closest(".device-title")).toBeTruthy();
+  });
+
   it("shows IPv6-only addresses and a family failure independently of IPv4", () => {
     render(<NetworkAdapterItem adapter={{...adapter, address: "", source_ipv6: "2001:db8::1", ipv6Health: "cooldown"}} percentage={100} weighted={false} disabled={false} onOpenConnections={vi.fn()} onSelectedChange={vi.fn()} onWeightChange={vi.fn()} />);
     expect(screen.getByText("IPv6 2001:db8::1").getAttribute("title")).toBe("2001:db8::1");

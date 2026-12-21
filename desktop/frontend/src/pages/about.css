@@ -38,10 +38,37 @@
 .about-brand { min-width: 0; }
 .about-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 13px; margin-bottom: 7px; }
 .about-name h1 { margin: 0; font: 710 clamp(26px, 3.2cqw, 38px)/1.18 var(--display-font); letter-spacing: -.045em; }
-.about-name .chip { font-variant-numeric: tabular-nums; user-select: text; }
+.about-name .chip {
+  color: var(--focus-blue);
+  background: color-mix(in srgb, currentColor 11%, transparent);
+  font-variant-numeric: tabular-nums;
+}
 .about-page p { font-size: 14px; line-height: 1.78; color: var(--ink-secondary); overflow-wrap: anywhere; }
-.about-identity p { max-width: 66ch; line-height: 1.55; }
-.about-identity .about-update { height: 40px; padding-inline: 18px; font-weight: 600; }
+.about-identity p { max-width: 66ch; line-height: 1.55; text-wrap: balance; }
+.about-actions { display: flex; align-items: center; gap: 8px; }
+.about-actions .button { height: 40px; white-space: nowrap; }
+.about-actions .about-history { color: var(--ink-secondary); padding-inline: 12px; }
+.about-actions .about-history:hover { color: var(--focus-blue); }
+.about-update.button { padding-inline: 17px; font-weight: 600; min-width: 9.75em; }
+.about-update.button:lang(en) { min-width: 13.75em; }
+.about-update.button:is([data-pending], [aria-busy="true"]) { opacity: 1; cursor: progress; }
+.font-licenses { color: var(--ink-muted); font-size: 12px; }
+.font-licenses summary { display: flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 0; cursor: pointer; }
+.font-licenses summary svg { transition: transform var(--hm-transition-fast); }
+.font-licenses[open] summary svg { transform: rotate(90deg); }
+.font-licenses summary:hover { color: var(--focus-blue); }
+.font-licenses pre {
+  margin-top: 8px;
+  border-radius: var(--field-radius);
+  background: var(--wash);
+  padding: 14px 18px;
+  overflow: auto;
+  max-height: 280px;
+  font: inherit;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .about-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px 12px; border-top: 1px solid var(--hairline); }
 .project-website { --resource-color: var(--symbol-blue); }
 .project-source { --resource-color: var(--symbol-violet); }
@@ -124,9 +151,10 @@
   .about-links .project-link { padding: 7px; gap: 7px; }
   .project-symbol { width: 30px; height: 30px; }
   .about-identity { grid-template-columns: auto minmax(0, 1fr); gap: 14px; }
-  .about-identity .about-update { grid-column: 1 / -1; }
+  .about-actions { grid-column: 1 / -1; justify-content: end; flex-wrap: wrap; }
 }
 @container workspace (width < 600px) {
+  .about-actions .button { flex: 1; }
   .about-links { grid-template-columns: 1fr; }
   .about-links .project-link { padding-inline: 12px; gap: 11px; }
 }

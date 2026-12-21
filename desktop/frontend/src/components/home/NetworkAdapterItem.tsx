@@ -140,7 +140,10 @@ export function NetworkAdapterItem(props: LinkProps) {
   const hint = en ? `View active connections for ${name}` : `查看 ${name} 的活动连接`;
   const quiet = !telemetryUnavailable && !adapter.connections && !adapter.downloadBPS && !adapter.uploadBPS && !props.aggregating;
   const inactive = !selected && !adapter.connections && !adapter.downloadBPS && !adapter.uploadBPS && !telemetryUnavailable;
-  const standby = selected ? (en ? "Ready" : "就绪") : allowed ? (en ? "Not pooled" : "未参与聚合") : (en ? "Off" : "已停用");
+  const standby = selected ? (en ? "Ready" : "就绪") : allowed ? (en ? "Egress only" : "仅出口") : (en ? "Off" : "已停用");
+  // An excluded link can still carry traffic from an explicit routing rule.
+  // Keep the role beside its name only when the metrics occupy the status slot.
+  const showRole = !selected && allowed && !quiet && !inactive;
   const status = feedback === "error" ? (en ? "Could not apply changes" : "变更未能生效")
     : feedback === "pending" ? (en ? "Applying changes" : "正在应用")
     : (en ? "Changes saved" : "变更已保存");
@@ -152,17 +155,24 @@ export function NetworkAdapterItem(props: LinkProps) {
   return (
     <article className={`link-row network-adapter${feedback ? " has-" + feedback : ""}${weighted ? " has-weight" : ""}`}
       data-kind={interfaceKind(adapter)}
-      data-selected={selected} data-locked={disabled} aria-busy={feedback === "pending"}
-      onClick={() => {
-        if (!disabled && window.getSelection()?.isCollapsed !== false) onSelectedChange(!selected);
+      data-selected={selected} data-egress-only={!selected && !!allowed} data-locked={disabled} aria-busy={feedback === "pending"}
+      onClick={event => {
+        if (disabled || (event.target instanceof Element && event.target.closest("[data-copyable]"))) return;
+        const selection = window.getSelection();
+        if (selection && !selection.isCollapsed && event.currentTarget.contains(selection.anchorNode)) return;
+        onSelectedChange(!selected);
       }}>
       <Device {...props} status={status} />
       <div className="device-name">
-        <strong title={name}>{name}</strong>
-        <span title={[address, v6].filter(Boolean).join(" · ")}>{ip || "—"}</span>
-        {allowed && !selected && <small>{en ? "Egress only" : "仅出口"}</small>}
+        <div className="device-title">
+          <strong title={name}>{name}</strong>
+          {showRole && <small>{standby}</small>}
+        </div>
+        <div className="device-address">
+          <span data-copyable={!!ip || undefined} title={[address, v6].filter(Boolean).join(" · ")}>{ip || "—"}</span>
+          {!showDetails && (hasLinkIssue(adapter) || ["failed", "unstable", "cooldown"].includes(health)) && <NetworkHealthBadge health={hasLinkIssue(adapter) ? "cooldown" : health} />}
+        </div>
         {feedback && <span role="status" className="visually-hidden">{name} · {status}</span>}
-        {!showDetails && (hasLinkIssue(adapter) || ["failed", "unstable", "cooldown"].includes(health)) && <NetworkHealthBadge health={hasLinkIssue(adapter) ? "cooldown" : health} />}
       </div>
       <Tooltip delay={600}>
         <Button variant="ghost" className={quiet ? "plain link-activity is-quiet" : "plain link-activity"} aria-label={hint}
@@ -172,7 +182,7 @@ export function NetworkAdapterItem(props: LinkProps) {
             <span className="link-standby">{standby}</span><ChevronRight size={15} />
           </> : <>
             <LinkHistory samples={props.history} id={adapter.id} hidden={inactive || !!telemetryUnavailable} />
-            {inactive ? <span className="link-off">{en ? "Not pooled" : "未参与聚合"}</span> : <>
+            {inactive ? <span className="link-off">{standby}</span> : <>
               <span className="link-speed is-down"><ArrowDown aria-label={en ? "Download" : "下载"} size={15} />
                 {telemetryUnavailable ? "—" : rateLabel(adapter.downloadBPS)}
               </span>

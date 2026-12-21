@@ -14,32 +14,51 @@
 .toolbox-tile.card {
   --tile: var(--symbol-blue);
   --inset: clamp(17px, 2.2cqw, 26px);
+  --footer-height: 52px;
   display: grid;
-  grid-template-rows: 1fr auto;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template: 1fr var(--footer-height) / minmax(0, 1fr) auto;
   position: relative;
   overflow: hidden;
-  gap: 0;
-  padding: 0;
+  gap: 0 12px;
+  padding: var(--inset) var(--inset) 0;
 }
-.toolbox-tile + .toolbox-tile { --tile: var(--symbol-teal); }
-.toolbox-tile-open.button {
-  grid-area: 1 / 1;
-  display: flex;
-  justify-content: flex-start;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 6px;
-  text-align: left;
-  white-space: normal;
-  color: var(--ink);
-  padding: var(--inset) var(--inset) 16px;
+.toolbox-tile[data-tool="hotspot"] { --tile: var(--symbol-teal); }
+.toolbox-tile-body {
+  grid-area: 1 / 1 / 2 / -1;
+  border-bottom: 1px solid var(--hairline);
+  padding-bottom: var(--inset);
+}
+.toolbox-tile-body .tool-title { margin: 14px 0 6px; flex-wrap: wrap; gap: 5px 10px; }
+.toolbox-tile-body h2 { font: 620 17px/1.4 var(--display-font); }
+.toolbox-tile-body p { color: var(--ink-secondary); font-size: 13px; font-weight: 430; line-height: 1.6; text-wrap: balance; }
+/* Only the stretched Details button opens the tool. The switch, retry and
+   status tooltip above it remain independent controls. */
+.toolbox-tile .toolbox-tile-open.button {
+  grid-area: 2 / 2;
+  position: static;
+  isolation: auto;
+  min-height: 32px;
+  gap: 5px;
+  padding: 0;
+  white-space: nowrap;
+  color: var(--focus-blue);
+  background: transparent;
+  box-shadow: none;
+  outline: none;
   border-radius: 0;
 }
-.toolbox-tile-open:is(:hover, [data-hovered]) { background: color-mix(in srgb, var(--tile) 3%, transparent); }
-.toolbox-tile-open:focus-visible, .diagnostic-list > .button:focus-visible { outline-offset: -3px; }
-.toolbox-tile-open h2 { font: 640 17px/1.4 var(--display-font); margin-top: 7px; }
-.toolbox-tile-description { color: var(--ink-muted); font-size: 13px; font-weight: 430; line-height: 1.6; }
+.toolbox-tile-open::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transition: background-color var(--hm-transition-fast);
+}
+.toolbox-tile-open[data-hovered]::after { background: color-mix(in srgb, var(--tile) 4%, transparent); }
+.toolbox-tile-open:is(:active, [data-pressed])::after { background: color-mix(in srgb, var(--tile) 9%, transparent); }
+.toolbox-tile:has(.toolbox-tile-open:focus-visible), .diagnostic-list > .button:focus-visible {
+  outline: 2px solid var(--focus-blue);
+  outline-offset: -3px;
+}
 .tool-icon, .diagnostic-list button > span:first-child, .hotspot-hero-icon, .hotspot-phone-icon {
   display: grid;
   place-items: center;
@@ -52,14 +71,24 @@
   transition: transform var(--hm-motion-page) var(--hm-spring-release);
 }
 .tool-view .tool-icon .lucide { width: 21px; height: 21px; color: inherit; }
-.toolbox-tile-open:is(:hover,:focus-visible) .tool-icon { transform: translateY(-2px) scale(1.065); }
-.toolbox-tile-open:active .tool-icon { transform: scale(.93); }
-.toolbox-tile-switch { grid-area: 1 / 1; justify-self: end; align-self: start; z-index: 1; padding: var(--inset); }
-.toolbox-tile-footer { display: flex; width: 100%; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 14px; gap: 8px; }
-.toolbox-tile-footer > span:last-child { color: var(--focus-blue); display: flex; gap: 6px; align-items: center; font-size: 13px; }
-.tool-view .toolbox-tile-footer .chip, .tool-title .chip { background: color-mix(in srgb, var(--tile, var(--symbol-blue)) 10%, transparent); color: var(--tile, var(--symbol-blue)); }
-.toolbox-tile-status { display: flex; align-items: center; gap: 8px; min-width: 0; height: 49px; margin: 0 var(--inset); border-top: 1px solid var(--hairline); color: var(--ink-muted); font-size: 12px; }
-.toolbox-status-text { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toolbox-tile-switch { grid-area: 1 / 2; justify-self: end; align-self: start; z-index: 1; }
+.toolbox-tile-switch .switch__content { min-height: 41px; padding-inline: 6px; margin-inline: -6px; }
+.tool-title .chip {
+  background: color-mix(in srgb, var(--tile, var(--symbol-blue)) 9%, transparent);
+  color: color-mix(in srgb, var(--tile, var(--symbol-blue)) 72%, var(--ink));
+  font-weight: 500;
+}
+.toolbox-tile-status { grid-area: 2 / 1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-muted); font-size: 12px; }
+.toolbox-tile-status > :is(.toolbox-status-text, .button) { position: relative; z-index: 1; }
+.toolbox-status-text {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  min-width: 0;
+  overflow: hidden;
+  line-height: 1.42;
+  white-space: normal;
+}
 .toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
 .toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
 .toolbox-tile-status[role=alert] { color: var(--hm-danger); }
@@ -80,16 +109,19 @@
   transition: background-color var(--hm-transition-fast);
 }
 .diagnostic-list > button + button { border-top: 1px solid var(--hairline); }
-.diagnostic-list > button:hover { background: color-mix(in srgb, var(--tile) 4%, transparent); }
-.diagnostic-list > button:active { background: color-mix(in srgb, var(--tile) 8%, transparent); }
+.diagnostic-list > .button[data-hovered] { background: color-mix(in srgb, var(--tile) 4%, transparent); }
+.diagnostic-list > .button:is(:active, [data-pressed]) { background: color-mix(in srgb, var(--tile) 9%, transparent); }
 .diagnostic-list button > span:first-child { width: 36px; height: 36px; border-radius: 10px; }
 .diagnostic-list button > span:first-child svg { width: 18px; height: 18px; color: inherit; }
-.diagnostic-list button:hover > span:first-child { transform: scale(1.065); }
+.diagnostic-list button[data-pressed] > span:first-child,
+.toolbox-tile:has(.toolbox-tile-open[data-pressed]) .tool-icon { background: color-mix(in srgb, currentColor 16%, transparent); }
 .diagnostic-list button > svg { color: color-mix(in srgb, var(--tile) 72%, var(--ink-muted)); }
 .diagnostic-list button small { display: block; margin-top: 2px; font: 425 12px/1.55 var(--ui-font); color: var(--ink-muted); }
-.toolbox-tile-footer svg, .diagnostic-list button > svg { transition: transform var(--hm-motion-page) var(--hm-spring-smooth); }
-.toolbox-tile-open:is(:hover,:focus-visible) .toolbox-tile-footer svg,
-.diagnostic-list button:is(:hover,:focus-visible) > svg { transform: translateX(3px); }
+.toolbox-tile-open.button .lucide { color: inherit; }
+.toolbox-tile-open svg, .diagnostic-list button > svg { transition: transform var(--hm-transition-fast); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] :is(.toolbox-tile-open, .diagnostic-list button):is([data-hovered], :focus-visible) > svg { transform: translateX(2px); }
+}
 
 .tool-card.card, .hotspot-panel, .hotspot-settings-content, .steam-cdn-panel, .hotspot-connect-body, .hotspot-device-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; }
 .tool-card.card { padding: clamp(18px, 2.2cqw, 28px); }
@@ -116,6 +148,12 @@
 .tool-metric strong, .steam-transfer-summary strong { display: block; margin-top: 4px; font-size: 17px; }
 .tool-activity, .tool-actions, .steam-node-filters, .hotspot-actions { flex-wrap: wrap; }
 .tool-actions { justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.steam-action-buttons, .steam-core-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.steam-core-info { gap: 6px 18px; }
+.steam-empty { display: grid; gap: 6px; padding: 16px 18px; background: var(--wash); border-radius: var(--field-radius); }
+.steam-empty ol { padding-inline-start: 1.4em; list-style: decimal; }
+.steam-empty li::marker { color: var(--focus-blue); font-weight: 600; }
+.steam-live-summary strong small { margin-left: 3px; letter-spacing: 0; }
 .steam-node-heading h3 { display: flex; gap: 9px; align-items: center; }
 .steam-node-filters .input { flex: 1 1 160px; }
 .steam-node-filters .hm-choice { width: 165px; }
@@ -156,6 +194,10 @@
 .hotspot-feedback:empty { display: none; }
 .hotspot-error, .steam-feedback[role=alert] { color: var(--hm-danger); }
 .hotspot-notice, .steam-feedback[role=status] { color: var(--hm-success); }
+@container workspace (505px <= width < 855px) {
+  .toolbox-tile-body:lang(en) .tool-title { flex-direction: column; align-items: flex-start; }
+  .toolbox-tile-body:lang(en) h2 { font-size: 16px; }
+}
 @container workspace (width < 780px) {
   .toolbox-tile.card { --inset: 16px; }
   .hotspot-layout { grid-template-columns: minmax(0, 1fr); }
@@ -167,9 +209,7 @@
   .tool-card-heading { flex-wrap: wrap; }
 }
 @media (height < 650px) {
-  .toolbox-tile.card { --inset: 14px; }
-  .toolbox-tile-open.button { padding-bottom: 11px; gap: 3px; }
-  .toolbox-tile-footer { padding-top: 8px; }
-  .toolbox-tile-status { height: 37px; }
+  .toolbox-tile.card { --inset: 14px; --footer-height: 42px; }
+  .toolbox-tile-body .tool-title { margin-block: 8px 4px; }
   .diagnostic-list .button.plain { padding-block: 9px; }
 }

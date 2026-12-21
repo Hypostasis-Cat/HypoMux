@@ -30,17 +30,34 @@ func (m *menuFace) font(size, weight int, number bool) fontKey {
 		if !m.status.English && !number {
 			name = "SimSun"
 		}
-	// Inter ships as a WebView-only WOFF2. Use the application's native
-	// sans-serif fallback instead of letting GDI pick an arbitrary face.
-	case "inter", "system", "":
-		if name == "Segoe UI" && weight >= 600 {
-			name = "Segoe UI Semibold"
+	case "inter", "":
+		name = menuLatin
+		if !m.status.English && !number {
+			name = menuSans
 		}
+	}
+	if name == "Segoe UI" && weight >= 600 {
+		name = "Segoe UI Semibold"
 	}
 	if number && m.theme.MonospaceNumbers {
 		name = "Consolas"
 	}
 	return fontKey{name, size, weight}
+}
+
+func (m *menuFace) cornerRadius() int {
+	return int(math.Round(min(m.theme.Radius, 20)))
+}
+
+func (m *menuFace) paintFrame(c *canvas) {
+	p := m.palette
+	c.fill(p.line.mix(p.ink, .055))
+	c.roundRect(c.pixels.Rect.Inset(1), max(0, float64(m.cornerRadius())*c.scale-1), p.paper)
+	if m.status.enabled(openApp) {
+		r := m.layout.bounds(openApp)
+		x, y := c.pixels.Rect.Dx()/2, (r.top+r.bottom)/2
+		c.roundRect(image.Rect(x, y-c.px(7), x+1, y+c.px(7)), 0, p.line)
+	}
 }
 
 func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
@@ -81,6 +98,10 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 		}
 		ink = ink.readable(bg, 4.5)
 		icon = ink
+	case openApp:
+		if state.hover || state.pressed {
+			icon, ink = p.focus, p.focus
+		}
 	case quitApp:
 		name, ink = "exit", p.secondary
 		if state.hover || state.pressed {
@@ -88,7 +109,7 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 		}
 	}
 	if id != primary && (state.hover || state.pressed) {
-		bg = p.wash
+		bg = p.paper.mix(p.focus, .07)
 		if id == quitApp {
 			bg = p.paper.mix(p.danger, .09)
 		}
@@ -105,80 +126,96 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 		c.round(0, 0, w, h, radius, bg)
 	}
 	label := s.caption(id)
-	if id == primary {
-		f := m.font(14, 600, false)
-		textWidth := c.text(label, f, ink, 0, 0, 0, 0)
-		x := max(10, (w-textWidth-26)/2)
-		c.icon(x, (h-18)/2, 18, name, icon)
-		c.text(label, f, ink, x+26, 0, w-x-34, h)
-		return
+	f := m.font(13, 450, false)
+	size, gap := 16, 7
+	switch id {
+	case primary:
+		f, size, gap = m.font(14, 600, false), 17, 8
+	case quitApp:
+		label = s.text("停止并退出", "Stop and quit")
+		if s.Phase == "repair" || (s.Phase == "stopped" && !s.CleanupPending) {
+			label = s.text("退出", "Quit")
+		}
 	}
-	c.icon(12, (h-18)/2, 18, name, icon)
-	c.text(label, m.font(14, 500, false), ink, 42, 0, w-80, h)
-	if id == openApp {
-		c.icon(w-29, (h-15)/2, 15, "external", p.secondary)
-	}
+	width := c.text(label, f, ink, 0, 0, 0, 0)
+	x := max(6, (w-width-size-gap)/2)
+	c.icon(x, (h-size)/2, size, name, icon)
+	x += size + gap
+	c.text(label, f, ink, x, 0, w-x-5, h)
 }
 
 func (m *menuFace) drawHeading(c *canvas) {
-	s, p, w := m.status, m.palette, m.layout.width
-	name := m.font(19, 600, false)
-	if m.theme.FontFamily != "serif" {
-		name.name = "Segoe UI Semibold"
+	s, p, w := m.status, m.palette, m.layout.rows[heading].w()
+	c.brand(2, 2, 30)
+	name := fontKey{menuLatin, 17, 600}
+	if m.theme.FontFamily == "serif" {
+		name.name = "Georgia"
 	}
-	c.text("HypoMux", name, p.ink, 19, 11, 132, 30)
+	c.text("HypoMux", name, p.ink, 41, 0, 122, 34)
+
 	chip := s.phaseLabel()
 	f := m.font(12, 600, false)
-	color := p.status(s)
-	bg := p.paper.mix(color, .105)
-	color = color.readable(bg, 4.5)
-	size := c.text(chip, f, color, 0, 0, 0, 0) + 33
-	x := w - 18 - size
-	c.round(x, 14, size, 24, 12, bg)
-	c.round(x+10, 23, 6, 6, 3, color)
-	c.text(chip, f, color, x+22, 14, size-28, 24)
+	tone := p.status(s)
+	bg := p.paper.mix(tone, .095)
+	color := tone.readable(bg, 4.5)
+	size := c.text(chip, f, color, 0, 0, 0, 0) + 34
+	x := w - 2 - size
+	c.round(x, 5, size, 24, 12, bg)
+	c.round(x+10, 14, 6, 6, 3, tone)
+	c.text(chip, f, color, x+22, 5, size-28, 24)
 
-	f = m.font(13, 450, false)
+	radius := min(m.theme.Radius, 14)
 	if s.Phase == "repair" {
-		c.text(s.text("请先修复配置文件，再启动聚合。", "Repair the configuration before starting."), f, p.secondary, 20, 43, w-40, 21)
+		c.round(0, 46, w, 38, radius, p.paper.mix(p.warning, .085))
+		c.icon(12, 57, 16, "repair", p.warning)
+		c.text(s.text("请先修复配置文件，再启动聚合。", "Repair the configuration before starting."), m.font(13, 450, false), p.ink, 36, 46, w-44, 38)
 		return
 	}
+	height := 62
+	if s.live() {
+		height += 90
+	}
+	c.round(0, 46, w, height, radius, p.wash)
+	c.round(w/2, 59, 1, height-26, 0, p.line.mix(p.secondary, .065))
 	mode := s.modeLabel()
 	if s.Mode == "tun" {
 		mode = s.text("虚拟网卡 TUN", "Virtual NIC · TUN")
 	}
-	c.icon(19, 46, 16, "mode", p.focus)
-	x = 41 + c.text(mode, f, p.secondary, 41, 43, w/2-28, 21)
-	c.round(x+13, 48, 1, 12, 0, p.line)
-	c.icon(x+26, 46, 16, "strategy", p.secondary)
-	c.text(s.strategyLabel(), f, p.secondary, x+48, 43, w-x-64, 21)
+	info := func(x int, icon, label, value string, tone rgb) {
+		c.icon(x, 57, 15, icon, tone)
+		c.text(label, m.font(12, 450, false), p.secondary, x+20, 55, w/2-42, 19)
+		f := m.font(14, 600, false)
+		if c.text(value, f, p.ink, 0, 0, 0, 0) > w/2-25 {
+			f.size--
+		}
+		c.text(value, f, p.ink, x, 76, w/2-22, 23)
+	}
+	info(15, "mode", s.text("聚合模式", "Mode"), mode, p.download)
+	info(w/2+15, "strategy", s.text("调度策略", "Strategy"), s.strategyLabel(), p.upload)
 	if !s.live() {
 		return
 	}
-	c.round(16, 76, w-32, 96, m.theme.Radius, p.wash)
-	c.round(w/2, 90, 1, 66, 0, p.line)
+	c.round(15, 108, w-30, 1, 0, p.line.mix(p.secondary, .065))
 	for i, down := range []bool{true, false} {
-		x0 := 32 + i*(w-32)/2
-		color, label, icon, bps := p.download, s.text("下载", "Download"), "down", s.Download
+		left := 15 + i*w/2
+		tone, label, icon, bps := p.download, s.text("下载", "Download"), "down", s.Download
 		if !down {
-			color, label, icon, bps = p.upload, s.text("上传", "Upload"), "up", s.Upload
+			tone, label, icon, bps = p.upload, s.text("上传", "Upload"), "up", s.Upload
 		}
-		c.icon(x0, 88, 16, icon, color)
-		c.text(label, m.font(12, 500, false), p.secondary, x0+21, 86, 90, 20)
+		c.icon(left, 120, 15, icon, tone)
+		c.text(label, m.font(12, 450, false), p.secondary, left+20, 118, 100, 19)
 		num, unit := rate(bps)
-		number := m.font(24, 600, true)
-		suffix := fontKey{"Segoe UI", 12, 500}
-		width := c.text(num, number, p.ink, 0, 0, 0, 0)
-		available := (w-32)/2 - 36
+		number, suffix := m.font(21, 600, true), fontKey{menuLatin, 12, 450}
+		width, available := c.text(num, number, p.ink, 0, 0, 0, 0), w/2-30
 		units := c.text(unit, suffix, p.secondary, 0, 0, 0, 0)
 		for width+units+5 > available && number.size > 16 {
 			number.size--
 			width = c.text(num, number, p.ink, 0, 0, 0, 0)
 		}
 		width = min(width, available-units-5)
-		c.text(num, number, p.ink, x0, 104, width+2, 32)
-		c.text(unit, suffix, p.secondary, x0+width+5, 114, units+3, 20)
-		m.trace(c, x0, 139, available+3, 22, down, color)
+		c.text(num, number, p.ink, left, 136, width+2, 28)
+		c.text(unit, suffix, p.secondary, left+width+5, 143, units+3, 20)
+		m.trace(c, left, 167, available, 20, down, tone)
 	}
 }
 
@@ -216,13 +253,27 @@ func (m *menuFace) trace(c *canvas, x, y, w, h int, down bool, v rgb) {
 		return
 	}
 	c.raster.Reset(r.Dx(), r.Dy())
-	path := pen{&c.raster, 1, 1.75 * c.scale}
+	path := pen{&c.raster, 1, 1.65 * c.scale}
+	// Paint a soft fade only below measured segments. Missing samples
+	// leave a gap in both the stroke and the fill.
+	shades := make([]rgb, r.Dy())
+	for y := range shades {
+		shades[y] = m.palette.wash.mix(v, .18*(1-float64(y)/float64(r.Dy())))
+	}
 	var prevX, prevY float64
 	for i, pt := range points {
 		a := c.scale + float64(pt.At.Sub(points[0].At))/float64(span)*float64(r.Dx()-c.px(2))
 		b := c.scale + (1-value(i)/peak)*float64(r.Dy()-c.px(2))
 		if i > 0 && a > prevX && pt.At.Sub(points[i-1].At) <= 2500*time.Millisecond {
 			path.line(prevX, prevY, a, b)
+			for col := max(0, int(math.Ceil(prevX))); col < r.Dx() && float64(col) < a; col++ {
+				top := prevY + (b-prevY)*(float64(col)-prevX)/(a-prevX)
+				for row := max(0, int(math.Ceil(top))); row < r.Dy(); row++ {
+					offset := c.pixels.PixOffset(r.Min.X+col, r.Min.Y+row)
+					shade := shades[row]
+					c.pixels.Pix[offset], c.pixels.Pix[offset+1], c.pixels.Pix[offset+2] = byte(shade), byte(shade>>8), byte(shade>>16)
+				}
+			}
 		}
 		prevX, prevY = a, b
 	}

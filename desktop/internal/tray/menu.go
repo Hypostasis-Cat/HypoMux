@@ -100,9 +100,9 @@ func (r box) h() int { return r.bottom - r.top }
 // Logical coordinates are scaled once at the target monitor. Keep the whole
 // sheet on its work area, including side/top taskbars and negative origins.
 type menuLayout struct {
-	scale                  float64
-	width, height, divider int
-	rows                   [itemCount]box
+	scale         float64
+	width, height int
+	rows          [itemCount]box
 }
 
 func (l menuLayout) px(n int) int { return int(math.Round(float64(n) * l.scale)) }
@@ -117,44 +117,49 @@ func (l menuLayout) bounds(id itemID) box {
 func layout(s Status, pref appearance, dpi int, work box) menuLayout {
 	width := 320
 	if s.English {
-		width = 348
+		width = 356
 	}
-	row := 42
+	row := 40
 	switch pref.Density {
 	case "compact":
 		row = 38
 	case "comfortable":
-		row = 48
+		row = 46
 	}
-	head := 78
+	// Inset every child so the parent can paint an uninterrupted frame.
+	const inset = 14
+	head := 132
 	if s.live() {
-		head += 108
+		head += 90
+	} else if s.Phase == "repair" {
+		head = 108
 	}
 	l := menuLayout{width: width}
-	l.rows[heading] = box{0, 0, width, head}
-	l.rows[primary] = box{16, head, width - 16, head + row}
-	l.divider = head + row + 14
-	y := l.divider + 7
-	if s.Phase != "repair" {
-		l.rows[openApp] = box{8, y, width - 8, y + row}
-		y += row
+	l.rows[heading] = box{inset, 12, width - inset, head}
+	l.rows[primary] = box{inset, head, width - inset, head + row}
+	y := head + row + 8
+	bottom := y + row - 2
+	l.rows[quitApp] = box{inset, y, width - inset, bottom}
+	if s.enabled(openApp) {
+		l.rows[openApp] = box{inset, y, width/2 - 6, bottom}
+		l.rows[quitApp].left = width/2 + 6
 	}
-	l.rows[quitApp] = box{8, y, width - 8, y + row}
-	l.height = y + row + 8
+	l.height = bottom + 10
 	l.scale = min(float64(dpi)/96, float64(work.w()-12)/float64(width), float64(work.h()-12)/float64(l.height))
 	return l
 }
 
 func (l menuLayout) position(work box, x, y int) box {
 	w, h := l.px(l.width), l.px(l.height)
-	gap := l.px(8)
-	// The common bottom-right case opens above and to the left of the icon.
+	// Clear the entire icon cell and the padded edge of Explorer's overflow
+	// flyout. The work-area clamp also handles top and side taskbars.
+	gap := l.px(34)
 	if y-h-gap >= work.top {
 		y -= h + gap
 	} else {
 		y += gap
 	}
-	x = max(work.left+6, min(x-w+gap, work.right-w-6))
+	x = max(work.left+6, min(x-w+l.px(22), work.right-w-6))
 	y = max(work.top+6, min(y, work.bottom-h-6))
 	return box{x, y, x + w, y + h}
 }

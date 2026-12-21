@@ -15,12 +15,54 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 )
 
+func TestTrayEmbeddedAssets(t *testing.T) {
+	if trayMark() == nil {
+		t.Fatal("application mark failed to decode")
+	}
+	for _, english := range []bool{false, true} {
+		s := Status{English: english}
+		face := menuFace{status: s, theme: defaultAppearance()}
+		for _, dpi := range []int{96, 120, 144, 168, 192} {
+			c := &canvas{scale: float64(dpi) / 96}
+			width := layout(s, face.theme, dpi, box{0, 0, 1920, 1080}).rows[heading].w()
+			check := func(text string, key fontKey, limit int) {
+				t.Helper()
+				actual, ok := c.menuText(text, key, 0, 0, 0, 0, 0)
+				if !ok || actual == 0 || actual > limit {
+					t.Fatalf("%q at %d DPI: available=%t width=%d limit=%d", text, dpi, ok, actual, limit)
+				}
+			}
+			check("HypoMux", fontKey{menuLatin, 17, 600}, 122)
+			check("128.6", face.font(21, 600, true), 80)
+			for _, phase := range []string{"repair", "stopped", "running", "degraded", "starting", "stopping", "waiting_network", "failed", "unknown"} {
+				s.Phase = phase
+				check(s.phaseLabel(), face.font(12, 600, false), width-169)
+				check(s.caption(primary), face.font(14, 600, false), width-48)
+			}
+			for _, strategy := range []string{"weighted", "adaptive-throughput", "latency-first", "round-robin", "unknown"} {
+				s.Strategy = strategy
+				check(s.strategyLabel(), face.font(13, 600, false), width/2-22)
+			}
+			for _, label := range []string{"聚合模式", "调度策略", "下载", "上传", "打开主界面", "停止并退出"} {
+				if !english {
+					check(label, face.font(13, 450, false), 104)
+				}
+			}
+			for _, f := range c.faces {
+				f.Close()
+			}
+		}
+	}
+}
+
 // Render the same DIBs as the live owner-drawn controls. Test data never
 // reaches the service or the notification area.
 func TestNativeTrayRendering(t *testing.T) {
 	pref := defaultAppearance()
 	dark := pref
 	dark.Mode = "dark"
+	purple := pref
+	purple.AccentPreset = "purple"
 	custom := dark
 	custom.AccentPreset = "cyan"
 	custom.UploadColor = "#878bff"
@@ -40,6 +82,9 @@ func TestNativeTrayRendering(t *testing.T) {
 		focus, hover itemID
 	}{
 		{"idle", pref, Status{Phase: "stopped", Mode: "proxy", SystemProxyTakeover: true}, 96, 0, 0},
+		{"purple", purple, Status{Phase: "stopped", Mode: "tun"}, 96, 0, 0},
+		{"purple-hidpi", purple, Status{Phase: "stopped", Mode: "tun"}, 192, 0, 0},
+		{"purple-live", purple, live, 120, 0, 0},
 		{"running", pref, live, 96, 0, 0},
 		{"dark", dark, live, 120, 0, 0},
 		{"english", custom, en, 144, openApp, 0},
@@ -57,8 +102,7 @@ func TestNativeTrayRendering(t *testing.T) {
 				t.Fatal("cannot allocate popup surface")
 			}
 			defer c.close()
-			c.fill(face.palette.paper)
-			c.round(18, l.divider, l.width-36, 1, 0, face.palette.line)
+			face.paintFrame(c)
 			for id := range l.rows {
 				r := l.bounds(itemID(id))
 				if r.h() == 0 {
@@ -78,8 +122,19 @@ func TestNativeTrayRendering(t *testing.T) {
 			}
 			img := image.NewRGBA(c.pixels.Rect)
 			var ink int
+			clip := face.windowRegion()
+			if clip != 0 {
+				defer deleteObject.Call(clip)
+			}
+			inside := gdi.NewProc("PtInRegion")
+			radius := l.px(face.cornerRadius()) + 1
 			for y := 0; y < img.Rect.Dy(); y++ {
 				for x := 0; x < img.Rect.Dx(); x++ {
+					if clip != 0 && min(x, img.Rect.Dx()-1-x) < radius && min(y, img.Rect.Dy()-1-y) < radius {
+						if hit, _, _ := inside.Call(clip, uintptr(x), uintptr(y)); hit == 0 {
+							continue
+						}
+					}
 					v := c.pixels.RGBAAt(x, y)
 					img.SetRGBA(x, y, color.RGBA{R: v.B, G: v.G, B: v.R, A: 255})
 					if rgb(v.R)|rgb(v.G)<<8|rgb(v.B)<<16 != face.palette.paper {

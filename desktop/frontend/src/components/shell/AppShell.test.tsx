@@ -47,6 +47,23 @@ it("mounts pages on demand and preserves drafts, scroll and DOM identity across 
   expect(screen.getByTestId("settings").dataset.active).toBe("false");
 });
 
+it("keeps Select All in a copyable surface and leaves native editing alone", () => {
+  render(<AppShell page="about" onPageChange={() => {}} pageDirection="forward" animatePage={false}>
+    <p>Navigation and help</p>
+    <div tabIndex={0} data-copyable>Read <b>this log</b></div>
+    <input aria-label="Search" />
+  </AppShell>);
+  const select = (target: Element) => fireEvent.keyDown(target, { key: "a", ctrlKey: true });
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  expect(select(document.body)).toBe(false);
+  expect(selection.toString()).toBe("");
+  expect(select(screen.getByText("this log"))).toBe(false);
+  expect(selection.toString()).toBe("Read this log");
+  expect(select(screen.getByRole("textbox"))).toBe(true);
+  selection.removeAllRanges();
+});
+
 it("keeps navigation keyboard accessible without stealing modal shortcuts", () => {
   const jump = vi.fn();
   render(<AppShell page="home" onPageChange={jump} pageDirection="forward" animatePage={false} />);

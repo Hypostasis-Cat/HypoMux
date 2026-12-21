@@ -9,6 +9,36 @@ import { useI18n } from "../../i18n/i18n";
 
 const sidebarKey = "hypomux.sidebar";
 
+// Even with user-select: none, WebView2 can create a document-wide range
+// on Ctrl+A and extend it into a later dialog. Keep editing native and
+// confine document selection to the currently focused or selected value.
+function selectCurrentText(event: KeyboardEvent) {
+  if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+    !(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "a") return;
+  const target = event.target;
+  if (!(target instanceof HTMLElement) || target.isContentEditable ||
+    target.matches('input:not([type="checkbox"], [type="radio"], [type="range"]), textarea')) return;
+  event.preventDefault();
+  const selection = window.getSelection();
+  if (!selection) return;
+  const anchor = selection.anchorNode;
+  const from = anchor instanceof Element ? anchor : anchor?.parentElement;
+  const source = target.closest("[data-copyable], pre") ??
+    from?.closest("[data-copyable], pre, code") ??
+    target.closest('[role="dialog"]')?.querySelector('[data-copyable][role="region"]');
+  if (source && !source.closest("[hidden], [inert], [aria-hidden=true]")) selection.selectAllChildren(source);
+}
+
+function clearStaleSelection(event: PointerEvent) {
+  if (event.button !== 0 || !(event.target instanceof Element)) return;
+  const selection = window.getSelection();
+  // Chromium keeps a selection when the next click lands on non-selectable
+  // chrome. Clear it before the control processes that same click.
+  if (selection && !selection.isCollapsed && getComputedStyle(event.target).userSelect === "none") {
+    selection.removeAllRanges();
+  }
+}
+
 function sidebarPreference() {
   try {
     const value = localStorage.getItem(sidebarKey);
@@ -109,6 +139,14 @@ export function AppShell({
   renderPage?: (page: AppPage) => ReactNode;
 }>) {
   useCardGlowField();
+  useEffect(() => {
+    window.addEventListener("keydown", selectCurrentText);
+    window.addEventListener("pointerdown", clearStaleSelection, true);
+    return () => {
+      window.removeEventListener("keydown", selectCurrentText);
+      window.removeEventListener("pointerdown", clearStaleSelection, true);
+    };
+  }, []);
   const { workspaceSurface } = useSurfaces();
   const { locale } = useI18n();
   const [visited, setVisited] = useState<AppPage[]>([page]);

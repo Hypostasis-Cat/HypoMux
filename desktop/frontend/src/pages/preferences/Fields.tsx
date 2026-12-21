@@ -16,11 +16,12 @@ export function SettingGroup({ title, children }: { title: string; children: Rea
   );
 }
 
-export function SettingRow({ title, description, children, danger }: {
+export function SettingRow({ title, description, children, danger, copyable }: {
   title: string;
   description: string;
   children: ReactNode;
   danger?: boolean;
+  copyable?: boolean;
 }) {
   const labelId = useId();
   const descriptionId = useId();
@@ -28,7 +29,7 @@ export function SettingRow({ title, description, children, danger }: {
     <div className="preference" data-danger={danger} role="group" aria-labelledby={labelId} aria-describedby={descriptionId}>
       <div className="pref-copy">
         <strong id={labelId}>{title}</strong>
-        <p id={descriptionId}>{description}</p>
+        <p id={descriptionId} data-copyable={copyable || undefined}>{description}</p>
       </div>
       <Label.Provider value={{ title, descriptionId }}>
         <div className="pref-value">{children}</div>

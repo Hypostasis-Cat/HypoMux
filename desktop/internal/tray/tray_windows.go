@@ -115,9 +115,9 @@ func trayAnchor(hwnd uintptr) (point, bool) {
 	getRect := shell32.NewProc("Shell_NotifyIconGetRect")
 	if getRect.Find() == nil {
 		result, _, _ := getRect.Call(uintptr(unsafe.Pointer(&id)), uintptr(unsafe.Pointer(&r)))
-		if result == 0 && r.right > r.left && r.bottom > r.top &&
-			(cursor.X < r.left || cursor.X >= r.right || cursor.Y < r.top || cursor.Y >= r.bottom) {
-			return point{(r.left + r.right) / 2, (r.top + r.bottom) / 2}, true
+		if result == 0 && r.right > r.left && r.bottom > r.top {
+			away := cursor.X < r.left || cursor.X >= r.right || cursor.Y < r.top || cursor.Y >= r.bottom
+			return point{(r.left + r.right) / 2, (r.top + r.bottom) / 2}, away
 		}
 	}
 	return cursor, false

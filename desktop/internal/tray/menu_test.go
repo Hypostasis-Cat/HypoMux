@@ -80,8 +80,17 @@ func TestTrayFitsMonitorWorkArea(t *testing.T) {
 					if l.scale < .85 || l.rows[primary].h() < 38 || (l.rows[openApp].h() == 0) != (s.Phase == "repair") || l.rows[quitApp].bottom > l.height {
 						t.Fatal(s, l)
 					}
-					if l.bounds(heading).bottom != l.bounds(primary).top || (s.enabled(openApp) && l.bounds(openApp).bottom != l.bounds(quitApp).top) {
-						t.Fatalf("row boundary mismatch at %d DPI: %+v", dpi, l)
+					open, quit := l.bounds(openApp), l.bounds(quitApp)
+					if l.bounds(heading).bottom != l.bounds(primary).top || l.bounds(primary).bottom >= quit.top ||
+						quit.right != l.bounds(primary).right || quit.bottom >= l.px(l.height) {
+						t.Fatalf("action boundary mismatch at %d DPI: %+v", dpi, l)
+					}
+					if s.enabled(openApp) && (open.top != quit.top || open.bottom != quit.bottom ||
+						open.right >= quit.left || open.left != l.bounds(primary).left || math.Abs(float64(open.w()-quit.w())) > 1) {
+						t.Fatalf("footer actions overlap or drift at %d DPI: %+v", dpi, l)
+					}
+					if !s.enabled(openApp) && quit.left != l.bounds(primary).left {
+						t.Fatalf("repair mode left a hole in the footer: %+v", l)
 					}
 					for _, x := range []int{work.left - 32, work.right + 8} {
 						for _, y := range []int{work.top - 20, work.bottom + 20} {
@@ -97,6 +106,18 @@ func TestTrayFitsMonitorWorkArea(t *testing.T) {
 	}
 	if l := layout(Status{Phase: "running"}, defaultAppearance(), 96, box{0, 0, 220, 200}); l.scale >= .85 {
 		t.Fatal("tiny work area should use system menu")
+	}
+}
+
+func TestTrayClearsIconCell(t *testing.T) {
+	for _, dpi := range []int{96, 120, 144, 192} {
+		work := box{-1920, 0, 0, 1040}
+		l := layout(Status{Phase: "stopped"}, defaultAppearance(), dpi, work)
+		x, y := -120, 952
+		r := l.position(work, x, y)
+		if r.bottom > y-l.px(30) || r.right < x || r.left > x {
+			t.Fatalf("popup %v covers the overflow icon cell at %d DPI", r, dpi)
+		}
 	}
 }
 

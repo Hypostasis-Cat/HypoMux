@@ -58,13 +58,6 @@
 .blocked-list .table__cell { overflow-wrap: anywhere; font-size: 13px; }
 .blocked-list .table__cell:last-child .lucide { color: var(--symbol-coral); }
 
-.update-dialog.modal__dialog { max-width: min(640px, 100%); }
-.update-summary { margin-bottom: 14px; }
-.update-notes { background: var(--wash); padding: 16px; margin-block: 7px 14px; max-height: 37vh; overflow: auto; border-radius: var(--field-radius); }
-.update-notes :is(ul,ol) { padding-inline-start: 20px; list-style: revert; }
-.update-notes :is(h1,h2,h3) { margin-block: .7em .35em; font-weight: 640; color: var(--ink); }
-.update-notes :is(pre,table) { overflow: auto; max-width: 100%; }
-.update-notes .inline-link { color: var(--focus-blue); }
 @container workspace (width < 840px) {
   .page-heading { column-gap: 12px; }
 }

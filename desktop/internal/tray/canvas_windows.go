@@ -9,6 +9,7 @@ import (
 	"math"
 	"unsafe"
 
+	"golang.org/x/image/font"
 	"golang.org/x/image/vector"
 	"golang.org/x/sys/windows"
 )
@@ -50,6 +51,7 @@ type canvas struct {
 	pixels               *image.RGBA // Windows DIBs use B,G,R,A byte order.
 	scale                float64
 	fonts                map[fontKey]uintptr
+	faces                map[fontKey]font.Face
 	raster               vector.Rasterizer
 }
 
@@ -86,6 +88,9 @@ func (c *canvas) close() {
 	for _, f := range c.fonts {
 		deleteObject.Call(f)
 	}
+	for _, face := range c.faces {
+		face.Close()
+	}
 }
 
 func (c *canvas) blit(dc uintptr, x, y int) bool {
@@ -108,7 +113,11 @@ func (c *canvas) fill(v rgb) {
 }
 
 func (c *canvas) round(x, y, w, h int, radius float64, v rgb) {
-	r := image.Rect(c.px(x), c.px(y), c.px(x+w), c.px(y+h)).Intersect(c.pixels.Rect)
+	c.roundRect(image.Rect(c.px(x), c.px(y), c.px(x+w), c.px(y+h)), radius*c.scale, v)
+}
+
+func (c *canvas) roundRect(bounds image.Rectangle, radius float64, v rgb) {
+	r := bounds.Intersect(c.pixels.Rect)
 	if r.Empty() {
 		return
 	}
@@ -119,7 +128,7 @@ func (c *canvas) round(x, y, w, h int, radius float64, v rgb) {
 	z := &c.raster
 	z.Reset(r.Dx(), r.Dy())
 	a, b := float32(r.Dx()), float32(r.Dy())
-	d := min(float32(radius*c.scale), a/2, b/2)
+	d := min(float32(radius), a/2, b/2)
 	k := d * .44771525
 	z.MoveTo(d, 0)
 	z.LineTo(a-d, 0)
@@ -200,9 +209,6 @@ func (c *canvas) icon(x, y, size int, name string, v rgb) {
 		p.line(9, 3, 5, 3, 3, 5, 3, 19, 5, 21, 9, 21)
 		p.line(10, 12, 21, 12)
 		p.line(16, 7, 21, 12, 16, 17)
-	case "external":
-		p.line(5, 19, 19, 5)
-		p.line(6, 5, 19, 5, 19, 18)
 	case "mode":
 		p.line(8, 3, 16, 3, 16, 9, 8, 9, 8, 3)
 		p.line(12, 9, 12, 12)
@@ -236,6 +242,16 @@ func (c *canvas) icon(x, y, size int, name string, v rgb) {
 func (c *canvas) text(s string, font fontKey, ink rgb, x, y, w, h int) int {
 	if s == "" {
 		return 0
+	}
+	if font.name == menuSans || font.name == menuLatin {
+		if width, ok := c.menuText(s, font, ink, x, y, w, h); ok {
+			return width
+		}
+		if font.name == menuLatin {
+			font.name = "Segoe UI"
+		} else {
+			font.name = "Microsoft YaHei UI"
+		}
 	}
 	f, ok := c.fonts[font]
 	if !ok {

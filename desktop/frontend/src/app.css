@@ -11,13 +11,26 @@ html, body { overflow: hidden; background: transparent; }
 .page-viewport { position: relative; min-width: 0; min-height: 0; overflow: hidden; outline: none; }
 .page-transition-layer { overflow: hidden; }
 .page-transition-layer[hidden] { display: none; }
-:is(button, [role="button"], [role="tab"], .label, .chip) { user-select: none; }
-:where(input, textarea, pre, code) { user-select: text; }
+/* Includes HeroUI portals mounted outside the app shell. Only editable
+   fields, documents and values useful for troubleshooting opt into copy. */
+body, button, [role="button"], [role="tab"], .label, .chip { user-select: none; }
+img, a { -webkit-user-drag: none; }
+:is(input:not([type="checkbox"], [type="radio"], [type="range"], [type="color"], [type="file"]), textarea),
+:is([contenteditable="true"], [contenteditable="plaintext-only"], pre, code, [data-copyable]),
+:is(.global-notification-code, .alert--danger .alert__content, .routing-rulesets-error, .routing-rule-status.is-error),
+:is(.device-driver, .local-ports, .connection-row:not(.button) .connection-destination),
+:is(.health-result-identity > div, .health-check > span, .health-probe-note, .mtu-result-path, .nat-evidence-grid strong, .nat-evidence-grid small),
+:is(.nat-attempts, .nat-detail, .tun-preflight-issue p, .steam-node-identity, .steam-node-evidence dl, .blocked-list .table__cell:nth-child(2)) {
+  user-select: text;
+  cursor: text;
+}
 :where(h1, h2, h3, h4) { letter-spacing: -.015em; font-weight: 620; line-height: 1.4; }
 :where(h2) { font-size: 16px; }
 :where(h3) { font-size: 14px; }
 :where(small) { font-size: 12px; }
-:where(button, a, [tabindex]):focus-visible { outline: 2px solid var(--focus-blue); outline-offset: 2px; }
+/* HeroUI fields (including the hidden inputs in switches) manage focus on
+   their visible control. An input can also have an explicit tabindex. */
+:where(button, a, [tabindex]:not(input, textarea, select)):focus-visible { outline: 2px solid var(--focus-blue); outline-offset: 2px; }
 :where(*):not(html, body) { scrollbar-width: thin; scrollbar-color: color-mix(in srgb, var(--ink-muted) 28%, transparent) transparent; }
 ::selection { background: color-mix(in srgb, var(--down) 23%, transparent); }
 .visually-hidden {

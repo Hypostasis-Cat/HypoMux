@@ -68,7 +68,7 @@ export function ThemeFields({ model }: { model: StyleModel }) {
         change={baseChroma => updateAppearance({ baseChroma })} />
       <Choice label={fontLabel} caption={fontLabel} icon={<Type size={16} />} value={appearance.fontFamily}
         items={[
-          { id: "inter", label: "Inter" }, { id: "system", label: text("系统默认", "System") },
+          { id: "inter", label: text("Noto Sans SC", "Inter + Noto Sans SC") }, { id: "system", label: text("系统默认", "System") },
           { id: "deng", label: text("等线", "DengXian") }, { id: "serif", label: text("衬线体", "Serif") },
         ]} onChange={id => updateAppearance({ fontFamily: id as InterfaceFont })} />
       <StyleSlider label={text("界面圆角", "Radius")} value={appearance.radius} max={24} unit=" px"

@@ -12,7 +12,7 @@ export function ConfigurationPreferences({ configuration }: Pick<Preferences, "c
   return (
     <>
       <SettingGroup title={text("配置管理", "Configuration management")}>
-        <SettingRow title={t("settings_config_path")} description={configPath || text("正在读取配置文件位置…", "Reading configuration path…")}>
+        <SettingRow title={t("settings_config_path")} copyable={!!configPath} description={configPath || text("正在读取配置文件位置…", "Reading configuration path…")}>
           <Button
             isDisabled={!configPath}
             onPress={() => desktopPlatform.openDirectory(configPath.replace(/[\\/][^\\/]+$/, ""))}

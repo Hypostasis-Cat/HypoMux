@@ -35,7 +35,7 @@
 
 /* Keep HeroUI's selected indicators and filled buttons legible on custom accents. */
 :where(.button--secondary, .button--ghost, .button--tertiary, .hm-segment, .tabs__tab, .local-art,
-  .toolbox-tile-footer, .hm-choice) .lucide {
+  .hm-choice) .lucide {
   color: var(--symbol, var(--symbol-blue));
 }
 :where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) {

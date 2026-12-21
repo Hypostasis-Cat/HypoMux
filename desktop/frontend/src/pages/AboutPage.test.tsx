@@ -3,6 +3,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AboutPage } from "./AboutPage";
+import { productInfo } from "../product";
+import { PageActivity } from "../components/shell/PageActivity";
 import messages from "../i18n/legacy.messages.json";
 
 const mocks = vi.hoisted(() => ({ check: vi.fn(), download: vi.fn(), redownload: vi.fn(), installAndQuit: vi.fn(), progress: vi.fn(), openURL: vi.fn(), notify: vi.fn() }));
@@ -99,6 +101,41 @@ it("does not install a finished download after the requesting view closed", asyn
   expect(mocks.installAndQuit).not.toHaveBeenCalled();
 });
 
+it.each([0, 400])("preserves the log while downloading and retrying with a total of %d bytes", async total => {
+  const release = { tag_name: "v3.1.0", installer_size: total, notes: "### Reference\n\n" + "A long list of changes.\n\n".repeat(35) };
+  mocks.check.mockResolvedValueOnce({ available: true, current_version: productInfo.version, release });
+  mocks.progress.mockResolvedValue({ state: "downloading", downloaded: 100, total, message: "GitHub" });
+  let interrupt!: (reason: Error) => void;
+  mocks.download.mockImplementationOnce(() => new Promise<string>((_, reject) => { interrupt = reject; }))
+    .mockResolvedValueOnce("retry-id");
+  mocks.installAndQuit.mockResolvedValueOnce(undefined);
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  const notes = dialog.getByRole("region");
+  const heading = dialog.getByText("Reference");
+  notes.scrollTop = 310;
+  fireEvent.click(dialog.getByRole("button", { name: "about_update_now" }));
+  await dialog.findByText("GitHub");
+  const progress = dialog.getByRole("progressbar", { name: "Download progress" });
+  expect(progress.getAttribute("aria-valuenow")).toBe(total ? "25" : null);
+  expect(dialog.queryByRole("button", { name: "Close" })).toBeNull();
+  expect(dialog.getByText("Reference")).toBe(heading);
+  expect(notes.scrollTop).toBe(310);
+
+  interrupt(new Error("Download interrupted"));
+  expect((await dialog.findByRole("alert")).textContent).toContain("Download interrupted");
+  expect(dialog.queryByRole("progressbar")).toBeNull();
+  expect(mocks.installAndQuit).not.toHaveBeenCalled();
+  fireEvent.click(dialog.getByRole("button", { name: "about_update_now" }));
+  await waitFor(() => expect(mocks.installAndQuit).toHaveBeenCalledWith("retry-id"));
+  expect(mocks.download).toHaveBeenCalledTimes(2);
+  expect(mocks.redownload).not.toHaveBeenCalled();
+  expect(dialog.getByText("Reference")).toBe(heading);
+  expect(dialog.getByRole("region").scrollTop).toBe(310);
+  expect(dialog.queryByRole("alert")).toBeNull();
+});
+
 it("shows verification and launch separately and ignores late download progress", async () => {
   mocks.check.mockResolvedValue({ available: true, current_version: "2.7.0", release: {
     tag_name: "v2.7.1", installer_digest: "sha256:one", installer_size: 100,
@@ -174,6 +211,92 @@ it.each([true, false])("opens and reopens notes at the top (footer link: %s)", a
       expect(screen.getByRole("button", { name: "about_check_update" })).toBe(checkButton);
     });
   }
+});
+
+it.each(["zh", "en"] as const)("reads the complete %s log offline without checking for updates", async locale => {
+  language.locale = locale;
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: locale === "en" ? "Release notes" : "更新日志" }));
+  const dialog = await screen.findByRole("dialog");
+  const notes = within(dialog).getByRole("region");
+  expect(notes.hasAttribute("data-copyable")).toBe(true);
+  expect(dialog.textContent).toContain("v" + productInfo.version);
+  const original = __CURRENT_RELEASE_NOTES__[locale];
+  expect(original.length).toBeGreaterThan(0);
+  for (const heading of original.matchAll(/^### (.+)$/gm)) {
+    expect(notes.textContent).toContain(heading[1].trim());
+  }
+  const lastLink = [...original.matchAll(/\[([^\]]+)\]\(https?:\/\/[^)]+\)/g)].at(-1);
+  if (lastLink) expect(within(notes).getByRole("link", { name: lastLink[1] })).toBeTruthy();
+  expect(mocks.check).not.toHaveBeenCalled();
+  expect(mocks.download).not.toHaveBeenCalled();
+});
+
+it("offers a retry without mixing an older stable log with a newer installed version", async () => {
+  const release = { tag_name: "v2.5.0", notes: "Stable archive only" };
+  mocks.check.mockRejectedValueOnce(new Error("Network unavailable")).mockResolvedValueOnce({
+    available: false, current_version: productInfo.version, release,
+  });
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText("Network unavailable").hasAttribute("data-copyable")).toBe(true);
+  fireEvent.click(within(dialog).getByRole("button", { name: "Try again" }));
+  await within(dialog).findByText("You're up to date");
+  expect(dialog.textContent).not.toContain(release.notes);
+  expect(within(dialog).getByRole("region").textContent!.length).toBeGreaterThan(0);
+  expect(within(dialog).queryByRole("button", { name: "about_update_now" })).toBeNull();
+});
+
+it("keeps a dismissed dialog closed if a retry completes later", async () => {
+  let finish!: (result: object) => void;
+  mocks.check.mockRejectedValueOnce(new Error("Timed out"))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  const dialog = within(await screen.findByRole("dialog"));
+  fireEvent.click(dialog.getByRole("button", { name: "Try again" }));
+  fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  finish({ available: true, current_version: productInfo.version, release: { tag_name: "v3.0.0" } });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getByRole("button", { name: "about_check_update" }).hasAttribute("disabled")).toBe(false);
+});
+
+it("shows a link to the correct release instead of borrowing old notes for an empty offer", async () => {
+  const release = { tag_name: "v3.1.0", notes: "  ", page_url: "https://example.com/v3.1.0" };
+  mocks.check.mockResolvedValueOnce({ available: true, current_version: productInfo.version, release });
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  const notes = await screen.findByRole("region", { name: "about_update_notes_label" });
+  expect(notes.textContent).toContain("about_update_notes_empty");
+  fireEvent.click(within(notes).getByRole("link"));
+  expect(mocks.openURL).toHaveBeenCalledWith(release.page_url);
+});
+
+it("renders lists, code and tables without loading images or running HTML", async () => {
+  const notes = "### Details\n\n> Heads up\n\n- A `code` sample\n\n| A | B |\n|---|---|\n| x | y |\n\n![alt](https://example.com/a.png)\n\n<script>leak()</script>";
+  mocks.check.mockResolvedValueOnce({ available: true, current_version: "1.0.0", release: { notes, tag_name: "v2.0.0" } });
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  const body = await screen.findByRole("region", { name: "about_update_notes_label" });
+  for (const tag of ["h3", "blockquote", "li", "code", "table"]) expect(body.querySelector(tag)).toBeTruthy();
+  expect(body.querySelector("img, script")).toBeNull();
+  expect(body.textContent).toContain("alt");
+  expect(mocks.openURL).not.toHaveBeenCalled();
+});
+
+it("ignores a late check after switching to a different workspace", async () => {
+  let finish!: (value: object) => void;
+  mocks.check.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const renderPage = (active: boolean) => <PageActivity.Provider value={active}><AboutPage /></PageActivity.Provider>;
+  const view = render(renderPage(true));
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  view.rerender(renderPage(false));
+  finish({ available: true, current_version: "1", release: { tag_name: "v2" } });
+  await screen.findByRole("button", { name: "about_check_update" });
+  expect(screen.queryByRole("dialog")).toBeNull();
 });
 
 it("renders non-http release-note links as inert text", async () => {

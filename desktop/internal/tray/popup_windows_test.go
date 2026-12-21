@@ -204,6 +204,32 @@ func TestHiddenTrayControls(t *testing.T) {
 	}
 	idle := Status{Phase: "stopped", Mode: "proxy"}
 	prepare(idle)
+	checkCorners := func(rounded bool) {
+		t.Helper()
+		probe, _, _ := gdi.NewProc("CreateRectRgn").Call(0, 0, 1, 1)
+		if probe == 0 {
+			t.Fatal("could not allocate region probe")
+		}
+		defer deleteObject.Call(probe)
+		kind, _, _ := user32.NewProc("GetWindowRgn").Call(window, probe)
+		if !rounded {
+			if kind != 0 {
+				t.Fatal("square theme retained a previous region")
+			}
+			return
+		}
+		corner, _, _ := gdi.NewProc("PtInRegion").Call(probe, 0, 0)
+		center, _, _ := gdi.NewProc("PtInRegion").Call(probe, 50, 50)
+		if kind == 0 || corner != 0 || center == 0 {
+			t.Fatal("popup has no usable rounded clip")
+		}
+	}
+	checkCorners(true)
+	p.theme.Radius = 0
+	p.setCorners()
+	checkCorners(false)
+	prepare(idle)
+	checkCorners(true)
 	children := p.children
 	c := newCanvas(512, 512, 1.25)
 	if c == nil {
@@ -212,6 +238,7 @@ func TestHiddenTrayControls(t *testing.T) {
 	defer c.close()
 	render := func() {
 		t.Helper()
+		p.drawBackground(c.dc)
 		for i, h := range children {
 			before := drawn[i]
 			send.Call(h, 0x0318, c.dc, 0x0c) // WM_PRINTCLIENT, PRF_CLIENT | PRF_ERASEBKGND
@@ -242,6 +269,8 @@ func TestHiddenTrayControls(t *testing.T) {
 
 	prepare(Status{Phase: "stopping"})
 	key(0x24, openApp) // Home skips disabled Stop
+	key(0x27, quitApp)
+	key(0x25, openApp)
 	key(0x26, quitApp)
 	key(0x28, openApp)
 	key(0x0d, openApp)

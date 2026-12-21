@@ -183,31 +183,34 @@ func (p *popup) place(pos box) bool {
 
 func (p *popup) setCorners() {
 	if dwmAttribute.Find() == nil {
-		return
-	}
-	set := func(id uintptr, value uint32) bool {
-		result, _, _ := dwmAttribute.Call(p.window, id, uintptr(unsafe.Pointer(&value)), 4)
-		return result == 0
-	}
-	var dark uint32
-	if p.palette.dark {
-		dark = 1
-	}
-	set(20, dark)
-	set(34, uint32(p.palette.line.colorRef()))
-	corner := uint32(2)
-	if p.theme.Radius == 0 {
-		corner = 1
-	}
-	if !set(33, corner) {
-		// Earlier Windows builds do not support DWMWA_WINDOW_CORNER_PREFERENCE.
-		l := p.layout
-		radius := uintptr(l.px(int(min(p.theme.Radius, 14)) * 2))
-		region, _, _ := gdi.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(l.px(l.width)+1), uintptr(l.px(l.height)+1), radius, radius)
-		if ok, _, _ := user32.NewProc("SetWindowRgn").Call(p.window, region, 1); ok == 0 && region != 0 {
-			deleteObject.Call(region)
+		set := func(id uintptr, value uint32) {
+			dwmAttribute.Call(p.window, id, uintptr(unsafe.Pointer(&value)), 4)
 		}
+		var dark uint32
+		if p.palette.dark {
+			dark = 1
+		}
+		set(20, dark)
+		set(34, uint32(p.palette.line.colorRef()))
 	}
+	// A borderless WS_POPUP may stay square even when DWM accepts its
+	// corner preference. Clip to the same frame on Windows 10 and 11.
+	region := p.windowRegion()
+	// Passing NULL clears the previous region when the theme is square.
+	// Windows assumes ownership of a nonzero region only on success.
+	if ok, _, _ := user32.NewProc("SetWindowRgn").Call(p.window, region, 0); ok == 0 && region != 0 {
+		deleteObject.Call(region)
+	}
+}
+
+func (m *menuFace) windowRegion() uintptr {
+	l := m.layout
+	diameter := uintptr(l.px(2 * m.cornerRadius()))
+	if diameter == 0 {
+		return 0
+	}
+	region, _, _ := gdi.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(l.px(l.width)+1), uintptr(l.px(l.height)+1), diameter, diameter)
+	return region
 }
 
 func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
@@ -277,14 +280,18 @@ func (p *popup) refresh(s Status) {
 
 func (p *popup) drawBackground(dc uintptr) {
 	l := p.layout
-	fill := func(r rect, v rgb) {
-		brush, _, _ := createBrush.Call(v.colorRef())
-		fillRect.Call(dc, uintptr(unsafe.Pointer(&r)), brush)
-		deleteObject.Call(brush)
+	if c := newCanvas(l.px(l.width), l.px(l.height), l.scale); c != nil {
+		defer c.close()
+		p.paintFrame(c)
+		if c.blit(dc, 0, 0) {
+			return
+		}
 	}
-	fill(rect{0, 0, int32(l.px(l.width)), int32(l.px(l.height))}, p.palette.paper)
-	y := int32(l.px(l.divider))
-	fill(rect{int32(l.px(18)), y, int32(l.px(l.width - 18)), y + 1}, p.palette.line)
+	// Keep the menu usable if a DC cannot be allocated.
+	r := rect{0, 0, int32(l.px(l.width)), int32(l.px(l.height))}
+	brush, _, _ := createBrush.Call(p.palette.paper.colorRef())
+	fillRect.Call(dc, uintptr(unsafe.Pointer(&r)), brush)
+	deleteObject.Call(brush)
 }
 
 func (p *popup) drawControl(id itemID, ptr uintptr) bool {
@@ -336,6 +343,14 @@ func (p *popup) filter(msg message, a Actions) bool {
 			next = p.status.nextItem(heading, 1)
 		case 0x23:
 			next = quitApp
+		case 0x25, 0x27: // Left and Right move between the two footer actions.
+			if p.focus == primary || !p.status.enabled(openApp) {
+				return false
+			}
+			next = openApp
+			if msg.WParam == 0x27 {
+				next = quitApp
+			}
 		case 0x26, 0x28, 0x09:
 			step := 1
 			if msg.WParam == 0x26 {

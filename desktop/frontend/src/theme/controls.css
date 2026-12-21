@@ -7,6 +7,16 @@
 .button:not(.plain, .power-control, .button--icon-only) { white-space: nowrap; }
 .button--sm { min-height: 32px; }
 .button.plain { min-height: 0; }
+/* A row shares edges with its neighbours. Scaling the whole hit area on
+   press moves those edges and resamples the text in WebView2. */
+.button.plain, .nav-destination.button, .titlebar .button, .nav-theme.toggle-button,
+.button.power-control, .about-actions .button, .update-dialog .button {
+  transform: none;
+  will-change: auto;
+}
+.button.plain:is(:active, [data-pressed="true"]) {
+  background-color: color-mix(in srgb, var(--focus-blue) 9%, transparent);
+}
 .button[aria-disabled="true"] { pointer-events: none; }
 .button.inline-link { display: inline; height: auto; padding: 0; color: var(--focus-blue); font: inherit; text-decoration: underline; }
 .button.inline-link:hover { background: transparent; }
@@ -20,12 +30,21 @@
 :where(.input, .textarea)[aria-invalid="true"] { outline: 1px solid var(--hm-danger); outline-offset: -1px; }
 :where(.switch__content, .checkbox__content) .label { font-size: 13px; white-space: nowrap; }
 :where(.switch__content, .checkbox__content) { gap: 8px; }
+.switch__content { min-height: 26px; }
 .switch__content:has(.visually-hidden) { gap: 0; }
 .switch {
   --switch-control-bg: color-mix(in srgb, var(--default), var(--ink-secondary) 29%);
   --switch-control-bg-hover: color-mix(in srgb, var(--default), var(--ink-secondary) 39%);
   --switch-control-bg-pressed: color-mix(in srgb, var(--default), var(--ink-secondary) 49%);
 }
+.switch__control { border-radius: 999px; }
+.switch__thumb {
+  width: 1rem;
+  border-radius: 50%;
+  --switch-thumb-offset: calc(100% - 1rem - var(--spacing));
+}
+.switch:not([data-disabled], [data-readonly]) .switch__content { cursor: pointer; }
+.switch:has(input:focus-visible) .switch__control { outline: 2px solid var(--focus-blue); outline-offset: 3px; }
 .switch:not([data-selected]) .switch__control {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-secondary) 18%, transparent);
 }
@@ -45,8 +64,27 @@
 }
 .hm-input-row .input { padding-inline: 4px; flex: 1; box-shadow: none; background: none; outline: 0; }
 .hm-input-row:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
-.hm-search .search-field__group { height: 35px; }
-.hm-search .search-field__input { text-overflow: ellipsis; }
+.hm-search .search-field__group {
+  height: 36px;
+  min-width: 0;
+  cursor: text;
+  border-radius: var(--field-radius);
+}
+.hm-search .search-field__input {
+  height: 100%;
+  padding: 0 6px 0 36px;
+  text-overflow: ellipsis;
+  caret-color: var(--focus-blue);
+}
+.hm-search .search-field__search-icon { position: absolute; left: 12px; margin: 0; pointer-events: none; }
+.hm-search .search-field__group:focus-within {
+  outline: 2px solid var(--focus-blue);
+  outline-offset: -1px;
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-blue) 10%, transparent);
+}
+.hm-search .search-field__group:focus-within .search-field__search-icon { color: var(--focus-blue); }
+.hm-search .search-field__clear-button { width: 24px; height: 24px; margin-inline-end: 6px; }
+.hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
 .hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
 .hm-choice-popover .list-box-item { min-height: 34px; }
 .hm-choice-popover .list-box-item > div { min-width: 0; overflow-wrap: anywhere; }
