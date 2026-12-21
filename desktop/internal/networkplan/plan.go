@@ -89,6 +89,33 @@ func DescribeMissing(missing []Reference) error {
 	return fmt.Errorf("网卡出口未获允许或当前不可用：%s", strings.Join(parts, "，"))
 }
 
+// Core retains per-name counters and explicit channels for the whole session,
+// even after a device leaves the pool. Never reassign an existing name to a
+// different device or silently rename the device behind an active channel.
+func ValidateLiveIdentities(bound, selected []Link) error {
+	byID := make(map[string]string, len(bound))
+	byName := make(map[string]string, len(bound))
+	for _, link := range bound {
+		byID[strings.ToLower(link.ID)] = link.Name
+		byName[strings.ToLower(link.Name)] = link.ID
+	}
+	seen := make(map[string]bool, len(selected))
+	seenIDs := make(map[string]bool, len(selected))
+	for _, link := range selected {
+		id, name := strings.ToLower(link.ID), strings.ToLower(link.Name)
+		if id == "" || name == "" || seen[name] || seenIDs[id] {
+			return fmt.Errorf("网卡身份不明确：%s", link.Name)
+		}
+		seen[name], seenIDs[id] = true, true
+		oldName, knownID := byID[id]
+		oldID, knownName := byName[name]
+		if (knownID && oldName != link.Name) || (knownName && oldID != link.ID) {
+			return fmt.Errorf("网卡 %s 的名称或设备标识已更换，请停止聚合并刷新网卡列表后再选择", link.Name)
+		}
+	}
+	return nil
+}
+
 // Compile keeps authorized but unused links unbound. Only the aggregation
 // channel can receive new pool flows. Explicit egress cannot join it merely
 // because it is needed by a route, a subscription or a DNS resolver.

@@ -11,12 +11,13 @@ import (
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/build"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/frontend"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/appearance"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/maintenance"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/startup"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/ui"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
@@ -31,17 +32,21 @@ func main() {
 		platform.ShowErrorMessage("HypoMux", "请使用普通用户权限打开界面。")
 		return
 	}
+	if err := maintenance.Check(); err != nil {
+		log.Print(err)
+		return
+	}
 	if !platform.WebView2Available() {
 		platform.ShowWebView2MissingMessage()
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	client := control.LocalClient()
-	session, _, err := control.Connect(ctx, client)
+	client := agentclient.LocalClient()
+	session, _, err := agentclient.Connect(ctx, client)
 	if err != nil {
 		if len(os.Args) == 1 {
-			if launchErr := control.LaunchSibling("hypomux.exe"); launchErr == nil {
+			if launchErr := agentclient.LaunchSibling("hypomux.exe"); launchErr == nil {
 				return
 			}
 		}

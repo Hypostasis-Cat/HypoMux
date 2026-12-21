@@ -9,16 +9,18 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("HYPOMUX_DATA_DIR", dataDir)
-	settings := NewSettingsService()
+	settings := config.New()
 	current := settings.Get()
 	current.BlockedDomainBypass = true
 	current.BlockedDomainExpiry = true
-	if _, err := settings.Update(current); err != nil {
+	if _, err := settings.UpdateFields(current.Settings, []string{"blocked_domain_bypass", "blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(
@@ -53,8 +55,8 @@ func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 func newBlockedDomainTestService(t *testing.T, useExpiry bool) *BlockedDomainService {
 	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
-	if _, err := settings.UpdateFields(AppSettings{
+	settings := config.New()
+	if _, err := settings.UpdateFields(config.Settings{
 		BlockedDomainBypass: true, BlockedDomainExpiry: useExpiry,
 	}, []string{"blocked_domain_bypass", "blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
@@ -73,7 +75,7 @@ func reloadBlockedDomainTestService(t *testing.T, service *BlockedDomainService)
 	t.Helper()
 	// Inject the same clock before load, which may purge expired entries.
 	reloaded := &BlockedDomainService{
-		path: service.path, settings: NewSettingsService(), now: service.now,
+		path: service.path, settings: config.New(), now: service.now,
 		entries: map[string]map[string]float64{},
 	}
 	if err := reloaded.load(); err != nil {
@@ -82,9 +84,9 @@ func reloadBlockedDomainTestService(t *testing.T, service *BlockedDomainService)
 	return reloaded
 }
 
-func setBlockedDomainExpiry(t *testing.T, settings *SettingsService, useExpiry bool) {
+func setBlockedDomainExpiry(t *testing.T, settings *config.Store, useExpiry bool) {
 	t.Helper()
-	if _, err := settings.UpdateFields(AppSettings{BlockedDomainExpiry: useExpiry}, []string{"blocked_domain_expiry"}); err != nil {
+	if _, err := settings.UpdateFields(config.Settings{BlockedDomainExpiry: useExpiry}, []string{"blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -13,6 +13,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
@@ -20,17 +21,29 @@ import (
 
 type Bridge struct {
 	mu      sync.RWMutex
-	app     control.Application
+	app     agentclient.Application
 	desktop platform.DesktopHost
 }
 
-func New(app control.Application, desktop platform.DesktopHost) *Bridge {
+func New(app agentclient.Application, desktop platform.DesktopHost) *Bridge {
 	return &Bridge{app: app, desktop: desktop}
 }
-func (b *Bridge) current() control.Application {
+func (b *Bridge) current() agentclient.Application {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
 	return b.app
+}
+
+// Only transfers outlive the standard command deadline. Allow the Agent's
+// bounded mirror attempts (up to four at 15 minutes each) plus verification.
+// The underlying Agent job remains independent of this connection.
+func invokeTimeout(method string) time.Duration {
+	switch method {
+	case "update.download", "update.redownload":
+		return 65 * time.Minute
+	default:
+		return 200 * time.Second
+	}
 }
 
 func (b *Bridge) Invoke(method string, raw string) (string, error) {
@@ -41,7 +54,7 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 	if err := json.Unmarshal([]byte(raw), &args); err != nil {
 		return "", err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), invokeTimeout(method))
 	defer cancel()
 	app := b.current()
 	request := control.Request{ID: control.NewID(), Version: control.Version, Method: method, Params: args}
@@ -58,24 +71,24 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 			return "", err
 		}
 		if path == "" {
-			request.Method = "routing.get"
-		} else {
-			file, err := os.Open(path)
-			if err != nil {
-				return "", err
-			}
-			content, err := io.ReadAll(io.LimitReader(file, control.MaxMessage+1))
-			_ = file.Close()
-			if err != nil {
-				return "", err
-			}
-			if len(content) > control.MaxMessage {
-				return "", control.ErrTooLarge
-			}
-			request, err = control.NewRequest("routing.import", string(content))
-			if err != nil {
-				return "", err
-			}
+			// Cancellation is distinct from importing an empty rule set.
+			return "null", nil
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return "", err
+		}
+		content, err := io.ReadAll(io.LimitReader(file, control.MaxMessage+1))
+		_ = file.Close()
+		if err != nil {
+			return "", err
+		}
+		if len(content) > control.MaxMessage {
+			return "", control.ErrTooLarge
+		}
+		request, err = control.NewRequest("routing.import", string(content))
+		if err != nil {
+			return "", err
 		}
 	}
 	payload, err := app.Invoke(ctx, request)
@@ -151,7 +164,7 @@ func Watch(ctx context.Context, b *Bridge, quit func()) {
 		case <-time.After(time.Second):
 		}
 		try, done := context.WithTimeout(ctx, 3*time.Second)
-		next, _, err := control.Connect(try, app.Client)
+		next, _, err := agentclient.Connect(try, app.Client)
 		done()
 		if err == nil {
 			b.mu.Lock()

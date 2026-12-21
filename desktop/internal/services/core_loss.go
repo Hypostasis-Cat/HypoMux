@@ -24,7 +24,7 @@ func (s *EngineService) reconcileCoreLoss() {
 		s.mu.Unlock()
 		return
 	}
-	s.transitionPhase = "stopping"
+	s.beginTransitionLocked("stopping")
 	s.mu.Unlock()
 	defer s.clearTransition("stopping")
 	s.cancelRuntimeBindingRefresh()
@@ -35,15 +35,22 @@ func (s *EngineService) reconcileCoreLoss() {
 	hotspotErr := s.stopHotspot(hotspotCtx)
 	stop()
 	reason := "聚合核心意外断开，已停止本次聚合。请重新启动。"
-	if err := errors.Join(proxyErr, hotspotErr); err != nil {
-		reason = "聚合核心意外断开，恢复网络设置未完成：" + err.Error()
+	cleanupErr := errors.Join(proxyErr, hotspotErr)
+	if cleanupErr != nil {
+		reason = "聚合核心意外断开，恢复网络设置未完成：" + cleanupErr.Error()
 	}
 	s.mu.Lock()
-	s.coreFailure = reason
+	if s.recovery.notice != "" {
+		reason += " " + s.recovery.notice
+	}
+	s.recovery.disconnected = reason
+	s.recovery.pending = errorText(cleanupErr)
 	s.runtimeBindings = nil
+	s.runtimeFixedCount = 0
 	s.runtimeBindingMode = ""
+	s.runtimeProxy = nil
 	s.runtimeBindingNotice = ""
-	s.last = telemetrySample{}
+	s.throughput.Reset()
 	s.clearTUNResourcesLocked()
 	s.mu.Unlock()
 	if s.logs != nil {

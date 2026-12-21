@@ -1,261 +1,92 @@
-/* Shared control surfaces. Keep Fluent's appearance, validation and keyboard
- * behavior; customize its neutral tokens without flattening primary buttons. */
+/* Desktop sizing for HeroUI components, including overlays outside the shell. */
 :root {
-  --hm-control-radius: var(--hm-radius-md);
-  --hm-control-fill: rgba(var(--hm-surface-secondary-rgb), 0.82);
-  --hm-control-hover: color-mix(in srgb, var(--hm-control-fill) 96%, var(--hm-text-primary));
-  --hm-control-pressed: color-mix(in srgb, var(--hm-control-fill) 92%, var(--hm-text-primary));
-  --hm-control-border: color-mix(in srgb, var(--hm-text-secondary) 24%, transparent);
-  --hm-control-border-hover: color-mix(in srgb, var(--hm-text-secondary) 34%, transparent);
+  --field-radius: 12px;
+  --field-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 8%, transparent);
 }
-
-.fui-Button,
-.fui-Dropdown,
-.fui-Combobox,
-.fui-Input,
-.fui-SearchBox,
-.fui-Textarea,
-.fui-Select,
-.fui-SpinButton {
-  --colorNeutralBackground1: var(--hm-control-fill);
-  --colorNeutralBackground1Hover: var(--hm-control-hover);
-  --colorNeutralBackground1Pressed: var(--hm-control-pressed);
-  --colorNeutralBackground1Selected: var(--hm-control-pressed);
-  --colorNeutralBackground3: var(--hm-control-fill);
-  --colorNeutralBackground3Hover: var(--hm-control-hover);
-  --colorNeutralBackground3Pressed: var(--hm-control-pressed);
-  --colorNeutralStroke1: var(--hm-control-border);
-  --colorNeutralStroke1Hover: var(--hm-control-border-hover);
-  --colorNeutralStroke1Pressed: var(--hm-accent);
-  --colorNeutralBackgroundDisabled: color-mix(in srgb, var(--hm-text-primary) 4%, transparent);
-  --colorNeutralStrokeDisabled: var(--hm-outer-border);
-  --borderRadiusMedium: var(--hm-control-radius);
+:is(.button, .toggle-button) { gap: 7px; font: 520 13px/1.35 var(--ui-font); }
+.button:not(.plain, .power-control, .button--icon-only) { white-space: nowrap; }
+.button--sm { min-height: 32px; }
+.button.plain { min-height: 0; }
+.button[aria-disabled="true"] { pointer-events: none; }
+.button.inline-link { display: inline; height: auto; padding: 0; color: var(--focus-blue); font: inherit; text-decoration: underline; }
+.button.inline-link:hover { background: transparent; }
+.tooltip__content { max-width: min(390px, 80vw); font: 12px/1.55 var(--ui-font); overflow-wrap: anywhere; }
+:is(.input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
+:where(.input, .search-field__group) { height: 35px; }
+.textarea { line-height: 1.65; resize: vertical; }
+.textfield, .hm-choice, .hm-search, .input, .textarea { min-width: 0; }
+:is(.textfield, .hm-choice) > .label { font: 550 13px/1.45 var(--ui-font); }
+:is(.textfield, .hm-choice) > .description { font-size: 12px; line-height: 1.55; color: var(--ink-muted); }
+:where(.input, .textarea)[aria-invalid="true"] { outline: 1px solid var(--hm-danger); outline-offset: -1px; }
+:where(.switch__content, .checkbox__content) .label { font-size: 13px; white-space: nowrap; }
+:where(.switch__content, .checkbox__content) { gap: 8px; }
+.switch__content:has(.visually-hidden) { gap: 0; }
+.switch {
+  --switch-control-bg: color-mix(in srgb, var(--default), var(--ink-secondary) 29%);
+  --switch-control-bg-hover: color-mix(in srgb, var(--default), var(--ink-secondary) 39%);
+  --switch-control-bg-pressed: color-mix(in srgb, var(--default), var(--ink-secondary) 49%);
 }
-
-/* Keep form controls neutral on three sides; Fluent's accessible bottom
- * stroke (WCAG 1.4.11, ≥3:1) and animated focus underline stay untouched.
- * This avoids a saturated ring around the whole field while preserving a
- * perceivable field boundary and a clear focus cue. */
-.fui-Dropdown,
-.fui-Combobox,
-.fui-Input,
-.fui-SearchBox,
-.fui-Textarea,
-.fui-Select,
-.fui-SpinButton {
-  --colorNeutralStroke1Pressed: var(--hm-control-border-hover);
+.switch:not([data-selected]) .switch__control {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-secondary) 18%, transparent);
 }
+.switch:not([data-selected]) .switch__thumb { box-shadow: 0 1px 3px rgb(29 40 58 / 20%); }
+/* HeroUI dims the whole disabled switch. Keep its thumb legible in dark themes. */
+.switch:is([data-disabled], [data-readonly]) .switch__thumb { background-color: white; opacity: 1; }
+.hm-input-row {
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  padding: 1px 5px 1px 10px;
+  border-radius: var(--field-radius);
+  background: var(--field-background);
+  box-shadow: var(--field-shadow);
+  color: var(--symbol-indigo);
+}
+.hm-input-row .input { padding-inline: 4px; flex: 1; box-shadow: none; background: none; outline: 0; }
+.hm-input-row:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
+.hm-search .search-field__group { height: 35px; }
+.hm-search .search-field__input { text-overflow: ellipsis; }
+.hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
+.hm-choice-popover .list-box-item { min-height: 34px; }
+.hm-choice-popover .list-box-item > div { min-width: 0; overflow-wrap: anywhere; }
+.hm-choice-popover .list-box-item .label { line-height: 1.45; }
+:where(.dropdown__menu, .menu-item, .list-box-item) { font-size: 13px; }
+.menu-item { gap: 9px; }
+.menu-item .lucide { width: 16px; height: 16px; color: var(--symbol, var(--symbol-blue)); }
 
-.fui-Dropdown:focus-visible,
-.fui-Dropdown:focus-within,
-.fui-Combobox:focus-visible,
-.fui-Combobox:focus-within,
-.fui-Input:focus-visible,
-.fui-Input:focus-within,
-.fui-SearchBox:focus-visible,
-.fui-SearchBox:focus-within,
-.fui-Textarea:focus-visible,
-.fui-Textarea:focus-within,
-.fui-Select:focus-visible,
-.fui-Select:focus-within,
-.fui-SpinButton:focus-visible,
-.fui-SpinButton:focus-within {
-  outline: none;
+.tabs .tabs__tab { white-space: nowrap; width: auto; flex: 1 0 auto; gap: 6px; font: 510 13px/1.3 var(--ui-font); }
+.tabs .tabs__list { width: max-content; }
+.tabs .tabs__list-container { min-width: 0; max-width: 100%; scrollbar-width: none; }
+.tabs__list-container::-webkit-scrollbar { display: none; }
+.tabs__tab svg { flex: none; }
+.alert {
+  background: color-mix(in srgb, var(--notice-hue, var(--down)) 7%, var(--paper));
+  color: var(--ink-secondary);
   box-shadow: none;
+  border-radius: var(--field-radius);
+  padding: 10px 14px;
+  gap: 10px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 1.55;
 }
+.alert--danger { --notice-hue: var(--hm-danger); }
+.alert--warning { --notice-hue: var(--hm-warning); }
+.alert--success { --notice-hue: var(--hm-success); }
+.alert .alert__indicator { width: 17px; height: 17px; margin-top: 2px; color: var(--notice-hue, var(--focus-blue)); }
+.alert__content { min-width: 0; overflow-wrap: anywhere; }
+.chip { flex: none; white-space: nowrap; font-size: 12px; }
+.modal__dialog, .alert-dialog__dialog { font-family: var(--ui-font); color: var(--ink); border: 1px solid var(--rim); }
+.modal__container { padding: clamp(12px, 3vh, 28px); }
+.modal__dialog { min-width: 0; max-height: calc(100dvh - clamp(24px, 6vh, 56px)); border-radius: calc(8px + var(--hm-radius)); }
+.modal__dialog .modal__body { min-height: 0; overflow-y: auto; font-size: 13px; color: var(--ink-secondary); line-height: 1.65; overflow-wrap: anywhere; }
+.modal__dialog .modal__heading { color: var(--ink); font: 640 19px/1.4 var(--display-font); }
+.modal__dialog .modal__footer { gap: 9px; flex-wrap: wrap; }
+.modal__body p + p { margin-top: 10px; }
+.modal__heading:focus { outline: none; }
 
-.fui-Dropdown :is(button, input):focus-visible,
-.fui-Combobox :is(button, input):focus-visible,
-.fui-Input input:focus-visible,
-.fui-SearchBox input:focus-visible,
-.fui-Textarea textarea:focus-visible,
-.fui-Select select:focus-visible,
-.fui-SpinButton input:focus-visible {
-  outline: none;
-}
-
-/* Repeated class specificity wins over generated single-class Fluent styles. */
-.fui-Button.fui-Button,
-.fui-Dropdown.fui-Dropdown,
-.fui-Combobox.fui-Combobox,
-.fui-Input.fui-Input,
-.fui-SearchBox.fui-SearchBox,
-.fui-Textarea.fui-Textarea,
-.fui-Select.fui-Select,
-.fui-SpinButton.fui-SpinButton {
-  border-radius: var(--hm-control-radius);
-  transition: background-color var(--hm-motion-fast) var(--hm-motion-ease),
-    border-color var(--hm-motion-fast) var(--hm-motion-ease),
-    box-shadow var(--hm-motion-fast) var(--hm-motion-ease),
-    color var(--hm-motion-fast) var(--hm-motion-ease),
-    transform var(--hm-motion-fast) var(--hm-motion-ease-out);
-}
-
-/* Press feedback: a button sinks with the snappy spring and springs back on
- * release (release spring: a small overshoot past rest, then settles).
- * Notification island buttons keep their own choreography; reduced motion
- * keeps only the color cue (see below). */
-.fui-Button.fui-Button:not(.global-notification-button) {
-  transition: background-color var(--hm-motion-fast) var(--hm-motion-ease),
-    border-color var(--hm-motion-fast) var(--hm-motion-ease),
-    box-shadow var(--hm-motion-fast) var(--hm-motion-ease),
-    color var(--hm-motion-fast) var(--hm-motion-ease),
-    transform var(--hm-spring-release-duration) var(--hm-spring-release);
-}
-
-.fui-Button.fui-Button:not(.global-notification-button):not(:disabled):not([aria-disabled="true"]):active {
-  transform: scale(0.97);
-  transition-duration: var(--hm-motion-fast), var(--hm-motion-fast), var(--hm-motion-fast), var(--hm-motion-fast), var(--hm-spring-snappy-duration);
-  transition-timing-function: var(--hm-motion-ease), var(--hm-motion-ease), var(--hm-motion-ease), var(--hm-motion-ease), var(--hm-spring-snappy);
-}
-
-.fui-Listbox.fui-Listbox,
-.fui-MenuPopover.fui-MenuPopover {
-  padding: 6px;
-  border: 1px solid var(--hm-control-border);
-  border-radius: var(--hm-radius-base);
-  background: rgba(var(--hm-surface-rgb), 0.98);
-  backdrop-filter: none;
-  color: var(--hm-text-primary);
-  box-shadow: 0 8px 24px rgba(var(--hm-shadow-colour), 0.14);
-}
-
-.fui-Option.fui-Option,
-.fui-MenuItem.fui-MenuItem {
-  border-radius: var(--hm-radius-sm);
-}
-
-.fui-Option.fui-Option:hover,
-.fui-MenuItem.fui-MenuItem:hover {
-  background: var(--hm-control-hover);
-}
-
-.fui-Option.fui-Option[aria-selected="true"] {
-  background: var(--hm-accent-soft);
-}
-
-.fui-Option.fui-Option[aria-selected="true"]:hover {
-  background: var(--hm-accent-muted);
-}
-
-.fui-Option__checkIcon {
-  color: var(--hm-accent);
-}
-
-/* Shared interaction language across Fluent controls and custom actions. */
-:is(button, a, input, select, textarea, [role="switch"], [role="tab"]) {
-  touch-action: manipulation;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.fui-Button:not(:disabled):not([aria-disabled="true"]):active,
-.fui-ToolbarButton:not(:disabled):not([aria-disabled="true"]):active {
-  transform: scale(0.975);
-  transition-duration: var(--hm-motion-instant);
-}
-
-.fui-Button[aria-busy="true"] { cursor: progress; }
-
-.fui-Option.fui-Option,
-.fui-MenuItem.fui-MenuItem,
-.fui-Tab.fui-Tab,
-.fui-Switch__indicator,
-.fui-Checkbox__indicator {
-  transition: background-color var(--hm-motion-fast) var(--hm-motion-ease-out),
-    color var(--hm-motion-fast) var(--hm-motion-ease-out),
-    border-color var(--hm-motion-fast) var(--hm-motion-ease-out);
-}
-
-.fui-Listbox.fui-Listbox,
-.fui-MenuPopover.fui-MenuPopover {
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
-.fui-DialogSurface.fui-DialogSurface,
-.fui-PopoverSurface.fui-PopoverSurface {
-  border-radius: var(--hm-radius-lg);
-  overscroll-behavior: contain;
-}
-
-/* Fade content only: translating a glass popup can invalidate its backdrop. */
-.fui-Listbox > .fui-Option,
-.fui-MenuList > .fui-MenuItem {
-  animation: hm-popup-enter var(--hm-motion-fast) var(--hm-motion-ease-out);
-}
-
-@keyframes hm-popup-enter {
-  from { opacity: 0; }
-  to { opacity: 1; }
-}
-
-.skip-to-content {
-  position: fixed;
-  z-index: var(--hm-z-tooltip);
-  top: 8px;
-  left: 72px;
-  padding: 8px 12px;
-  border-radius: var(--hm-control-radius);
-  background: var(--hm-accent);
-  color: var(--hm-text-on-accent);
-  text-decoration: none;
-  transform: translateY(-160%);
-}
-
-.skip-to-content:focus-visible { transform: translateY(0); }
-
-.page-viewport:focus-visible { outline-offset: -3px; }
-
-:is(.page-heading, .routing-page-heading) h1 { text-wrap: balance; }
-:is(.page-heading, .routing-page-heading) p { text-wrap: pretty; }
-
-.global-notification-copy { overflow-wrap: anywhere; }
-:is(.global-notification-count, .global-notification-queue, .global-notification-code) {
-  font-variant-numeric: tabular-nums;
-}
-
-/* Reduced motion keeps hover/pressed color cues, without zooming controls. */
-:is([data-motion="reduced"], [data-motion="off"]) :is(.fui-Button, .fui-ToolbarButton, .nav-button):active {
-  transform: none !important;
-}
-
-:is([data-motion="reduced"], [data-motion="off"]) .hm-card::before,
-:is([data-motion="reduced"], [data-motion="off"]) .hm-card::after { opacity: 0; }
-
-@media (prefers-reduced-motion: reduce) {
-  :is(.fui-Button, .fui-ToolbarButton, .nav-button):active { transform: none !important; }
-  .hm-card::before, .hm-card::after { opacity: 0; }
-}
-
-@media (forced-colors: active) {
-  .fui-Dropdown:focus-visible,
-  .fui-Dropdown:focus-within,
-  .fui-Combobox:focus-visible,
-  .fui-Combobox:focus-within,
-  .fui-Input:focus-visible,
-  .fui-Input:focus-within,
-  .fui-SearchBox:focus-visible,
-  .fui-SearchBox:focus-within,
-  .fui-Textarea:focus-visible,
-  .fui-Textarea:focus-within,
-  .fui-Select:focus-visible,
-  .fui-Select:focus-within,
-  .fui-SpinButton:focus-visible,
-  .fui-SpinButton:focus-within {
-    outline: 2px solid Highlight;
-    outline-offset: 2px;
-  }
-
-  .fui-Listbox.fui-Listbox,
-  .fui-MenuPopover.fui-MenuPopover {
-    background: Canvas;
-    color: CanvasText;
-    border-color: ButtonText;
-  }
-  .fui-Option.fui-Option[aria-selected="true"],
-  .fui-Option.fui-Option[aria-selected="true"]:hover {
-    background: Highlight;
-    color: HighlightText;
-  }
-  .fui-Option__checkIcon { color: HighlightText; }
+@media (height < 560px) {
+  .modal__dialog { padding: 17px 19px; }
+  .modal__dialog .modal__body, .modal__dialog .modal__footer { margin-top: 12px; }
 }

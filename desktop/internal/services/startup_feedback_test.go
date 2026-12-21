@@ -6,6 +6,8 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestMigrationErrorIdentifiesAndPreservesLegacyFile(t *testing.T) {
@@ -23,11 +25,11 @@ func TestMigrationErrorIdentifiesAndPreservesLegacyFile(t *testing.T) {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := NewSettingsService()
+	s := config.New()
 	if s.StartupError() == nil || s.StartupErrorPath() != path || !strings.Contains(s.StartupError().Error(), "http_port=10800") {
 		t.Fatalf("incorrect migration guidance: %s / %v", s.StartupErrorPath(), s.StartupError())
 	}
-	if _, err := s.Update(DefaultSettings()); err == nil {
+	if _, err := s.UpdateFields(config.Settings{Language: "en"}, []string{"language"}); err == nil {
 		t.Fatal("failed migration allowed overwrite")
 	}
 	after, err := os.ReadFile(path)
@@ -36,29 +38,6 @@ func TestMigrationErrorIdentifiesAndPreservesLegacyFile(t *testing.T) {
 	}
 	if _, err := os.Stat(s.ConfigPath()); !os.IsNotExist(err) {
 		t.Fatalf("unexpected destination file: %v", err)
-	}
-}
-
-func TestDuplicateAdapterSourcesAreActionable(t *testing.T) {
-	adapters := []AdapterView{
-		{Name: "Ethernet", IfIndex: 7, Address: "172.22.63.37"},
-		{Name: "WLAN", IfIndex: 9, Address: "172.22.63.37"},
-	}
-	err := validateAdapterSources(adapters)
-	if err == nil || !strings.Contains(err.Error(), "Ethernet") || !strings.Contains(err.Error(), "WLAN") || !strings.Contains(err.Error(), "172.22.63.37") {
-		t.Fatalf("missing conflict detail: %v", err)
-	}
-	if err := validateAdapterSources(adapters[:1]); err != nil {
-		t.Fatal(err)
-	}
-	adapters[1].Address = "172.22.63.38"
-	if err := validateAdapterSources(adapters); err != nil {
-		t.Fatal(err)
-	}
-	adapters[0].SourceIPv6 = "2001:db8::1"
-	adapters[1].SourceIPv6 = "2001:db8:0:0::1"
-	if err := validateAdapterSources(adapters); err == nil {
-		t.Fatal("equivalent IPv6 sources accepted")
 	}
 }
 

@@ -13,7 +13,7 @@ type TraySnapshot struct {
 // TrayStatus avoids Snapshot's telemetry sampling and throughput bookkeeping.
 // Opening a popup must not alter the main window's sampling interval.
 func (s *EngineService) TrayStatus() (TraySnapshot, error) {
-	result := TraySnapshot{Phase: s.currentTransition(), Mode: s.settings.Get().Mode}
+	result := TraySnapshot{Phase: s.currentTransition(), Mode: s.settings.Observation().Mode}
 	if result.Phase != "" {
 		return result, nil
 	}

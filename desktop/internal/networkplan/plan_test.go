@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestLiveIdentitiesKeepReservedNamesUntilRestart(t *testing.T) {
+	bound := []Link{{ID: "id-1", Name: "Ethernet"}, {ID: "id-2", Name: "USB"}}
+	if err := ValidateLiveIdentities(bound, []Link{bound[1], {ID: "id-3", Name: "LAN"}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, links := range [][]Link{
+		{{ID: "new", Name: "etherNet"}},
+		{{ID: "id-1", Name: "LAN"}},
+		{{ID: "id-1", Name: "ETHERNET"}},
+		{{ID: "x", Name: "LAN"}, {ID: "y", Name: "lan"}},
+		{{ID: "x", Name: "LAN"}, {ID: "X", Name: "WLAN"}},
+		{{ID: "x"}},
+	} {
+		if err := ValidateLiveIdentities(bound, links); err == nil {
+			t.Fatalf("accepted ambiguous links %+v", links)
+		}
+	}
+}
+
 func TestDedicatedExitSurvivesRemovalFromPool(t *testing.T) {
 	links := []Link{
 		{ID: "eth", Name: "Ethernet", Kind: "ethernet", Ready: true, Member: true},

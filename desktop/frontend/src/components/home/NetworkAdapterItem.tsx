@@ -1,10 +1,13 @@
-import { useEffect, useState } from "react";
-import { Add16Regular, Checkmark16Regular, ChevronRight16Regular, Subtract16Regular, Warning16Regular } from "@fluentui/react-icons";
+import { Button, Checkbox, Input, Tooltip } from "@heroui/react";
+import { useEffect, useId, useState } from "react";
+import { ArrowDown, ArrowUp, Activity, Check, ChevronDown, ChevronRight, Link2, Minus, Plus, TriangleAlert } from "lucide-react";
+import { IconAction } from "../ui/IconAction";
+import { Toggle } from "../ui/Toggle";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
 import { useI18n } from "../../i18n/i18n";
 import { NetworkHealthBadge } from "./NetworkHealthBadge";
 import type { TrafficPoint } from "../../platform/contracts";
-import { InterfaceGlyph } from "./InterfaceGlyph";
+import { InterfaceGlyph, interfaceKind } from "./InterfaceGlyph";
 import { LinkHistory } from "./LinkHistory";
 import { rateLabel } from "./timeline";
 
@@ -17,6 +20,7 @@ type LinkProps = {
   aggregating?: boolean;
   telemetryUnavailable?: boolean;
   expanded?: boolean;
+  onToggleDetails?: () => void;
   feedback?: AdapterFeedback["status"];
   feedbackToken?: AdapterFeedback;
   onOpenConnections: () => void;
@@ -30,6 +34,7 @@ function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps
   const [draft, setDraft] = useState(String(adapter.weight));
   const label = adapter.name + " " + t("home_bw_column");
   const locked = disabled || !adapter.selected;
+  const share = percentage > 0 && percentage < 0.1 ? "<0.1" : Math.round(percentage * 10) / 10;
   useEffect(() => setDraft(String(adapter.weight)), [adapter.weight]);
   const apply = (input: number) => {
     const value = Math.max(1, Math.min(100, Math.round(input)));
@@ -38,11 +43,11 @@ function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps
   };
   return (
     <div className="link-weight" onClick={e => e.stopPropagation()} title={t("home_bw_column_hint")}>
-      <span>{t("home_bw_column")} · {percentage}%</span>
+      <span>{t("home_bw_column")} · {share}%</span>
       <div>
-        <button type="button" disabled={locked || adapter.weight <= 1} aria-label={(locale === "en" ? "Decrease " : "降低 ") + label}
-          onClick={() => apply(adapter.weight - 1)}><Subtract16Regular /></button>
-        <input inputMode="numeric" value={draft} aria-label={label} disabled={locked}
+        <Button isIconOnly size="sm" variant="ghost" isDisabled={locked || adapter.weight <= 1} aria-label={(locale === "en" ? "Decrease " : "降低 ") + label}
+          onPress={() => apply(adapter.weight - 1)}><Minus size={14} /></Button>
+        <Input inputMode="numeric" value={draft} aria-label={label} disabled={locked}
           onChange={event => {
             const value = event.target.value;
             if (!/^\d{0,3}$/.test(value)) return;
@@ -56,14 +61,14 @@ function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps
             apply(adapter.weight + (event.key === "ArrowUp" ? 1 : -1));
           }}
           onBlur={() => apply(+draft || adapter.weight)} />
-        <button type="button" disabled={locked || adapter.weight >= 100} aria-label={(locale === "en" ? "Increase " : "提高 ") + label}
-          onClick={() => apply(adapter.weight + 1)}><Add16Regular /></button>
+        <Button isIconOnly size="sm" variant="ghost" isDisabled={locked || adapter.weight >= 100} aria-label={(locale === "en" ? "Increase " : "提高 ") + label}
+          onPress={() => apply(adapter.weight + 1)}><Plus size={14} /></Button>
       </div>
     </div>
   );
 }
 
-function Device({ adapter, feedback, feedbackToken }: LinkProps) {
+function Device({ adapter, feedback, feedbackToken, status }: LinkProps & { status: string }) {
   const [confirmed, setConfirmed] = useState(false);
   useEffect(() => {
     setConfirmed(feedback === "success");
@@ -72,16 +77,16 @@ function Device({ adapter, feedback, feedbackToken }: LinkProps) {
     return () => window.clearTimeout(timer);
   }, [feedback, feedbackToken]);
   return (
-    <span className="device-symbol" title={adapter.description}>
+    <span className="device-symbol" title={feedback && (feedback !== "success" || confirmed) ? status : adapter.description}>
       <InterfaceGlyph adapter={adapter} />
       {feedback && (feedback !== "success" || confirmed) && <span className={`adapter-operation-icon is-${feedback}`} aria-hidden="true">
-        {feedback === "pending" ? <i className="adapter-operation-ring" /> : feedback === "error" ? <Warning16Regular /> : <Checkmark16Regular />}
+        {feedback === "pending" ? <i className="adapter-operation-ring" /> : feedback === "error" ? <TriangleAlert size={18} /> : <Check size={20} />}
       </span>}
     </span>
   );
 }
 
-function LinkDetails({ adapter, disabled, onAllowedChange }: LinkProps) {
+function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable, id }: LinkProps & { id: string }) {
   const { locale } = useI18n();
   const en = locale === "en";
   const label = (state?: string) => {
@@ -95,9 +100,10 @@ function LinkDetails({ adapter, disabled, onAllowedChange }: LinkProps) {
   };
   const measure = (v: number | undefined, unit: string) => v === undefined ? "—" : v.toLocaleString(locale, { maximumFractionDigits: 1 }) + unit;
   return (
-    <div className="link-details" onClick={event => event.stopPropagation()}>
+    <div className="link-details" id={id} onClick={event => event.stopPropagation()}>
       <div className="link-inspector">
         <NetworkHealthBadge health={adapter.health} />
+        <span>{en ? "Connections" : "连接数"} {telemetryUnavailable ? "—" : adapter.connections}</span>
         {adapter.address && <span>IPv4 {label(adapter.ipv4Health)}</span>}
         {adapter.source_ipv6 && <span>IPv6 {label(adapter.ipv6Health)}</span>}
         <span>{en ? "Latency" : "延迟"} {measure(adapter.latencyMS, " ms")}</span>
@@ -106,65 +112,99 @@ function LinkDetails({ adapter, disabled, onAllowedChange }: LinkProps) {
       </div>
       <div className="link-inspector">
         <span className="device-driver" title={adapter.description}>{adapter.description}</span>
-        {onAllowedChange && <label className="egress-permission"
+        {onAllowedChange && <div className="egress-permission"
           title={adapter.selected ? (en ? "Remove this link from the pool to revoke access." : "先移出聚合，再取消出口权限。") :
             (en ? "Allow routing rules and DNS to use this interface." : "允许分流规则和 DNS 单独使用这张网卡。")}>
-          <input type="checkbox" checked={!!(adapter.selected || adapter.allowed)} disabled={disabled || adapter.selected}
+          <Checkbox isSelected={!!(adapter.selected || adapter.allowed)} isDisabled={disabled || adapter.selected}
             aria-label={en ? `Allow ${adapter.name} for routing and DNS` : `允许 ${adapter.name} 作为指定出口`}
-            onChange={event => onAllowedChange(event.currentTarget.checked)} />
-          {en ? "Routing & DNS" : "允许指定出口"}
-        </label>}
+            onChange={onAllowedChange}>
+            <Checkbox.Content>
+              <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+              {en ? "Routing & DNS" : "允许指定出口"}
+            </Checkbox.Content>
+          </Checkbox>
+        </div>}
       </div>
     </div>
   );
 }
 
+export const hasLinkIssue = (adapter: HomeAdapter) =>
+  adapter.ipv4Health === "cooldown" || adapter.ipv6Health === "cooldown";
+
 export function NetworkAdapterItem(props: LinkProps) {
+  const detailsId = useId();
   const { adapter, feedback, disabled, weighted, telemetryUnavailable, onOpenConnections, onSelectedChange, expanded } = props;
   const en = useI18n().locale === "en";
-  const { name, selected, allowed, kind, address, source_ipv6: v6, health } = adapter;
+  const { name, selected, allowed, address, source_ipv6: v6, health } = adapter;
   const hint = en ? `View active connections for ${name}` : `查看 ${name} 的活动连接`;
   const quiet = !telemetryUnavailable && !adapter.connections && !adapter.downloadBPS && !adapter.uploadBPS && !props.aggregating;
+  const inactive = !selected && !adapter.connections && !adapter.downloadBPS && !adapter.uploadBPS && !telemetryUnavailable;
   const standby = selected ? (en ? "Ready" : "就绪") : allowed ? (en ? "Not pooled" : "未参与聚合") : (en ? "Off" : "已停用");
   const status = feedback === "error" ? (en ? "Could not apply changes" : "变更未能生效")
     : feedback === "pending" ? (en ? "Applying changes" : "正在应用")
     : (en ? "Changes saved" : "变更已保存");
   const ip = [address, v6 && "IPv6 " + v6].filter(Boolean).join(" · ");
-  const issue = adapter.ipv4Health === "cooldown" || adapter.ipv6Health === "cooldown";
+  const showDetails = expanded ?? hasLinkIssue(adapter);
+  const detailLabel = showDetails
+    ? (en ? "Collapse details for " + name : "收起 " + name + " 详情")
+    : (en ? "Show details for " + name : "展开 " + name + " 详情");
   return (
-    <article className={`link-row${feedback ? " has-" + feedback : ""}${weighted ? " has-weight" : ""}`}
-      data-kind={kind === "wifi" ? "wifi" : adapter.is_virtual ? "virtual" : "ethernet"}
-      data-enabled={!!(selected || allowed)} aria-busy={feedback === "pending"}
+    <article className={`link-row network-adapter${feedback ? " has-" + feedback : ""}${weighted ? " has-weight" : ""}`}
+      data-kind={interfaceKind(adapter)}
+      data-selected={selected} data-locked={disabled} aria-busy={feedback === "pending"}
       onClick={() => {
         if (!disabled && window.getSelection()?.isCollapsed !== false) onSelectedChange(!selected);
       }}>
-      <Device {...props} />
+      <Device {...props} status={status} />
       <div className="device-name">
         <strong title={name}>{name}</strong>
         <span title={[address, v6].filter(Boolean).join(" · ")}>{ip || "—"}</span>
         {allowed && !selected && <small>{en ? "Egress only" : "仅出口"}</small>}
         {feedback && <span role="status" className="visually-hidden">{name} · {status}</span>}
-        {!expanded && !issue && ["failed", "unstable", "cooldown"].includes(health) && <NetworkHealthBadge health={health} />}
+        {!showDetails && (hasLinkIssue(adapter) || ["failed", "unstable", "cooldown"].includes(health)) && <NetworkHealthBadge health={hasLinkIssue(adapter) ? "cooldown" : health} />}
       </div>
-      <button className={quiet ? "link-activity is-quiet" : "link-activity"} title={hint} aria-label={hint} type="button"
-        onClick={e => { e.stopPropagation(); onOpenConnections(); }}>
-        {quiet ? <>{standby}<ChevronRight16Regular /></> : <>
-        <LinkHistory samples={props.history} id={adapter.id} name={adapter.name} hidden={!!telemetryUnavailable} />
-        <span className="link-speed"><b aria-label={en ? "Download" : "下载"}>↓</b> {telemetryUnavailable ? "—" : rateLabel(adapter.downloadBPS)}</span>
-        <span className="link-speed"><b aria-label={en ? "Upload" : "上传"}>↑</b> {telemetryUnavailable ? "—" : rateLabel(adapter.uploadBPS)}</span>
-        <span className="link-count">{telemetryUnavailable ? "—" : adapter.connections}
-          <span> {en ? (adapter.connections === 1 ? "connection" : "connections") : "个连接"}</span>
-        </span>
-        </>}
-      </button>
+      <Tooltip delay={600}>
+        <Button variant="ghost" className={quiet ? "plain link-activity is-quiet" : "plain link-activity"} aria-label={hint}
+          onPress={() => onOpenConnections()}>
+          {quiet ? <>
+            {!showDetails && adapter.description && <span className="link-model">{adapter.description}</span>}
+            <span className="link-standby">{standby}</span><ChevronRight size={15} />
+          </> : <>
+            <LinkHistory samples={props.history} id={adapter.id} hidden={inactive || !!telemetryUnavailable} />
+            {inactive ? <span className="link-off">{en ? "Not pooled" : "未参与聚合"}</span> : <>
+              <span className="link-speed is-down"><ArrowDown aria-label={en ? "Download" : "下载"} size={15} />
+                {telemetryUnavailable ? "—" : rateLabel(adapter.downloadBPS)}
+              </span>
+              <span className="link-speed is-up"><ArrowUp aria-label={en ? "Upload" : "上传"} size={15} />
+                {telemetryUnavailable ? "—" : rateLabel(adapter.uploadBPS)}
+              </span>
+            </>}
+            <span className="link-count">
+              {adapter.latencyMS != null ? <Activity size={15} /> : <Link2 size={15} />}
+              {telemetryUnavailable ? "—" : adapter.latencyMS != null
+                ? Math.round(adapter.latencyMS) + " ms"
+                : adapter.connections + (en ? (adapter.connections === 1 ? " link" : " links") : " 连接")}
+            </span>
+          </>}
+        </Button>
+        <Tooltip.Content>{hint}</Tooltip.Content>
+      </Tooltip>
       {weighted && <LinkWeight {...props} />}
-      <label className="link-toggle" title={en ? "Include in aggregation" : "参与聚合"} onClick={e => e.stopPropagation()}>
-        <input type="checkbox" checked={selected} disabled={disabled}
-          aria-label={(selected ? (en ? "Disable " : "停用 ") : (en ? "Enable " : "启用 ")) + name}
-          onChange={event => onSelectedChange(event.currentTarget.checked)} />
-        <span aria-hidden="true" />
-      </label>
-      {(expanded || issue) && <LinkDetails {...props} />}
+      <div className="link-toggle" title={en ? "Include in aggregation" : "参与聚合"} onClick={e => e.stopPropagation()}>
+        <Toggle checked={selected} disabled={disabled && feedback !== "pending"} readOnly={disabled && feedback === "pending"}
+          label={(selected ? (en ? "Disable " : "停用 ") : (en ? "Enable " : "启用 ")) + name}
+          onChange={onSelectedChange} />
+      </div>
+      {props.onToggleDetails && (
+        <div className="link-details-toggle" onClick={event => event.stopPropagation()}>
+          <IconAction label={detailLabel} aria-expanded={showDetails} aria-controls={showDetails ? detailsId : undefined}
+            onPress={props.onToggleDetails}>
+            <ChevronDown size={16} />
+          </IconAction>
+        </div>
+      )}
+      {showDetails && <LinkDetails {...props} id={detailsId} />}
     </article>
   );
 }

@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Version-2.8.2-0078d4?style=flat-square" alt="Version 2.8.2">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Desktop-Wails%20v3-CB3837?style=flat-square" alt="Wails v3">
-  <img src="https://img.shields.io/badge/UI-React%20%2B%20Fluent%20UI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and Fluent UI">
+  <img src="https://img.shields.io/badge/UI-React%20%2B%20HeroUI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and HeroUI">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
@@ -60,7 +60,7 @@ HypoMux 聚合的是多个独立连接，而不是把单条 TCP 连接拆成多�
 3. 先运行“网络体检”，确认各链路具有有效 IPv4、网关、DNS 和源地址绑定能力。
 4. 选择系统代理或虚拟网卡模式。低延迟游戏、语音和会议程序可先加入直连规则。
 5. 开启聚合引擎，再启动下载任务。若 Steam 已经运行，按界面提示重启 Steam 以完整应用代理设置。
-6. 使用完毕后停止聚合或正常退出，HypoMux 会恢复其接管的系统网络设置。
+6. 使用完毕后点击“停止聚合”或在托盘退出后台。默认关窗后聚合继续运行。若恢复未完成，可在首页或托盘重试。
 
 ## 与 Clash 等代理软件联动
 
@@ -108,7 +108,7 @@ HypoMux 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo、v2rayN�
 
 HypoMux 仅可在本人拥有或已获授权的设备与网络上使用，不得用于绕过未经授权的访问控制、安全措施或平台限制。
 
-- **系统设置**：运行时可能调整 Windows 系统代理和路由相关设置，需要加速的流量会经过本机核心进行分流与代理。停止或卸载时会自动恢复。
+- **系统设置**：运行时可能调整 Windows 系统代理和路由相关设置，需要加速的流量会经过本机核心进行分流与代理。停止时会尝试恢复本次接管的设置。若系统代理已被其他程序修改，HypoMux 会保留新值并提示。
 - **适用范围**：多网卡聚合是**连接级负载分配**，不会让单条 TCP 连接突破其原有链路速度，也不会把多条线路变成具有单一公网 IP 的链路。
 - **延迟**：聚合侧重吞吐量，不保证降低延迟。竞技游戏、语音和视频会议建议使用直连规则或暂时停止聚合。
 - **游戏与反作弊**：HypoMux 不读取游戏内存、不注入 DLL，也不修改游戏私有协议数据包；但第三方平台和反作弊规则各不相同，用户仍应遵守相应服务条款。
@@ -134,13 +134,11 @@ HypoMux 仅可在本人拥有或已获授权的设备与网络上使用，不得
 ```powershell
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
 pnpm --dir desktop/frontend install --frozen-lockfile
-Push-Location desktop
-wails3 generate bindings -clean=true -ts -i
-Pop-Location
-
-go -C engine test ./...
-go -C desktop test ./...
+pnpm --dir desktop/frontend lint:css
+pnpm --dir desktop/frontend test
 pnpm --dir desktop/frontend build
+go -C engine test -mod=readonly ./...
+go -C desktop test -mod=readonly ./...
 
 Set-Location desktop
 wails3 dev
@@ -160,7 +158,7 @@ HypoMux 建立在这些优秀的开源项目之上：
 | [sing-box](https://github.com/SagerNet/sing-box) | 虚拟网卡模式的 TUN 核心 |
 | [Wintun](https://www.wintun.net/) | Windows 虚拟网卡驱动 |
 | [gVisor](https://github.com/google/gvisor) | sing-box 使用的用户态网络栈 |
-| [React](https://github.com/facebook/react) · [Fluent UI](https://github.com/microsoft/fluentui) | 桌面界面 |
+| [React](https://github.com/facebook/react) · [HeroUI](https://github.com/heroui-inc/heroui) · [Lucide](https://lucide.dev/) · [Motion](https://motion.dev/) | 桌面界面、图标与动效 |
 | [pion/stun](https://github.com/pion/stun) | STUN 与 NAT 检测 |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows 命名管道通信 |
 | [NSIS](https://nsis.sourceforge.io/) | Windows 安装程序 |
@@ -184,7 +182,7 @@ Windows 代码签名服务由 [SignPath.io](https://signpath.io/) 免费提供�
 - **发布**：官方安装包由本仓库的 GitHub Actions 构建并经 SignPath 签名，发布者应显示为 **SignPath Foundation**。GitHub Releases 是权威发布页，腾讯 CNB Release 是中国大陆官方镜像，两处分发同一安装包。自动更新通过独立的 signed update channel 分发，并校验 Ed25519 清单、安装包大小、SHA-256 与 Authenticode 签名。
 - **提交者与审阅者**：[Hypostasis-Cat](https://github.com/Hypostasis-Cat)。非提交者发起的 Pull Request 须经其审阅后方可合并。
 - **签名审批者**：[Hypostasis-Cat](https://github.com/Hypostasis-Cat)。每次生产环境签名请求都在 SignPath 中人工批准。
-- **隐私政策**：HypoMux 不出售个人数据，也不默认上传遥测。程序只在用户或软件操作者请求相应功能时与其他网络系统通信：转发所选流量、检查更新、下载安装包和验证连通性。使用可选的内置 AI 助手时，对话及必要的工具结果会发送到用户配置的模型 API；启用外部 MCP 时，所开放的数据会返回连接的 AI 客户端。诊断默认脱敏，但应用名称、网卡标识、规则匹配值和手动输入内容仍可能包含个人信息。详见 [AI 助手与外部 MCP](docs/AI_ASSISTANT.md)。
+- **隐私政策**：HypoMux 不出售个人数据，也不默认上传遥测。程序只在用户或软件操作者请求相应功能时与其他网络系统通信：转发所选流量、检查更新、下载安装包和验证连通性。桌面端没有内置聊天或模型调用。[可选 MCP 工具](desktop/cmd/hypomux-mcp/README.md)只向调用它的外部客户端返回精简的状态与链路数据。诊断默认脱敏，但应用名称、网卡标识、规则匹配值和手动输入内容仍可能包含个人信息。详见 [本地控制协议与角色权限](protocol/control/README.md)。
 
 ## 支持项目
 

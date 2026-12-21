@@ -37,7 +37,6 @@ export interface AdapterView {
 }
 
 export interface CompleteAppSettings {
-  routing_match_order?: string[] | null;
   default_outbound?: string;
   steam_cdn_enabled?: boolean;
   mode: string;
@@ -70,8 +69,6 @@ export interface CompleteAppSettings {
   allowed_adapter_ids?: string[];
   selected_adapter_ids: string[] | null;
   adapter_weights: { [_ in string]?: number } | null;
-  routing_rules: RoutingRule[] | null;
-  rule_sets?: RuleSet[] | null;
 }
 
 export interface DiagnosticCheck {
@@ -79,17 +76,18 @@ export interface DiagnosticCheck {
   level: string;
   detail: string;
   mode?: string;
+  reason?: string;
 }
 
 export interface DiagnosticResult {
   adapter_id: string;
   name: string;
   address: string;
+  source_ipv6?: string;
+  if_index?: number;
+  ipv6_if_index?: number;
   status: string;
-
-    /**
-     * -1 means no valid ICMP loss measurement.
-     */
+  /** -1 means no valid ICMP loss measurement. */
   loss_rate: number;
   avg_latency_ms: number;
   jitter_ms: number;
@@ -115,7 +113,13 @@ export interface DiagnosticSnapshot {
   error?: string;
 }
 
+export type ProxySettings = Pick<CompleteAppSettings, "http_port" | "socks_port" | "system_proxy_takeover">;
+
+export type BindingRefresh = "ipv4" | "ipv6" | "dns" | "selection" | "adapter" | "waiting" | "retry";
 export interface EngineSnapshot {
+  binding_refresh?: BindingRefresh;
+  cleanup_pending?: boolean;
+  active_proxy?: ProxySettings;
   started_at?: string;
   stale?: boolean;
   phase: string;
@@ -172,11 +176,15 @@ export interface RoutingRule {
   outbound: string;
 }
 
-export interface RoutingSnapshot {
-  revision?: string;
+export interface RoutingDraft {
   match_order?: string[] | null;
   rules: RoutingRule[] | null;
   outbounds: Outbound[] | null;
+}
+
+export interface RoutingSnapshot extends RoutingDraft {
+  revision: string;
+  published?: boolean;
   restart_required: boolean;
   restart_reason?: string;
 }
@@ -260,6 +268,8 @@ export type MTUResult = MTUInfo & { target: string; recommended: number; at_limi
 
 // One subscribed domain-category list (issue #62): a whole category routed to a
 // single outbound instead of typing its domains one by one.
+export type RuleSetSnapshot = { revision: string; sets: RuleSet[] };
+
 export type RuleSetEntries = { entries: { kind: string; value: string }[]; total: number; downloaded: boolean };
 
 export type RuleSet = {
@@ -269,6 +279,7 @@ export type RuleSet = {
   outbound: string;
   priority?: number;
   disabled?: boolean;
+  pending_download?: boolean;
   updated_at?: number;
   etag?: string;
   last_modified?: string;

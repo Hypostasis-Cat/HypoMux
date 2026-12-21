@@ -5,12 +5,14 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func testTunService(t *testing.T, platform tunPlatformSnapshot) *TunService {
 	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	adapters := []AdapterView{
 		{
 			ID: "ethernet", Name: "以太网", Address: "192.168.10.20",

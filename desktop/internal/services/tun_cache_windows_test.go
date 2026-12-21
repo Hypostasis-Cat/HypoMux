@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
@@ -38,7 +40,7 @@ func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var config struct {
+				var document struct {
 					Inbounds     []map[string]any `json:"inbounds"`
 					Experimental struct {
 						Cache struct {
@@ -48,18 +50,18 @@ func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
 						} `json:"cache_file"`
 					} `json:"experimental"`
 				}
-				if err := json.Unmarshal(data, &config); err != nil {
+				if err := json.Unmarshal(data, &document); err != nil {
 					t.Fatal(err)
 				}
-				wantStack, _ := normalizeTunStack(stack)
-				if config.Inbounds[0]["stack"] != wantStack {
-					t.Fatalf("stack = %v, want %s", config.Inbounds[0]["stack"], wantStack)
+				wantStack, _ := config.NormalizeTUNStack(stack)
+				if document.Inbounds[0]["stack"] != wantStack {
+					t.Fatalf("stack = %v, want %s", document.Inbounds[0]["stack"], wantStack)
 				}
-				cache := config.Experimental.Cache
+				cache := document.Experimental.Cache
 				if !cache.Enabled || cache.Path != wantCache || !filepath.IsAbs(cache.Path) || cache.StoreFakeIP != (policy == "auto") {
 					t.Fatalf("unexpected cache for %s/%s/ipv6=%v: %#v", stack, policy, ipv6, cache)
 				}
-				if _, exists := config.Inbounds[0]["endpoint_independent_nat"]; exists {
+				if _, exists := document.Inbounds[0]["endpoint_independent_nat"]; exists {
 					t.Fatal("stack selection must not change NAT defaults")
 				}
 				checkSingBoxConfig(t, executable, path)

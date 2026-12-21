@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
 
@@ -23,10 +24,13 @@ func TestManualProxyTelemetryIntegration(t *testing.T) {
 	}
 	t.Setenv("HYPOMUX_ENGINE_PATH", path)
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	values := settings.Get()
 	values.Mode, values.SystemProxyTakeover = "proxy", false
-	if _, err := settings.Update(values); err != nil {
+	if _, err := settings.UpdateHomeStrategy(values.Mode, values.Weighted, values.SelectedAdapterIDs, values.AdapterWeights, values.Strategy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := settings.UpdateFields(values.Settings, []string{"system_proxy_takeover"}); err != nil {
 		t.Fatal(err)
 	}
 	service := &EngineService{client: engineclient.New(), settings: settings}
@@ -77,10 +81,19 @@ func TestManualProxyTelemetryIntegration(t *testing.T) {
 			if _, err := io.ReadFull(response.Body, make([]byte, 128*1024)); err != nil {
 				t.Fatal(err)
 			}
-			time.Sleep(minimumThroughputInterval + 100*time.Millisecond)
-			snapshot, err := service.Snapshot()
-			if err != nil {
-				t.Fatal(err)
+			// Wait for an observed sample without coupling the integration test to
+			// the sampling interval inside observe.
+			deadline := time.Now().Add(3 * time.Second)
+			var snapshot EngineSnapshot
+			for {
+				snapshot, err = service.Snapshot()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if (snapshot.DownloadBPS > 0 && snapshot.UploadBPS > 0) || time.Now().After(deadline) {
+					break
+				}
+				time.Sleep(100 * time.Millisecond)
 			}
 			if snapshot.Connections < 1 || snapshot.SessionBytes <= baseline.SessionBytes || snapshot.DownloadBPS <= 0 || snapshot.UploadBPS <= 0 ||
 				len(snapshot.Adapters) != 1 || snapshot.Adapters[0].DownloadBPS <= 0 || snapshot.Adapters[0].UploadBPS <= 0 {
@@ -95,6 +108,23 @@ func TestManualProxyTelemetryIntegration(t *testing.T) {
 			}
 			if runtime.GOOS == "windows" && connections.Connections[0].Process == "" {
 				t.Fatalf("manual proxy client process was not resolved: %+v", connections)
+			}
+			if protocol == "http" {
+				// Model a restart while the last metadata request is in flight.
+				metadata := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+					service.mu.Lock()
+					service.beginTransitionLocked("stopping")
+					service.mu.Unlock()
+					_, _ = io.WriteString(w, `{"connections":[]}`)
+				}))
+				defer metadata.Close()
+				service.mu.Lock()
+				service.activeTUN.clash = clashAPIConfig{Endpoint: metadata.Listener.Addr().String(), Secret: "test"}
+				service.mu.Unlock()
+				fresh, err := service.Connections()
+				if err != nil || fresh.Phase != "stopping" || len(fresh.Connections) != 0 {
+					t.Fatalf("published previous session's connections: %+v, %v", fresh, err)
+				}
 			}
 		})
 	}

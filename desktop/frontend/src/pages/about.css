@@ -1,0 +1,132 @@
+/* The product and the three official destinations share one card. */
+.about-page {
+  --about-inset: clamp(20px, 2.65cqw, 34px);
+  --about-gap: clamp(15px, 2.35cqw, 26px);
+  max-width: 1230px;
+  overflow-anchor: none;
+  gap: var(--about-gap);
+}
+.about-page .hm-card {
+  flex: none;
+  min-width: 0;
+  gap: 14px;
+  padding: var(--about-inset);
+  color: var(--ink);
+}
+.about-page .hm-card:not(.card--transparent) { outline: 1px solid var(--hairline); outline-offset: -1px; }
+.about-page .about-banner { padding: 0; gap: 0; }
+.about-identity {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: clamp(16px, 2.2cqw, 26px);
+  align-items: center;
+  padding: clamp(22px, min(3.4cqw, 4vh), 44px) var(--about-inset);
+  background:
+    radial-gradient(ellipse 44% 170% at 0% 0%, color-mix(in srgb, var(--symbol-cyan) 10%, transparent), transparent),
+    radial-gradient(ellipse 66% 160% at 56% -45%, color-mix(in srgb, var(--symbol-violet) 9%, transparent), transparent);
+  border-radius: inherit;
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.about-logo {
+  width: clamp(62px, 7.6cqw, 86px);
+  height: auto;
+  filter: drop-shadow(0 8px 12px color-mix(in srgb, var(--symbol-blue) 15%, transparent));
+  transition: transform var(--hm-motion-page) var(--hm-spring-release);
+}
+.about-logo:hover { transform: rotate(-5deg) scale(1.06); }
+.about-brand { min-width: 0; }
+.about-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 13px; margin-bottom: 7px; }
+.about-name h1 { margin: 0; font: 710 clamp(26px, 3.2cqw, 38px)/1.18 var(--display-font); letter-spacing: -.045em; }
+.about-name .chip { font-variant-numeric: tabular-nums; user-select: text; }
+.about-page p { font-size: 14px; line-height: 1.78; color: var(--ink-secondary); overflow-wrap: anywhere; }
+.about-identity p { max-width: 66ch; line-height: 1.55; }
+.about-identity .about-update { height: 40px; padding-inline: 18px; font-weight: 600; }
+.about-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px 12px; border-top: 1px solid var(--hairline); }
+.project-website { --resource-color: var(--symbol-blue); }
+.project-source { --resource-color: var(--symbol-violet); }
+.project-support { --resource-color: var(--symbol-coral); }
+.about-links .project-link {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  width: 100%;
+  min-width: 0;
+  gap: 12px;
+  padding: 10px clamp(11px, 1.7cqw, 24px);
+  font-size: 14px;
+  font-weight: 550;
+  color: var(--ink);
+  text-decoration: none;
+  border-radius: var(--field-radius);
+  transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast);
+}
+.about-links .project-link:hover {
+  color: var(--resource-color);
+  background: color-mix(in srgb, var(--resource-color) 6%, transparent);
+  text-decoration: none;
+}
+.project-symbol {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--field-radius);
+  color: var(--resource-color);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  transition: transform var(--hm-motion-page) var(--hm-spring-release);
+}
+.project-link:hover .project-symbol { transform: scale(1.07); }
+.project-support:hover .lucide-heart { fill: currentColor; }
+.project-link .link__icon { margin-left: auto; color: var(--resource-color); opacity: .85; }
+.about-information { display: grid; grid-template-columns: 1.24fr 1fr; align-items: stretch; gap: var(--about-gap); }
+.about-information h2 {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 650 17px/1.4 var(--display-font);
+  margin: 0 0 3px;
+}
+.about-information h2 svg { flex: none; }
+.about-notice h2 svg { color: var(--symbol-teal); }
+.about-notice p { white-space: pre-line; }
+.about-signing h2 svg { color: var(--symbol-indigo); }
+.about-signing .link { color: var(--focus-blue); font: inherit; display: inline; }
+.signing-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 12px;
+  margin-bottom: 3px;
+}
+.signing-heading h2 { margin-bottom: 0; text-wrap: balance; }
+.signing-logo { width: clamp(110px, 12.7cqw, 128px); height: auto; }
+@media (height < 740px) {
+  .about-page { --about-inset: clamp(18px, 2.2cqw, 26px); --about-gap: 16px; }
+  .about-page p { line-height: 1.66; }
+  .about-links { padding-block: 7px; }
+  .about-identity { padding-block: 22px; }
+}
+@container workspace (width < 380px) {
+  .signing-heading { grid-template-columns: 1fr; row-gap: 12px; }
+}
+
+@media (width < 1080px) {
+  .about-page p { font-size: 13px; }
+  .about-page .hm-card { gap: 12px; }
+  .about-page .about-banner { gap: 0; }
+  .about-links .project-link { gap: 9px; font-size: 13px; }
+}
+@container workspace (width < 740px) {
+  .about-information { grid-template-columns: minmax(0, 1fr); }
+  .about-links { padding: 8px; }
+  .about-links .project-link { padding: 7px; gap: 7px; }
+  .project-symbol { width: 30px; height: 30px; }
+  .about-identity { grid-template-columns: auto minmax(0, 1fr); gap: 14px; }
+  .about-identity .about-update { grid-column: 1 / -1; }
+}
+@container workspace (width < 600px) {
+  .about-links { grid-template-columns: 1fr; }
+  .about-links .project-link { padding-inline: 12px; gap: 11px; }
+}

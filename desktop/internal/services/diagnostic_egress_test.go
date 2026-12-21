@@ -36,7 +36,7 @@ func TestDiagnosticTLSRequiresVerifiedHandshake(t *testing.T) {
 			defer cancel()
 			target.Host = tc.host
 			r := probeDiagnosticTLS(ctx, target, dial, tc.config)
-			if !r.TCP || r.TLS != tc.want {
+			if !r.TCP || r.TLS != tc.want || !tc.want && r.Reason != "tls_certificate" {
 				t.Fatalf("%+v", r)
 			}
 		})
@@ -50,7 +50,7 @@ func TestDiagnosticTCPAcceptWithoutTLSIsNotSuccess(t *testing.T) {
 	defer cancel()
 	r := probeDiagnosticTLS(ctx, diagnosticTLSTarget{Host: "example.com"},
 		func(context.Context, string) (net.Conn, error) { return client, nil }, nil)
-	if !r.TCP || r.TLS {
+	if !r.TCP || r.TLS || r.Reason != "tls_timeout" {
 		t.Fatalf("%+v", r)
 	}
 }
@@ -88,4 +88,19 @@ func TestDiagnosticTargetsRetryAndRespectCancellation(t *testing.T) {
 		t.Error("cancelled run started a probe")
 		return diagnosticEgressResult{}
 	})
+}
+
+func TestDiagnosticTargetsKeepOnlyAConsistentReason(t *testing.T) {
+	targets := []diagnosticTLSTarget{{Address: "a"}, {Address: "b"}}
+	for _, other := range []string{"", "access_denied", "timeout"} {
+		got := probeDiagnosticTargets(t.Context(), targets, func(_ context.Context, target diagnosticTLSTarget) diagnosticEgressResult {
+			if target.Address == "b" {
+				return diagnosticEgressResult{Reason: other}
+			}
+			return diagnosticEgressResult{Reason: "access_denied"}
+		})
+		if (got.Reason == "access_denied") != (other == "access_denied") {
+			t.Fatal(other, got.Reason)
+		}
+	}
 }

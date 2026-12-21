@@ -1,57 +1,47 @@
-/* HypoMux motion language: three springs instead of fixed durations.
- * The same springs drive Motion in JS (src/theme/motion.ts); CSS gets them as
- * linear() samples of the identical physics (Motion's visualDuration/bounce
- * mapping, mass 1), so CSS transitions and JS animations share one feel.
- * Durations are settle times; the curves are front-loaded, so they read as
- * the visual durations 180/340/480ms. Regenerate both together. */
+/* Timings for HeroUI portals and page-level transitions. */
 :root {
-  /* snappy · visualDuration 0.18, bounce 0 — press, toggles, hover, state swaps */
-  --hm-spring-snappy: linear(0, 0.053, 0.163, 0.291, 0.416, 0.528, 0.625, 0.705, 0.771, 0.823, 0.864, 0.896, 0.921, 0.94, 0.954, 0.966, 0.974, 0.981, 0.985, 0.989, 0.992, 0.994, 0.995, 0.997, 0.997, 0.998, 0.999, 1);
-  --hm-spring-snappy-duration: 336ms;
-  /* smooth · visualDuration 0.34, bounce 0.12 — indicators moving, expand/collapse, rows */
-  --hm-spring-smooth: linear(0, 0.035, 0.115, 0.218, 0.328, 0.437, 0.537, 0.627, 0.704, 0.769, 0.823, 0.867, 0.902, 0.929, 0.95, 0.966, 0.977, 0.986, 0.992, 0.996, 0.999, 1.001, 1.002, 1.002, 1.002, 1.002, 1.002, 1.002, 1);
-  --hm-spring-smooth-duration: 520ms;
-  /* gentle · visualDuration 0.48, bounce 0.06 — pages, large surfaces, numbers */
-  --hm-spring-gentle: linear(0, 0.03, 0.102, 0.194, 0.293, 0.392, 0.485, 0.57, 0.645, 0.71, 0.765, 0.811, 0.849, 0.881, 0.907, 0.927, 0.944, 0.957, 0.967, 0.975, 0.981, 0.986, 0.99, 0.993, 0.995, 0.996, 0.997, 0.998, 1);
-  --hm-spring-gentle-duration: 676ms;
-  /* release · visualDuration 0.34, bounce 0.35 — a pressed control springing back (peaks 6.6% past rest) */
-  --hm-spring-release: linear(0, 0.061, 0.199, 0.371, 0.545, 0.701, 0.83, 0.927, 0.995, 1.037, 1.059, 1.066, 1.064, 1.055, 1.044, 1.032, 1.022, 1.013, 1.006, 1.001, 0.998, 0.996, 0.996, 0.996, 0.996, 0.997, 0.998, 0.998, 1);
-  --hm-spring-release-duration: 685ms;
-  /* Exits leave quickly and accelerate away (Fluent curveAccelerateMin). */
-  --hm-ease-exit: cubic-bezier(0.8, 0, 0.78, 1);
-
-  /* Semantic tokens used across components, now backed by the springs. */
-  --hm-motion-instant: 100ms;
-  --hm-motion-fast: 220ms;
-  --hm-motion-normal: var(--hm-spring-snappy-duration);
-  /* Pages switch on the smooth spring: the gentle one read as sluggish for navigation. */
-  --hm-motion-page: var(--hm-spring-smooth-duration);
-  --hm-motion-enter: var(--hm-spring-smooth-duration);
-  --hm-motion-exit: 150ms;
-  --hm-motion-background: 400ms;
-  --hm-motion-ease: cubic-bezier(0.33, 0, 0.67, 1);
+  --hm-spring-snappy: cubic-bezier(.2,.8,.26,1);
+  --hm-spring-smooth: cubic-bezier(.18,.94,.24,1);
+  --hm-spring-gentle: cubic-bezier(.25,.84,.25,1);
+  --hm-spring-release: cubic-bezier(.18,.92,.3,1.21);
+  --hm-spring-smooth-duration: 360ms;
+  --hm-spring-gentle-duration: 480ms;
+  --hm-motion-instant: 80ms;
+  --hm-motion-fast: 155ms;
+  --hm-motion-normal: 230ms;
+  --hm-motion-page: 340ms;
   --hm-motion-ease-out: var(--hm-spring-snappy);
-  --hm-motion-ease-in-out: cubic-bezier(0.8, 0, 0.2, 1);
-  --hm-motion-spring: var(--hm-spring-smooth);
-  /* Sibling entrances step by this delay so a list arrives row by row. */
-  --hm-motion-stagger: 35ms;
-  --hm-motion-rise-distance: 6px;
-  --hm-motion-row-distance: 8px;
+  --hm-transition-fast: var(--hm-motion-fast) var(--hm-spring-snappy);
+  --hm-transition-normal: var(--hm-motion-normal) var(--hm-spring-smooth);
 }
 
-[data-motion="reduced"] {
-  --hm-motion-instant: 60ms;
-  --hm-motion-fast: 80ms;
-  --hm-motion-normal: 100ms;
-  --hm-motion-page: 120ms;
-  --hm-motion-background: 150ms;
-  --hm-motion-rise-distance: 0px;
-  --hm-motion-row-distance: 0px;
+@keyframes hm-pop { from { opacity: .3; transform: scale(.86); } }
+@keyframes motion-content-rise {
+  from { opacity: 0; transform: translateY(5px); }
+}
+@keyframes enter-page {
+  from { opacity: .42; transform: translateX(var(--direction, 12px)); }
+}
+@keyframes update-value {
+  from { opacity: .35; transform: translateY(3px); }
 }
 
-[data-motion="off"] *,
-[data-motion="off"] *::before,
-[data-motion="off"] *::after {
+.page-transition-layer[data-direction="backward"] { --direction: -12px; }
+.page-transition-layer.is-entering { animation: enter-page var(--hm-motion-page) var(--hm-spring-smooth); }
+.motion-state-content, .health-view-enter, .nat-state-enter {
+  animation: motion-content-rise var(--hm-motion-page) var(--hm-spring-smooth);
+}
+.motion-inline-swap { animation: update-value var(--hm-transition-normal); }
+
+[data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
+  scroll-behavior: auto !important;
+  transition-duration: 75ms !important;
+  transition-delay: 0ms !important;
+  animation-duration: .01ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+}
+[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after {
   scroll-behavior: auto !important;
   transition-duration: 0ms !important;
   transition-delay: 0ms !important;
@@ -59,27 +49,13 @@
   animation-delay: 0ms !important;
   animation-iteration-count: 1 !important;
 }
-
-/* Apply to portals too: preferences live on the document root. Short,
- * single-iteration animations retain completion events without visible motion. */
-[data-motion="reduced"] *,
-[data-motion="reduced"] *::before,
-[data-motion="reduced"] *::after {
-  scroll-behavior: auto !important;
-  animation-duration: 0.01ms !important;
-  animation-delay: 0ms !important;
-  animation-iteration-count: 1 !important;
-  transition-duration: 80ms !important;
-  transition-delay: 0ms !important;
-}
-
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     scroll-behavior: auto !important;
-    animation-duration: 0.01ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
     transition-duration: 0ms !important;
     transition-delay: 0ms !important;
+    animation-duration: .01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
   }
 }

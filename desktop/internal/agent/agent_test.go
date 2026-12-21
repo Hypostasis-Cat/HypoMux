@@ -3,12 +3,16 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
@@ -16,7 +20,12 @@ import (
 
 func testAgent(t *testing.T, approve func(context.Context, string) bool) *Agent {
 	t.Helper()
-	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	return testAgentInProfile(t, t.TempDir(), approve)
+}
+
+func testAgentInProfile(t *testing.T, dir string, approve func(context.Context, string) bool) *Agent {
+	t.Helper()
+	t.Setenv("HYPOMUX_DATA_DIR", dir)
 	a, err := New(Host{Approve: approve, Show: func() error { return nil }, Quit: func() {}})
 	if err != nil {
 		t.Fatal(err)
@@ -33,9 +42,116 @@ func reqFor(a *Agent, method string, params ...any) control.Request {
 	r.AgentID = a.router.id
 	return r
 }
+
+func TestFailedInteractiveExitKeepsClientsAndPermitsRetry(t *testing.T) {
+	a := testAgent(t, nil)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	waiting := make(chan control.Response, 1)
+	wait := reqFor(a, "agent.wait")
+	go func() { waiting <- a.Handle(ctx, control.Peer{Role: control.Desktop}, wait) }()
+	failure := errors.New("injected cleanup failure")
+	err := a.shutdown(true, func() error {
+		if a.State().Snapshot.Phase != "stopping" {
+			t.Error("cleanup not reflected in tray status")
+		}
+		if out := ask(a, control.Desktop, reqFor(a, "network.start", "proxy")); out.Error == nil || out.Error.Code != "busy" {
+			t.Error("accepted start during cleanup", out.Error)
+		}
+		return failure
+	})
+	if !errors.Is(err, failure) || a.closing.Load() || a.draining.Load() {
+		t.Fatal("lost retry path", err)
+	}
+	select {
+	case <-a.quitSignal:
+		t.Fatal("told UI to quit before cleanup succeeded")
+	default:
+	}
+	if out := ask(a, control.Desktop, reqFor(a, "state.view")); out.Error != nil {
+		t.Fatal(out.Error)
+	}
+	if _, err := a.Command(ctx, false, "proxy"); err != nil {
+		t.Fatal("tray stop could not retry", err)
+	}
+	if err := a.TryClose(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case out := <-waiting:
+		if string(out.Result) != "true" && (out.Error == nil || out.Error.Code != "closing") {
+			t.Fatalf("wrong quit notification: %+v", out)
+		}
+	case <-ctx.Done():
+		t.Fatal("quit notification lost")
+	}
+}
 func ask(a *Agent, role control.Role, r control.Request) control.Response {
 	return a.Handle(context.Background(), control.Peer{Role: role, PID: 1234}, r)
 }
+
+func TestSchedulingReplyAlreadyVisibleToOtherClients(t *testing.T) {
+	a := testAgent(t, nil)
+	for _, change := range []struct {
+		method, mode, strategy string
+		value                  any
+	}{
+		{"adapters.schedule", "tun", "latency-first", "latency-first"},
+		{"adapters.save", "proxy", "weighted", true},
+	} {
+		req := reqFor(a, change.method, change.mode, change.value, []services.AdapterView{})
+		if out := ask(a, control.Desktop, req); out.Error != nil {
+			t.Fatal(out.Error)
+		}
+		snap := a.State().Snapshot
+		if snap.Mode != change.mode || snap.Strategy != change.strategy || snap.Weighted != (change.strategy == "weighted") {
+			t.Fatalf("stale status after %s: %+v", change.method, snap)
+		}
+		out := ask(a, control.CLI, reqFor(a, "status"))
+		var status struct {
+			Strategy string `json:"strategy"`
+		}
+		if out.Error != nil || json.Unmarshal(out.Result, &status) != nil || status.Strategy != change.strategy {
+			t.Fatalf("CLI saw a different strategy: %s, %v", out.Result, out.Error)
+		}
+	}
+}
+
+func TestAgentPreservesControlVersionAndRoleCapabilities(t *testing.T) {
+	a := testAgent(t, nil)
+	wrong := reqFor(a, "network.stop")
+	wrong.Version++
+	if out := ask(a, control.Desktop, wrong); out.Error == nil || out.Error.Code != "version" || out.Version != control.Version || out.ID != wrong.ID {
+		t.Fatal("missing version error", out)
+	}
+	raw, err := os.ReadFile(filepath.Join("..", "..", "..", "protocol", "control", "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Version    int                       `json:"version"`
+		MaxFrame   int                       `json:"max_frame_bytes"`
+		MaxMessage int                       `json:"max_message_bytes"`
+		Methods    map[control.Role][]string `json:"methods_by_role"`
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	roles := []control.Role{control.Desktop, control.CLI, control.MCP, control.Launcher}
+	if manifest.Version != control.Version || manifest.MaxFrame != control.MaxFrame || manifest.MaxMessage != control.MaxMessage || len(manifest.Methods) != len(roles) {
+		t.Fatal("control protocol limits or roles drifted from the manifest")
+	}
+	for _, role := range roles {
+		methods := manifest.Methods[role]
+		resp := ask(a, role, reqFor(a, "hello"))
+		var hello control.Hello
+		if resp.Error != nil || json.Unmarshal(resp.Result, &hello) != nil || hello.AgentID != resp.AgentID || hello.Role != role ||
+			hello.MaxFrame != control.MaxFrame || !slices.Equal(hello.Methods, methods) {
+			t.Fatalf("%s: unexpected handshake %+v, %v", role, hello, resp.Error)
+		}
+	}
+}
+
 func TestAgentRoleBoundariesAndLimitedProjection(t *testing.T) {
 	a := testAgent(t, nil)
 	var hello control.Hello
@@ -75,7 +191,7 @@ func TestAgentApprovalBindsPlanButIgnoresLanguageAndReplaysOnce(t *testing.T) {
 			t.Error("no origin")
 		}
 		calls.Add(1)
-		_, err := a.Settings.UpdateFields(services.AppSettings{Language: "en"}, []string{"language"})
+		_, err := a.Settings.UpdateFields(config.Settings{Language: "en"}, []string{"language"})
 		if err != nil {
 			t.Error(err)
 		}
@@ -111,7 +227,7 @@ func TestAgentApprovalBindsPlanButIgnoresLanguageAndReplaysOnce(t *testing.T) {
 func TestAgentRejectsConsentAfterNetworkEdit(t *testing.T) {
 	var a *Agent
 	a = testAgent(t, func(_ context.Context, _ string) bool {
-		_, err := a.Settings.UpdateFields(services.AppSettings{HTTPPort: 12345}, []string{"http_port"})
+		_, err := a.Settings.UpdateFields(config.Settings{HTTPPort: 12345}, []string{"http_port"})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -132,7 +248,7 @@ func TestDisablingAutomationInvalidatesPendingConsent(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("no approval")
 	}
-	out := ask(a, control.Desktop, reqFor(a, "config.patch", services.AppSettings{DisableExternalControl: true}, []string{"disable_external_control"}))
+	out := ask(a, control.Desktop, reqFor(a, "config.patch", map[string]bool{"disable_external_control": true}, []string{"disable_external_control"}))
 	if out.Error != nil {
 		t.Fatal(out.Error)
 	}

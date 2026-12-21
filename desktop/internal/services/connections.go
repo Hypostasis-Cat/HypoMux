@@ -35,28 +35,48 @@ type ConnectionListSnapshot struct {
 }
 
 func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
-	if phase := s.currentTransition(); phase != "" {
-		return ConnectionListSnapshot{
-			Phase: phase, Mode: s.settings.Cached().Mode, SampledAt: time.Now(), Connections: []ConnectionView{},
-		}, nil
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
+	// Resolving processes or TUN metadata can span an automatic restart.
+	// Discard the old list and allow one fresh read within the same deadline.
+	for range 2 {
+		s.mu.Lock()
+		phase, generation := s.transitionPhase, s.runtimeGeneration
+		mode, clash := s.runtimeBindingMode, s.activeTUN.clash
+		s.mu.Unlock()
+		if phase != "" {
+			return ConnectionListSnapshot{
+				Phase: phase, Mode: s.settings.Observation().Mode, SampledAt: time.Now(), Connections: []ConnectionView{},
+			}, nil
+		}
+		result, err := s.readConnections(ctx, generation, mode, clash)
+		if s.isCurrentGeneration(generation) {
+			return result, err
+		}
+	}
+	return ConnectionListSnapshot{}, errStaleRuntimeSample
+}
+
+func (s *EngineService) readConnections(ctx context.Context, generation uint64, mode string, clashAPI clashAPIConfig) (ConnectionListSnapshot, error) {
 	if s.client.Hello().ProtocolVersion == 0 {
-		state, err := s.Snapshot()
+		state, err := s.readSnapshot(ctx, false)
 		return ConnectionListSnapshot{Phase: state.Phase, Mode: state.Mode, SampledAt: state.SampledAt, Connections: []ConnectionView{}}, err
 	}
 	var status engineStatusResult
 	if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
 		return ConnectionListSnapshot{}, fmt.Errorf("读取聚合核心状态失败：%w", err)
 	}
+	active := status.Engine.State == "running" || status.Engine.State == "degraded"
+	if !active || mode == "" {
+		mode = s.settings.Observation().Mode
+	}
 	result := ConnectionListSnapshot{
 		Phase:       status.Engine.State,
-		Mode:        s.settings.Cached().Mode,
+		Mode:        mode,
 		SampledAt:   time.Now(),
 		Connections: []ConnectionView{},
 	}
-	if status.Engine.State != "running" && status.Engine.State != "degraded" {
+	if !active {
 		return result, nil
 	}
 
@@ -65,10 +85,13 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 		return ConnectionListSnapshot{}, fmt.Errorf("读取活动连接失败：%w", err)
 	}
 	result.SampledAt = telemetry.SampledAt
+	if len(telemetry.Connections) == 0 {
+		return result, nil
+	}
 	processes := resolveConnectionProcesses(telemetry.Connections)
-	s.mu.Lock()
-	clashAPI := s.clashAPI
-	s.mu.Unlock()
+	if !s.isCurrentGeneration(generation) {
+		return ConnectionListSnapshot{}, errStaleRuntimeSample
+	}
 	clashDetails := fetchClashConnectionDetails(ctx, clashAPI, telemetry.Connections)
 	for id, details := range clashDetails {
 		if details.Process != "" {

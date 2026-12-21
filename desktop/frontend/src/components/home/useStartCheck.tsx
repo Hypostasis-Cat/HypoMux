@@ -1,8 +1,7 @@
+import { DialogBackdrop } from "../ui/Surfaces";
 import { useCallback, useEffect, useRef, useState } from "react";
-import {
-  Badge, Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, Tooltip,
-} from "@fluentui/react-components";
-import { ShieldError20Regular, Warning20Regular } from "@fluentui/react-icons";
+import { Button, Checkbox, Chip, Label, Modal, Tooltip } from "@heroui/react";
+import { ShieldAlert, TriangleAlert } from "lucide-react";
 import type { TunPreflightSnapshot } from "../../platform/services";
 import { useI18n } from "../../i18n/i18n";
 import { canDismissStartupWarnings, dismissStartupWarningsToday, startupWarningsDismissedToday } from "../../state/startupWarningReminder";
@@ -44,29 +43,27 @@ export function useStartCheck(notifyError: (message: string) => void) {
   const blockerCount = preflightIssues.filter((issue) => issue.level === "blocker").length;
   const warningCount = preflightIssues.filter((issue) => issue.level === "warning").length;
   const dialog = (
-    <Dialog
-      open={preflightDialogOpen}
-      onOpenChange={(_, data) => !data.open && closeTunPreflight(false)}
-    >
-      <DialogSurface className="tun-preflight-dialog">
-        <DialogBody>
-          <DialogTitle>
+    <DialogBackdrop isOpen={preflightDialogOpen} onOpenChange={open => !open && closeTunPreflight(false)}>
+      <Modal.Container size="md" placement="center">
+        <Modal.Dialog className="tun-preflight-dialog">
+
+          <Modal.Header><Modal.Heading>
             <span className={`tun-preflight-title${blockerCount > 0 ? " is-blocked" : ""}`}>
-              {blockerCount > 0 ? <ShieldError20Regular /> : <Warning20Regular />}
+              {blockerCount > 0 ? <ShieldAlert size={17} /> : <TriangleAlert size={17} />}
               {blockerCount > 0
                 ? text("虚拟网卡暂时无法启动", "Virtual NIC cannot start yet")
                 : text("检测到启动风险", "Startup risks detected")}
             </span>
-          </DialogTitle>
-          <DialogContent>
+          </Modal.Heading></Modal.Header>
+          <Modal.Body>
             {preflightDialog && (
               <div className="tun-preflight-content">
                 <div className="tun-preflight-summary">
-                  <Badge appearance="filled" color={blockerCount > 0 ? "danger" : "warning"}>
+                  <Chip color={blockerCount > 0 ? "danger" : "warning"} variant="soft" size="sm">
                     {blockerCount > 0
                       ? text(`${blockerCount} 项阻止启动`, `${blockerCount} blocking issue(s)`)
                       : text(`${warningCount} 项风险提示`, `${warningCount} risk warning(s)`)}
-                  </Badge>
+                  </Chip>
                   <span>
                     {blockerCount > 0
                       ? text(
@@ -92,8 +89,8 @@ export function useStartCheck(notifyError: (message: string) => void) {
                     <div className={`tun-preflight-issue is-${issue.level}`} key={`${issue.code}-${index}`}>
                       <span className="tun-preflight-issue-icon">
                         {issue.level === "blocker"
-                          ? <ShieldError20Regular />
-                          : <Warning20Regular />}
+                          ? <ShieldAlert size={17} />
+                          : <TriangleAlert size={17} />}
                       </span>
                       <div>
                         <strong>{issue.title}</strong>
@@ -104,11 +101,12 @@ export function useStartCheck(notifyError: (message: string) => void) {
                 </div>
                 {canDismissStartupWarnings(preflightDialog) && (
                   <div>
-                    <Checkbox
-                      checked={dismissWarningsToday}
-                      onChange={(_, data) => setDismissWarningsToday(data.checked === true)}
-                      label={text("今日内不再提醒", "Don't remind me again today")}
-                    />
+                    <Checkbox isSelected={dismissWarningsToday} onChange={checked => setDismissWarningsToday(checked)}>
+                      <Checkbox.Content>
+                        <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                        <Label>{text("今日内不再提醒", "Don't remind me again today")}</Label>
+                      </Checkbox.Content>
+                    </Checkbox>
                     <p className="tun-preflight-reminder-hint">{text(
                       "勾选并点击“继续”后，今日不再弹出启动风险提示；明日自动恢复。启动检查和阻断性错误不受影响。",
                       "Check this and choose Continue to hide startup risk prompts for today. Reminders return tomorrow; startup checks and blocking errors remain enabled.",
@@ -117,31 +115,32 @@ export function useStartCheck(notifyError: (message: string) => void) {
                 )}
               </div>
             )}
-          </DialogContent>
-          <DialogActions>
-            <Button appearance="subtle" onClick={() => setShowPreflightDetails((value) => !value)}>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button onPress={() => setShowPreflightDetails((value) => !value)} variant="ghost" size="sm">
               {showPreflightDetails ? text("收起详情", "Hide details") : text("查看详情", "View details")}
             </Button>
-            <Button appearance="secondary" onClick={() => closeTunPreflight(false)}>
+            <Button onPress={() => closeTunPreflight(false)} variant="secondary" size="sm">
               {text("返回修改", "Go back")}
             </Button>
             {blockerCount > 0 ? (
-              <Tooltip content={text("存在必须先处理的阻断项", "Blocking issues must be resolved first")} relationship="description">
-                <span>
-                  <Button appearance="primary" disabled>
+              <Tooltip delay={250}>
+                <Tooltip.Trigger aria-label={text("存在必须先处理的阻断项", "Blocking issues must be resolved first")}>
+                  <Button isDisabled size="sm">
                     {text("继续", "Continue")}
                   </Button>
-                </span>
+                </Tooltip.Trigger>
+                <Tooltip.Content>{text("存在必须先处理的阻断项", "Blocking issues must be resolved first")}</Tooltip.Content>
               </Tooltip>
             ) : (
-              <Button appearance="primary" onClick={() => closeTunPreflight(true)}>
+              <Button onPress={() => closeTunPreflight(true)} size="sm">
                 {text("继续", "Continue")}
               </Button>
             )}
-          </DialogActions>
-        </DialogBody>
-      </DialogSurface>
-    </Dialog>
+          </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </DialogBackdrop>
   );
   return { confirm: handleTunPreflight, dialog };
 }

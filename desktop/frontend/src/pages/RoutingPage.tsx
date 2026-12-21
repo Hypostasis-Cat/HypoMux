@@ -1,53 +1,14 @@
+import { Panel, DialogBackdrop, ConfirmationBackdrop } from "../components/ui/Surfaces";
 import { RuleTable, type DraftRule } from "./routing/RuleTable";
 import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Badge,
-  Button,
-  Checkbox,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  Dropdown,
-  Input,
-  Menu,
-  MenuDivider,
-  MenuItem,
-  MenuList,
-  MenuPopover,
-  MenuTrigger,
-  MessageBar,
-  MessageBarBody,
-  Option,
-  SearchBox,
-  Spinner,
-  Tab,
-  TabList,
-  Textarea,
-  type TableRowId,
-} from "@fluentui/react-components";
+import { AlertDialog, Button, Checkbox, Chip, Dropdown, Input, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea } from "@heroui/react";
+import { Notice } from "../components/ui/Notice";
+import { Choice } from "../components/ui/Choice";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
-import {
-  Add20Regular,
-  AppGeneric20Regular,
-  ArrowDownload20Regular,
-  ArrowUpload20Regular,
-  AppsList20Regular,
-  CheckmarkCircle16Regular,
-  Delete20Regular,
-  Globe20Regular,
-  PlugConnected20Regular,
-  Search20Regular,
-  ArrowSync20Regular,
-  MoreHorizontal20Regular,
-  Save20Regular,
-} from "@fluentui/react-icons";
-import { appServices, type RoutingBatchPreview, type RoutingRule, type RoutingSnapshot, type RunningProcess } from "../platform/services";
-import { GlassSurface } from "../components/material/GlassSurface";
+import { AppWindow, ArrowDown, ArrowUp, CircleCheck, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
+import { appServices, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot, type RunningProcess } from "../platform/services";
 import { RuleSetsPanel } from "../components/RuleSetsPanel";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useI18n } from "../i18n/i18n";
@@ -58,10 +19,10 @@ import {
   ROUTING_BATCH_MAX_VALUES,
   routingRuleIdentity,
 } from "./routingBatch";
-import { routingApplyState } from "./routingEffect";
+import { routingFeedback } from "./routingEffect";
 
 type MatchType = "process" | "domain" | "ip";
-const typeIcons = { process: <AppGeneric20Regular />, domain: <Globe20Regular />, ip: <PlugConnected20Regular /> };
+const typeIcons = { process: <AppWindow size={17} />, domain: <Globe size={17} />, ip: <Plug size={17} /> };
 const matchOrders = ["process,domain,ip", "process,ip,domain", "domain,process,ip", "domain,ip,process", "ip,process,domain", "ip,domain,process"];
 const normalizeOrder = (order?: string[] | null) => matchOrders.includes(order?.join(",") ?? "") ? order!.join(",") : matchOrders[0];
 
@@ -93,11 +54,15 @@ export const reconcileSavedDrafts = (saved: RoutingRule[], submitted: DraftRule[
   });
 };
 
+const hasRevision = (snapshot: RoutingSnapshot) =>
+  typeof snapshot?.revision === "string" && snapshot.revision.trim().length > 0;
+
 const browserRoutingFixture = (): RoutingSnapshot | null => {
   if (!import.meta.env.DEV || isDesktopRuntime()) return null;
   const count = Math.max(0, Math.min(500, Number(new URLSearchParams(window.location.search).get("rules") ?? 60)));
   const types: MatchType[] = ["process", "domain", "ip"];
   return {
+    revision: "preview-0",
     outbounds: [
       { id: "aggregation", label: "多网卡聚合" },
       { id: "direct", label: "直连" },
@@ -157,7 +122,7 @@ export function RoutingPage() {
   const [outbounds, setOutbounds] = useState<RoutingSnapshot["outbounds"]>([]);
   const [activeType, setActiveType] = useState<MatchType>("process");
   const [filter, setFilter] = useState("");
-  const [selected, setSelected] = useState<Set<TableRowId>>(new Set());
+  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newValue, setNewValue] = useState("");
   const [newOutbound, setNewOutbound] = useState("aggregation");
   const [loading, setLoading] = useState(true);
@@ -167,37 +132,54 @@ export function RoutingPage() {
   const [pendingSave, setPendingSave] = useState(false);
   const [engineRuntime, setEngineRuntime] = useState({ phase: "stopped", mode: "tun" });
   const [restartRequirement, setRestartRequirement] = useState({ required: false, reason: "" });
+  const [reloadOpen, setReloadOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [processOpen, setProcessOpen] = useState(false);
   const [processes, setProcesses] = useState<RunningProcess[]>([]);
   const [processSearch, setProcessSearch] = useState("");
   const [processLoading, setProcessLoading] = useState(false);
-  const [importPreview, setImportPreview] = useState<RoutingSnapshot | null>(null);
+  const [importPreview, setImportPreview] = useState<RoutingDraft | null>(null);
   const [importPreviewOpen, setImportPreviewOpen] = useState(false);
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchType, setBatchType] = useState<MatchType>("domain");
   const [batchOutbound, setBatchOutbound] = useState("aggregation");
   const [batchText, setBatchText] = useState("");
   const [batchPreview, setBatchPreview] = useState<RoutingBatchPreview | null>(null);
+  const batchRequest = useRef(0);
   const [batchChecking, setBatchChecking] = useState(false);
   const [batchApplying, setBatchApplying] = useState(false);
   const [replaceBatchConflicts, setReplaceBatchConflicts] = useState(false);
   const batchValueCount = useMemo(() => parseRoutingBatchValues(batchText, batchType).length, [batchText, batchType]);
   const loaded = useRef(false);
   const loadRequest = useRef(0);
-  const backendRevision = useRef<string>();
+  const backendRevision = useRef("");
+  const [revisionMissing, setRevisionMissing] = useState(false);
+  const versionNotice = text("没有收到有效的规则版本。请先导出需要保留的编辑，再重新载入。", "Missing rule version. Export any edits you want to keep, then reload.");
+  const revisionError = useRef(versionNotice);
+  revisionError.current = versionNotice;
   const rulesRef = useRef<DraftRule[]>([]);
   const editRevision = useRef(0);
   const submittedRevision = useRef(-1);
-  const autosaveTimer = useRef<number>();
-  const validationSequence = useRef(new Map<string, number>());
+  const autosaveTimer = useRef<number>(undefined);
+  const validationSequence = useRef(new Map<string, symbol>());
   const validationTimers = useRef(new Map<string, number>());
-  const saveQueue = useRef<LatestSaveQueue<{ rules: RoutingRule[]; order: string[] }, RoutingSnapshot>>();
+  const clearValidation = useCallback(() => {
+    validationTimers.current.forEach(timer => window.clearTimeout(timer));
+    validationTimers.current.clear();
+    validationSequence.current.clear();
+  }, []);
+  const saveQueue = useRef<LatestSaveQueue<{ rules: RoutingRule[]; order: string[] }, RoutingSnapshot>>(undefined);
   if (!saveQueue.current) {
     saveQueue.current = new LatestSaveQueue(async (next) => {
-      const snapshot = backendRevision.current === undefined
-        ? await appServices.routing.save(next.rules, next.order)
-        : await appServices.routing.save(next.rules, next.order, backendRevision.current);
+      if (!backendRevision.current) throw new Error(revisionError.current);
+      const snapshot = await appServices.routing.save(next.rules, next.order, backendRevision.current);
+      // No receipt means we do not know which draft the Agent committed.
+      // Keep the editor intact and do not replay a queued save blindly.
+      if (!hasRevision(snapshot)) {
+        backendRevision.current = "";
+        setRevisionMissing(true);
+        throw new Error(revisionError.current);
+      }
       backendRevision.current = snapshot.revision;
       return snapshot;
     });
@@ -228,31 +210,7 @@ export function RoutingPage() {
       required: snapshot.restart_required,
       reason: snapshot.restart_reason ?? "",
     });
-    const state = routingApplyState(snapshot, engineRuntime.phase, engineRuntime.mode);
-    if (state === "hot_reloaded") {
-      return {
-        message: text("已有连接保持当前路径，新连接立即使用新规则。", "Existing connections keep their current path; new connections use the updated rules immediately."),
-        intent: "success" as const,
-      };
-    }
-    if (state === "restart_required") {
-      return {
-        message: snapshot.restart_reason === "enable_fakeip"
-          ? text("规则已保存。请重启聚合以启用域名分流所需的 DNS 配置。", "Rules were saved. Restart aggregation to enable the DNS configuration required for domain routing.")
-          : text("规则已保存。请重启聚合以完整加载这项更改。", "Rules were saved. Restart aggregation to load this change completely."),
-        intent: "warning" as const,
-      };
-    }
-    if (state === "inactive_mode") {
-      return {
-        message: text("规则已保存，但仅由 TUN 模式加载；当前系统代理流量不会切换出口。", "Rules were saved but are loaded only in TUN mode; current system-proxy traffic will not switch egress."),
-        intent: "info" as const,
-      };
-    }
-    return {
-      message: text("规则已保存，将在下次启动 TUN 模式时生效。", "Rules were saved and will take effect the next time TUN mode starts."),
-      intent: "info" as const,
-    };
+    return routingFeedback(snapshot, engineRuntime.phase, engineRuntime.mode, text);
   }, [engineRuntime.mode, engineRuntime.phase, text]);
 
   const load = useCallback(async (quiet = false) => {
@@ -266,7 +224,14 @@ export function RoutingPage() {
       .catch(() => undefined);
     try {
       const snapshot = await appServices.routing.snapshot();
-      if (request !== loadRequest.current || (quiet && revision !== editRevision.current)) return;
+      if (request !== loadRequest.current || revision !== editRevision.current) return;
+      if (!hasRevision(snapshot)) {
+        backendRevision.current = "";
+        setRevisionMissing(true);
+        return;
+      }
+      setRevisionMissing(false);
+      clearValidation();
       backendRevision.current = snapshot.revision;
       orderRef.current = normalizeOrder(snapshot.match_order);
       setMatchOrder(orderRef.current);
@@ -289,8 +254,10 @@ export function RoutingPage() {
       loaded.current = true;
     } catch (error) {
       if (quiet || request !== loadRequest.current) return;
-      const fixture = browserRoutingFixture();
+      const fixture = loaded.current ? null : browserRoutingFixture();
       if (fixture) {
+        backendRevision.current = fixture.revision;
+        setRevisionMissing(false);
         const nextRules = makeDrafts(fixture.rules ?? []);
         rulesRef.current = nextRules;
         setRules(nextRules);
@@ -304,7 +271,7 @@ export function RoutingPage() {
       if (!quiet && request === loadRequest.current) setLoading(false);
     }
     void engineTask;
-  }, [notify, text]);
+  }, [clearValidation, notify, text]);
 
   const localEdits = useRef(false);
   localEdits.current = pendingSave || saving;
@@ -326,8 +293,9 @@ export function RoutingPage() {
 
   useEffect(() => () => {
     if (autosaveTimer.current !== undefined) window.clearTimeout(autosaveTimer.current);
-    validationTimers.current.forEach((timer) => window.clearTimeout(timer));
-  }, []);
+    clearValidation();
+    batchRequest.current++;
+  }, [clearValidation]);
 
   const applyRules = useCallback((next: DraftRule[], markDirty = false) => {
     rulesRef.current = next;
@@ -339,7 +307,7 @@ export function RoutingPage() {
   }, []);
 
   const validateDraft = useCallback(async (draft: DraftRule) => {
-    const sequence = (validationSequence.current.get(draft.id) ?? 0) + 1;
+    const sequence = Symbol();
     validationSequence.current.set(draft.id, sequence);
     try {
       if (!Number.isInteger(draft.priority ?? 0) || (draft.priority ?? 0) < 0 || (draft.priority ?? 0) > 999) {
@@ -366,7 +334,7 @@ export function RoutingPage() {
   }, [applyRules, text]);
 
   const updateRule = useCallback((id: string, patch: Partial<RoutingRule>) => {
-    validationSequence.current.set(id, (validationSequence.current.get(id) ?? 0) + 1);
+    validationSequence.current.delete(id);
     let nextDraft: DraftRule | undefined;
     const next = rulesRef.current.map((item) => {
       if (item.id !== id) return item;
@@ -431,12 +399,15 @@ export function RoutingPage() {
   }, [applyResult, applyRules, notify, text]);
 
   useEffect(() => {
-    if (!loaded.current || !pendingSave || rules.some((rule) => rule.validating || rule.error)) {
+    if (!loaded.current || !backendRevision.current || !pendingSave || reloadOpen || loading || importPreviewOpen || batchOpen ||
+        rules.some((rule) => rule.validating || rule.error)) {
       return;
     }
     autosaveTimer.current = window.setTimeout(() => {
       autosaveTimer.current = undefined;
-      if (saveQueue.current?.isPending() && submittedRevision.current === editRevision.current) return;
+      // An explicit save may already have failed before this timer fires.
+      // Retry only after an edit or an explicit click on Save changes.
+      if (!backendRevision.current || submittedRevision.current === editRevision.current) return;
       void saveRules(false);
     }, 700);
     return () => {
@@ -445,7 +416,7 @@ export function RoutingPage() {
         autosaveTimer.current = undefined;
       }
     };
-  }, [pendingSave, rules, saveRules]);
+  }, [pendingSave, rules, saveRules, reloadOpen, loading, importPreviewOpen, batchOpen]);
 
   const addRule = useCallback(async (value = newValue, type: MatchType = activeType) => {
     if (addRulePending.current) return;
@@ -502,6 +473,7 @@ export function RoutingPage() {
   const importRules = useCallback(async () => {
     try {
       const preview = await appServices.routing.importRules();
+      if (!preview) return;
       setImportPreview(preview);
       setImportPreviewOpen(true);
     } catch (error) {
@@ -510,28 +482,25 @@ export function RoutingPage() {
   }, [notify, text]);
 
   const confirmImport = useCallback(async () => {
-    if (!importPreview) return;
-    if (autosaveTimer.current !== undefined) {
-      window.clearTimeout(autosaveTimer.current);
-      autosaveTimer.current = undefined;
-    }
-    const previous = rulesRef.current;
+    if (!importPreview || saveQueue.current!.isPending()) return;
+    // Keep the existing draft until the Agent commits the replacement.
+    // A failed import must not schedule a second write of the old rules.
     const imported = makeDrafts(importPreview.rules ?? []);
-    applyRules(imported, true);
-    setPendingSave(false);
     setSaving(true);
     const queue = saveQueue.current!;
-    const importedEditRevision = editRevision.current;
+    const importedEditRevision = ++editRevision.current;
     const handle = queue.enqueue({ rules: importPreview.rules ?? [], order: normalizeOrder(importPreview.match_order).split(",") });
     try {
       const saved = await handle.done;
       if (!queue.isCurrent(handle.revision) || importedEditRevision !== editRevision.current) return;
+      clearValidation();
       applyRules(reconcileSavedDrafts(saved.rules ?? [], imported));
       setOutbounds(saved.outbounds ?? []);
       orderRef.current = normalizeOrder(saved.match_order ?? orderRef.current.split(","));
       setMatchOrder(orderRef.current);
       const applied = applyResult(saved);
       setImportPreviewOpen(false);
+      setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       setSelected(new Set());
       setPendingSave(false);
       notify(
@@ -541,22 +510,33 @@ export function RoutingPage() {
       );
     } catch (error) {
       if (queue.isCurrent(handle.revision) && importedEditRevision === editRevision.current) {
-        applyRules(previous, true);
         notify(text("导入失败", "Import failed"), error instanceof Error ? error.message : String(error), "error");
       }
     } finally {
       if (queue.isCurrent(handle.revision)) setSaving(false);
     }
-  }, [applyResult, applyRules, importPreview, notify, text]);
+  }, [applyResult, applyRules, clearValidation, importPreview, notify, text]);
+
+  const invalidateBatch = useCallback(() => {
+    batchRequest.current++;
+    setBatchChecking(false);
+    setBatchPreview(null);
+    setReplaceBatchConflicts(false);
+  }, []);
+
+  const closeBatch = () => {
+    if (batchApplying) return;
+    invalidateBatch();
+    setBatchOpen(false);
+  };
 
   const openBatch = useCallback(() => {
     setBatchType(activeType);
     setBatchOutbound(newOutbound);
     setBatchText("");
-    setBatchPreview(null);
-    setReplaceBatchConflicts(false);
+    invalidateBatch();
     setBatchOpen(true);
-  }, [activeType, newOutbound]);
+  }, [activeType, invalidateBatch, newOutbound]);
 
   const previewBatch = useCallback(async () => {
     const values = parseRoutingBatchValues(batchText, batchType);
@@ -572,6 +552,7 @@ export function RoutingPage() {
       );
       return;
     }
+    const request = ++batchRequest.current;
     setBatchChecking(true);
     try {
       const preview = await appServices.routing.previewBatch(
@@ -580,17 +561,18 @@ export function RoutingPage() {
         batchOutbound,
         rulesRef.current.map(serializeRule),
       );
-      setBatchPreview({ ...preview, items: preview.items ?? [] });
+      if (request === batchRequest.current) setBatchPreview({ ...preview, items: preview.items ?? [] });
     } catch (error) {
+      if (request !== batchRequest.current) return;
       setBatchPreview(null);
       notify(text("批量检查失败", "Batch check failed"), error instanceof Error ? error.message : String(error), "error");
     } finally {
-      setBatchChecking(false);
+      if (request === batchRequest.current) setBatchChecking(false);
     }
   }, [batchOutbound, batchText, batchType, notify, text]);
 
   const confirmBatch = useCallback(async () => {
-    if (!batchPreview || batchPreview.invalid_count > 0) return;
+    if (!batchPreview || batchPreview.invalid_count > 0 || saveQueue.current!.isPending()) return;
     const accepted = (batchPreview.items ?? []).filter((item) =>
       item.status === "add" || (replaceBatchConflicts && item.status === "conflict"));
     if (accepted.length === 0) {
@@ -627,12 +609,10 @@ export function RoutingPage() {
           : { ...item.rule, id: newID(), dirty: true };
       }),
     ];
-    applyRules(next, true);
-    setPendingSave(false);
     setSaving(true);
     setBatchApplying(true);
     const queue = saveQueue.current!;
-    const batchEditRevision = editRevision.current;
+    const batchEditRevision = ++editRevision.current;
     const handle = queue.enqueue({ rules: next.map(serializeRule), order: orderRef.current.split(",") });
     try {
       const saved = await handle.done;
@@ -654,7 +634,6 @@ export function RoutingPage() {
       );
     } catch (error) {
       if (queue.isCurrent(handle.revision) && batchEditRevision === editRevision.current) {
-        applyRules(previous, true);
         notify(text("批量保存失败", "Batch save failed"), error instanceof Error ? error.message : String(error), "error");
       }
     } finally {
@@ -678,7 +657,7 @@ export function RoutingPage() {
     setSelected((previous) => {
       if (previous.size === 0) return previous;
       const remaining = activeRules.filter((rule) => previous.has(rule.id)).map((rule) => rule.id);
-      return remaining.length === previous.size ? previous : new Set<TableRowId>(remaining);
+      return remaining.length === previous.size ? previous : new Set<string>(remaining);
     });
   }, [activeRules]);
 
@@ -689,6 +668,7 @@ export function RoutingPage() {
     return (outbounds ?? []).find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
   }, [outbounds, t]);
 
+  const egressOptions = useMemo(() => (outbounds ?? []).map(({ id }) => ({ id, label: outboundLabel(id) })), [outboundLabel, outbounds]);
   const disableUnavailableRules = useCallback(async () => {
     setCheckingOutbounds(true);
     try {
@@ -719,19 +699,38 @@ export function RoutingPage() {
     return processes.filter((process) => !keyword || process.name.toLowerCase().includes(keyword));
   }, [processSearch, processes]);
 
+  // Keep focus on the primary action throughout validation and conflict resolution.
+  const batchCount = batchPreview ? batchPreview.add_count + (replaceBatchConflicts ? batchPreview.conflict_count : 0) : 0;
+  const cannotSubmitBatch = saving || batchApplying || (batchPreview
+    ? batchPreview.invalid_count > 0 || batchCount === 0
+    : batchChecking || !batchText.trim());
   return (
     <main className={`routing-page${ruleView === "sets" ? " routing-page-sets" : ""}`}>
       <PageHeader
         title={text("分流规则", "Routing")}
-        segments={<TabList className="page-tabs" aria-label={text("规则管理", "Rule management")} selectedValue={ruleView} onTabSelect={(_, data) => setRuleView(data.value as "manual" | "sets")}>
-        <Tab value="manual">{text("手动规则", "Manual rules")}</Tab>
-        <Tab value="sets">{text("规则集订阅", "Rule set subscriptions")}</Tab>
-      </TabList>}
+        segments={<Tabs
+          className="page-tabs"
+          selectedKey={ruleView}
+          onSelectionChange={key => setRuleView(key as "manual" | "sets")}>
+          <Tabs.ListContainer>
+            <Tabs.List aria-label={text("规则管理", "Rule management")}>
+            <Tabs.Tab id="manual">{text("手动规则", "Manual rules")}<Tabs.Indicator /></Tabs.Tab>
+            <Tabs.Tab id="sets">{text("规则集订阅", "Rule set subscriptions")}<Tabs.Indicator /></Tabs.Tab>
+          </Tabs.List>
+          </Tabs.ListContainer>
+        </Tabs>}
         description={t("routing_hint")}
         actions={ruleView === "manual" && <div className="routing-save-state">
-          <Button className="routing-reload" appearance="subtle" aria-label={text("重新载入", "Reload")} title={text("重新载入", "Reload")} icon={<ArrowSync20Regular />} disabled={saving || loading} onClick={() => {
-            if (!pendingSave || window.confirm(text("重新载入会丢弃当前未保存的规则编辑，是否继续？", "Reloading discards unsaved rule edits. Continue?"))) void load();
-          }} />
+          <Button
+            className="routing-reload"
+            aria-label={text("重新载入", "Reload")}
+            isDisabled={saving || loading}
+            onPress={() => {
+            if (pendingSave) setReloadOpen(true); else void load();
+          }}
+            variant="ghost"
+            size="sm"
+            isIconOnly><RefreshCw size={17} /></Button>
           <span key={saving ? "saving" : pendingSave ? "pending" : savedAt ? "saved" : "loading"} className="motion-inline-swap">{saving
             ? text("正在保存…", "Saving…")
             : pendingSave
@@ -740,23 +739,25 @@ export function RoutingPage() {
               ? text(`已保存 ${savedAt}`, `Saved ${savedAt}`)
               : import.meta.env.DEV && !isDesktopRuntime() && !loading ? text("预览 · 示例数据", "Preview · Sample data")
               : loading ? text("正在读取…", "Loading…") : text("未加载", "Not loaded")}</span>
-          {(pendingSave || saving) && <Button appearance="primary" icon={saving ? <Spinner size="tiny" /> : <Save20Regular />} disabled={saving || !pendingSave} onClick={() => void saveRules(true)}>
+          {(pendingSave || saving) && <Button isDisabled={saving || !pendingSave || revisionMissing} onPress={() => void saveRules(true)} size="sm">{saving ? <Spinner aria-hidden="true" size="sm" /> : <Save size={17} />}
             {text("保存更改", "Save changes")}
           </Button>}
         </div>}
       />
 
       <div className="routing-notice-slot">
-        {engineRuntime.mode !== "tun" ? (
-          <MessageBar intent="info">
-            <MessageBarBody>{text(
+        {revisionMissing && ruleView === "manual" ? (
+          <Notice intent="warning">{versionNotice}</Notice>
+        ) : engineRuntime.mode !== "tun" ? (
+          <Notice intent="info">
+            {text(
               "分流规则仅由 TUN 模式加载；当前系统代理流量不会根据这些规则切换出口或拒绝连接。",
               "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
-            )}</MessageBarBody>
-          </MessageBar>
+            )}
+          </Notice>
         ) : (engineRuntime.phase === "running" || engineRuntime.phase === "degraded") ? (
-          <MessageBar intent={restartRequirement.required ? "warning" : "info"}>
-            <MessageBarBody>{restartRequirement.required
+          <Notice intent={restartRequirement.required ? "warning" : "info"}>
+            {restartRequirement.required
               ? restartRequirement.reason === "enable_fakeip"
                 ? text(
                     "规则已保存，但域名分流所需的 DNS 配置尚未启用；请重启聚合以完整生效。",
@@ -767,61 +768,88 @@ export function RoutingPage() {
                     "Rules are saved, but the current TUN configuration cannot load this change completely; restart aggregation.",
                   )
               : text(
-                  "规则保存后会自动热更新；已有连接保持当前路径，新连接使用新规则。",
-                  "Saved rules are hot-reloaded automatically. Existing connections keep their current path; new connections use the updated rules.",
-                )}</MessageBarBody>
-          </MessageBar>
+                  "TUN 会监听规则文件。加载更改后，新连接使用新规则，已有连接保持原路径。",
+                  "TUN watches the rule files. New connections use the changes after loading. Existing connections keep their paths.",
+                )}
+          </Notice>
         ) : null}
       </div>
 
       {ruleView === "manual" ? <>
-      <GlassSurface className="routing-workspace">
+      <Panel className="routing-workspace">
         <div className="routing-type-bar">
-          <TabList aria-label={text("匹配类型", "Rule type")} selectedValue={activeType} onTabSelect={(_, data) => {
-            setActiveType(data.value as MatchType);
+          <Tabs
+            selectedKey={activeType}
+            onSelectionChange={key => {
+            setActiveType(key as MatchType);
             setSelected(new Set());
           }}>
-            {(Object.keys(matchLabels) as MatchType[]).map((type) => (
-              <Tab key={type} value={type} aria-label={`${matchLabels[type]} · ${counts[type]}`} icon={typeIcons[type]}>
-                {typeName(type)} <span className="routing-type-count">{counts[type]}</span>
-              </Tab>
-            ))}
-          </TabList>
+            <Tabs.ListContainer>
+              <Tabs.List aria-label={text("匹配类型", "Rule type")}>
+                {(Object.keys(matchLabels) as MatchType[]).map((type) => (
+                  <Tabs.Tab key={type} id={type} aria-label={`${matchLabels[type]} · ${counts[type]}`}>{typeIcons[type]}
+                    {typeName(type)} <span className="routing-type-count">{counts[type]}</span>
+                  <Tabs.Indicator /></Tabs.Tab>
+                ))}
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
           <div className="routing-actions">
-            <SearchBox ref={filterRef} aria-label={text("筛选当前类型规则", "Filter current rules")}
-              aria-keyshortcuts="Control+f" value={filter} spellCheck={false}
-              dismiss={{ "aria-label": text("清除筛选", "Clear filter") }}
-              placeholder={text("搜索规则", "Search rules")} onChange={(_, data) => setFilter(data.value)} />
-            {selected.size > 0 && <Button appearance="subtle" icon={<Delete20Regular />}
+            <SearchField className="hm-search"
+              aria-label={text("筛选当前类型规则", "Filter current rules")}
+              value={filter}
+              onChange={input => setFilter(input)}>
+              <SearchField.Group>
+                <SearchField.SearchIcon />
+                <SearchField.Input
+              ref={filterRef}
+              aria-keyshortcuts="Control+f"
+              spellCheck={false}
+              placeholder={text("搜索规则", "Search rules")} />
+                <SearchField.ClearButton aria-label={text("清除筛选", "Clear filter")} />
+              </SearchField.Group>
+            </SearchField>
+            {selected.size > 0 && <Button
               className="routing-delete motion-inline-swap"
               aria-label={text(`删除选中 (${selected.size})`, `Delete selected (${selected.size})`)}
-              title={text("删除选中", "Delete selected")} onClick={() => setDeleteOpen(true)}>{selected.size}</Button>}
-            <Menu>
-              <MenuTrigger disableButtonEnhancement>
-                <Button appearance="subtle" icon={<MoreHorizontal20Regular />} title={text("更多规则操作", "More rule actions")} aria-label={text("更多规则操作", "More rule actions")} />
-              </MenuTrigger>
-              <MenuPopover>
-                <MenuList>
-                  <MenuItem icon={<AppsList20Regular />} onClick={openBatch}>{text("批量添加", "Batch add")}</MenuItem>
-                  <MenuItem icon={<ArrowSync20Regular />} disabled={loading || checkingOutbounds} onClick={() => void disableUnavailableRules()}>
-                    {text(checkingOutbounds ? "正在检查出口…" : "禁用失效出口的规则", checkingOutbounds ? "Checking egress…" : "Disable unavailable rules")}
-                  </MenuItem>
-                  <MenuDivider />
-                  <MenuItem icon={<ArrowDownload20Regular />} onClick={() => void importRules()}>{text("导入备份", "Import backup")}</MenuItem>
-                  <MenuItem icon={<ArrowUpload20Regular />} onClick={() => void appServices.routing.exportRules(
+              onPress={() => setDeleteOpen(true)}
+              variant="ghost"
+              size="sm"><Trash2 size={17} />{selected.size}</Button>}
+            <Dropdown>
+              <Button aria-label={text("更多规则操作", "More rule actions")} variant="ghost" size="sm" isIconOnly><Ellipsis size={17} /></Button>
+              <Dropdown.Popover placement="bottom end">
+                <Dropdown.Menu aria-label={text("更多规则操作", "More rule actions")}>
+                  <Dropdown.Item id="batch" textValue={text("批量添加", "Batch add")} onAction={openBatch}>
+                    <PanelsTopLeft size={17} /><Label>{text("批量添加", "Batch add")}</Label>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="disable" textValue={text("禁用失效出口的规则", "Disable unavailable rules")}
+                    isDisabled={loading || checkingOutbounds} onAction={() => void disableUnavailableRules()}>
+                    <RefreshCw size={17} /><Label>{text(checkingOutbounds ? "正在检查出口…" : "禁用失效出口的规则",
+                      checkingOutbounds ? "Checking egress…" : "Disable unavailable rules")}</Label>
+                  </Dropdown.Item>
+                  <Separator />
+                  <Dropdown.Item id="import" textValue={text("导入备份", "Import backup")} onAction={() => void importRules()}>
+                    <ArrowDown size={17} /><Label>{text("导入备份", "Import backup")}</Label>
+                  </Dropdown.Item>
+                  <Dropdown.Item id="export" textValue={text("导出 / 分享", "Export / Share")} onAction={() => void appServices.routing.exportRules(
                     rules.map(serializeRule), orderRef.current.split(","),
-                  ).then((path) => path && notify(text("导出完成", "Export complete"), path, "success")).catch((error) =>
+                  ).then(path => path && notify(text("导出完成", "Export complete"), path, "success")).catch(error =>
                     notify(text("导出失败", "Export failed"), error instanceof Error ? error.message : String(error), "error"))}>
-                    {text("导出 / 分享", "Export / Share")}
-                  </MenuItem>
-                </MenuList>
-              </MenuPopover>
-            </Menu>
-            <Button ref={composeButtonRef} className="routing-compose" appearance={composing ? "secondary" : "primary"}
-              aria-expanded={composing} aria-controls="rule-composer" aria-keyshortcuts="Control+n" icon={<Add20Regular />}
-              title={composing ? text("收起 (Esc)", "Close (Esc)") : text("新建规则 (Ctrl+N)", "New rule (Ctrl+N)")}
+                    <ArrowUp size={17} /><Label>{text("导出 / 分享", "Export / Share")}</Label>
+                  </Dropdown.Item>
+                </Dropdown.Menu>
+              </Dropdown.Popover>
+            </Dropdown>
+            <Button
+              ref={composeButtonRef}
+              className="routing-compose"
+              aria-expanded={composing}
+              aria-controls="rule-composer"
+              aria-keyshortcuts="Control+n"
               aria-label={composing ? text("收起新建规则", "Close rule editor") : text("新建规则", "New rule")}
-              onClick={() => setComposing(!composing)}>
+              onPress={() => setComposing(!composing)}
+              variant={composing ? "secondary" : "primary"}
+              size="sm"><Plus size={17} />
               <span>{composing ? text("收起编辑", "Close editor") : text("新建规则", "New rule")}</span>
             </Button>
           </div>
@@ -834,32 +862,32 @@ export function RoutingPage() {
             composeButtonRef.current?.focus();
           }}>
           {composing && <div className="routing-add-row">
-            <Input
-              aria-label={text("新规则匹配值", "New rule match value")} spellCheck={false} autoComplete="off" ref={addRuleInputRef}
-              value={newValue} contentBefore={typeIcons[activeType]} placeholder={placeholders[activeType]}
-              onChange={(_, data) => setNewValue(data.value)}
+            <div className="hm-input-row">{typeIcons[activeType]}<Input
+              aria-label={text("新规则匹配值", "New rule match value")}
+              spellCheck={false}
+              autoComplete="off"
+              ref={addRuleInputRef}
+              value={newValue}
+              placeholder={placeholders[activeType]}
+              onChange={event => setNewValue(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
                 if (event.key === "Enter" && newValue.trim()) {
                   event.preventDefault();
                   void addRule();
                 }
-              }}
-            />
+              }} /></div>
             {activeType === "process" && (
-              <Button className="routing-process-button" aria-label={t("routing_select_process")} title={t("routing_select_process")}
-                icon={<AppsList20Regular />} onClick={() => void openProcesses()}><span>{t("routing_select_process")}</span></Button>
+              <Button
+                className="routing-process-button"
+                aria-label={t("routing_select_process")}
+                onPress={() => void openProcesses()}
+                variant="secondary"
+                size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
-            <Dropdown
-              aria-label={text("新规则出口", "New rule egress")} value={outboundLabel(newOutbound)}
-              selectedOptions={[newOutbound]}
-              onOptionSelect={(_, data) => data.optionValue && setNewOutbound(data.optionValue)}
-            >
-              {(outbounds ?? []).map((outbound) => (
-                <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
-              ))}
-            </Dropdown>
-            <Button appearance="primary" disabled={!newValue.trim()} onClick={() => void addRule()}>
+            <Choice label={text("新规则出口", "New rule egress")} value={newOutbound}
+              items={egressOptions} onChange={setNewOutbound} />
+            <Button isDisabled={!newValue.trim()} onPress={() => void addRule()} size="sm">
               {t("routing_add")}
             </Button>
           </div>}
@@ -867,20 +895,20 @@ export function RoutingPage() {
 
         <div className="routing-grid-surface">
           {loading ? (
-            <div key="routing-loading" className="routing-empty motion-state-content"><Spinner label={text("正在读取规则", "Loading rules")} /></div>
+            <div key="routing-loading" className="routing-empty motion-state-content"><span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在读取规则", "Loading rules")}</span></div>
           ) : activeRules.length === 0 ? (
             <div key={`routing-empty-${activeType}-${filter ? "filtered" : "plain"}`} className="routing-empty motion-state-content">
-              {filter ? <Search20Regular /> : typeIcons[activeType]}
+              {filter ? <Search size={17} /> : typeIcons[activeType]}
               <strong>{filter
                 ? text("没有符合条件的规则", "No matching rules")
                 : text(`还没有${matchLabels[activeType]}`, `No ${matchLabels[activeType].toLowerCase()} yet`)}</strong>
               {filter
-                ? <Button appearance="subtle" onClick={() => setFilter("")}>{text("清除筛选", "Clear filter")}</Button>
+                ? <Button onPress={() => setFilter("")} variant="ghost" size="sm">{text("清除筛选", "Clear filter")}</Button>
                 : <>
                   <span>{activeType === "process" ? text("为指定应用选择网络出口。", "Choose how an application connects.")
                     : activeType === "domain" ? text("让指定域名使用单独的出口。", "Route traffic for a domain through a specific egress.")
                     : text("为 IP 地址或网段指定出口。", "Choose an egress for an IP address or subnet.")}</span>
-                  {!composing && <Button appearance="primary" icon={<Add20Regular />} onClick={showComposer}>
+                  {!composing && <Button onPress={showComposer} size="sm"><Plus size={17} />
                     {text("添加第一条规则", "Add first rule")}
                   </Button>}
                 </>}
@@ -890,25 +918,21 @@ export function RoutingPage() {
               selected={selected} setSelected={setSelected} updateRule={updateRule} />
           )}
         </div>
-      </GlassSurface>
+      </Panel>
 
       <footer className="routing-footer">
         <div className="routing-order-control">
           <span id="routing-order-label">{text("匹配顺序", "Match order")}</span>
-          <Dropdown aria-labelledby="routing-order-label" aria-describedby="routing-order-hint"
-            value={matchOrder.split(",").map(typeName).join(" → ")}
-            selectedOptions={[matchOrder]} disabled={loading || saving || batchApplying}
-            onOptionSelect={(_, data) => {
-              if (!data.optionValue) return;
-              orderRef.current = data.optionValue;
-              setMatchOrder(data.optionValue);
-              applyRules(rulesRef.current.map((rule) => ({ ...rule, priority: 2 - data.optionValue!.split(",").indexOf(rule.match_type) })), true);
-              // A discrete selection must survive navigation before the typing
-              // debounce expires. The save queue remains alive after unmount.
+          <Choice label={text("匹配顺序", "Match order")} descriptionId="routing-order-hint"
+            value={matchOrder} disabled={loading || saving || batchApplying}
+            items={matchOrders.map(id => ({ id, label: id.split(",").map(typeName).join(" → ") }))}
+            onChange={order => {
+              orderRef.current = order;
+              setMatchOrder(order);
+              applyRules(rulesRef.current.map(rule => ({ ...rule, priority: 2 - order.split(",").indexOf(rule.match_type) })), true);
+              // Save a discrete selection before the user can navigate away.
               void saveRules(true);
-            }}>
-            {matchOrders.map((order) => <Option key={order} value={order}>{order.split(",").map(typeName).join(" → ")}</Option>)}
-          </Dropdown>
+            }} />
           <span id="routing-order-hint">{text("从左到右优先", "Leftmost first")}</span>
         </div>
         <span>{text(`显示 ${activeRules.length} 条 · 共 ${rules.length} 条`, `${activeRules.length} shown · ${rules.length} total`)}</span>
@@ -917,19 +941,37 @@ export function RoutingPage() {
         void appServices.routing.snapshot().then((snapshot) => {
           setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
         }).catch((error) => notify(text("无法刷新生效状态", "Unable to refresh apply status"), String(error), "warning"));
-      }} outbounds={(outbounds ?? []).map((outbound) => ({ id: outbound.id, label: outboundLabel(outbound.id) }))} />}
+      }} outbounds={egressOptions} />}
 
-      <Dialog open={deleteOpen} onOpenChange={(_, data) => setDeleteOpen(data.open)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{text("删除选中的规则？", "Delete selected rules?")}</DialogTitle>
-            <DialogContent>{text(
+      <ConfirmationBackdrop isOpen={reloadOpen} onOpenChange={setReloadOpen}>
+        <AlertDialog.Container>
+          <AlertDialog.Dialog>
+            <AlertDialog.Header>
+              <AlertDialog.Icon status="warning" />
+              <AlertDialog.Heading>{text("放弃未保存的编辑？", "Discard unsaved edits?")}</AlertDialog.Heading>
+            </AlertDialog.Header>
+            <AlertDialog.Body>{text("重新载入将用已保存的规则替换当前编辑。", "Reloading replaces your edits with the saved rules.")}</AlertDialog.Body>
+            <AlertDialog.Footer>
+              <Button size="sm" variant="secondary" onPress={() => setReloadOpen(false)}>{t("routing_dialog_cancel")}</Button>
+              <Button size="sm" variant="danger" onPress={() => { setReloadOpen(false); void load(); }}>{text("重新载入", "Reload")}</Button>
+            </AlertDialog.Footer>
+          </AlertDialog.Dialog>
+        </AlertDialog.Container>
+      </ConfirmationBackdrop>
+
+      <DialogBackdrop isOpen={deleteOpen} onOpenChange={open => setDeleteOpen(open)}>
+        <Modal.Container size="md" placement="center">
+          <Modal.Dialog>
+
+            <Modal.Header><Modal.Heading>{text("删除选中的规则？", "Delete selected rules?")}</Modal.Heading></Modal.Header>
+            <Modal.Body>{text(
               `将删除 ${selected.size} 条规则。保存后不能从当前列表恢复。`,
               `${selected.size} rules will be deleted and cannot be restored from this list after saving.`,
-            )}</DialogContent>
-            <DialogActions>
-              <Button appearance="secondary" onClick={() => setDeleteOpen(false)}>{t("routing_dialog_cancel")}</Button>
-              <Button appearance="primary" onClick={() => {
+            )}</Modal.Body>
+            <Modal.Footer>
+              <Button onPress={() => setDeleteOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
+              <Button
+                onPress={() => {
                 selected.forEach((id) => {
                   const timer = validationTimers.current.get(String(id));
                   if (timer !== undefined) window.clearTimeout(timer);
@@ -938,92 +980,88 @@ export function RoutingPage() {
                 applyRules(rulesRef.current.filter((rule) => !selected.has(rule.id)).map((rule) => ({ ...rule, dirty: true })), true);
                 setSelected(new Set());
                 setDeleteOpen(false);
-              }}>{text("确认删除", "Delete")}</Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+              }}
+                size="sm">{text("确认删除", "Delete")}</Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
 
-      <Dialog open={processOpen} onOpenChange={(_, data) => setProcessOpen(data.open)}>
-        <DialogSurface className="process-dialog">
-          <DialogBody>
-            <DialogTitle>{t("routing_process_dialog_title")}</DialogTitle>
-            <DialogContent>
-              <SearchBox aria-label={text("搜索运行中进程", "Search running processes")} autoFocus value={processSearch} placeholder={t("routing_process_search_placeholder")} onChange={(_, data) => setProcessSearch(data.value)} />
+      <DialogBackdrop isOpen={processOpen} onOpenChange={open => setProcessOpen(open)}>
+        <Modal.Container size="lg" placement="center">
+          <Modal.Dialog className="process-dialog">
+
+            <Modal.Header><Modal.Heading>{t("routing_process_dialog_title")}</Modal.Heading></Modal.Header>
+            <Modal.Body>
+              <SearchField className="hm-search"
+                aria-label={text("搜索运行中进程", "Search running processes")}
+                autoFocus
+                value={processSearch}
+                onChange={input => setProcessSearch(input)}>
+                <SearchField.Group>
+                  <SearchField.SearchIcon />
+                  <SearchField.Input placeholder={t("routing_process_search_placeholder")} />
+                  <SearchField.ClearButton />
+                </SearchField.Group>
+              </SearchField>
               <div className="process-list">
-                {processLoading ? <Spinner label={t("routing_process_loading")} /> : filteredProcesses.length === 0
+                {processLoading ? <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("routing_process_loading")}</span> : filteredProcesses.length === 0
                   ? <span>{t("routing_process_empty")}</span>
                   : filteredProcesses.map((process) => (
-                    <button key={process.name} onDoubleClick={() => {
+                    <Button variant="ghost" key={process.name} onClick={event => {
+                      setNewValue(process.name);
+                      if (event.detail !== 2) return;
                       setActiveType("process");
                       setProcessOpen(false);
                       void addRule(process.name, "process");
-                    }} onClick={() => setNewValue(process.name)} className={newValue === process.name ? "is-selected" : ""}>
+                    }} className={newValue === process.name ? "is-selected" : ""}>
                       <span className="process-icon" aria-hidden="true">
                         {process.icon
                           ? <img src={process.icon} alt="" />
-                          : <AppGeneric20Regular />}
+                          : <AppWindow size={17} />}
                       </span>
                       <span className="process-name">{process.name}</span>
-                    </button>
+                    </Button>
                   ))}
               </div>
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setProcessOpen(false)}>{t("routing_dialog_cancel")}</Button>
-              <Button appearance="primary" disabled={!newValue} onClick={() => {
+            </Modal.Body>
+            <Modal.Footer>
+              <Button onPress={() => setProcessOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
+              <Button
+                isDisabled={!newValue}
+                onPress={() => {
                 setActiveType("process");
                 setProcessOpen(false);
                 void addRule(newValue, "process");
-              }}>{text("添加进程规则", "Add process rule")}</Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+              }}
+                size="sm">{text("添加进程规则", "Add process rule")}</Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
 
-      <Dialog open={batchOpen} onOpenChange={(_, data) => !batchApplying && setBatchOpen(data.open)}>
-        <DialogSurface className="routing-batch-dialog glass-surface" data-tone="primary">
-          <DialogBody>
-            <DialogTitle className="routing-batch-title">{text("批量添加分流规则", "Batch add routing rules")}</DialogTitle>
-            <DialogContent>
+      <DialogBackdrop isOpen={batchOpen} onOpenChange={open => !open && closeBatch()}>
+        <Modal.Container size="lg" placement="center">
+          <Modal.Dialog className="routing-batch-dialog">
+
+            <Modal.Header><Modal.Heading className="routing-batch-title">{text("批量添加分流规则", "Batch add routing rules")}</Modal.Heading></Modal.Header>
+            <Modal.Body>
               <div className="routing-batch-intro">
                 <span>{batchType === "process"
                   ? text("每行输入一个进程名，名称中的空格与标点会完整保留。", "Enter one process per line; spaces and punctuation are preserved.")
                   : text("每行输入一项，也支持逗号、分号或空格分隔。", "Enter one value per line, or separate values with commas, semicolons, or spaces.")}</span>
               </div>
               <div className="routing-batch-controls">
-                <label>
-                  <span>{text("规则类型", "Rule type")}</span>
-                  <Dropdown
-                    value={matchLabels[batchType]}
-                    selectedOptions={[batchType]}
-                    onOptionSelect={(_, data) => {
-                      if (!data.optionValue) return;
-                      setBatchType(data.optionValue as MatchType);
-                      setBatchPreview(null);
-                    }}
-                  >
-                    {(Object.keys(matchLabels) as MatchType[]).map((type) => (
-                      <Option key={type} value={type}>{matchLabels[type]}</Option>
-                    ))}
-                  </Dropdown>
-                </label>
-                <label>
-                  <span>{text("出口策略", "Egress policy")}</span>
-                  <Dropdown
-                    value={outboundLabel(batchOutbound)}
-                    selectedOptions={[batchOutbound]}
-                    onOptionSelect={(_, data) => {
-                      if (!data.optionValue) return;
-                      setBatchOutbound(data.optionValue);
-                      setBatchPreview(null);
-                    }}
-                  >
-                    {(outbounds ?? []).map((outbound) => (
-                      <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
-                    ))}
-                  </Dropdown>
-                </label>
+                <Choice label={text("规则类型", "Rule type")} caption={text("规则类型", "Rule type")} value={batchType}
+                  disabled={batchApplying}
+                  items={(Object.keys(matchLabels) as MatchType[]).map(id => ({ id, label: matchLabels[id] }))}
+                  onChange={id => {
+                    setBatchType(id as MatchType);
+                    invalidateBatch();
+                  }} />
+                <Choice label={text("出口策略", "Egress policy")} caption={text("出口策略", "Egress policy")}
+                  disabled={batchApplying} value={batchOutbound} items={egressOptions}
+                  onChange={id => { setBatchOutbound(id); invalidateBatch(); }} />
               </div>
               <label className="routing-batch-editor">
                 <span className="routing-batch-editor-heading">
@@ -1033,20 +1071,19 @@ export function RoutingPage() {
                     `${batchValueCount} ${batchValueCount === 1 ? "value" : "values"}`,
                   )}</small>
                 </span>
-                <Textarea
+                <TextArea
                   autoFocus
-                  resize="vertical"
+                  disabled={batchApplying}
                   value={batchText}
                   placeholder={batchType === "domain"
                     ? "example.com\ncdn.example.com"
                     : batchType === "ip"
                       ? "192.0.2.10\n198.51.100.0/24"
                       : "browser.exe\ngame.exe"}
-                  onChange={(_, data) => {
-                    setBatchText(data.value);
-                    setBatchPreview(null);
-                  }}
-                />
+                  onChange={event => {
+                    setBatchText(event.target.value);
+                    invalidateBatch();
+                  }} />
                 <small className="routing-batch-helper">{batchType === "process"
                   ? text("进程名中的空格和标点会保留；请使用换行或 Tab 分隔。", "Spaces and punctuation in process names are preserved; use line breaks or tabs as separators.")
                   : text("域名和 IP 也可使用空格或 Tab 分隔；单次最多 2000 条。", "Domains and IPs may also be separated by spaces or tabs; up to 2,000 values per batch.")}</small>
@@ -1054,22 +1091,23 @@ export function RoutingPage() {
               {batchPreview && (
                 <div className="routing-batch-preview">
                   <div className="routing-batch-summary">
-                    <Badge appearance="tint" color="success">{text(`新增 ${batchPreview.add_count}`, `${batchPreview.add_count} new`)}</Badge>
-                    <Badge appearance="tint" color="informative">{text(`重复 ${batchPreview.duplicate_count}`, `${batchPreview.duplicate_count} duplicates`)}</Badge>
-                    <Badge appearance="tint" color="warning">{text(`冲突 ${batchPreview.conflict_count}`, `${batchPreview.conflict_count} conflicts`)}</Badge>
-                    <Badge appearance="tint" color={batchPreview.invalid_count > 0 ? "danger" : "subtle"}>{text(`无效 ${batchPreview.invalid_count}`, `${batchPreview.invalid_count} invalid`)}</Badge>
+                    <Chip color="success" variant="soft" size="sm">{text(`新增 ${batchPreview.add_count}`, `${batchPreview.add_count} new`)}</Chip>
+                    <Chip color="default" variant="soft" size="sm">{text(`重复 ${batchPreview.duplicate_count}`, `${batchPreview.duplicate_count} duplicates`)}</Chip>
+                    <Chip color="warning" variant="soft" size="sm">{text(`冲突 ${batchPreview.conflict_count}`, `${batchPreview.conflict_count} conflicts`)}</Chip>
+                    <Chip color={batchPreview.invalid_count > 0 ? "danger" : "default"} variant="soft" size="sm">{text(`无效 ${batchPreview.invalid_count}`, `${batchPreview.invalid_count} invalid`)}</Chip>
                   </div>
                   {batchPreview.conflict_count > 0 && (
-                    <Checkbox
-                      checked={replaceBatchConflicts}
-                      onChange={(_, data) => setReplaceBatchConflicts(Boolean(data.checked))}
-                      label={text("将冲突规则更新为本次选择的出口", "Update conflicting rules to the selected egress")}
-                    />
+                    <Checkbox isDisabled={batchApplying} isSelected={replaceBatchConflicts} onChange={checked => setReplaceBatchConflicts(checked)}>
+                      <Checkbox.Content>
+                        <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                        <Label>{text("将冲突规则更新为本次选择的出口", "Update conflicting rules to the selected egress")}</Label>
+                      </Checkbox.Content>
+                    </Checkbox>
                   )}
                   {batchPreview.invalid_count > 0 && (
-                    <MessageBar intent="error">
-                      <MessageBarBody>{text("请修正无效项后重新检查，当前不会保存任何更改。", "Fix invalid values and check again; no changes will be saved yet.")}</MessageBarBody>
-                    </MessageBar>
+                    <Notice intent="error">
+                      {text("请修正无效项后重新检查，当前不会保存任何更改。", "Fix invalid values and check again; no changes will be saved yet.")}
+                    </Notice>
                   )}
                   {(batchPreview.items ?? []).some((item) => item.status === "invalid" || item.status === "conflict") && (
                     <div className="routing-batch-issues">
@@ -1088,51 +1126,46 @@ export function RoutingPage() {
                   )}
                 </div>
               )}
-            </DialogContent>
-            <DialogActions className="routing-batch-actions">
-              <Button disabled={batchApplying} onClick={() => setBatchOpen(false)}>{t("routing_dialog_cancel")}</Button>
+            </Modal.Body>
+            <Modal.Footer className="routing-batch-actions">
+              <Button isDisabled={batchApplying} onPress={closeBatch} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
               {batchPreview ? (
                 <Button
-                  appearance="primary"
-                  disabledFocusable={batchPreview.invalid_count > 0 || batchApplying || (batchPreview.add_count === 0 && (!replaceBatchConflicts || batchPreview.conflict_count === 0))}
-                  disabled={batchPreview.invalid_count > 0 || batchApplying || (batchPreview.add_count === 0 && (!replaceBatchConflicts || batchPreview.conflict_count === 0))}
-                  icon={batchApplying ? <Spinner size="tiny" /> : <Add20Regular />}
-                  onClick={() => void confirmBatch()}
-                >{text(
-                    `添加 ${batchPreview.add_count + (replaceBatchConflicts ? batchPreview.conflict_count : 0)} 条规则`,
-                    `Add ${batchPreview.add_count + (replaceBatchConflicts ? batchPreview.conflict_count : 0)} rules`,
+                  aria-disabled={cannotSubmitBatch}
+                  onPress={cannotSubmitBatch ? undefined : () => void confirmBatch()}
+                  size="sm">{batchApplying ? <Spinner aria-hidden="true" size="sm" /> : <Plus size={17} />}{text(
+                    `添加 ${batchCount} 条规则`,
+                    batchCount === 1 ? "Add 1 rule" : `Add ${batchCount} rules`,
                   )}</Button>
               ) : (
                 <Button
-                  appearance="primary"
-                  disabledFocusable={batchChecking || batchApplying || !batchText.trim()}
-                  disabled={batchChecking || batchApplying || !batchText.trim()}
-                  icon={batchChecking ? <Spinner size="tiny" /> : <CheckmarkCircle16Regular />}
-                  onClick={() => void previewBatch()}
-                >{text(batchValueCount > 0 ? `预览 ${batchValueCount} 条` : "检查并预览", batchValueCount > 0 ? `Preview ${batchValueCount}` : "Check and preview")}</Button>
+                  aria-disabled={cannotSubmitBatch}
+                  onPress={cannotSubmitBatch ? undefined : () => void previewBatch()}
+                  size="sm">{batchChecking ? <Spinner aria-hidden="true" size="sm" /> : <CircleCheck size={15} />}{text(batchValueCount > 0 ? `预览 ${batchValueCount} 条` : "检查并预览", batchValueCount > 0 ? `Preview ${batchValueCount}` : "Check and preview")}</Button>
               )}
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
 
-      <Dialog open={importPreviewOpen} onOpenChange={(_, data) => !data.open && setImportPreviewOpen(false)}>
-        <DialogSurface>
-          <DialogBody>
-            <DialogTitle>{text("替换当前分流规则？", "Replace current routing rules?")}</DialogTitle>
-            <DialogContent>
+      <DialogBackdrop isOpen={importPreviewOpen} onOpenChange={open => !open && !saving && setImportPreviewOpen(false)}>
+        <Modal.Container size="md" placement="center">
+          <Modal.Dialog>
+
+            <Modal.Header><Modal.Heading>{text("替换当前分流规则？", "Replace current routing rules?")}</Modal.Heading></Modal.Header>
+            <Modal.Body>
               {text(
                 `文件已通过格式、版本和全部规则校验。确认后将用 ${importPreview?.rules?.length ?? 0} 条规则原子替换当前 ${rules.length} 条规则。`,
                 `The file passed format, version, and rule validation. Confirm to atomically replace the current ${rules.length} rules with ${importPreview?.rules?.length ?? 0} imported rules.`,
               )}
-            </DialogContent>
-            <DialogActions>
-              <Button onClick={() => setImportPreviewOpen(false)}>{t("routing_dialog_cancel")}</Button>
-              <Button appearance="primary" onClick={() => void confirmImport()}>{text("确认导入", "Import and replace")}</Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+            </Modal.Body>
+            <Modal.Footer>
+              <Button isDisabled={saving} onPress={() => setImportPreviewOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
+              <Button isDisabled={saving} onPress={() => void confirmImport()} size="sm">{text("确认导入", "Import and replace")}</Button>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
     </main>
   );
 }

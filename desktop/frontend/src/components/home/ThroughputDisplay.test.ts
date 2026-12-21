@@ -18,6 +18,15 @@ describe("traffic history", () => {
     expect(shape.fill).not.toContain("1000.00");
   });
 
+  it("labels the axis in the peak unit without clipping bursts or dividing by zero", () => {
+    const graph = timeline([point(0, 132 * 1024 ** 2)], 60);
+    expect(graph.unit).toBe("MB/s");
+    expect(graph.ticks).toEqual([160, 120, 80, 40, 0]);
+    expect(graph.y(graph.peak)).toBeGreaterThan(0);
+    expect(timeline([point(0, 0, 0)], 30).y(0)).toBe(baseline);
+    expect(timeline([point(0, 1, 1024)], 15).unit).toBe("KB/s");
+  });
+
   it("drops untrustworthy and out-of-order samples without manufacturing a curve", () => {
     const graph = timeline([point(0), point(1, -5), point(2, Infinity), point(8), point(7), point(8), point(40)], 30);
     expect(graph.visible.map(p => p.at)).toEqual([40000]);

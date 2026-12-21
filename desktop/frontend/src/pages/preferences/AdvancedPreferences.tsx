@@ -1,5 +1,5 @@
-import { Button } from "@fluentui/react-components";
-import { ArrowSync20Regular } from "@fluentui/react-icons";
+import { Button } from "@heroui/react";
+import { RefreshCw } from "lucide-react";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow, SettingDropdown, SettingSwitch } from "./Fields";
 
@@ -28,8 +28,12 @@ export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">)
         {unavailableLinks.map(id => <SettingRow key={id} title={id} description={pendingRemoval === id
           ? text("移除会清除这张网卡的聚合选择、权重和出口权限。", "This clears pool membership, weight and permission for this device.")
           : text("设备重新连接后会沿用已保存的配置。", "Saved preferences will apply when this device reconnects.")}>
-          {pendingRemoval === id && <Button appearance="subtle" disabled={saving} onClick={() => setPendingRemoval(undefined)}>{text("取消", "Cancel")}</Button>}
-          <Button disabled={loading || loadFailed || saving} onClick={() => pendingRemoval === id ? void forgetLink(id) : setPendingRemoval(id)}>
+          {pendingRemoval === id && <Button isDisabled={saving} onPress={() => setPendingRemoval(undefined)} variant="ghost" size="sm">{text("取消", "Cancel")}</Button>}
+          <Button
+            isDisabled={loading || loadFailed || saving}
+            onPress={() => pendingRemoval === id ? void forgetLink(id) : setPendingRemoval(id)}
+            variant="secondary"
+            size="sm">
             {pendingRemoval === id ? text("确认移除", "Confirm removal") : text("移除", "Remove")}
           </Button>
         </SettingRow>)}
@@ -67,7 +71,7 @@ export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">)
           <SettingSwitch checked={settings.strict_route} disabled={loading || loadFailed || saving} onChange={(checked) => patchAndSave({ strict_route: checked })} />
         </SettingRow>
         <SettingRow title={t("settings_wfp_repair")} description={wfpStatus || t("settings_wfp_repair_unknown")}>
-          <Button icon={<ArrowSync20Regular />} disabled={loading || loadFailed || saving} onClick={inspectWfp}>{t("settings_wfp_repair_button")}</Button>
+          <Button isDisabled={loading || loadFailed || saving} onPress={inspectWfp} variant="secondary" size="sm"><RefreshCw size={17} />{t("settings_wfp_repair_button")}</Button>
         </SettingRow>
       </SettingGroup>
       <SettingGroup title={text("域名分流", "Domain routing")}>
@@ -78,7 +82,7 @@ export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">)
           <SettingSwitch checked={settings.blocked_domain_expiry} disabled={loading || loadFailed || saving} onChange={(checked) => patchAndSave({ blocked_domain_expiry: checked })} />
         </SettingRow>
         <SettingRow title={t("settings_blocked_domains_manage")} description={t("settings_blocked_domains_manage_hint")}>
-          <Button onClick={onOpenBlockedDomains}>{t("settings_blocked_domains_open")}</Button>
+          <Button onPress={onOpenBlockedDomains} variant="secondary" size="sm">{t("settings_blocked_domains_open")}</Button>
         </SettingRow>
       </SettingGroup>
       <SettingGroup title={text("本地自动化", "Local automation")}>

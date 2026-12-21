@@ -11,6 +11,30 @@ const domainQuarantineUpdateMethod = "domain_quarantine.update"
 
 type engineRequest func(ctx context.Context, method string, params any, target any) error
 
+// Maintenance yields to interactive edits and never retries an old sample
+// after a stop/restart. The next sample will reconcile the current policy.
+func (s *EngineService) reconcileQuarantines(ctx context.Context, generation, token uint64, capabilities []string, telemetry telemetryResult) {
+	select {
+	case s.lifecycleGate <- struct{}{}:
+		defer s.releaseLifecycle()
+	default:
+		return
+	}
+	s.mu.Lock()
+	active := !s.closing && s.runtimeBindingEnabled && generation == s.runtimeGeneration && s.transitionPhase == ""
+	s.mu.Unlock()
+	if !active || ctx.Err() != nil {
+		return
+	}
+	cfg := s.settings.Cached()
+	if !cfg.BlockedDomainBypass {
+		return
+	}
+	step, cancel := context.WithTimeout(ctx, time.Second)
+	defer cancel()
+	syncDomainQuarantines(step, s.client.Request, s.blockedDomains, capabilities, cfg.BlockedDomainExpiry, token, telemetry)
+}
+
 // syncDomainQuarantines brings a running engine and the stored records together
 // after a telemetry sample. The settings page saves the expiry switch directly,
 // so comparing it with the engine's reported policy on every sample also covers

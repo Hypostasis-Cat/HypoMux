@@ -59,6 +59,28 @@ func TestDiagnosticsEvidenceClassification(t *testing.T) {
 	}
 }
 
+func TestBoundDiagnosticToleratesAutomaticMetricFluctuationOnly(t *testing.T) {
+	initial := AdapterView{ID: "link", Address: "192.0.2.1", SourceIPv6: "2001:db8::1", IfIndex: 7, IPv6IfIndex: 8, Operational: true, AutoMetric: true, IPv6AutoMetric: true, Metric: 30, IPv6Metric: 30}
+	next := initial
+	next.Metric, next.IPv6Metric = 55, 55
+	if !diagnosticAdapterUnchanged(initial, []AdapterView{next}) {
+		t.Fatal("automatic Wi-Fi cost invalidated a source-bound probe")
+	}
+	next.IPv6AutoMetric = false
+	if diagnosticAdapterUnchanged(initial, []AdapterView{next}) {
+		t.Fatal("did not detect metric mode change")
+	}
+	initial.IPv6AutoMetric = false
+	if diagnosticAdapterUnchanged(initial, []AdapterView{next}) {
+		t.Fatal("did not detect fixed IPv6 metric edit")
+	}
+	initial = next
+	next.IPv6IfIndex++
+	if diagnosticAdapterUnchanged(initial, []AdapterView{next}) {
+		t.Fatal("did not detect interface renumbering")
+	}
+}
+
 func TestDiagnosticsIPv6SuccessSurvivesIPv4Failure(t *testing.T) {
 	s := newTestDiagnostics(t, &fakeDiagnosticProbe{icmp: icmpProbeResult{Sent: 10, LossRate: 100},
 		egress: func(a AdapterView) diagnosticEgressResult {
@@ -68,7 +90,7 @@ func TestDiagnosticsIPv6SuccessSurvivesIPv4Failure(t *testing.T) {
 			return diagnosticEgressResult{Detail: "v4 timeout"}
 		}})
 	r := s.runAdapter(context.Background(), AdapterView{Address: "192.0.2.1", SourceIPv6: "2001:db8::1"})
-	if r.Status != "available" || !r.BoundTCPOK || r.LossRate != 100 {
+	if r.Status != "available" || !r.BoundTCPOK || r.LossRate != 100 || r.SourceIPv6 != "2001:db8::1" {
 		t.Fatalf("%+v", r)
 	}
 	if r.Checks[4].Level != "warn" || r.Checks[5].Level != "pass" {
@@ -96,18 +118,26 @@ func TestDiagnosticsInvalidatesChangedAdapter(t *testing.T) {
 
 func TestDiagnosticsReservesRunDuringDiscovery(t *testing.T) {
 	s := newTestDiagnostics(t, &fakeDiagnosticProbe{})
+	s.latest = DiagnosticSnapshot{State: "completed", RunID: "previous", Total: 10, Completed: 10, Results: []DiagnosticResult{{Name: "old"}}}
 	entered, release := make(chan struct{}), make(chan struct{})
 	list := s.listAdapters
 	s.listAdapters = func() ([]AdapterView, error) { close(entered); <-release; return list() }
 	done := make(chan struct{})
 	go func() { defer close(done); _, _ = s.Run([]string{"ethernet"}) }()
 	<-entered
+	running := s.Latest()
+	if running.RunID == "" || running.RunID == "previous" || running.Completed != 0 || running.Total != 1 || len(running.Results) != 0 {
+		t.Errorf("previous report leaked into new run: %+v", running)
+	}
 	if _, err := s.Run([]string{"ethernet"}); err == nil {
 		t.Error("accepted overlapping run")
 	}
 	s.Cancel()
 	close(release)
 	<-done
+	if final := s.Latest(); final.State != "cancelled" || final.RunID != running.RunID {
+		t.Errorf("discovery cancellation did not finish the reserved run: %+v", final)
+	}
 }
 
 func newTestDiagnostics(t *testing.T, probe diagnosticProbe) *DiagnosticsService {

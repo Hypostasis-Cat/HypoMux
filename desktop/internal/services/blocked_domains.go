@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 type BlockedDomainEntry struct {
@@ -37,7 +39,7 @@ const (
 type BlockedDomainService struct {
 	mu       sync.Mutex
 	path     string
-	settings *SettingsService
+	settings *config.Store
 	now      func() time.Time
 	entries  map[string]map[string]float64
 	// removals counts manual removals so a telemetry sample requested before
@@ -48,7 +50,7 @@ type BlockedDomainService struct {
 	evictRuntime func(params map[string]any, commit func() error) error
 }
 
-func NewBlockedDomainService(settings *SettingsService) *BlockedDomainService {
+func NewBlockedDomainService(settings *config.Store) *BlockedDomainService {
 	service := &BlockedDomainService{
 		path:     filepath.Join(settingsDirectory(), "blocked_domains.json"),
 		settings: settings,
@@ -75,7 +77,7 @@ func (s *BlockedDomainService) List() (BlockedDomainSnapshot, error) {
 			s.restoreExpiryLocked(changes)
 		}
 	}
-	preferences := s.settings.Get()
+	preferences := s.settings.Cached()
 	snapshot := BlockedDomainSnapshot{
 		Enabled: preferences.BlockedDomainBypass, UseExpiry: preferences.BlockedDomainExpiry,
 		Entries: []BlockedDomainEntry{},
@@ -167,7 +169,7 @@ func (s *BlockedDomainService) ReplaceRuntime(entries []BlockedDomainEntry) erro
 }
 
 func (s *BlockedDomainService) replaceRuntimeLocked(entries []BlockedDomainEntry) error {
-	useExpiry := s.settings.Get().BlockedDomainExpiry
+	useExpiry := s.settings.Cached().BlockedDomainExpiry
 	now := s.now()
 	next := make(map[string]map[string]float64)
 	if !useExpiry {
@@ -264,7 +266,7 @@ func (s *BlockedDomainService) load() error {
 // deadlines are removed, and records made permanent while expiry was disabled
 // get the normal lifetime from now on. It returns what it changed.
 func (s *BlockedDomainService) enforceExpiryLocked() []expiryChange {
-	if !s.settings.Get().BlockedDomainExpiry {
+	if !s.settings.Cached().BlockedDomainExpiry {
 		return nil
 	}
 	current := s.now()

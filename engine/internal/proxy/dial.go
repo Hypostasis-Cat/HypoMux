@@ -26,6 +26,15 @@ func (s *Server) dialUpstream(
 	}
 
 	adapters := channelScheduler.snapshot().Adapters
+	// Bound the entire attempt using the same live channel snapshot as
+	// address-family selection. Startup links can be retired or lack a
+	// newly selected IPv6-only link's NAT64 discovery requirements.
+	budget := s.config.ConnectTimeout
+	for _, adapter := range adapters {
+		budget = max(budget, adapterConnectionBudget(s.config, adapter, targetIP))
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	excluded := make(map[string]struct{}, len(adapters))
 	if targetIP != nil {
 		network := networkForIP("tcp", targetIP)

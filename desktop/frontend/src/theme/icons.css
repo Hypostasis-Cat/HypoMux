@@ -1,0 +1,62 @@
+/* Hue is stable across pages. Contrast comes from the current surface. */
+:root {
+  --symbol-blue: #3476e7;
+  --symbol-cyan: #1385bc;
+  --symbol-teal: #008d82;
+  --symbol-violet: #8053dc;
+  --symbol-indigo: #5968cd;
+  --symbol-amber: #c16e12;
+  --symbol-coral: #d44b67;
+  --symbol-green: #13845b;
+}
+
+:root[data-appearance="dark"] {
+  --symbol-blue: #79afff;
+  --symbol-cyan: #5ec8f3;
+  --symbol-teal: #39cfb9;
+  --symbol-violet: #b89aff;
+  --symbol-indigo: #a5adff;
+  --symbol-amber: #ffb961;
+  --symbol-coral: #ff899c;
+  --symbol-green: #58dba4;
+}
+
+.compact-navigation .lucide-layers { color: var(--symbol-blue); }
+.compact-navigation .lucide-activity { color: var(--symbol-teal); }
+.compact-navigation .lucide-waypoints { color: var(--symbol-violet); }
+.compact-navigation .lucide-layout-grid { color: var(--symbol-cyan); }
+.compact-navigation .lucide-gauge { color: var(--symbol-amber); }
+.compact-navigation .lucide-settings-2 { color: var(--symbol-indigo); }
+.compact-navigation .lucide-info { color: var(--symbol-blue); }
+
+.titlebar .sidebar-toggle, .window-minimise .lucide { color: var(--symbol-indigo); }
+.window-zoom .lucide { color: var(--symbol-teal); }
+.window-close:not(:hover, :active) .lucide { color: var(--symbol-coral); }
+
+/* Keep HeroUI's selected indicators and filled buttons legible on custom accents. */
+:where(.button--secondary, .button--ghost, .button--tertiary, .hm-segment, .tabs__tab, .local-art,
+  .toolbox-tile-footer, .hm-choice) .lucide {
+  color: var(--symbol, var(--symbol-blue));
+}
+:where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) {
+  & :is(.lucide-sun, .lucide-folder-open, .lucide-triangle-alert, .lucide-shield-alert) { --symbol: var(--symbol-amber); }
+  & :is(.lucide-moon, .lucide-terminal, .lucide-code-xml, .lucide-list-filter, .lucide-monitor) { --symbol: var(--symbol-indigo); }
+  & :is(.lucide-image-plus, .lucide-pipette, .lucide-gamepad-2, .lucide-list-tree, .lucide-rotate-ccw, .lucide-arrow-up) { --symbol: var(--symbol-violet); }
+  & :is(.lucide-activity, .lucide-wifi, .lucide-messages-square, .lucide-plug, .lucide-play) { --symbol: var(--symbol-teal); }
+  & :is(.lucide-cloud, .lucide-app-window, .lucide-refresh-cw, .lucide-rotate-cw) { --symbol: var(--symbol-cyan); }
+  & :is(.lucide-circle-check, .lucide-save) { --symbol: var(--symbol-green); }
+  & :is(.lucide-trash-2, .lucide-circle-alert, .lucide-square) { --symbol: var(--symbol-coral); }
+}
+
+.hotspot-section-heading .lucide-smartphone { color: var(--symbol-indigo); }
+.session-bar .lucide-info { color: var(--symbol-cyan); }
+.hm-choice .select__indicator, .hm-search .search-field__search-icon { color: var(--symbol-indigo); }
+.app-shell .connection-process-icon {
+  color: var(--symbol-blue);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.connection-process-icon:has(.lucide-gamepad-2) { color: var(--symbol-violet); }
+.connection-process-icon:has(.lucide-messages-square) { color: var(--symbol-teal); }
+.connection-process-icon:has(.lucide-terminal) { color: var(--symbol-indigo); }
+.connection-process-icon:has(.lucide-cloud, .lucide-app-window) { color: var(--symbol-cyan); }
+.connection-process-icon .lucide { color: inherit; }

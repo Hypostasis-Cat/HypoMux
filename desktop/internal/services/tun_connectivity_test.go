@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 func TestAggregationAlternativesResolveAllDomainsAndTryBackupIP(t *testing.T) {
@@ -469,7 +471,7 @@ func TestRejectDefaultOutboundDiscountsOnlyTUNDataPath(t *testing.T) {
 	if _, err := discountRejectedTUNDataPath(failing, failing.failure(), "aggregation"); err == nil {
 		t.Fatal("a data-path failure must still be reported when unmatched traffic is not rejected")
 	}
-	report, err := discountRejectedTUNDataPath(failing, failing.failure(), OutboundReject)
+	report, err := discountRejectedTUNDataPath(failing, failing.failure(), routing.OutboundReject)
 	if err != nil {
 		t.Fatalf("global reject made the expected data-path refusal a connectivity failure: %v", err)
 	}
@@ -483,7 +485,7 @@ func TestRejectDefaultOutboundDiscountsOnlyTUNDataPath(t *testing.T) {
 		{Stage: "aggregation_data", Error: "socks unreachable"},
 		{Stage: "tun_data_path", Error: "curl: connection refused"},
 	}}
-	if _, err := discountRejectedTUNDataPath(broken, broken.failure(), OutboundReject); err == nil {
+	if _, err := discountRejectedTUNDataPath(broken, broken.failure(), routing.OutboundReject); err == nil {
 		t.Fatal("global reject must not hide a broken aggregation channel")
 	}
 }

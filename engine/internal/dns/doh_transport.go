@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"sync"
 	"time"
 )
 
@@ -17,15 +18,53 @@ type dohPoolKey struct {
 }
 
 type dohPoolEntry struct {
-	transport *http.Transport
+	transport *dohTransport
 	used      uint64
+}
+
+// net/http can continue a dial after its original request is canceled, so a
+// concurrent request may reuse it. Share the setup lifetime among requests
+// waiting for headers on this binding only. Cancel abandoned TCP/TLS work as
+// soon as the last waiter leaves, without closing established streams.
+type dohTransport struct {
+	*http.Transport
+	root    context.Context
+	mu      sync.Mutex
+	waiters int
+	setup   context.Context
+	cancel  context.CancelFunc
+}
+
+func (t *dohTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	t.mu.Lock()
+	if t.waiters == 0 {
+		t.setup, t.cancel = context.WithCancel(t.root)
+	}
+	t.waiters++
+	t.mu.Unlock()
+	defer func() {
+		t.mu.Lock()
+		t.waiters--
+		if t.waiters == 0 {
+			t.cancel()
+			t.setup, t.cancel = nil, nil
+		}
+		t.mu.Unlock()
+	}()
+	return t.Transport.RoundTrip(req)
+}
+
+func (t *dohTransport) setupContext() context.Context {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.setup
 }
 
 // Each transport has exactly one source binding and one configured endpoint.
 // Never inherit HTTP_PROXY/HTTPS_PROXY or the system's default DNS/dialer.
-func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *http.Transport {
+func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *dohTransport {
 	binding.DNSServers = append([]string(nil), binding.DNSServers...)
-	transport := &http.Transport{
+	transport := &dohTransport{root: r.root, Transport: &http.Transport{
 		TLSClientConfig:        &tls.Config{MinVersion: tls.VersionTLS12, ServerName: endpoint.Host},
 		ForceAttemptHTTP2:      true,
 		MaxIdleConns:           2,
@@ -34,18 +73,19 @@ func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *http.Tra
 		IdleConnTimeout:        30 * time.Second,
 		MaxResponseHeaderBytes: 16 * 1024,
 		DisableCompression:     true,
-	}
+	}}
 	transport.DialTLSContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
-		// net/http may keep a dial alive for another waiting request after the
-		// initiating request is cancelled. Bound setup independently, and stop
-		// both TCP and TLS immediately when this resolver's root is cancelled.
-		ctx, cancel := context.WithTimeout(ctx, r.config.QueryTimeout)
-		stop := context.AfterFunc(r.root, cancel)
-		defer stop()
-		defer cancel()
-		if err := r.root.Err(); err != nil {
+		setup := transport.setupContext()
+		if setup == nil {
+			return nil, context.Canceled
+		}
+		if err := setup.Err(); err != nil {
 			return nil, err
 		}
+		ctx, cancel := context.WithTimeout(ctx, r.config.QueryTimeout)
+		stop := context.AfterFunc(setup, cancel)
+		defer stop()
+		defer cancel()
 		if !supportsEndpoint(binding, endpoint.IP) {
 			return nil, fmt.Errorf("DoH endpoint has no matching source address")
 		}
@@ -63,7 +103,7 @@ func (r *Resolver) newDoHTransport(binding Binding, endpoint Endpoint) *http.Tra
 	return transport
 }
 
-func (r *Resolver) doHTransport(binding Binding, endpoint Endpoint) (*http.Transport, error) {
+func (r *Resolver) doHTransport(binding Binding, endpoint Endpoint) (*dohTransport, error) {
 	r.dohMu.Lock()
 	defer r.dohMu.Unlock()
 	if err := r.root.Err(); err != nil {

@@ -4,7 +4,7 @@
 
 ## 双卡退化修正：有界份额自适应（当前实现）
 
-用户明确要求只修复新增自适应策略，原“最大速度优先”轮询保持原行为。临时的永久轮询保护已替换为独立的有界份额控制器 `adaptive_allocation.go`；原轮询选卡代码未改动。
+此次修复仅涉及新增的自适应策略。独立的有界份额控制器 `adaptive_allocation.go` 替代了临时的永久轮询保护，原“最大速度优先”的轮询选卡逻辑保持不变。
 
 - 冷启动至少 15 秒均匀分配。TCP 每张候选卡在窗口内至少有两条传输超过 64 KiB 的连接才允许学习份额；UDP 使用独立采样表，每张候选卡至少有一条超过 64 KiB 的下载流，以适应 QUIC 多路复用。正在拨号、空闲 keep-alive 和明显客户端背压不作为充分需求。已结束连接的窗口剩余字节仍计入速率，持续至少 200 ms 且传输了 64 KiB 才计入结束传输数。
 - 在连续五个有效采样窗口中，至少发生 `max(4, 候选卡数)` 次自然选卡，才允许更新比例。没有连接更替时，不把旧长连接的速度变化当成新分配的效果。
@@ -81,7 +81,7 @@
 | `engine/internal/api/v1/types.go` | `Capabilities()` 为方法列表 | 增加 hello 的 `scheduling_strategies` 字段，不混入伪方法 |
 | `protocol/v1/manifest.json`、fixtures | 测试要求方法与能力一一对应 | 补策略字段契约与新旧 hello fixture |
 | `desktop/internal/services/scheduling.go` | Core 更新后持久化，失败恢复旧配置 | 策略贯穿完整事务；恢复失败显示实际状态待同步 |
-| `desktop/internal/services/settings.go`、`engine.go`、`adapters.go` | 保存和启动均依赖 weighted | 显式字段贯穿设置、两种模式启动和运行状态 |
+| `desktop/internal/config/scheduling.go`、`desktop/internal/services/scheduling.go`、`desktop/internal/services/engine_start.go` | 保存和启动均依赖 weighted | 显式字段贯穿设置、两种模式启动和运行状态 |
 | `desktop/frontend/src/components/home/schedulingStrategies.ts` | UI ID 映射为布尔值 | 根据核心支持情况显示真实策略，更新绑定及测试 |
 
 ## 3. 决策模型

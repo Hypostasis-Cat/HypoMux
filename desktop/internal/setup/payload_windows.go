@@ -56,10 +56,7 @@ func verifyPayloadIntegrity(payloadDir, expected string, machine bool) error {
 			return fmt.Errorf("payload digest for %q: %w", name, err)
 		}
 		source := filepath.Join(payloadDir, name)
-		if err := checkPlainPayloadFile(source); err != nil {
-			return fmt.Errorf("payload %q: %w", name, err)
-		}
-		actual, err := hashFile(source)
+		actual, err := hashStagedPayload(source)
 		if err != nil {
 			return fmt.Errorf("payload %q: %w", name, err)
 		}
@@ -96,24 +93,32 @@ func checkDigestHex(digest string) error {
 	return nil
 }
 
-func checkPlainPayloadFile(path string) error {
+// Inspect and hash the same handle. The staging directory is protected
+// separately. Refuse a link even if its current contents match the manifest.
+func hashStagedPayload(path string) (string, error) {
 	wide, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return err
+		return "", err
 	}
-	attrs, err := windows.GetFileAttributes(wide)
+	handle, err := windows.CreateFile(wide, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
 	if err != nil {
-		return err
+		return "", err
 	}
-	if attrs&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
-		return errors.New("linked payload is not supported")
+	f := os.NewFile(uintptr(handle), path)
+	if f == nil {
+		_ = windows.CloseHandle(handle)
+		return "", errors.New("invalid payload handle")
 	}
-	info, err := os.Lstat(path)
+	defer f.Close()
+	if err := checkPayloadHandle(handle); err != nil {
+		return "", err
+	}
+	info, err := f.Stat()
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !info.Mode().IsRegular() {
-		return errors.New("payload is not a regular file")
+		return "", errors.New("payload is not a regular file")
 	}
-	return nil
+	return hashContents(f)
 }

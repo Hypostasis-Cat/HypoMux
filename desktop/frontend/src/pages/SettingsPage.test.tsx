@@ -9,6 +9,9 @@ import { PageActivity } from "../components/shell/PageActivity";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  migrationStatus: vi.fn(),
+  migrateLegacy: vi.fn(),
+  rollbackLegacy: vi.fn(),
   update: vi.fn(),
   notify: vi.fn(),
   locale: "en",
@@ -28,7 +31,9 @@ vi.mock("../platform/services", () => ({
       get: mocks.get,
       update: mocks.update,
       configPath: async () => "C:\\HypoMux\\settings.json",
-      migrationStatus: async () => ({ legacy_found: false, applied: false, message: "" }),
+      migrationStatus: mocks.migrationStatus,
+      migrateLegacy: mocks.migrateLegacy,
+      rollbackLegacy: mocks.rollbackLegacy,
     },
   },
 }));
@@ -46,7 +51,7 @@ vi.mock("../i18n/i18n", () => ({
 const initial = {
   mode: "tun", language: "en", tun_stack: "system", socks_port: 10800, http_port: 10801,
   system_proxy_takeover: true, strict_route: true, dns_server: "223.5.5.5", dns_policy: "auto",
-  dns_egress_mode: "auto", selected_adapter_ids: [], adapter_weights: {}, routing_rules: [],
+  dns_egress_mode: "auto", selected_adapter_ids: [], adapter_weights: {},
 };
 
 beforeEach(() => {
@@ -54,6 +59,7 @@ beforeEach(() => {
   mocks.locale = "en";
   window.history.replaceState(null, "", "/");
   mocks.get.mockResolvedValue(initial);
+  mocks.migrationStatus.mockResolvedValue({ legacy_found: false, applied: false, message: "" });
   mocks.setSteamCDNEnabled.mockImplementation(async (enabled) => {
     const saved = { ...initial, steam_cdn_enabled: enabled };
     mocks.get.mockResolvedValue(saved);
@@ -92,9 +98,51 @@ it("shows common preferences first and exposes one category at a time", async ()
   expect(screen.queryByRole("switch", { name: "Enable AI features" })).toBeNull();
   await openCategory("Appearance");
   expect(screen.getByRole("tabpanel", { name: "Appearance" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: /^Default background/ })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Theme" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("tab", { name: "Background" }));
+  expect(await screen.findByRole("button", { name: /^Default background/ })).toBeTruthy();
   expect(screen.queryByRole("switch", { name: "Connect Wi-Fi at startup" })).toBeNull();
   expect(new URLSearchParams(window.location.search).get("settingsCategory")).toBe("appearance");
+});
+
+it("keeps unsaved port edits out of migration and rollback", async () => {
+  mocks.migrationStatus.mockResolvedValue({ legacy_found: true, applied: true });
+  render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+  await screen.findByText("Settings synced");
+  await openCategory("Network & DNS");
+  fireEvent.change(screen.getByRole("spinbutton", { name: "SOCKS5" }), { target: { value: "12346" } });
+  await openCategory("Configuration");
+  expect(screen.getByText("Save port and DNS changes before migrating or rolling back.")).toBeTruthy();
+  for (const name of ["Migrate legacy settings", "Rollback"]) {
+    expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect((await screen.findByRole("spinbutton", { name: "SOCKS5" }) as HTMLInputElement).value).toBe("12346");
+});
+
+it.each(["migrate", "rollback"])("publishes committed %s before any follow-up read", async action => {
+  const rollingBack = action === "rollback";
+  mocks.migrationStatus.mockResolvedValueOnce({ legacy_found: true, applied: rollingBack })
+    .mockRejectedValueOnce(new Error("status unavailable"));
+  const next = { ...initial, socks_port: 23542 };
+  const commit = rollingBack ? mocks.rollbackLegacy : mocks.migrateLegacy;
+  commit.mockResolvedValue(next);
+  const changed = vi.fn();
+  window.addEventListener("hypomux:config-changed", changed, { once: true });
+  render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+  await screen.findByText("Settings synced");
+  await openCategory("Configuration");
+  fireEvent.click(screen.getByRole("button", { name: rollingBack ? "Rollback" : "Migrate legacy settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: rollingBack ? "Confirm rollback" : "Confirm migration" }));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({
+    title: rollingBack ? "Migration rolled back" : "Legacy settings migrated", intent: "success",
+  }));
+  await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Failed to load settings" })));
+  expect(mocks.notify).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Configuration migration failed" }));
+  await openCategory("Network & DNS");
+  expect((screen.getByRole("spinbutton", { name: "SOCKS5" }) as HTMLInputElement).value).toBe("23542");
 });
 
 it("opens a linked category and restores category navigation with browser back", async () => {
@@ -116,7 +164,7 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    const control = screen.getByRole("combobox", { name: "Global default rule" });
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
     expect(control.textContent).toContain("Multi-adapter aggregation (default)");
     expect(screen.getByText(/Traffic that matches no manual rule/).textContent).toContain("next time TUN starts");
     for (const [label, value] of [["Direct", "direct"], ["Reject connections", "reject"], ["Multi-adapter aggregation (default)", "aggregation"]]) {
@@ -142,7 +190,7 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={adapters} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    const control = screen.getByRole("combobox", { name: "Global default rule" });
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
     expect(control.textContent).toContain("Unavailable adapter · old");
     expect(screen.getByText(/The saved adapter is disabled or unavailable/)).toBeTruthy();
     expect(mocks.update).not.toHaveBeenCalled();
@@ -161,7 +209,7 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    const control = screen.getByRole("combobox", { name: "Global default rule" });
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
     fireEvent.click(control);
     fireEvent.click(await screen.findByRole("option", { name: "Reject connections" }));
     await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Save failed", message: "Error: disk full", intent: "error" })));
@@ -174,13 +222,13 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("配置已同步");
     await openCategory("高级网络");
-    expect(screen.getByRole("combobox", { name: "全局默认规则" }).textContent).toContain("拒绝连接");
+    expect(screen.getByRole("button", { name: /全局默认规则$/ }).textContent).toContain("拒绝连接");
   });
 
   it("defaults to stable and persists the chosen update channel separately", async () => {
     const view = render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
-    const channel = screen.getByRole("combobox", { name: "Update channel" });
+    const channel = screen.getByRole("button", { name: /Update channel$/ });
     expect(channel.textContent).toContain("Stable");
     fireEvent.click(channel);
     fireEvent.click(await screen.findByRole("option", { name: "Preview (Beta / RC)" }));
@@ -190,7 +238,7 @@ describe("TUN settings", () => {
     mocks.get.mockResolvedValue({ ...initial, update_channel: "preview" });
     view.unmount();
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Update channel" }).textContent).toContain("Preview"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Update channel$/ }).textContent).toContain("Preview"));
   });
   it("shows a recoverable read failure instead of claiming settings are synced", async () => {
     mocks.get.mockRejectedValueOnce(new Error("Temporarily unavailable"));
@@ -271,7 +319,7 @@ describe("TUN settings", () => {
   ])("persists %s and explains that it applies on the next start", async (label, stack) => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Advanced Network");
-    const dropdown = await screen.findByRole("combobox", { name: "TUN stack" });
+    const dropdown = await screen.findByRole("button", { name: /TUN stack$/ });
     await waitFor(() => expect(dropdown.hasAttribute("disabled")).toBe(false));
     expect(dropdown.textContent).toContain("System (default)");
     fireEvent.click(dropdown);
@@ -290,7 +338,7 @@ describe("TUN settings", () => {
     mocks.get.mockResolvedValue({ ...initial, language: "zh", tun_stack: "gvisor" });
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("高级网络");
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "TUN 协议栈" }).textContent).toContain("gVisor（用户态）"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /TUN 协议栈$/ }).textContent).toContain("gVisor（用户态）"));
     expect(screen.getByText("FakeIP 与规则集缓存")).toBeTruthy();
   });
 });
@@ -359,7 +407,7 @@ describe("manual network drafts", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Network & DNS");
     await screen.findByText("Settings synced");
-    fireEvent.click(screen.getByRole("combobox", { name: "DNS resolution policy" }));
+    fireEvent.click(screen.getByRole("button", { name: /DNS resolution policy$/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Custom DoT only" }));
     fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
     expect(await screen.findByText("Add a DoT URL or change the policy.")).toBeTruthy();

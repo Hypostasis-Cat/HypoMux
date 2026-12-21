@@ -1,4 +1,4 @@
-import { Button, Input } from "@fluentui/react-components";
+import { Button, Input } from "@heroui/react";
 import { ProxyChainDialog } from "../../components/ProxyChainDialog";
 import { SettingsAddressList } from "../SettingsAddressList";
 import type { Preferences } from "./usePreferences";
@@ -121,10 +121,18 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
             {(["socks_port", "http_port"] as const).map(key => (
               <div className="settings-port-field" key={key}>
                 <label>{key === "socks_port" ? "SOCKS5" : "HTTP"}
-                  <Input autoComplete="off" disabled={loading || loadFailed} type="number" min={1} max={65534} step={1} name={key}
-                    value={portValues[key]} aria-invalid={networkValidationAttempted && Boolean(portErrors[key])}
+                  <Input
+                    autoComplete="off"
+                    disabled={loading || loadFailed}
+                    type="number"
+                    min={1}
+                    max={65534}
+                    step={1}
+                    name={key}
+                    value={portValues[key]}
+                    aria-invalid={networkValidationAttempted && Boolean(portErrors[key])}
                     aria-describedby={networkValidationAttempted && portErrors[key] ? `${key}-error` : undefined}
-                    onChange={(_, data) => setNetworkDraft(current => ({ ...current, [key]: data.value }))} />
+                    onChange={event => setNetworkDraft(current => ({ ...current, [key]: event.target.value }))} />
                 </label>
                 {networkValidationAttempted && portErrors[key] && <span id={`${key}-error`} className="settings-address-error">{portErrors[key]}</span>}
               </div>
@@ -147,7 +155,7 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
           "Clash、sing-box、v2rayN 等保留系统代理与分流规则，节点连接经 HypoMux 分配到多张网卡，两者不再冲突。",
           "Clash, sing-box, v2rayN and others keep the system proxy and rules while their node connections go through HypoMux across your adapters, so the two no longer conflict.",
         )}>
-          <Button disabled={loading || loadFailed} onClick={() => setProxyChainOpen(true)}>{text("配置联动", "Set up")}</Button>
+          <Button isDisabled={loading || loadFailed} onPress={() => setProxyChainOpen(true)} variant="secondary" size="sm">{text("配置联动", "Set up")}</Button>
         </SettingRow>
       </SettingGroup>
       <ProxyChainDialog

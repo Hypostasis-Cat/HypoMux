@@ -143,10 +143,11 @@ type HealthResult struct {
 }
 
 type StatusResult struct {
-	Engine       engineRuntime.Snapshot `json:"engine"`
-	HostUptimeMS int64                  `json:"host_uptime_ms"`
-	Proxy        *ProxyStatus           `json:"proxy,omitempty"`
-	Tun          *tun.Status            `json:"tun,omitempty"`
+	CleanupPending bool                   `json:"cleanup_pending,omitempty"`
+	Engine         engineRuntime.Snapshot `json:"engine"`
+	HostUptimeMS   int64                  `json:"host_uptime_ms"`
+	Proxy          *ProxyStatus           `json:"proxy,omitempty"`
+	Tun            *tun.Status            `json:"tun,omitempty"`
 }
 
 type ProxyStatus struct {

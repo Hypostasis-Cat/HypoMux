@@ -43,6 +43,23 @@ type contractFixture struct {
 	Message json.RawMessage `json:"message"`
 }
 
+// Capability and event names are discovered by name. Their declaration order
+// is independent of the runtime event sequence and lifecycle ordering.
+func checkProtocolNames(t *testing.T, kind string, documented, compiled []string) {
+	t.Helper()
+	want, got := slices.Clone(compiled), slices.Clone(documented)
+	slices.Sort(want)
+	slices.Sort(got)
+	if !slices.Equal(got, want) {
+		t.Fatalf("manifest %s = %q, compiled = %q", kind, got, want)
+	}
+	for i, name := range got {
+		if name == "" || (i > 0 && name == got[i-1]) {
+			t.Fatalf("empty or duplicate %s name %q", kind, name)
+		}
+	}
+}
+
 func TestManifestMatchesCompiledProtocol(t *testing.T) {
 	var manifest contractManifest
 	readContractJSON(t, "manifest.json", &manifest)
@@ -68,9 +85,7 @@ func TestManifestMatchesCompiledProtocol(t *testing.T) {
 			t.Fatalf("method %q is missing operational semantics", method.Name)
 		}
 	}
-	if !slices.Equal(methods, Capabilities()) {
-		t.Fatalf("manifest methods = %#v, capabilities = %#v", methods, Capabilities())
-	}
+	checkProtocolNames(t, "method", methods, Capabilities())
 
 	wantStates := []string{
 		string(engineRuntime.StateStopped),
@@ -98,9 +113,7 @@ func TestManifestMatchesCompiledProtocol(t *testing.T) {
 			t.Fatalf("event %q is missing delivery semantics", event.Name)
 		}
 	}
-	if !slices.Equal(events, wantEvents) {
-		t.Fatalf("manifest events = %#v, compiled = %#v", events, wantEvents)
-	}
+	checkProtocolNames(t, "event", events, wantEvents)
 	if len(manifest.ErrorCodes) == 0 {
 		t.Fatal("manifest must document structured error codes")
 	}

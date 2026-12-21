@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 import { routingApplyState } from "./routingEffect";
 
 describe("routingApplyState", () => {
-  it("reports a completed hot reload for a running TUN engine", () => {
-    expect(routingApplyState({ restart_required: false }, "running", "tun")).toBe("hot_reloaded");
+  it("distinguishes a published file from a saved draft without implying runtime adoption", () => {
+    expect(routingApplyState({ restart_required: false, published: true }, "running", "tun")).toBe("published");
+    expect(routingApplyState({ restart_required: false }, "running", "tun")).toBe("saved");
+    expect(routingApplyState({ restart_required: true, published: true }, "running", "tun")).toBe("restart_required");
   });
 
   it("preserves a restart requirement for a degraded TUN engine", () => {

@@ -4,10 +4,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
-func testLinkPlan() (AppSettings, []AdapterView) {
-	x := DefaultSettings()
+func testLinkPlan() (config.Profile, []AdapterView) {
+	x := config.Defaults()
 	x.DefaultOutbound = "nic_{B}"
 	x.SelectedAdapterIDs = []string{"{A}"}
 	x.AllowedAdapterIDs = []string{"{A}", "{B}", "{C}"}
@@ -17,6 +20,7 @@ func testLinkPlan() (AppSettings, []AdapterView) {
 		{ID: "{C}", Name: "Idle", Address: "192.0.2.12", Kind: "ethernet", Operational: true, Allowed: true, Metric: 2},
 	}
 }
+
 func TestNetworkPlanBindsDedicatedWithoutPoolingIt(t *testing.T) {
 	x, available := testLinkPlan()
 	plan, err := compileNetwork(x, available, true, "Office", nil)
@@ -32,12 +36,12 @@ func TestNetworkPlanBindsDedicatedWithoutPoolingIt(t *testing.T) {
 		}
 	}
 	x.DefaultOutbound = "aggregation"
-	x.DNSEgressMode = DNSEgressSystem
+	x.DNSEgressMode = config.DNSEgressSystem
 	plan, err = compileNetwork(x, available, true, "Office", nil)
 	if err != nil || plan.dns.Adapter.ID != "{B}" || plan.bypass.Adapter.ID != "{A}" {
 		t.Fatalf("system egress: %+v %v", plan, err)
 	}
-	x.DNSEgressMode = DNSEgressAdapter
+	x.DNSEgressMode = config.DNSEgressAdapter
 	x.DNSAdapterID = "{gone}"
 	available[1].Name = "{gone}"
 	if _, err = compileNetwork(x, available, true, "Pool", nil); err == nil {
@@ -48,6 +52,7 @@ func TestNetworkPlanBindsDedicatedWithoutPoolingIt(t *testing.T) {
 		t.Fatalf("proxy mode inherited TUN: %+v %v", plan, err)
 	}
 }
+
 func TestNetworkPlanAllowsOnlyRealGroups(t *testing.T) {
 	x, available := testLinkPlan()
 	x.DefaultOutbound = "aggregation"
@@ -73,13 +78,14 @@ func TestNetworkPlanAllowsOnlyRealGroups(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
 func TestRevocationChecksOnlyRelevantReferences(t *testing.T) {
 	x, links := testLinkPlan()
-	x.DNSEgressMode = DNSEgressAdapter
+	x.DNSEgressMode = config.DNSEgressAdapter
 	x.DNSAdapterID = "{B}"
-	x.RoutingRules = []RoutingRule{{Outbound: "nic_wifi"}, {Outbound: "nic_{C}", Disabled: true}}
-	x.RuleSets = []RuleSet{{Outbound: "nic_missing"}, {Outbound: "nic_{B}"}}
-	err := checkRevocation(x, "{B}", links)
+	x.RoutingRules = []routing.Rule{{Outbound: "nic_wifi"}, {Outbound: "nic_{C}", Disabled: true}}
+	x.RuleSets = []routing.RuleSet{{Outbound: "nic_missing"}, {Outbound: "nic_{B}"}}
+	err := config.CheckRevocation(x, "{B}", links)
 	if err == nil {
 		t.Fatal("accepted referenced device")
 	}
@@ -88,38 +94,44 @@ func TestRevocationChecksOnlyRelevantReferences(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := checkRevocation(x, "{C}", links); err != nil {
+	if err := config.CheckRevocation(x, "{C}", links); err != nil {
 		t.Fatal(err)
 	}
-	x = DefaultSettings()
+	x = config.Defaults()
 	x.DefaultOutbound = "nic_wifi"
 	links[2].Kind = "wifi"
-	if err := checkRevocation(x, "{B}", links); err != nil {
+	if err := config.CheckRevocation(x, "{B}", links); err != nil {
 		t.Fatal(err)
 	}
 }
+
 func TestChangingAllowedEgressIsExplicitAndDurable(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	cfg := NewSettingsService()
+	cfg := config.New()
 	x, links := testLinkPlan()
 	x.DefaultOutbound = "aggregation"
 	x.SelectedAdapterIDs = append(x.SelectedAdapterIDs, "absent")
-	if err := cfg.commitLocked(x); err != nil {
+	for _, id := range x.AllowedAdapterIDs {
+		if err := cfg.SetEgressAllowed(id, true, links); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := cfg.UpdateSelectedAdapters(x.SelectedAdapterIDs); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.setEgressAllowed("{A}", false, links); err == nil {
+	if err := cfg.SetEgressAllowed("{A}", false, links); err == nil {
 		t.Fatal("revoked a current pool member")
 	}
-	if err := cfg.setEgressAllowed("absent", false, links); err != nil {
+	if err := cfg.SetEgressAllowed("absent", false, links); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.setEgressAllowed("{B}", false, links); err != nil {
+	if err := cfg.SetEgressAllowed("{B}", false, links); err != nil {
 		t.Fatal(err)
 	}
-	if err := cfg.setEgressAllowed("unknown", true, links); err == nil {
+	if err := cfg.SetEgressAllowed("unknown", true, links); err == nil {
 		t.Fatal("invented link")
 	}
-	saved := NewSettingsService().Cached()
+	saved := config.New().Cached()
 	if !slices.Equal(saved.AllowedAdapterIDs, []string{"{A}", "{C}"}) || !slices.Equal(saved.SelectedAdapterIDs, []string{"{A}"}) {
 		t.Fatal(saved)
 	}

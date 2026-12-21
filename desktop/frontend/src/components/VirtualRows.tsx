@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, 
 export type VirtualRow = { key: string; render: () => ReactNode; estimate?: number };
 
 /** Window large lists; measured heights support wrapped labels and expanded groups. */
-export function VirtualRows({ rows, scrollRef }: { rows: VirtualRow[]; scrollRef: RefObject<HTMLDivElement> }) {
+export function VirtualRows({ rows, scrollRef }: { rows: VirtualRow[]; scrollRef: RefObject<HTMLDivElement | null> }) {
   const [viewport, setViewport] = useState({ top: 0, height: 600 });
   const [heights, setHeights] = useState<Map<string, number>>(() => new Map());
   const host = useRef<HTMLDivElement>(null);

@@ -1,12 +1,12 @@
-import { Button } from "@fluentui/react-components";
-import { FolderOpen20Regular } from "@fluentui/react-icons";
+import { Button } from "@heroui/react";
+import { FolderOpen } from "lucide-react";
 import { desktopPlatform } from "../../platform/desktop";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow } from "./Fields";
 
 export function ConfigurationPreferences({ configuration }: Pick<Preferences, "configuration">) {
   const {
-    configPath, saving, migration, setMigrationDialog, setMigrationDialogOpen, text, t,
+    configPath, migrationDisabled, networkDirty, migration, setMigrationDialog, setMigrationDialogOpen, text, t,
   } = configuration;
 
   return (
@@ -14,35 +14,38 @@ export function ConfigurationPreferences({ configuration }: Pick<Preferences, "c
       <SettingGroup title={text("配置管理", "Configuration management")}>
         <SettingRow title={t("settings_config_path")} description={configPath || text("正在读取配置文件位置…", "Reading configuration path…")}>
           <Button
-            icon={<FolderOpen20Regular />}
-            disabled={!configPath}
-            onClick={() => desktopPlatform.openDirectory(configPath.replace(/[\\/][^\\/]+$/, ""))}
-          >
+            isDisabled={!configPath}
+            onPress={() => desktopPlatform.openDirectory(configPath.replace(/[\\/][^\\/]+$/, ""))}
+            variant="secondary"
+            size="sm"><FolderOpen size={17} />
             {text("打开目录", "Open folder")}
           </Button>
         </SettingRow>
         <SettingRow
           title={text("旧版配置迁移与回滚", "Legacy configuration migration and rollback")}
-          description={migration?.message || text("未检测到 HypoMux v2.x 配置", "No HypoMux v2.x configuration was found")}
+          description={networkDirty && (migration?.legacy_found || migration?.applied)
+            ? text("请先保存端口与 DNS 的更改，再迁移或回滚。", "Save port and DNS changes before migrating or rolling back.")
+            : migration?.message || text("未检测到 HypoMux v2.x 配置", "No HypoMux v2.x configuration was found")}
         >
           <div className="migration-actions">
             <Button
-              disabled={!migration?.legacy_found || saving}
-              onClick={() => {
+              isDisabled={!migration?.legacy_found || migrationDisabled}
+              onPress={() => {
                 setMigrationDialog("migrate");
                 setMigrationDialogOpen(true);
               }}
-            >
+              variant="secondary"
+              size="sm">
               {text("迁移旧版配置", "Migrate legacy settings")}
             </Button>
             <Button
-              appearance="subtle"
-              disabled={!migration?.applied || saving}
-              onClick={() => {
+              isDisabled={!migration?.applied || migrationDisabled}
+              onPress={() => {
                 setMigrationDialog("rollback");
                 setMigrationDialogOpen(true);
               }}
-            >
+              variant="ghost"
+              size="sm">
               {text("回滚", "Rollback")}
             </Button>
           </div>

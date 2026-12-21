@@ -19,11 +19,10 @@ func (s *Server) updateDomainQuarantines(request protocol.Request) protocol.Resp
 			return protocol.Failure(request.ID, "invalid_params", "adapter and domain are required", nil)
 		}
 	}
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	if s.proxy == nil {
+	pool := s.core.Proxy()
+	if pool == nil {
 		return protocol.Result(request.ID, proxy.DomainQuarantineUpdateResult{})
 	}
-	s.proxy.UpdateDomainQuarantines(params)
+	pool.UpdateDomainQuarantines(params)
 	return protocol.Result(request.ID, proxy.DomainQuarantineUpdateResult{Applied: true})
 }

@@ -82,9 +82,11 @@ type sidecarRun struct {
 	stderrMu     sync.Mutex
 	lastStderr   string
 
-	cleanupOnce sync.Once
-	cleanupDone chan struct{}
-	cleanupErr  error
+	// waitProcess owns cleanup until done closes. Later Stop calls hold
+	// stopMu and retry only the operations that actually failed.
+	networkClean bool
+	jobClosed    bool
+	cleanupErr   error
 }
 
 type Supervisor struct {
@@ -147,7 +149,7 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 		return s.Status(), err
 	}
 	s.mu.Lock()
-	if s.status.State != StateStopped && s.status.State != StateFailed {
+	if s.run != nil || (s.status.State != StateStopped && s.status.State != StateFailed) {
 		state := s.status.State
 		s.mu.Unlock()
 		return s.Status(), fmt.Errorf("TUN sidecar cannot start from %s", state)
@@ -230,7 +232,6 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 		exited:       make(chan struct{}),
 		containment:  containment,
 		removeConfig: removeStagedConfig,
-		cleanupDone:  make(chan struct{}),
 		generation:   generation,
 		configPath:   normalized.ConfigPath,
 		startedAt:    startedAt,
@@ -303,14 +304,12 @@ func (s *Supervisor) failStartedRun(run *sidecarRun, cause error) (Status, error
 	if s.run == run {
 		status := s.status
 		status.State = StateFailed
-		status.PID = 0
 		status.LastError = cause.Error()
-		if status.ExitedAt == nil {
-			now := time.Now().UTC()
-			status.ExitedAt = &now
+		if stopErr == nil {
+			status.PID = 0
+			s.run = nil
 		}
 		s.status = status
-		s.run = nil
 	}
 	status := s.status
 	s.mu.Unlock()
@@ -397,10 +396,13 @@ func (s *Supervisor) Stop(ctx context.Context) (Status, error) {
 
 	err := s.terminateRun(run, ctx)
 	s.mu.Lock()
-	if s.run == run {
+	if err != nil {
+		s.status.State = StateFailed
+		s.status.LastError = err.Error()
+	} else {
 		s.run = nil
+		s.status = Status{State: StateStopped}
 	}
-	s.status = Status{State: StateStopped}
 	status := s.status
 	s.mu.Unlock()
 	return status, err
@@ -443,7 +445,7 @@ func (s *Supervisor) waitProcess(run *sidecarRun) {
 	}
 	unexpected := !run.intentional.Load()
 	status := Status{
-		State:      StateStopped,
+		State:      StateStopping,
 		Generation: run.generation,
 		PID:        0,
 		StartedAt:  timePointer(run.startedAt),
@@ -462,22 +464,26 @@ func (s *Supervisor) waitProcess(run *sidecarRun) {
 	}
 	s.mu.Unlock()
 
-	cleanupErr := s.cleanupRun(run, context.Background())
-	if cleanupErr != nil {
-		status.LastError = errors.Join(
-			errors.New(status.LastError),
-			fmt.Errorf("TUN cleanup: %w", cleanupErr),
-		).Error()
-		s.mu.Lock()
-		if s.run == run && unexpected {
-			s.status = status
-		}
-		s.mu.Unlock()
+	if run.removeConfig != nil {
+		run.removeConfig()
 	}
-	// A completed run includes its network cleanup. Stop and Activate callers
-	// must never observe a closed done channel while owned routes or the
-	// Wintun device are still being removed.
+	if err := s.cleanupRun(run, context.Background()); err != nil {
+		status.State = StateFailed
+		status.LastError = strings.TrimSpace(status.LastError + "\nTUN cleanup: " + err.Error())
+	} else if !unexpected {
+		status.State = StateStopped
+	}
+	// Publish final status and completion together. A canceled Stop can
+	// leave this run in place while its asynchronous cleanup finishes.
+	s.mu.Lock()
+	if s.run == run {
+		s.status = status
+		if unexpected && run.cleanupErr == nil {
+			s.run = nil
+		}
+	}
 	close(run.done)
+	s.mu.Unlock()
 	if unexpected && !run.intentional.Load() {
 		s.mu.Lock()
 		handler := s.onUnexpected
@@ -498,6 +504,14 @@ func (s *Supervisor) terminateRun(
 	run *sidecarRun,
 	ctx context.Context,
 ) error {
+	select {
+	case <-run.done:
+		if run.cleanupErr != nil {
+			return s.cleanupRun(run, ctx)
+		}
+		return nil
+	default:
+	}
 	// Keep the kill-on-close job alive until sing-box has saved its FakeIP
 	// metadata and exited. Network cleanup is tracked separately by run.done.
 	graceCtx, cancel := context.WithTimeout(ctx, s.stopGrace)
@@ -534,8 +548,8 @@ func (s *Supervisor) terminateRun(
 	case <-ctx.Done():
 		return fmt.Errorf("wait for sing-box stop: %w", ctx.Err())
 	}
-	if err := s.cleanupRun(run, ctx); err != nil {
-		return fmt.Errorf("clean TUN state: %w", err)
+	if run.cleanupErr != nil {
+		return fmt.Errorf("clean TUN state: %w", run.cleanupErr)
 	}
 	return nil
 }
@@ -544,30 +558,17 @@ func (s *Supervisor) cleanupRun(
 	run *sidecarRun,
 	ctx context.Context,
 ) error {
-	run.cleanupOnce.Do(func() {
-		defer close(run.cleanupDone)
-		if run.removeConfig != nil {
-			run.removeConfig()
-		}
-		cleanupCtx, cancel := context.WithTimeout(
-			context.Background(),
-			cleanupTimeout,
-		)
-		run.cleanupErr = s.cleanup(cleanupCtx)
-		cancel()
-		if run.containment != nil {
-			run.cleanupErr = errors.Join(
-				run.cleanupErr,
-				run.containment.Close(),
-			)
-		}
-	})
-	select {
-	case <-run.cleanupDone:
-		return run.cleanupErr
-	case <-ctx.Done():
-		return ctx.Err()
+	var networkErr, jobErr error
+	if !run.networkClean {
+		networkErr = s.cleanupWithTimeout(ctx)
+		run.networkClean = networkErr == nil
 	}
+	if !run.jobClosed && run.containment != nil {
+		jobErr = run.containment.Close()
+		run.jobClosed = jobErr == nil
+	}
+	run.cleanupErr = errors.Join(networkErr, jobErr)
+	return run.cleanupErr
 }
 
 func (s *Supervisor) cleanupWithTimeout(ctx context.Context) error {

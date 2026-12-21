@@ -38,11 +38,11 @@ func (p *windowsProber) ProbeIPv6(source, target [16]byte, ifIndex uint32, paylo
 	runtime.KeepAlive(src)
 	runtime.KeepAlive(dst)
 	runtime.KeepAlive(payload)
-	runtime.KeepAlive(reply)
 	if count == 0 {
 		code := winErrorCode(err)
 		return probeResult{bindError: code == errorNetworkUnreachable || code == errorInvalidNetname, errorCode: code}
 	}
-	result := (*ipv6EchoReply)(unsafe.Pointer(&reply[0]))
-	return probeResult{success: result.Status == ipSuccess, roundTripTimeMS: int(result.RoundTripTime)}
+	result := *(*ipv6EchoReply)(unsafe.Pointer(&reply[0]))
+	runtime.KeepAlive(reply)
+	return probeResult{success: result.Status == ipSuccess, roundTripTimeMS: int(result.RoundTripTime), replyStatus: result.Status}
 }

@@ -23,7 +23,7 @@ func (s *EngineService) HotspotPreferences() (HotspotConfig, error) {
 	if err != nil {
 		return config, errors.New("无法解密热点配置，请重新填写")
 	}
-	if json.Unmarshal(plain, &config) != nil || validateHotspotConfig(config) != nil {
+	if json.Unmarshal(plain, &config) != nil || config.Validate() != nil {
 		return HotspotConfig{SSID: "HypoMux", Band: "auto"}, errors.New("已保存的热点配置无效，请重新填写")
 	}
 	return config, nil
@@ -32,7 +32,7 @@ func (s *EngineService) HotspotPreferences() (HotspotConfig, error) {
 // SaveHotspotPreferences persists settings without reconfiguring a running hotspot. Serialize with
 // lifecycle operations so the atomic-file temporary path has a single writer.
 func (s *EngineService) SaveHotspotPreferences(config HotspotConfig) error {
-	if err := validateHotspotConfig(config); err != nil {
+	if err := config.Validate(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)

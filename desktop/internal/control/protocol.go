@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"time"
 )
 
 const (
@@ -81,9 +82,13 @@ func NewRequest(method string, args ...any) (Request, error) {
 	return req, nil
 }
 
-func (r Request) Validate() error {
+func VersionError() *Error {
+	return Failure("version", "客户端与后台协议不兼容，请使用同一安装包中的程序")
+}
+
+func (r Request) Validate() *Error {
 	if r.Version != Version {
-		return Failure("version", "客户端与后台协议不兼容，请使用同一安装包中的程序")
+		return VersionError()
 	}
 	if r.ID == "" || len(r.ID) > 96 || r.Method == "" || len(r.Method) > 96 || len(r.AgentID) > 96 || len(r.Params) > 16 {
 		return Failure("invalid", "无效的操作标识或参数")
@@ -96,6 +101,16 @@ type Hello struct {
 	Role     Role     `json:"role"`
 	Methods  []string `json:"methods"`
 	MaxFrame int      `json:"max_frame"`
+}
+
+type Operation struct {
+	ID       string          `json:"id"`
+	Method   string          `json:"method"`
+	State    string          `json:"state"`
+	Started  time.Time       `json:"started_at"`
+	Finished *time.Time      `json:"finished_at,omitempty"`
+	Result   json.RawMessage `json:"result,omitempty"`
+	Error    *Error          `json:"error,omitempty"`
 }
 
 // Each subframe is valid JSON. Only large messages use base64 fragment
@@ -133,7 +148,8 @@ func writeFrame(w io.Writer, b []byte) error {
 	return writeAll(w, b)
 }
 
-func writeMessage(w io.Writer, v any) error {
+// WriteMessage encodes one bounded v1 request or response.
+func WriteMessage(w io.Writer, v any) error {
 	b, err := json.Marshal(v)
 	if err != nil {
 		return err
@@ -158,7 +174,8 @@ func writeMessage(w io.Writer, v any) error {
 	return nil
 }
 
-func readMessage(r io.Reader, dst any) error {
+// ReadMessage rejects oversized frames before allocating their bodies.
+func ReadMessage(r io.Reader, dst any) error {
 	var data []byte
 	for i := 0; i <= MaxMessage/chunkSize; i++ {
 		var head [4]byte

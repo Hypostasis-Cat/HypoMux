@@ -2,7 +2,7 @@ import { useEffect, type RefObject } from "react";
 
 // Keep shortcuts local to the visible list. Menus, pickers, dialogs and the
 // input method editor retain their own key handling.
-export function useListShortcuts(active: boolean, search: RefObject<HTMLInputElement>, create?: () => void) {
+export function useListShortcuts(active: boolean, search: RefObject<HTMLInputElement | null>, create?: () => void) {
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {

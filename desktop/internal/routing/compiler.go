@@ -1,0 +1,355 @@
+package routing
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io/fs"
+	"path/filepath"
+	"sort"
+	"strings"
+)
+
+const (
+	ManifestName    = "sing-box-rule-sets.json"
+	ManifestVersion = 3
+	RuleSetVersion  = 3
+
+	ruleSetScopeCustomIP = "custom-ip"
+	ruleSetScopeEarlyIP  = "early-ip"
+	ScopeProcess         = "process"
+	ScopeDomain          = "domain"
+	ScopeIP              = "ip"
+)
+
+type Manifest struct {
+	Version        int      `json:"version"`
+	Outbounds      []string `json:"outbounds"`
+	UsesFakeIP     bool     `json:"uses_fakeip"`
+	CustomPriority bool     `json:"custom_priority"`
+	// ExternalSets lists the external rule-sets the pinned main configuration
+	// declares route rules for. A refresh may only recompose these, because the
+	// main configuration is not rewritten while the engine runs.
+	ExternalSets []Declaration `json:"external_sets,omitempty"`
+}
+
+type File struct {
+	Path string
+	Data []byte
+	Mode fs.FileMode
+}
+
+type singBoxRuleSetBinding struct {
+	Scope    string
+	Outbound string
+	Tag      string
+	Path     string
+}
+
+type Plan struct {
+	UsesFakeIP         bool
+	Definitions        []any
+	EarlyRouteRules    []any
+	UserRouteRules     []any
+	ExternalRouteRules []any
+	PriorityRuleSets   []string
+}
+
+// composeExternalRuleSetFile merges the ingested subscription entries with the
+// concrete matches that outrank the set: manual rules of other outbounds that
+// sort ahead of it, and the entries of higher-ranked subscribed lists. The first
+// match wins at runtime, so without these carve-outs a broad list would swallow
+// its own exceptions.
+func composeExternalRuleSetFile(
+	set RuleSet,
+	higherRanked []RuleSet,
+	manual []routingCandidate,
+	payloads Sources,
+) ([]byte, error) {
+	var manualExclusions []Rule
+	for _, candidate := range manual {
+		if candidate.Disabled || candidate.Outbound == set.Outbound {
+			continue
+		}
+		// Same-scope matches only need to rank ahead; an equal-priority domain or
+		// process rule is the more specific statement of intent. IP matches only
+		// exclude on a strictly higher priority: at equal priority the domain
+		// scope already ranks ahead, and an equal-priority CIDR rule inverted
+		// into a domain list would swallow fake-IP destinations wholesale.
+		ranksAhead := candidate.Priority >= set.Priority
+		if candidate.MatchType == MatchIP {
+			ranksAhead = candidate.Priority > set.Priority
+		}
+		if !ranksAhead {
+			continue
+		}
+		manualExclusions = append(manualExclusions, candidate.Rule)
+	}
+	exclusions := headlessMatches(manualExclusions)
+	for _, other := range higherRanked {
+		if other.Outbound == set.Outbound {
+			continue
+		}
+		for _, rule := range payloads[other.ID] {
+			exclusions = append(exclusions, rule)
+		}
+	}
+	sourceRules := make([]any, 0, len(payloads[set.ID]))
+	for _, rule := range payloads[set.ID] {
+		sourceRules = append(sourceRules, rule)
+	}
+	sourceRules = excluding(sourceRules, exclusions)
+	payload, err := json.MarshalIndent(map[string]any{
+		"version": RuleSetVersion,
+		"rules":   sourceRules,
+	}, "", "  ")
+	if err != nil {
+		return nil, fmt.Errorf("编码外部规则集失败：%w", err)
+	}
+	return append(payload, '\n'), nil
+}
+
+// sortedExternalRuleSets orders the live sets the way the plan references them:
+// by descending priority, ties broken by name so the output stays stable.
+func sortedExternalRuleSets(sets []RuleSet) []RuleSet {
+	sorted := append([]RuleSet(nil), sets...)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		if sorted[i].Priority != sorted[j].Priority {
+			return sorted[i].Priority > sorted[j].Priority
+		}
+		return strings.ToLower(sorted[i].Name) < strings.ToLower(sorted[j].Name)
+	})
+	return sorted
+}
+
+func Outbounds(outbounds []string, rules []Rule, sets []RuleSet) []string {
+	seen := make(map[string]struct{}, len(outbounds)+len(rules))
+	result := make([]string, 0, len(outbounds)+len(rules))
+	for _, outbound := range outbounds {
+		outbound = strings.TrimSpace(outbound)
+		if outbound == "" {
+			continue
+		}
+		if _, exists := seen[outbound]; exists {
+			continue
+		}
+		seen[outbound] = struct{}{}
+		result = append(result, outbound)
+	}
+	// A rule can reference an adapter selected immediately before a save. Keep
+	// its file ready even if an older active manifest did not list it; it will be
+	// referenced after the normal engine restart that applies adapter changes.
+	missing := []string{}
+	for _, rule := range rules {
+		if rule.Disabled {
+			continue
+		}
+		if _, exists := seen[rule.Outbound]; exists {
+			continue
+		}
+		seen[rule.Outbound] = struct{}{}
+		missing = append(missing, rule.Outbound)
+	}
+	// A subscribed list is bound to one outbound as a whole, so it reserves a
+	// file the same way an individual rule does.
+	for _, set := range sets {
+		if _, exists := seen[set.Outbound]; exists {
+			continue
+		}
+		seen[set.Outbound] = struct{}{}
+		missing = append(missing, set.Outbound)
+	}
+	sort.Strings(missing)
+	return append(result, missing...)
+}
+
+func buildSingBoxRuleSetBindings(directory string, outbounds []string) []singBoxRuleSetBinding {
+	bindings := make([]singBoxRuleSetBinding, 0, len(outbounds)*4)
+	for _, scope := range []string{ScopeProcess, ScopeDomain, ScopeIP, ruleSetScopeCustomIP} {
+		for _, outbound := range outbounds {
+			bindings = append(bindings, newSingBoxRuleSetBinding(directory, scope, outbound))
+		}
+	}
+	// These sets are only used inside the process-scoped compatibility rules.
+	// Keep stable files for every adapter so later edits can be hot-reloaded.
+	early := make([]singBoxRuleSetBinding, 0, len(outbounds))
+	for _, outbound := range outbounds {
+		if strings.HasPrefix(outbound, "nic_") {
+			early = append(early, newSingBoxRuleSetBinding(directory, ruleSetScopeEarlyIP, outbound))
+		}
+	}
+	return append(early, bindings...)
+}
+
+func newSingBoxRuleSetBinding(directory, scope, outbound string) singBoxRuleSetBinding {
+	digest := sha256.Sum256([]byte(scope + "\x00" + outbound))
+	suffix := hex.EncodeToString(digest[:8])
+	return singBoxRuleSetBinding{
+		Scope: scope, Outbound: outbound,
+		Tag:  "hypomux-" + scope + "-" + suffix,
+		Path: filepath.Join(directory, scope+"-"+suffix+".json"),
+	}
+}
+
+// Compile derives both the pinned TUN references and all watchable files
+// solely from the supplied facts. A non-nil manifest denotes a refresh of an
+// existing instance. New references must wait for the next full plan.
+func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest) (Plan, []File, error) {
+	outbounds = Outbounds(outbounds, rules, live)
+	bindings := buildSingBoxRuleSetBindings(directory, outbounds)
+	candidates := manualRoutingCandidates(rules)
+	sortCandidates(candidates)
+	overlaps := overlappingRules(candidates)
+	external := sortedExternalRuleSets(live)
+	plan := Plan{
+		UsesFakeIP:         usesFakeIP,
+		Definitions:        make([]any, 0, len(bindings)+len(live)),
+		EarlyRouteRules:    make([]any, 0, len(outbounds)),
+		UserRouteRules:     make([]any, 0, len(outbounds)*3),
+		ExternalRouteRules: make([]any, 0, len(live)),
+	}
+	files := make([]File, 0, len(bindings)+len(live)+1)
+	for _, binding := range bindings {
+		sourceRules := buildSingBoxSourceRules(candidates, overlaps, binding)
+		payload, err := json.MarshalIndent(map[string]any{
+			"version": RuleSetVersion,
+			"rules":   sourceRules,
+		}, "", "  ")
+		if err != nil {
+			return Plan{}, nil, fmt.Errorf("编码 sing-box 规则集失败：%w", err)
+		}
+		payload = append(payload, '\n')
+		files = append(files, File{Path: binding.Path, Data: payload, Mode: 0o600})
+		plan.Definitions = append(plan.Definitions, map[string]any{
+			"type": "local", "tag": binding.Tag, "format": "source", "path": binding.Path,
+		})
+		reference := map[string]any{
+			"rule_set": []string{binding.Tag}, "outbound": binding.Outbound,
+		}
+		if binding.Outbound == OutboundReject {
+			delete(reference, "outbound")
+			reference["action"] = "reject"
+		}
+		if binding.Scope == ruleSetScopeEarlyIP {
+			plan.EarlyRouteRules = append(plan.EarlyRouteRules, reference)
+		} else if binding.Scope == ruleSetScopeCustomIP {
+			// Explicit IP priorities must also take precedence over proxy bypass.
+			plan.PriorityRuleSets = append(plan.PriorityRuleSets, binding.Tag)
+		} else {
+			plan.UserRouteRules = append(plan.UserRouteRules, reference)
+			if binding.Scope == ScopeProcess || binding.Scope == ScopeDomain {
+				plan.PriorityRuleSets = append(plan.PriorityRuleSets, binding.Tag)
+			}
+		}
+	}
+	// The watched external files are recomposed from the ingested payloads, never
+	// rewritten from the subscription itself, so manual-rule carve-outs stay in
+	// sync with every routing edit without a refetch. A rule-set file cannot
+	// reference another rule-set (sing-box rejects the recursion), which is why
+	// the carve-outs are materialized as concrete headless rules and the
+	// rule_set references live only in the pinned main configuration.
+	for index, set := range external {
+		tag, path := BindingPath(directory, set)
+		payload, err := composeExternalRuleSetFile(set, external[:index], candidates, payloads)
+		if err != nil {
+			return Plan{}, nil, err
+		}
+		files = append(files, File{Path: path, Data: payload, Mode: 0o600})
+		plan.Definitions = append(plan.Definitions, map[string]any{
+			"type": "local", "tag": tag, "format": "source", "path": path,
+		})
+		reference := map[string]any{
+			"rule_set": []any{tag}, "outbound": set.Outbound,
+		}
+		if set.Outbound == OutboundReject {
+			delete(reference, "outbound")
+			reference["action"] = "reject"
+		}
+		plan.ExternalRouteRules = append(plan.ExternalRouteRules, reference)
+		// Subscribed lists carry user intent the same way manual rules do, so the
+		// compatibility bypass must yield to them as well.
+		plan.PriorityRuleSets = append(plan.PriorityRuleSets, tag)
+	}
+	if pinned == nil {
+		manifest, err := json.MarshalIndent(Manifest{
+			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP,
+			CustomPriority: true, ExternalSets: Declarations(external),
+		}, "", "  ")
+		if err != nil {
+			return Plan{}, nil, fmt.Errorf("编码 sing-box 规则集清单失败：%w", err)
+		}
+		manifest = append(manifest, '\n')
+		files = append(files, File{
+			Path: filepath.Join(directory, ManifestName), Data: manifest, Mode: 0o600,
+		})
+	} else {
+		// A disabled/deleted set still has a pinned route reference. Empty its
+		// watched file so stale matches cannot steal traffic from remaining sets.
+		active := make(map[string]bool, len(external))
+		for _, set := range external {
+			tag, _ := BindingPath(directory, set)
+			active[tag] = true
+		}
+		for _, record := range pinned.ExternalSets {
+			if active[record.Tag] {
+				continue
+			}
+			if !strings.HasPrefix(record.Tag, "hypomux-ext-") {
+				continue
+			}
+			suffix := strings.TrimPrefix(record.Tag, "hypomux-ext-")
+			if len(suffix) != 16 || strings.Trim(suffix, "0123456789abcdef") != "" {
+				continue
+			}
+			payload, _ := json.Marshal(map[string]any{"version": RuleSetVersion, "rules": []any{}})
+			files = append(files, File{Path: filepath.Join(directory, "ext-"+suffix+".json"), Data: payload, Mode: 0o600})
+		}
+	}
+	return plan, files, nil
+}
+
+// NeedsFakeIP uses only subscriptions whose local sources were actually
+// loaded. Never make a DNS decision from a separate filesystem probe.
+func NeedsFakeIP(policy string, rules []Rule, live []RuleSet) bool {
+	if policy != "off" && policy != "system" || len(live) > 0 {
+		return true
+	}
+	for _, rule := range rules {
+		if !rule.Disabled && rule.MatchType == MatchDomain {
+			return true
+		}
+	}
+	return false
+}
+
+// RestartRequirement reports whether the currently declared references can
+// express this policy. It is independent of the file publisher and OS.
+func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest) (bool, string) {
+	// An older manifest carries no declaration list, so any enabled list is a
+	// change we cannot prove is already in the running configuration. Priority
+	// edits alone stay hot — they only reorder content-level carve-outs — while
+	// membership and outbound bindings change the pinned route rules.
+	if !SameDeclarations(manifest.ExternalSets, Declarations(live)) {
+		return true, "external_ruleset_changed"
+	}
+	available := make(map[string]struct{}, len(manifest.Outbounds))
+	for _, outbound := range manifest.Outbounds {
+		available[outbound] = struct{}{}
+	}
+	for _, rule := range rules {
+		if rule.Disabled {
+			continue
+		}
+		if rule.Priority > 0 && !manifest.CustomPriority {
+			return true, "priority_changed"
+		}
+		if _, ok := available[rule.Outbound]; !ok {
+			return true, "outbound_changed"
+		}
+	}
+	if !manifest.UsesFakeIP && NeedsFakeIP("off", rules, live) {
+		return true, "enable_fakeip"
+	}
+	return false, ""
+}

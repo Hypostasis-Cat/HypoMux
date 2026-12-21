@@ -1,12 +1,17 @@
-import { useEffect, useId, useState } from "react";
-import { DataLine20Regular, Dismiss20Regular } from "@fluentui/react-icons";
+import { IconAction } from "../ui/IconAction";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { Button, Chip, Spinner, Tabs } from "@heroui/react";
+import { ChartSpline, Clock3, Network, Power, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { m } from "motion/react";
 import { useI18n } from "../../i18n/i18n";
-import type { TrafficPoint } from "../../platform/contracts";
+import type { BindingRefresh, TrafficPoint } from "../../platform/contracts";
 import type { EnginePhase } from "../../state/useEngineState";
 import { Rate } from "./ThroughputDisplay";
 import { TrafficGraph } from "./TrafficGraph";
 import type { Interface } from "./InterfaceGlyph";
 import { NetworkStack } from "./NetworkStack";
+import { Panel } from "../ui/Surfaces";
+import { usePageActive } from "../shell/PageActivity";
 
 type Controls = {
   phase: EnginePhase;
@@ -17,78 +22,159 @@ type Controls = {
   history?: TrafficPoint[];
   transitioning: boolean;
   telemetryUnavailable?: boolean;
+  cleanupPending?: boolean;
+  bindingRefresh?: BindingRefresh;
   onToggle: () => void;
+  mode?: ReactNode;
+  strategy?: ReactNode;
+  summary?: ReactNode;
 };
 
 function Elapsed({ since }: { since?: string }) {
+  const active = usePageActive();
   const start = Date.parse(since ?? "");
   const [now, tick] = useState(Date.now);
   useEffect(() => {
-    if (!(start > 0)) return;
+    if (!active || !(start > 0)) return;
+    tick(Date.now());
     const timer = window.setInterval(() => tick(Date.now()), 1000);
     return () => window.clearInterval(timer);
-  }, [start]);
+  }, [active, start]);
   if (!(start > 0)) return <span>—</span>;
   const s = Math.max(0, Math.floor((now - start) / 1000));
   return <time dateTime={`PT${s}S`}>{[Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":")}</time>;
 }
 
+const bindingMessages = {
+  ipv4: ["IPv4 地址已变，正在重连…", "Reconnecting after an IPv4 change…"],
+  ipv6: ["IPv6 地址已变，正在重连…", "Reconnecting after an IPv6 change…"],
+  dns: ["DNS 已变，正在重连…", "Reconnecting after a DNS change…"],
+  selection: ["网卡已恢复，正在重新接入…", "Reconnecting a returning adapter…"],
+  adapter: ["网卡已变，正在重连…", "Reconnecting after a link change…"],
+  waiting: ["等待所选网卡恢复连接…", "Waiting for a selected link…"],
+  retry: ["重连未完成，稍后自动重试", "Reconnection failed. Retrying soon…"],
+} as const;
+
 const stateNames = {
-  stopped: ["聚合已关闭", "Aggregation off"], starting: ["正在连接", "Connecting"],
-  running: ["聚合已开启", "Aggregation on"], degraded: ["部分链路异常", "Degraded"],
+  stopped: ["未启动", "Stopped"], starting: ["正在连接", "Connecting"],
+  running: ["运行中", "Running"], degraded: ["部分链路异常", "Degraded"],
   failed: ["连接失败", "Connection failed"], stopping: ["正在停止", "Stopping"],
 };
 
 export function EngineHero(props: Controls) {
-  const { t, locale } = useI18n();
+  const { locale } = useI18n();
   const en = locale === "en";
   const { links, phase, telemetryUnavailable: stale, transitioning, startedAt, download, upload, history = [] } = props;
   const selectedCount = links.length;
   const [period, setPeriod] = useState(60);
-  const [showHistory, setShowHistory] = useState(false);
+  const [showHistory, setShowHistory] = useState(true);
   const panel = useId();
   const live = phase === "running" || phase === "degraded";
   const starting = phase === "starting";
-  const action = starting ? (en ? "Cancel start" : "取消启动") : phase === "stopping" ? (en ? "Stopping" : "正在停止")
+  const retry = phase === "failed" && props.cleanupPending;
+  const recovery = starting && props.bindingRefresh && bindingMessages[props.bindingRefresh]?.[en ? 1 : 0];
+  const action = recovery ? (en ? "Cancel reconnection" : "取消重连") : starting ? (en ? "Cancel start" : "取消启动") : phase === "stopping" ? (en ? "Stopping" : "正在停止")
+    : retry ? (en ? "Retry network cleanup" : "重试恢复网络设置")
     : live ? (en ? "Stop network service" : "停止网络服务") : (en ? "Start network service" : "启动网络服务");
-  const disabled = phase === "stopping" || (!live && !starting && (!selectedCount || stale || transitioning));
+  const disabled = phase === "stopping" || (!live && !starting && !retry && (!selectedCount || stale || transitioning));
   const ready = selectedCount ? (en ? `${selectedCount} link${selectedCount === 1 ? "" : "s"} ready` : `${selectedCount} 条链路就绪`)
     : (en ? "Enable a link to start" : "请启用至少一条链路");
-  const state = stale ? (en ? "Status unknown" : "状态待确认") : stateNames[phase][en ? 1 : 0];
+  const state = retry ? (en ? "Recovery needed" : "网络待恢复") : stale ? (en ? "Status unknown" : "状态待确认") : recovery ? (en ? "Reconnecting" : "正在重连") : stateNames[phase][en ? 1 : 0];
 
+  const busy = starting || phase === "stopping";
+  const chart = showHistory && live && !stale;
+  const statusColor = stale || phase === "degraded" ? "warning" : phase === "failed" ? "danger"
+    : busy ? "accent" : live ? "success" : "default";
+  const buttonText = recovery && en ? "Cancel" : busy ? action : retry ? (en ? "Retry cleanup" : "重试恢复") : live ? (en ? "Stop" : "停止聚合") : (en ? "Start" : "启动聚合");
+  const switchView = showHistory ? (en ? "Hide history" : "收起趋势") : (en ? "Traffic history" : "查看速率趋势");
+  const metrics = (
+    <div className="speed-readings">
+      <Rate direction="down" rate={download} unavailable={!!stale} />
+      <Rate direction="up" rate={upload} unavailable={!!stale} />
+    </div>
+  );
   return (
-    <section className="control-deck" aria-label={t("home_engine_control")} data-phase={phase} data-live={live && !stale}>
-      <div className="session-overview">
-        <div className="session-switch">
-          <h1 role="status" key={state} className="motion-inline-swap">{state}</h1>
-          <button type="button" className="power-control" title={action} aria-pressed={live}
-            aria-label={action} aria-busy={transitioning} data-pending={starting || phase === "stopping"}
-            onClick={props.onToggle} disabled={disabled}><span /></button>
-        </div>
-        <div className="session-caption">
-          {stale ? "—" : live ? <>
-            <span>{en ? `${selectedCount} active link${selectedCount === 1 ? "" : "s"}` : `${selectedCount} 条链路参与聚合`}</span>
-            <Elapsed since={startedAt} />
-          </> : starting ? (en ? "Click again to cancel" : "再次点击可取消") : phase === "stopping" ? (en ? "Please wait" : "请稍候") : ready}
-        </div>
-        <div className="speed-readings">
-          <Rate direction="down" rate={download} unavailable={!!stale} />
-          <Rate direction="up" rate={upload} unavailable={!!stale} />
-        </div>
-        {live && !stale && <button className="history-toggle" aria-expanded={showHistory} aria-controls={panel}
-          onClick={() => setShowHistory(!showHistory)}>
-          {showHistory ? <Dismiss20Regular /> : <DataLine20Regular />}
-          {showHistory ? (en ? "Hide history" : "收起趋势") : (en ? "Traffic history" : "查看速率趋势")}
-        </button>}
-      </div>
-      <div className="session-art" id={panel}>
-        {showHistory && live && !stale ? <div className="session-history">
-          <div className="history-range" role="group" aria-label={en ? "Time span" : "图表时间范围"}>
-            {[15, 30, 60].map(n => <button key={n} type="button" aria-pressed={period === n}
-              onClick={() => setPeriod(n)}>{n}{en ? "s" : " 秒"}</button>)}
+    <section className="control-deck" aria-label={en ? "Network service" : "网络服务控制"} data-phase={phase}>
+      <header className="session-heading">
+        <div className="session-identity">
+          <h1>{en ? "Aggregation" : "网络聚合"}</h1>
+          <div className="session-state" role="status">
+            <Chip className="session-chip" key={state} size="sm" variant="soft" color={statusColor}>
+              {busy ? <Spinner size="sm" /> : <i aria-hidden="true" />}{state}
+            </Chip>
           </div>
-          <TrafficGraph seconds={period} samples={history} />
-        </div> : <NetworkStack links={links} />}
+          {live && !stale && startedAt && (
+            <span className="session-elapsed" title={en ? "Session duration" : "运行时长"}>
+              <Clock3 size={14} aria-hidden="true" /><Elapsed since={startedAt} />
+            </span>
+          )}
+        </div>
+        {props.summary}
+      </header>
+      <div className="session-layout">
+        <Panel className="traffic-card" aria-label={en ? "Network overview" : "网络概览"}>
+          {live || stale ? (
+            <Tabs className="traffic" selectedKey={String(period)} onSelectionChange={key => setPeriod(Number(key))}>
+              <div className="session-overview">
+                {metrics}
+                {live && !stale && (
+                  <div className="history-actions">
+                    {showHistory && (
+                      <Tabs.ListContainer className="history-range">
+                        <Tabs.List aria-label={en ? "Time span" : "图表时间范围"}>
+                          {[15, 30, 60].map(n => (
+                            <Tabs.Tab key={n} id={String(n)}>
+                              {n}{en ? "s" : " 秒"}<Tabs.Indicator />
+                            </Tabs.Tab>
+                          ))}
+                        </Tabs.List>
+                      </Tabs.ListContainer>
+                    )}
+                    <IconAction className="history-toggle" label={switchView}
+                      aria-expanded={chart} aria-controls={panel} onPress={() => setShowHistory(shown => !shown)}>
+                      {showHistory ? <Network size={16} /> : <ChartSpline size={17} />}
+                    </IconAction>
+                  </div>
+                )}
+              </div>
+              <div id={panel} className="traffic-content">
+                {chart && (
+                  <Tabs.Panel className="plot-panel" id={String(period)}>
+                    <TrafficGraph seconds={period} samples={history} />
+                  </Tabs.Panel>
+                )}
+                {!showHistory && !stale && <NetworkStack links={links} />}
+                {stale && (
+                  <p className="traffic-unavailable">
+                    <ChartSpline size={22} aria-hidden="true" />
+                    {en ? "Waiting for live statistics" : "等待实时统计恢复"}
+                  </p>
+                )}
+              </div>
+            </Tabs>
+          ) : (
+            <div className="session-idle" data-ready={selectedCount > 0}>
+              {retry ? <ShieldAlert className="recovery-symbol" size={32} aria-hidden="true" /> : <NetworkStack links={links} />}
+              <h2 key={retry ? "recovery" : ready} aria-live="polite">
+                {retry ? (en ? "Restore network settings before starting." : "请先恢复网络设置，再启动聚合") :
+                  recovery || (starting ? (en ? "Connecting selected links…" : "正在接入所选链路…") :
+                  phase === "stopping" ? (en ? "Stopping aggregation…" : "正在停止聚合…") : ready)}
+              </h2>
+            </div>
+          )}
+        </Panel>
+        <Panel className="session-controls" aria-label={en ? "Aggregation controls" : "聚合控制"}>
+          {props.mode}
+          {props.strategy}
+          <Button className="power-control" variant={live ? "danger-soft" : "primary"}
+            aria-label={action} aria-busy={busy} isDisabled={disabled} onPress={props.onToggle}>
+            <m.span key={phase} aria-hidden="true" className="power-glyph" initial={{ rotate: -25, scale: .88 }}
+              animate={{ rotate: 0, scale: 1 }}>
+              {starting ? <X size={18} /> : phase === "stopping" ? <Spinner size="sm" /> : retry ? <RotateCcw size={18} /> : <Power size={18} />}
+            </m.span>
+            {buttonText}
+          </Button>
+        </Panel>
       </div>
     </section>
   );

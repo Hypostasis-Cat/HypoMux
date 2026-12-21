@@ -7,6 +7,7 @@ import (
 	"net"
 	"unsafe"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/processes"
 	"golang.org/x/sys/windows"
 )
 
@@ -63,7 +64,7 @@ func resolveConnectionProcesses(connections []connectionTelemetry) map[uint64]st
 		}
 		name, exists := processCache[row.OwningPID]
 		if !exists {
-			name = processImageName(row.OwningPID)
+			name = processes.ImageName(row.OwningPID)
 			processCache[row.OwningPID] = name
 		}
 		for _, id := range ids {
@@ -105,18 +106,4 @@ func tcpOwnerRows() []tcpRowOwnerPID {
 func networkPort(value uint32) uint16 {
 	port := uint16(value)
 	return port<<8 | port>>8
-}
-
-func processImageName(pid uint32) string {
-	handle, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
-	if err != nil {
-		return ""
-	}
-	defer windows.CloseHandle(handle)
-	buffer := make([]uint16, 32768)
-	size := uint32(len(buffer))
-	if err := windows.QueryFullProcessImageName(handle, 0, &buffer[0], &size); err != nil {
-		return ""
-	}
-	return windows.UTF16ToString(buffer[:size])
 }

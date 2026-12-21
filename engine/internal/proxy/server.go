@@ -40,6 +40,7 @@ type Server struct {
 	listeners                 []net.Listener
 	endpoints                 Endpoints
 	running                   bool
+	drained                   chan struct{}
 	wg                        sync.WaitGroup
 	dnsFallbackHandler        func(dns.FallbackEvent)
 	connectFailureHandler     func(string)
@@ -156,6 +157,17 @@ func (s *Server) Start() (Endpoints, error) {
 		return s.endpoints, nil
 	}
 
+	if s.drained != nil {
+		select {
+		case <-s.drained:
+			if len(s.listeners) != 0 {
+				return Endpoints{}, errors.New("proxy still owns listeners from the previous run")
+			}
+			s.drained = nil
+		default:
+			return Endpoints{}, errors.New("proxy is still stopping")
+		}
+	}
 	s.ctx, s.cancel = context.WithCancel(context.Background())
 	resolver, err := dns.New(s.ctx, s.config.DNS, s.dialDNS)
 	if err != nil {
@@ -165,12 +177,6 @@ func (s *Server) Start() (Endpoints, error) {
 	resolver.SetFallbackHandler(s.dnsFallbackHandler)
 	s.resolver = resolver
 	s.cdn = newSteamCDN(s.ctx, s.config.SteamCDNEnabled)
-	s.wg.Add(1)
-	go func(ctx context.Context) { defer s.wg.Done(); s.scheduler.latency.run(ctx, s.scheduler) }(s.ctx)
-	s.wg.Add(1)
-	go func(ctx context.Context) { defer s.wg.Done(); s.performance.run(ctx) }(s.ctx)
-	s.wg.Add(1)
-	go func(ctx context.Context) { defer s.wg.Done(); s.udpPerformance.run(ctx) }(s.ctx)
 
 	if len(s.config.Channels) > 0 {
 		return s.startChannelListeners()
@@ -193,7 +199,7 @@ func (s *Server) Start() (Endpoints, error) {
 		SOCKS: socks.Addr().String(),
 		HTTP:  httpListener.Addr().String(),
 	}
-	s.running = true
+	s.startWorkers()
 	s.wg.Add(2)
 	go s.acceptLoop(socks, "socks5", "")
 	go s.acceptLoop(httpListener, "http", "")
@@ -224,7 +230,7 @@ func (s *Server) startChannelListeners() (Endpoints, error) {
 	}
 	s.listeners = listeners
 	s.endpoints = Endpoints{Channels: endpoints}
-	s.running = true
+	s.startWorkers()
 	for index, listener := range listeners {
 		channel := s.config.Channels[index].Name
 		s.wg.Add(1)
@@ -233,38 +239,61 @@ func (s *Server) startChannelListeners() (Endpoints, error) {
 	return s.endpoints, nil
 }
 
+// Called under mu, only once all listeners have been acquired.
+func (s *Server) startWorkers() {
+	s.running = true
+	s.wg.Add(1)
+	go func(ctx context.Context) { defer s.wg.Done(); s.scheduler.latency.run(ctx, s.scheduler) }(s.ctx)
+	s.wg.Add(1)
+	go func(ctx context.Context) { defer s.wg.Done(); s.performance.run(ctx) }(s.ctx)
+	s.wg.Add(1)
+	go func(ctx context.Context) { defer s.wg.Done(); s.udpPerformance.run(ctx) }(s.ctx)
+}
+
 func (s *Server) Stop(ctx context.Context) error {
 	s.mu.Lock()
-	if !s.running {
+	first := s.running
+	if first {
+		s.running = false
+		s.drained = make(chan struct{})
+		if s.cancel != nil {
+			s.cancel()
+		}
+	}
+	drained := s.drained
+	if drained == nil {
 		s.mu.Unlock()
 		return nil
 	}
-	s.running = false
-	if s.cancel != nil {
-		s.cancel()
-	}
-	listeners := append([]net.Listener(nil), s.listeners...)
-	s.listeners = nil
-	s.mu.Unlock()
-
+	// A failed Close can leave Accept blocked. Keep that listener for a
+	// retry, but never start a second waiter or reuse wg before it drains.
 	var closeErrors []error
-	for _, listener := range listeners {
+	var remaining []net.Listener
+	for _, listener := range s.listeners {
 		if err := listener.Close(); err != nil && !errors.Is(err, net.ErrClosed) {
 			closeErrors = append(closeErrors, err)
+			remaining = append(remaining, listener)
 		}
 	}
-	s.registry.CloseAll()
-	done := make(chan struct{})
-	go func() {
-		s.wg.Wait()
-		close(done)
-	}()
+	s.listeners = remaining
+	s.mu.Unlock()
+
+	if first {
+		s.registry.CloseAll()
+		go func() {
+			s.wg.Wait()
+			close(drained)
+		}()
+	}
+	if err := errors.Join(closeErrors...); err != nil {
+		return err
+	}
 	select {
-	case <-done:
+	case <-drained:
+		return nil
 	case <-ctx.Done():
 		return fmt.Errorf("stop proxy: %w", ctx.Err())
 	}
-	return errors.Join(closeErrors...)
 }
 
 func (s *Server) Running() bool {
@@ -514,18 +543,19 @@ func (s *Server) handleClient(protocol string, client net.Conn, session *connect
 	_ = adapter
 }
 
-func (s *Server) connect(session *connection, target string) (net.Conn, Adapter, error) {
-	budget := s.config.ConnectTimeout
-	if session.channel != ChannelDirect {
-		host, _, _ := net.SplitHostPort(target)
-		literal := net.ParseIP(host)
-		for _, adapter := range s.config.Adapters {
-			budget = max(budget, adapterConnectionBudget(s.config, adapter, literal))
-		}
+// Ordinary SOCKS and HTTP use the live pool. Named channels retain their
+// own bindings, shared between TCP and UDP.
+func (s *Server) schedulerForChannel(channel string) *scheduler {
+	if channel == "" {
+		return s.scheduler
 	}
-	ctx, cancel := context.WithTimeout(s.ctx, budget)
-	defer cancel()
+	return s.schedulers[channel]
+}
+
+func (s *Server) connect(session *connection, target string) (net.Conn, Adapter, error) {
 	if session.channel == ChannelDirect {
+		ctx, cancel := context.WithTimeout(s.ctx, s.config.ConnectTimeout)
+		defer cancel()
 		upstream, err := s.dialDirectTCP(ctx, target)
 		if err != nil {
 			return nil, Adapter{}, err
@@ -533,20 +563,15 @@ func (s *Server) connect(session *connection, target string) (net.Conn, Adapter,
 		s.registry.AttachDirect(session, upstream, target)
 		return upstream, Adapter{}, nil
 	}
-	channelScheduler := s.scheduler
-	literalIPOnly := false
-	if session.channel != "" {
-		channelScheduler = s.schedulers[session.channel]
-		literalIPOnly = true
-	}
+	channelScheduler := s.schedulerForChannel(session.channel)
 	if channelScheduler == nil {
 		return nil, Adapter{}, fmt.Errorf("unknown channel %q", session.channel)
 	}
 	upstream, adapter, err := s.dialUpstream(
-		ctx,
+		s.ctx,
 		target,
 		channelScheduler,
-		literalIPOnly,
+		session.channel != "",
 		s.shouldTuneTCP(session.channel),
 	)
 	if err != nil {

@@ -15,6 +15,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
 
@@ -26,7 +27,7 @@ func readAgent(ctx context.Context, method string) (json.RawMessage, error) {
 	if method != "status" && method != "links" {
 		return nil, errors.New("unsupported operation")
 	}
-	client, hello, err := control.Connect(ctx, control.LocalClient())
+	client, hello, err := agentclient.Connect(ctx, agentclient.LocalClient())
 	if err != nil {
 		return nil, err
 	}

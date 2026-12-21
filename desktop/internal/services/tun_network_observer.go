@@ -27,28 +27,33 @@ func networkEnvironmentFingerprint(routes []networkRoute) string {
 
 // Reuse the existing 30-second health cadence. Changes are observations, not
 // permission to rewrite somebody else's routes or restart a healthy session.
-// The existing real-data-path watchdog remains responsible for rollback.
-func (s *EngineService) recordTUNNetworkEnvironment(baseline bool) {
+func (s *EngineService) recordTUNNetworkEnvironment(baseline bool, generation uint64) {
 	if s.logs == nil {
 		return
 	}
 	routes, err := readNetworkRoutes()
-	s.observeTUNNetworkEnvironment(routes, err, baseline)
+	s.observeTUNNetworkEnvironment(routes, err, baseline, generation)
 }
 
-func (s *EngineService) observeTUNNetworkEnvironment(routes []networkRoute, err error, baseline bool) {
+func (s *EngineService) observeTUNNetworkEnvironment(routes []networkRoute, err error, baseline bool, generation uint64) {
 	if s.logs == nil {
 		return
 	}
 	if err != nil {
 		// Do not replace the last complete baseline with partial observations.
-		s.logs.RecordEvent("tun_network", "inspection_incomplete", map[string]any{"error": err.Error()})
+		if s.isCurrentGeneration(generation) {
+			s.logs.RecordEvent("tun_network", "inspection_incomplete", map[string]any{"error": err.Error()})
+		}
 		return
 	}
 	fingerprint := networkEnvironmentFingerprint(routes)
 	s.mu.Lock()
-	previous := s.tunNetworkFingerprint
-	s.tunNetworkFingerprint = fingerprint
+	if s.runtimeGeneration != generation {
+		s.mu.Unlock()
+		return
+	}
+	previous := s.activeTUN.networkFingerprint
+	s.activeTUN.networkFingerprint = fingerprint
 	s.mu.Unlock()
 	if !baseline && previous == fingerprint {
 		return

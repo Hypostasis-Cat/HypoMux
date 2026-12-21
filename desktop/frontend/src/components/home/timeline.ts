@@ -39,10 +39,16 @@ export function timeline(samples: TrafficPoint[], seconds: number) {
     groups[groups.length - 1].push(item);
     previous = item;
   }
-  const unit = 10 ** Math.floor(Math.log10(Math.max(1, peak)));
-  const limit = Math.max(1, Math.ceil(peak * 1.08 / unit * 4) * unit / 4);
+  const divisor = peak >= 1024 ** 3 ? 1024 ** 3 : peak >= 1024 ** 2 ? 1024 ** 2 : peak >= 1024 ? 1024 : 1;
+  const unit = divisor === 1 ? "B/s" : divisor === 1024 ? "KB/s" : divisor === 1024 ** 2 ? "MB/s" : "GB/s";
+  // Use four equal intervals in the displayed unit, with a little headroom.
+  const raw = Math.max(peak / divisor * 1.06 / 4, divisor === 1 ? 1 : .1);
+  const step = 10 ** Math.floor(Math.log10(raw));
+  const interval = Math.ceil(raw / step) * step;
+  const limit = interval * 4 * divisor;
+  const ticks = [4, 3, 2, 1, 0].map(i => Number((i * interval).toFixed(1)));
   const y = (value: number) => baseline * (1 - value / limit);
-  return { groups, visible, peak, y };
+  return { groups, visible, peak, y, ticks, unit };
 }
 
 // Limit the slope at each observation so a spike cannot invent a higher

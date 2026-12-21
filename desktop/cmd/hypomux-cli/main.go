@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
 
@@ -154,12 +155,12 @@ func exitCode(e *control.Error) int {
 		return 7
 	}
 }
-func command(ctx context.Context, client control.Client, o options) output {
+func command(ctx context.Context, client agentclient.Client, o options) output {
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
-	app, hello, err := control.Connect(ctx, client)
+	app, hello, err := agentclient.Connect(ctx, client)
 	if o.method == "agent.start" && err != nil {
-		if err = control.LaunchSibling("hypomux.exe", "--background"); err != nil {
+		if err = agentclient.LaunchSibling("hypomux.exe", "--background"); err != nil {
 			return failed(err, "offline")
 		}
 		for attempts := 0; attempts < 50; attempts++ {
@@ -168,7 +169,7 @@ func command(ctx context.Context, client control.Client, o options) output {
 				return failed(ctx.Err(), "offline")
 			case <-time.After(100 * time.Millisecond):
 			}
-			app, hello, err = control.Connect(ctx, client)
+			app, hello, err = agentclient.Connect(ctx, client)
 			if err == nil {
 				break
 			}
@@ -274,17 +275,11 @@ func run(ctx context.Context, args []string, w, errOut io.Writer) int {
 		fmt.Fprint(w, usage)
 		return 0
 	}
-	for {
-		ret := report(w, errOut, o, command(ctx, control.LocalClient(), o))
-		if !o.watch || ret != 0 {
-			return ret
-		}
-		select {
-		case <-ctx.Done():
-			return 0
-		case <-time.After(time.Second):
-		}
+	client := agentclient.LocalClient()
+	if o.watch {
+		return watchTraffic(ctx, client, o, w, errOut)
 	}
+	return report(w, errOut, o, command(ctx, client, o))
 }
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)

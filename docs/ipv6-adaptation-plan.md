@@ -52,6 +52,8 @@ IPv6-only 域名优先尝试原生 AAAA；必要时在 2 秒后或原生候选�
 
 ### 公网网络验收入口
 
+[2026-12-21 复测记录](validation/backend-completion-2026-12-21.md)包含 IPv6 回环限制、双栈 WLAN、公网 UDP 和真实 Core 换址测试。
+
 在项目根目录使用 PowerShell，安装项目要求的 Go 版本后执行。脚本只启动回环测试服务和源地址绑定的外部连接，不修改系统代理、路由或 WFP。
 
 ```powershell
@@ -61,15 +63,17 @@ IPv6-only 域名优先尝试原生 AAAA；必要时在 2 秒后或原生候选�
 # 同时要求真实 SOCKS IPv6 UDP DNS 请求/回复通过。
 .\tools\ipv6-acceptance.ps1 -Adapter "网卡名" -RequireUDP
 
-# 使用国内双栈 NTP 服务验证 UDP 123，避开其他软件对 DNS 53 的阻断。
+# 单独验证 NTP 的 UDP 123 往返，DNS 的 UDP 53 结果需单独记录。
 .\tools\ipv6-acceptance.ps1 -Adapter "网卡名" -RequireUDP `
-  -IPv6UDPProtocol ntp -IPv6UDP "ntp.tuna.tsinghua.edu.cn:123"
+  -IPv6UDPProtocol ntp -IPv6UDP "ntp.tuna.tsinghua.edu.cn:123" -WaitForSourceSeconds 5
 
 # 在真实 DNS64/NAT64 网络中提供该网络的 IPv6 DNS，以及受控 A-only HTTPS 域名。
 .\tools\ipv6-acceptance.ps1 -Adapter "网卡名" -RequireNAT64 `
   -DNSServers "该网络的IPv6-DNS地址" -IPv4OnlyDomain "受控的A-only域名" `
   -Output ".go-cache-local/ipv6-nat64-acceptance.json"
 ```
+
+新连入 Wi-Fi 时可用 `-WaitForSourceSeconds` 等待候选源地址，范围为 0 至 300 秒，默认 0。检查 `source_checks` 和 `source_wait_ms` 可区分缺少网卡、链路未就绪和没有合格地址。测试结束后以网卡 ID、IPv6 接口索引和优选源地址再次比对。若 `source_unchanged` 为假，换址前的成功记录不计为本次网络通过。可运行 [Test-IPv6Source.ps1](../tools/qualification/Test-IPv6Source.ps1) 独立检查选源逻辑。
 
 默认 NAT64 TCP/UDP 目标分别为 `223.5.5.5:443` 和 `223.5.5.5:53`，TCP 校验 `dns.alidns.com` 证书（可用 `-NAT64TCP`、`-NAT64UDP`、`-NAT64ServerName` 替换），UDP 验证 DNS 回复和 SOCKS 原目标。受控域名须有 A、没有 AAAA，且 HTTPS 证书有效。自动选择只考虑活动以太网/Wi-Fi；不要用 Teredo 或 HypoMux 自身的 TUN 代替目标物理网络。脚本返回 `0` 表示本次指定网络检查通过，`1` 表示失败/跳过/未执行，`2` 表示缺少前提。报告始终保留 `full_acceptance=pending_system_matrix`，直到独立系统矩阵完成。
 

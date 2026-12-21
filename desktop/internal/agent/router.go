@@ -11,7 +11,9 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/update"
 )
 
 type call func(context.Context, control.Peer, control.Request) (any, error)
@@ -56,7 +58,7 @@ func (r *Router) register(method string, fn call, roles ...control.Role) {
 func (r *Router) Handle(ctx context.Context, p control.Peer, req control.Request) (out control.Response) {
 	out = control.Response{Version: control.Version, ID: req.ID, AgentID: r.id}
 	if err := req.Validate(); err != nil {
-		out.Error = control.Failure("invalid", err.Error())
+		out.Error = err
 		return
 	}
 	route, ok := r.routes[req.Method]
@@ -75,7 +77,16 @@ func (r *Router) Handle(ctx context.Context, p control.Peer, req control.Request
 	result, err := route.run(ctx, p, req)
 	if err != nil {
 		if !errors.As(err, &out.Error) {
-			out.Error = control.Failure("execution", err.Error())
+			code := "execution"
+			switch {
+			case errors.Is(err, config.ErrRoutingChanged), errors.Is(err, config.ErrPlanChanged), errors.Is(err, update.ErrStale):
+				code = "stale"
+			case errors.Is(err, update.ErrBusy):
+				code = "busy"
+			case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+				code = "canceled"
+			}
+			out.Error = control.Failure(code, err.Error())
 		}
 		return
 	}

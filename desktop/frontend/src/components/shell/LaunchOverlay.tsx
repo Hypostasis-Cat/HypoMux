@@ -15,6 +15,11 @@ export function LaunchOverlay({ ready, onEnter }: { ready: boolean; onEnter: () 
   useEffect(() => {
     if (!ready || !shown) return;
     if (!entered.current) { entered.current = true; onEnter(); }
+    if (document.documentElement.dataset.motion === "off") {
+      delete document.documentElement.dataset.launching;
+      setShown(false);
+      return;
+    }
     const icon = mark.current;
     const target = document.querySelector(".product-mark")?.getBoundingClientRect();
     const fly = !!(icon && target?.width && !prefersReducedMotion() && typeof icon.animate === "function");

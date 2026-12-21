@@ -8,6 +8,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 // Read the running Core's normalized configuration instead of duplicating its
@@ -109,7 +111,7 @@ func prepareTUNDNSEgress(ctx context.Context, preferred tunDNSEgressDecision, se
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	candidates := []tunDNSEgressDecision{preferred}
-	if preferred.Mode == DNSEgressAuto {
+	if preferred.Mode == config.DNSEgressAuto {
 		remaining := make([]AdapterView, 0, len(selected))
 		seen := map[string]bool{strings.ToLower(preferred.Adapter.ID): true}
 		for _, adapter := range selected {
@@ -122,7 +124,7 @@ func prepareTUNDNSEgress(ctx context.Context, preferred tunDNSEgressDecision, se
 		for len(remaining) > 0 {
 			adapter := lowestMetricAdapter(remaining)
 			candidates = append(candidates, tunDNSEgressDecision{
-				Adapter: adapter, Mode: DNSEgressAuto, Source: "verified_fallback",
+				Adapter: adapter, Mode: config.DNSEgressAuto, Source: "verified_fallback",
 				Detail: fmt.Sprintf("首选 DNS 出口 %s 验证失败，已切换至 %s", preferred.Adapter.Name, adapter.Name),
 			})
 			for i := range remaining {
@@ -196,14 +198,4 @@ func (s *EngineService) tunDNSConfiguration(ctx context.Context) (tunDNSConfigur
 	var config tunDNSConfiguration
 	err := s.client.Request(ctx, "dns.status", nil, &config)
 	return config, err
-}
-
-func (s *EngineService) recordTUNConnectivityOutcome(err error) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.tunConnectivityNotice = ""
-	if err != nil {
-		s.tunConnectivityNotice = "提示：虚拟网卡已启动，但外部联网探测未通过。探测站点可能受限，请以实际访问为准；若无法联网，请手动停止并查看网络诊断。"
-	}
-	return s.tunConnectivityNotice
 }

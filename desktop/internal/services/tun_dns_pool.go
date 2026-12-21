@@ -7,6 +7,8 @@ import (
 	"net/netip"
 	"strings"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 // Hostname bootstrap is performed by the Core's source-bound legacy resolver;
@@ -14,15 +16,15 @@ import (
 func (s *EngineService) configuredTUNDNSPool(ctx context.Context, adapter AdapterView) ([]dnsResolveResult, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	config, err := s.tunDNSConfiguration(ctx)
+	dnsConfig, err := s.tunDNSConfiguration(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var result []dnsResolveResult
-	endpoints, transport, defaultPort := config.encryptedEndpoints()
+	endpoints, transport, defaultPort := dnsConfig.encryptedEndpoints()
 	for _, endpoint := range endpoints {
 		addresses := []string{endpoint.IP}
-		if endpoint.IP == "" || (config.Policy == "dnspod" && adapter.Address == "" && adapter.SourceIPv6 != "") {
+		if endpoint.IP == "" || (dnsConfig.Policy == "dnspod" && adapter.Address == "" && adapter.SourceIPv6 != "") {
 			addresses = nil
 			kinds := []string{}
 			if adapter.Address != "" {
@@ -42,7 +44,7 @@ func (s *EngineService) configuredTUNDNSPool(ctx context.Context, adapter Adapte
 		if port == 0 {
 			port = defaultPort
 		}
-		for _, address := range uniqueNonEmpty(addresses) {
+		for _, address := range config.UniqueNonEmpty(addresses) {
 			if usableTUNDNSAddress(adapter, address) {
 				upstream := dnsResolveResult{Transport: transport, Server: endpoint.Host + "@" + net.JoinHostPort(address, fmt.Sprint(port)), DoHPath: endpoint.Path}
 				if transport == "doh" && strings.ContainsAny(endpoint.Path, "?%") {
@@ -60,13 +62,13 @@ func (s *EngineService) configuredTUNDNSPool(ctx context.Context, adapter Adapte
 			}
 		}
 	}
-	return orderTUNDNSPool(adapter, config, result)
+	return orderTUNDNSPool(adapter, dnsConfig, result)
 }
 
-func orderTUNDNSPool(adapter AdapterView, config tunDNSConfiguration, encrypted []dnsResolveResult) ([]dnsResolveResult, error) {
+func orderTUNDNSPool(adapter AdapterView, dnsConfig tunDNSConfiguration, encrypted []dnsResolveResult) ([]dnsResolveResult, error) {
 	var result []dnsResolveResult
 	appendLegacy := func(servers []string) {
-		for _, address := range uniqueNonEmpty(servers) {
+		for _, address := range config.UniqueNonEmpty(servers) {
 			if usableTUNDNSAddress(adapter, address) {
 				for _, transport := range []string{"udp", "tcp"} {
 					result = append(result, dnsResolveResult{Transport: transport, Server: net.JoinHostPort(address, "53")})
@@ -74,15 +76,15 @@ func orderTUNDNSPool(adapter AdapterView, config tunDNSConfiguration, encrypted 
 			}
 		}
 	}
-	if config.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0 {
+	if dnsConfig.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0 {
 		appendLegacy(adapter.DNSServers)
 	}
 	result = append(result, encrypted...)
-	if config.Policy == "auto" || config.Policy == "off" {
-		if adapter.Address != "" || config.Policy == "off" {
+	if dnsConfig.Policy == "auto" || dnsConfig.Policy == "off" {
+		if adapter.Address != "" || dnsConfig.Policy == "off" {
 			appendLegacy(adapter.DNSServers)
 		}
-		appendLegacy(config.LegacyServers)
+		appendLegacy(dnsConfig.LegacyServers)
 	}
 	seen := make(map[string]bool)
 	unique := result[:0]

@@ -9,7 +9,7 @@
   <img src="https://img.shields.io/badge/Version-2.8.2-0078d4?style=flat-square" alt="Version 2.8.2">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Desktop-Wails%20v3-CB3837?style=flat-square" alt="Wails v3">
-  <img src="https://img.shields.io/badge/UI-React%20%2B%20Fluent%20UI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and Fluent UI">
+  <img src="https://img.shields.io/badge/UI-React%20%2B%20HeroUI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and HeroUI">
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
@@ -60,7 +60,7 @@ Website and documentation: [https://hypomux.com](https://hypomux.com)
 3. Run Network Health first and verify that every link has a valid IPv4 address, gateway, DNS, and working source binding.
 4. Choose System Proxy or Virtual NIC mode. Add games, voice chat, and meeting applications to direct rules when latency matters.
 5. Enable the aggregation engine, then start the download. If Steam was already running, restart it when prompted so the proxy change takes full effect.
-6. Stop aggregation or exit normally when finished. HypoMux restores the system network settings it owned.
+6. Stop aggregation or quit the Agent from the tray. Closing the window keeps aggregation running by default. If cleanup fails, retry from Home or the tray.
 
 ## Using HypoMux with Clash and other proxy clients
 
@@ -108,7 +108,7 @@ Application connections
 
 Use HypoMux only on devices and network connections you own or are authorized to manage. It is not intended to bypass unauthorized access controls, security measures, or platform restrictions.
 
-- **System changes**: While active, HypoMux may adjust Windows system proxy and routing-related settings, and accelerated traffic is processed locally by its core. These settings are restored when it is stopped or uninstalled.
+- **System changes**: While active, HypoMux may adjust Windows system proxy and routing-related settings, and accelerated traffic is processed locally by its core. When stopped, HypoMux attempts to restore the settings it claimed. It preserves and reports external changes to the system proxy.
 - **Scope**: Multi-adapter aggregation is **connection-level load distribution**. It cannot make one TCP connection exceed its original path speed, nor does it turn several providers into one bonded link with a single public IP.
 - **Latency**: Aggregation targets throughput, not lower latency. Use direct rules or stop aggregation for competitive games, voice chat, and video meetings.
 - **Games and anti-cheat**: HypoMux does not read game memory, inject DLLs, or modify private game-protocol packets. Platform and anti-cheat policies vary, so users must still follow the applicable terms of service.
@@ -134,13 +134,11 @@ The bundled sing-box version is **1.14.4**, including gVisor support. See the [r
 ```powershell
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.0.0
 pnpm --dir desktop/frontend install --frozen-lockfile
-Push-Location desktop
-wails3 generate bindings -clean=true -ts -i
-Pop-Location
-
-go -C engine test ./...
-go -C desktop test ./...
+pnpm --dir desktop/frontend lint:css
+pnpm --dir desktop/frontend test
 pnpm --dir desktop/frontend build
+go -C engine test -mod=readonly ./...
+go -C desktop test -mod=readonly ./...
 
 Set-Location desktop
 wails3 dev
@@ -160,7 +158,7 @@ HypoMux is built on these excellent open-source projects:
 | [sing-box](https://github.com/SagerNet/sing-box) | TUN core for Virtual NIC mode |
 | [Wintun](https://www.wintun.net/) | Windows virtual adapter driver |
 | [gVisor](https://github.com/google/gvisor) | User-space network stack used by sing-box |
-| [React](https://github.com/facebook/react) · [Fluent UI](https://github.com/microsoft/fluentui) | Desktop interface |
+| [React](https://github.com/facebook/react) · [HeroUI](https://github.com/heroui-inc/heroui) · [Lucide](https://lucide.dev/) · [Motion](https://motion.dev/) | Desktop UI, icons and animations |
 | [pion/stun](https://github.com/pion/stun) | STUN and NAT detection |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows named-pipe communication |
 | [NSIS](https://nsis.sourceforge.io/) | Windows installer |
@@ -184,7 +182,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 - **Releases**: Official installers are built from this repository by GitHub Actions and signed through SignPath; the publisher should show as **SignPath Foundation**. GitHub Releases is the authoritative release page and Tencent CNB Release is the official mainland China mirror; both distribute the same installer. Automatic updates use a separate signed update channel and verify the Ed25519 manifest, installer size, SHA-256, and Authenticode signature.
 - **Committer and reviewer**: [Hypostasis-Cat](https://github.com/Hypostasis-Cat). Pull requests from non-committers must be reviewed by the maintainer before merging.
 - **Approver**: [Hypostasis-Cat](https://github.com/Hypostasis-Cat). Each production signing request is manually approved in SignPath.
-- **Privacy policy**: HypoMux does not sell personal data or upload telemetry by default. It communicates with other networked systems only when the user or operator requests the relevant feature: forwarding selected traffic, checking for updates, downloading installers, and validating connectivity. The optional built-in AI assistant sends conversations and necessary tool results to the model API configured by the user. Enabling external MCP makes selected data available to the connected AI client. Diagnostics are redacted by default, but application names, adapter identifiers, routing values, and manually entered text can contain personal information. See [AI assistant and external MCP](docs/AI_ASSISTANT.md).
+- **Privacy policy**: HypoMux does not sell personal data or upload telemetry by default. It communicates with other networked systems only when the user or operator requests the relevant feature: forwarding selected traffic, checking for updates, downloading installers, and validating connectivity. The desktop app has no built-in chat or model calls. The [optional MCP tool](desktop/cmd/hypomux-mcp/README.md) returns limited status and link data to the requesting client. Diagnostics are redacted by default, but application names, adapter identifiers, routing values, and manually entered text can contain personal information. See [local control protocol and role permissions](protocol/control/README.md).
 
 ## Support the project
 

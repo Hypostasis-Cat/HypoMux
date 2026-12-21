@@ -1,0 +1,188 @@
+import { appServices } from "../platform/services";
+import { desktopPlatform } from "../platform/desktop";
+import type { CompleteAppSettings, NATDetectionResult, RoutingSnapshot } from "../platform/contracts";
+import { emptySettings } from "../pages/preferences/usePreferences";
+import { createTraffic, diagnostics, newAdapters } from "./traffic";
+import { designPreviewEnabled } from "./enabled";
+
+const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
+
+// Loaded before the first render, in the opt-in development tab only.
+export function installDesignPreview() {
+  if (!designPreviewEnabled()) return;
+  const en = localStorage.getItem("hypomux.language") === "en";
+  let links = newAdapters(en);
+  const traffic = createTraffic();
+  let settings: CompleteAppSettings = {
+    ...emptySettings, mode: "proxy", strategy: "adaptive-throughput", language: en ? "en" : "zh",
+    selected_adapter_ids: links.filter(link => link.selected).map(link => link.id),
+  };
+  const read = () => traffic.read(links, settings);
+  let report = diagnostics(links);
+  let diagnosticRun = 0;
+  let nat: NATDetectionResult = { state: "idle" };
+  let mtuRun = 0;
+  const mtuValues = new Map<string, number>();
+  const mtuInfo = (id: string) => {
+    const link = links.find(link => link.id === id);
+    return {
+      adapter_id: id, guid: id, if_index: link?.if_index ?? 0, address: link?.address ?? "",
+      current: mtuValues.get(id) ?? 1500, original: mtuValues.has(id) ? 1500 : undefined,
+    };
+  };
+  let operation = 0;
+  const toggle = async (start: boolean) => {
+    const request = ++operation;
+    await delay(640);
+    if (operation === request) traffic.setRunning(start);
+    return read().snapshot;
+  };
+  const outbounds = () => [
+    { id: "aggregation", label: en ? "Aggregation" : "多网卡聚合" },
+    { id: "direct", label: en ? "Direct" : "直连" },
+    { id: "reject", label: en ? "Reject" : "拒绝连接" },
+    ...links.filter(link => link.allowed || link.selected).map(link => ({ id: "nic_" + link.id, label: link.name })),
+  ];
+  let routingVersion = 0;
+  let routes: RoutingSnapshot = {
+    revision: "preview-0",
+    rules: [
+      { match_type: "process", value: "msedge.exe", outbound: "aggregation" },
+      { match_type: "domain", value: "example.com", outbound: "direct" },
+      { match_type: "ip", value: "192.168.0.0/16", outbound: "direct" },
+      { match_type: "process", value: "Discord.exe", outbound: "aggregation" },
+    ],
+    match_order: ["process", "domain", "ip"], restart_required: false,
+    outbounds: outbounds(),
+  };
+  const processes = ["cs2.exe", "msedge.exe", "Discord.exe", "steam.exe", "OneDrive.exe"];
+  const services: { [K in keyof typeof appServices]?: Partial<typeof appServices[K]> } = {
+    adapters: {
+      list: async () => links,
+      refresh: async () => { await delay(480); return links; },
+      allow: async (id, allowed) => links = links.map(link => link.id === id ? { ...link, allowed } : link),
+      saveSelected: async ids => {
+        await delay(260);
+        settings = { ...settings, selected_adapter_ids: ids };
+        return links = links.map(link => ({ ...link, selected: ids.includes(link.id), allowed: link.allowed || ids.includes(link.id) }));
+      },
+      save: async (mode, weighted, next, strategy) => {
+        await delay(260);
+        links = next.map(link => ({ ...link, allowed: link.selected || links.find(a => a.id === link.id)?.allowed }));
+        settings = { ...settings, mode, weighted, strategy, selected_adapter_ids: links.filter(link => link.selected).map(link => link.id) };
+        return links;
+      },
+    },
+    engine: {
+      view: async () => read(),
+      wait: async () => { await delay(950); return read(); },
+      snapshot: async () => read().snapshot,
+      start: () => toggle(true),
+      stop: () => toggle(false),
+      connections: async () => ({
+        ...read().snapshot, connections: traffic.connections(links),
+      }),
+      hotspotAdapters: async () => links.map(link => ({ ...link, status: "up", upstream: link.selected })),
+      hotspotStatus: async () => ({
+        state: "stopped", ssid: "", band: "auto", clients: 0, shared_adapter: "", sharing_verified: false, ready: false,
+      }),
+      hotspotPreferences: async () => ({ ssid: "HypoMux", password: "", band: "auto" }),
+      steamCDNStatus: async () => ({ available: true, enabled: !!settings.steam_cdn_enabled, probing: 0, replacements: 0, fallbacks: 0, entries: [] }),
+      setSteamCDNEnabled: async enabled => settings = { ...settings, steam_cdn_enabled: enabled },
+    },
+    settings: {
+      get: async () => settings,
+      configPath: async () => en ? "Demo · in memory" : "预览 · 仅保存在内存中",
+      migrationStatus: async () => ({ legacy_found: false, applied: false, legacy_path: "", message: "" }),
+      update: async (next, fields) => settings = { ...settings, ...Object.fromEntries(fields.map(key => [key, next[key as keyof CompleteAppSettings]])) },
+      setAutostart: async autostart => settings = { ...settings, autostart },
+      setAutoStartEngine: async auto_start_engine => settings = { ...settings, auto_start_engine },
+    },
+    diagnostics: {
+      latest: async () => report,
+      run: async ids => {
+        const run = ++diagnosticRun;
+        const selected = links.filter(link => ids.includes(link.id));
+        report = { ...diagnostics([]), state: "running", run_id: String(run), completed_at: undefined, total: selected.length };
+        await delay(850);
+        if (run === diagnosticRun) report = { ...diagnostics(selected), run_id: String(run) };
+        return report;
+      },
+      cancel: async () => {
+        ++diagnosticRun;
+        return report = { ...report, state: "cancelled", completed_at: new Date().toISOString() };
+      },
+      logs: async () => ({ path: "", max_sessions: 0, max_bytes: 0, sessions: [] }),
+      natLatest: async () => nat,
+      runNAT: async id => {
+        const selected = links.find(link => link.id === id);
+        const run: NATDetectionResult = {
+          state: "running", adapter_id: id, name: selected?.name, address: selected?.address,
+          started_at: new Date().toISOString(),
+        };
+        nat = run;
+        await delay(1000);
+        if (nat === run) nat = {
+          ...run, state: "completed", nat_type: "full_cone", public_endpoint: "203.0.113.18:52144",
+          mapping_behavior: "endpoint_independent", filtering_behavior: "endpoint_independent",
+          server: "stun.example.com:3478", completed_at: new Date().toISOString(), duration_ms: 1000,
+        };
+        return nat;
+      },
+      cancelNAT: async () => {
+        if (nat.state === "running") nat = { ...nat, state: "cancelled", completed_at: new Date().toISOString() };
+        return nat;
+      },
+      natServers: async () => ({ selected_id: "demo", servers: [{ id: "demo", name: "STUN", address: "stun.example.com:3478", built_in: true }] }),
+      natFirewallState: async () => ({ supported: false, enabled: false, allowed: false }),
+    },
+    routing: {
+      snapshot: async () => ({ ...routes, outbounds: outbounds() }),
+      listProcesses: async () => [],
+      listProcessChoices: async () => processes.map(name => ({ name })),
+      validate: async (rule, rules) => ({ rule, valid: !!rule.value, duplicate: rules.some(existing => existing.value === rule.value) }),
+      previewBatch: async (match_type, values, outbound) => ({
+        items: values.map(input => ({ input, status: "add", rule: { value: input, match_type, outbound } })),
+        add_count: values.length, invalid_count: 0, duplicate_count: 0, conflict_count: 0,
+      }),
+      save: async (rules, match_order, revision) => {
+        if (revision !== routes.revision) {
+          throw new Error(en ? "Rules changed. Reload and review the latest version." : "分流规则已变化，请重新载入并核对。");
+        }
+        routes = { ...routes, rules, match_order, outbounds: outbounds(), revision: `preview-${++routingVersion}` };
+        return routes;
+      },
+    },
+    blockedDomains: { list: async () => ({ enabled: false, use_expiry: true, entries: [] }) },
+    ruleSets: { list: async () => ({ revision: "preview", sets: [] }) },
+    mtu: {
+      current: async id => mtuInfo(id),
+      detect: async (id, target) => {
+        const request = ++mtuRun;
+        await delay(1050);
+        if (request !== mtuRun) throw new Error("Cancelled");
+        const info = mtuInfo(id);
+        return { ...info, target, recommended: 1492, at_limit: info.current === 1492, tested_at: new Date().toISOString() };
+      },
+      cancel: async () => { ++mtuRun; },
+      apply: async id => { mtuValues.set(id, 1492); return mtuInfo(id); },
+      restore: async id => { mtuValues.delete(id); return mtuInfo(id); },
+    },
+    tun: { preflight: async ids => ({
+      ready: true, selected_adapter_ids: ids, checked_at: new Date().toISOString(), host_elevated: false,
+      privilege_broker_available: true, engine_available: true, sing_box_available: true, wfp_ready: true,
+      strict_route_requested: true, effective_strict_route: true, shared_gateway_risks: [], network_risks: [], issues: [],
+    }) },
+  };
+  // Unsupported commands (system settings, files, installations) never reach the host.
+  const unavailable = async () => { throw new Error(en ? "Available in the desktop app" : "请在桌面端使用此操作"); };
+  for (const group of Object.keys(appServices) as (keyof typeof appServices)[]) {
+    const api = appServices[group];
+    Object.assign(api, Object.fromEntries(Object.keys(api).map(key => [key, unavailable])), services[group]);
+  }
+  const noop = async () => {};
+  Object.assign(desktopPlatform, {
+    showStartup: noop, isMaximised: async () => false, toggleMaximise: noop, minimise: noop, close: noop,
+    setWindowAppearance: async () => ({ applied: false, fallback: true }),
+  });
+}

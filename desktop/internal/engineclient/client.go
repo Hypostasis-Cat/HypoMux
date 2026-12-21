@@ -226,6 +226,10 @@ func (c *Client) ensure(ctx context.Context, requireElevated bool) (Hello, error
 	}
 
 	c.mu.Lock()
+	if c.closed.Load() {
+		c.mu.Unlock()
+		return Hello{}, errors.New("聚合核心客户端已关闭")
+	}
 	active := c.session != nil
 	hello := c.hello
 	c.mu.Unlock()
@@ -262,7 +266,7 @@ func (c *Client) ensure(ctx context.Context, requireElevated bool) (Hello, error
 	}
 	c.recordSessionAttempt(session, "handshake", "failed", negotiateErr.Error())
 
-	if requireElevated && ctx.Err() == nil {
+	if requireElevated && !c.closed.Load() && ctx.Err() == nil {
 		if fallbackLauncher, ok := launcher.(postHandshakeFallbackLauncher); ok {
 			fallbackSession, attempted, fallbackErr := fallbackLauncher.FallbackAfterHandshake(
 				ctx, path, session, negotiateErr,
@@ -306,16 +310,15 @@ func (c *Client) negotiateSession(
 		// Close ran while the launcher was in flight. Kill cannot have seen
 		// this session yet, so terminate the new Core here.
 		c.mu.Unlock()
-		_ = session.closeTransport()
-		_ = session.process.Kill()
+		session.discard()
 		return Hello{}, errors.New("聚合核心客户端已关闭")
 	}
 	if c.session != nil {
 		c.mu.Unlock()
-		_ = session.closeTransport()
-		_ = session.process.Kill()
+		session.discard()
 		return Hello{}, errors.New("聚合核心已由另一启动请求连接")
 	}
+	session.exited = make(chan struct{})
 	c.session = session
 	c.path = path
 	c.pending = map[string]chan response{}
@@ -324,6 +327,7 @@ func (c *Client) negotiateSession(
 
 	go c.readLoop(session)
 	go func() {
+		defer close(session.exited)
 		_ = session.process.Wait()
 		c.failSession(session, errors.New("聚合核心进程已退出"))
 	}()
@@ -344,11 +348,13 @@ func (c *Client) negotiateSession(
 		return Hello{}, errors.New("独立聚合核心未获得管理员权限；TUN 启动已取消")
 	}
 	c.mu.Lock()
-	if c.session == session {
-		negotiated.Launcher = string(session.source)
-		negotiated.Fallback = session.fallback != ""
-		c.hello = negotiated
+	if c.session != session || c.closed.Load() {
+		c.mu.Unlock()
+		return Hello{}, errors.New("聚合核心在协议协商期间已断开")
 	}
+	negotiated.Launcher = string(session.source)
+	negotiated.Fallback = session.fallback != ""
+	c.hello = negotiated
 	c.mu.Unlock()
 	return negotiated, nil
 }
@@ -402,6 +408,10 @@ func (c *Client) recordLaunchAttempt(attempt LaunchAttempt) {
 }
 
 func (c *Client) Request(ctx context.Context, method string, params any, target any) error {
+	return c.request(ctx, nil, method, params, target)
+}
+
+func (c *Client) request(ctx context.Context, expected *coreSession, method string, params any, target any) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -426,7 +436,7 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 	}
 	reply := make(chan response, 1)
 	c.mu.Lock()
-	if c.session == nil || c.session.writer == nil {
+	if c.session == nil || c.session.writer == nil || (expected != nil && c.session != expected) {
 		c.mu.Unlock()
 		return errors.New("聚合核心未连接")
 	}
@@ -489,9 +499,35 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 }
 
 func (c *Client) Shutdown(ctx context.Context) {
-	var ignored map[string]any
-	_ = c.Request(ctx, "host.shutdown", nil, &ignored)
-	c.Kill()
+	c.mu.Lock()
+	session := c.session
+	c.mu.Unlock()
+	if session == nil {
+		return
+	}
+	// An acknowledgement precedes Core's final event, resource cleanup and
+	// process exit. EOF can also arrive before Wait releases the executable.
+	// Keep the original session even when another launcher replaces it.
+	if err := c.request(ctx, session, "host.shutdown", nil, nil); err == nil && session.waitForExit(ctx) {
+		return
+	}
+	c.killSession(session, errors.New("聚合核心连接已关闭"))
+	session.waitForExit(ctx)
+}
+
+func (s *coreSession) waitForExit(ctx context.Context) bool {
+	if s.exited == nil {
+		return false
+	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-s.exited:
+		return true
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return false
 }
 
 func (c *Client) Kill() {

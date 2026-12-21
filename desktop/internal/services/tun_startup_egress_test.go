@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func usbDNSAdapters() []AdapterView {
@@ -23,7 +25,7 @@ func TestTUNDNSEgressUSBFailureFallsBackWithBoundQueries(t *testing.T) {
 	for _, pool := range []bool{false, true} {
 		t.Run(map[bool]string{false: "single", true: "pool"}[pool], func(t *testing.T) {
 			adapters := usbDNSAdapters()
-			preferred := tunDNSEgressDecision{Adapter: adapters[0], Mode: DNSEgressAuto, Source: "system_default_route"}
+			preferred := tunDNSEgressDecision{Adapter: adapters[0], Mode: config.DNSEgressAuto, Source: "system_default_route"}
 			var attempts []string
 			var verified []bool
 			resolve := func(_ context.Context, domain, adapter string) (dnsResolveResult, error) {
@@ -65,7 +67,7 @@ func TestTUNDNSEgressUSBFailureFallsBackWithBoundQueries(t *testing.T) {
 }
 
 func TestTUNDNSEgressAllFailedAndExplicitModes(t *testing.T) {
-	for _, mode := range []string{DNSEgressAuto, DNSEgressAdapter, DNSEgressSystem} {
+	for _, mode := range []string{config.DNSEgressAuto, config.DNSEgressAdapter, config.DNSEgressSystem} {
 		t.Run(mode, func(t *testing.T) {
 			adapters := usbDNSAdapters()
 			var attempts []string
@@ -75,7 +77,7 @@ func TestTUNDNSEgressAllFailedAndExplicitModes(t *testing.T) {
 					return preparedTUNDNS{}, errors.New("DNS timeout")
 				}, nil)
 			want := []string{"Phone"}
-			if mode == DNSEgressAuto {
+			if mode == config.DNSEgressAuto {
 				want = append(want, "Ethernet", "WLAN")
 			}
 			if err == nil || !strings.Contains(err.Error(), "已取消启动") || result.Result.Server != "" || !reflect.DeepEqual(attempts, want) {
@@ -92,7 +94,7 @@ func TestTUNDNSEgressAllFailedAndExplicitModes(t *testing.T) {
 
 func TestTUNDNSEgressKeepsHealthyPreferredAndStopsOnCancellation(t *testing.T) {
 	adapters := usbDNSAdapters()
-	preferred := tunDNSEgressDecision{Adapter: adapters[1], Mode: DNSEgressAuto, Source: "ipv4_default_rule"}
+	preferred := tunDNSEgressDecision{Adapter: adapters[1], Mode: config.DNSEgressAuto, Source: "ipv4_default_rule"}
 	calls := 0
 	decision, _, err := prepareTUNDNSEgress(context.Background(), preferred, adapters,
 		func(context.Context, AdapterView) (preparedTUNDNS, error) {

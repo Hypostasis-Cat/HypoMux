@@ -8,9 +8,17 @@ import type { AppPage } from "./CompactNavigation";
 
 vi.mock("../material/useCardGlowField", () => ({ useCardGlowField: () => {} }));
 vi.mock("../../theme/appearance.store", () => ({ useAppearance: () => ({ resolvedMode: "light", update: vi.fn() }) }));
-vi.mock("./TitleBar", () => ({ TitleBar: () => null }));
+vi.mock("./TitleBar", () => ({
+  TitleBar: ({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) => (
+    <button className="sidebar-toggle" aria-expanded={!collapsed} onClick={onToggle}>Menu</button>
+  ),
+}));
 vi.mock("../../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem("hypomux.sidebar");
+  vi.unstubAllGlobals();
+});
 
 function DraftPage({ page }: { page: AppPage }) {
   const [draft, setDraft] = useState("");
@@ -58,4 +66,56 @@ it("keeps navigation keyboard accessible without stealing modal shortcuts", () =
   } finally {
     dialog.remove();
   }
+});
+
+it("retains each desktop navigation button and does not rerender workspaces on consecutive toggles", () => {
+  vi.stubGlobal("innerWidth", 1120);
+  const renderPage = vi.fn((item: AppPage) => <DraftPage page={item} />);
+  const mount = () => render(<AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false} renderPage={renderPage} />);
+  const view = mount();
+  const menu = screen.getByRole("button", { name: "Menu" });
+  const routing = screen.getByRole("button", { name: "Routing" });
+  const icon = routing.querySelector("svg");
+  const about = screen.getByRole("button", { name: "About" });
+  const initial = renderPage.mock.calls.length;
+  expect(menu.getAttribute("aria-expanded")).toBe("true");
+  for (let i = 0; i < 5; i++) {
+    fireEvent.click(menu);
+    expect(routing.querySelector("svg")).toBe(icon);
+    expect(screen.getByRole("button", { name: "About" })).toBe(about);
+    expect(menu.getAttribute("aria-expanded")).toBe(String(i % 2 === 1));
+  }
+  expect(renderPage.mock.calls).toHaveLength(initial);
+  expect(localStorage.getItem("hypomux.sidebar")).toBe("compact");
+  view.unmount();
+  mount();
+  expect(screen.getByRole("button", { name: "Menu" }).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("dismisses the narrow menu without overwriting the desktop preference", () => {
+  vi.stubGlobal("innerWidth", 640);
+  localStorage.setItem("hypomux.sidebar", "expanded");
+  const navigate = vi.fn();
+  render(<AppShell page="home" onPageChange={navigate} pageDirection="forward" animatePage={false}>
+    <button>Content</button>
+  </AppShell>);
+  const menu = screen.getByRole("button", { name: "Menu" });
+  const expanded = () => menu.getAttribute("aria-expanded");
+  expect(expanded()).toBe("false");
+  fireEvent.click(menu);
+  expect(expanded()).toBe("true");
+  fireEvent.keyDown(screen.getByRole("button", { name: "About" }), { key: "Escape" });
+  expect(expanded()).toBe("false");
+  expect(document.activeElement).toBe(menu);
+  fireEvent.click(menu);
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Content" }));
+  expect(expanded()).toBe("false");
+  fireEvent.click(menu);
+  fireEvent.click(screen.getByRole("button", { name: "About" }));
+  expect(navigate).toHaveBeenCalledWith("about");
+  expect(expanded()).toBe("false");
+  vi.stubGlobal("innerWidth", 960);
+  fireEvent.resize(window);
+  expect(expanded()).toBe("true");
+  expect(localStorage.getItem("hypomux.sidebar")).toBe("expanded");
 });

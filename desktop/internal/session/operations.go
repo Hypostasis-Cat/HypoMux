@@ -175,7 +175,7 @@ func (m *Manager) Get(ctx context.Context, owner control.Role, id string, wait b
 	return op, nil
 }
 
-// Close only cancels outstanding starts. Cleanup must retain its own deadline.
+// Close cancels outstanding work except Stop. Cleanup keeps its own deadline.
 func (m *Manager) Close(ctx context.Context) error {
 	m.mu.Lock()
 	m.closed = true
@@ -193,4 +193,12 @@ func (m *Manager) Close(ctx context.Context) error {
 	case <-ctx.Done():
 		return ctx.Err()
 	}
+}
+
+// ResumeAfterFailedExit does not recreate a canceled start or discard the
+// operation history. If cleanup is still running its normal exclusion holds.
+func (m *Manager) ResumeAfterFailedExit() {
+	m.mu.Lock()
+	m.closed = false
+	m.mu.Unlock()
 }

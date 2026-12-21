@@ -1,5 +1,7 @@
+import { designPreviewEnabled } from "../preview/enabled";
+import { previewAdapterCount } from "../preview/adapterCount";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { currentDiagnostic } from "./diagnosticEvidence";
+import { currentDiagnostic, useDiagnosticIndex } from "./diagnosticEvidence";
 import {
   appServices,
   type AdapterView,
@@ -12,8 +14,9 @@ import {
 import { isDesktopRuntime } from "../platform/runtime";
 import { adapterSaveInput, adapterSaveQueue } from "../platform/adapterSaveQueue";
 import { startSerialPoll } from "../platform/serialPoll";
-import { adapterListKey } from "./adapterRuntime";
-import { SYSTEM_PROXY_TAKEOVER_EVENT } from "./systemProxyTakeover";
+import { adapterListKey, lastLinkNotice, type HealthUpdate } from "./adapterRuntime";
+import { PROXY_PREFERENCES_EVENT } from "./systemProxyTakeover";
+import type { ProxySettings } from "../platform/contracts";
 import { ADAPTER_VISIBILITY_EVENT, selectVisibleAdapters, visibleHomeAdapters } from "./adapterVisibility";
 
 export type EnginePhase = "stopped" | "starting" | "running" | "degraded" | "stopping" | "failed";
@@ -21,8 +24,24 @@ export type EngineMode = "proxy" | "tun";
 export type AdapterHealth = "idle" | "healthy" | "unstable" | "cooldown" | "probing" | "failed";
 export type AdapterFeedback = {
   status: "pending" | "success" | "error";
-  changes: { id: string; name: string; selected: boolean }[];
+  changes: { id: string; name: string; selected?: boolean; weight?: number }[];
 };
+
+type AdapterEdit = {
+  mode?: EngineMode;
+  strategy?: string;
+  selection?: Extract<HealthUpdate, { kind: "selection" }>["handle"];
+};
+
+function changesApplied(changes: AdapterFeedback["changes"], adapters: AdapterView[]) {
+  const byID = new Map(adapters.map(item => [item.id, item]));
+  return changes.every(change => {
+    const item = byID.get(change.id);
+    return item !== undefined &&
+      (change.selected === undefined || item.selected === change.selected) &&
+      (change.weight === undefined || item.weight === change.weight);
+  });
+}
 export const HOME_TELEMETRY_POLL_MS = 800;
 // The desktop bridge owns a 200 s budget for start, cancellation and
 // rollback. Only guard a bridge that never settles, then re-read the Agent.
@@ -87,8 +106,7 @@ const previewAdapter = (index: number): AdapterView => {
 };
 
 function browserFixtureCount() {
-  const value = Number(new URLSearchParams(window.location.search).get("adapters") ?? 2);
-  return [0, 1, 2, 4, 8, 16, 32].includes(value) ? value : 2;
+  return previewAdapterCount(2);
 }
 
 function browserFixturePhase(): EnginePhase {
@@ -110,7 +128,7 @@ function browserThroughputFixture() {
 
 const isBrowserPreview = () => {
   const explicitVisualQA = new URLSearchParams(window.location.search).get("fixture") === "visual-qa";
-  return !isDesktopRuntime() && (import.meta.env.DEV || explicitVisualQA);
+  return !isDesktopRuntime() && !designPreviewEnabled() && (import.meta.env.DEV || explicitVisualQA);
 };
 
 const previewTunPreflight = (selected: AdapterView[]): TunPreflightSnapshot => {
@@ -179,11 +197,11 @@ export function useEngineState(
   const [telemetryError, setTelemetryError] = useState("");
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+  const [rescanStatus, setRescanStatus] = useState<"idle" | "pending" | "success">("idle");
   const [changingEgress, setChangingEgress] = useState(false);
   const egressPending = useRef(false);
   const [adapterFeedback, setAdapterFeedback] = useState<AdapterFeedback | null>(null);
-  const selectionChanges = useRef<AdapterFeedback["changes"]>([]);
+  const pendingEdits = useRef<AdapterFeedback["changes"]>([]);
   const [preview, setPreview] = useState(false);
   const [ports, setPorts] = useState({ socks: 10800, http: 10801 });
   const [systemProxyTakeover, setSystemProxyTakeover] = useState(true);
@@ -199,6 +217,11 @@ export function useEngineState(
   const operationActive = useRef<{ stopping: boolean; submitted: boolean } | null>(null);
   const snapshotEpoch = useRef(0);
   const telemetryRequest = useRef(0);
+  const inventoryRead = useRef(0);
+  const diagnosticRead = useRef(0);
+  const preferencesRevision = useRef(0);
+  const rescan = useRef(false);
+  const cleanupPending = phase === "failed" && snapshot.cleanup_pending === true;
   const transition = phase === "starting" || phase === "stopping";
   const transitionRef = useRef(transition);
   const previewRef = useRef(preview);
@@ -212,11 +235,17 @@ export function useEngineState(
   onErrorRef.current = onError;
 
   useEffect(() => {
+    if (rescanStatus !== "success") return;
+    const timer = window.setTimeout(() => setRescanStatus("idle"), 1800);
+    return () => window.clearTimeout(timer);
+  }, [rescanStatus]);
+
+  useEffect(() => {
     // A later refresh or external selection change must not leave a stale
     // success message beside a different authoritative selection.
-    if (adapterFeedback?.status === "success" && adapterFeedback.changes.some((change) =>
-      !adapters.some((adapter) => adapter.id === change.id && adapter.selected === change.selected),
-    )) setAdapterFeedback(null);
+    if (adapterFeedback?.status === "success" && !changesApplied(adapterFeedback.changes, adapters)) {
+      setAdapterFeedback(null);
+    }
   }, [adapters, adapterFeedback]);
 
   useEffect(() => {
@@ -297,6 +326,7 @@ export function useEngineState(
       applySnapshot({
         ...emptySnapshot(new URLSearchParams(location.search).get("modeType") === "proxy" ? "proxy" : "tun"),
         phase,
+        cleanup_pending: phase === "failed" && new URLSearchParams(location.search).get("cleanup") === "pending",
         strategy: "adaptive-throughput",
         started_at: traffic ? new Date(Date.now() - 1578000).toISOString() : undefined,
         download_bps: latest?.download_bps ?? 0,
@@ -316,14 +346,18 @@ export function useEngineState(
     // negotiation and diagnostics continue independently so a cold Core
     // process cannot hold the entire adapter list behind one spinner.
     const requestEpoch = snapshotEpoch.current;
+    const inventory = ++inventoryRead.current;
+    const evidence = ++diagnosticRead.current;
+    const revision = adapterSaveQueue.currentRevision;
+    const preferences = preferencesRevision.current;
     // Diagnostics are optional evidence: their failure must not discard a
     // successful telemetry sample or leave the live throughput at zero.
     void refreshTelemetry();
     const runtimeTask = appServices.diagnostics.latest().then((latestDiagnostics) => {
-      if (!mounted.current || requestEpoch !== snapshotEpoch.current) return;
+      if (!mounted.current || evidence !== diagnosticRead.current) return;
       setDiagnostics(latestDiagnostics.results ?? []);
     }).catch((error) => {
-      if (showError) {
+      if (showError && mounted.current && evidence === diagnosticRead.current) {
         onErrorRef.current(error instanceof Error ? error.message : String(error), () => void load());
       }
     });
@@ -333,7 +367,9 @@ export function useEngineState(
         appServices.adapters.list(),
         appServices.settings.get(),
       ]);
-      if (!mounted.current || requestEpoch !== snapshotEpoch.current) return;
+      if (!mounted.current || requestEpoch !== snapshotEpoch.current || inventory !== inventoryRead.current ||
+        !adapterSaveQueue.isCurrent(revision) || adapterSaveQueue.isPending()) return;
+      adapterSaveQueue.acknowledgeReload(revision);
       setAdapters(nextAdapters ?? []);
       adaptersRef.current = nextAdapters ?? [];
       if (settings.mode === "tun" || settings.mode === "proxy") setModeState(settings.mode);
@@ -341,12 +377,14 @@ export function useEngineState(
       const savedStrategy = settings.strategy ?? (settings.weighted ? "weighted" : "round-robin");
       setStrategyState(savedStrategy); strategyRef.current = savedStrategy;
       weightedRef.current = settings.weighted;
-      setPorts({ socks: settings.socks_port, http: settings.http_port });
-      setSystemProxyTakeover(settings.system_proxy_takeover);
+      if (preferences === preferencesRevision.current) {
+        setPorts({ socks: settings.socks_port, http: settings.http_port });
+        setSystemProxyTakeover(settings.system_proxy_takeover);
+      }
       setHideVirtualAdapters(settings.hide_virtual_adapters ?? true);
       setPreview(false);
     } catch (error) {
-      if (showError) {
+      if (showError && mounted.current && requestEpoch === snapshotEpoch.current && inventory === inventoryRead.current) {
         onErrorRef.current(error instanceof Error ? error.message : String(error), () => void load());
       }
     } finally {
@@ -373,10 +411,12 @@ export function useEngineState(
       }
     }, () => nextPoll);
     const stopAdapterPoll = startSerialPoll(async () => {
-      if (transitionRef.current || previewRef.current || egressPending.current || adapterSaveQueue.isPending()) return;
+      if (transitionRef.current || previewRef.current || egressPending.current || rescan.current || adapterSaveQueue.isPending()) return;
       const requestEpoch = snapshotEpoch.current;
+      const inventory = inventoryRead.current;
       const next = await appServices.adapters.list();
-      if (mounted.current && requestEpoch === snapshotEpoch.current && !egressPending.current && !adapterSaveQueue.isPending()) {
+      if (mounted.current && requestEpoch === snapshotEpoch.current && inventory === inventoryRead.current &&
+        !egressPending.current && !rescan.current && !adapterSaveQueue.isPending()) {
         setAdapters((current) => {
           const currentKey = adapterListKey(current);
           const nextKey = adapterListKey(next ?? []);
@@ -394,12 +434,14 @@ export function useEngineState(
   }, [load, refreshTelemetry]);
 
   useEffect(() => {
-    const handleTakeoverChange = (event: Event) => {
-      const enabled = (event as CustomEvent<boolean>).detail;
-      if (typeof enabled === "boolean") setSystemProxyTakeover(enabled);
+    const applyPreferences = (event: Event) => {
+      const saved = (event as CustomEvent<ProxySettings>).detail;
+      ++preferencesRevision.current;
+      setSystemProxyTakeover(saved.system_proxy_takeover);
+      setPorts({ socks: saved.socks_port, http: saved.http_port });
     };
-    window.addEventListener(SYSTEM_PROXY_TAKEOVER_EVENT, handleTakeoverChange);
-    return () => window.removeEventListener(SYSTEM_PROXY_TAKEOVER_EVENT, handleTakeoverChange);
+    window.addEventListener(PROXY_PREFERENCES_EVENT, applyPreferences);
+    return () => window.removeEventListener(PROXY_PREFERENCES_EVENT, applyPreferences);
   }, []);
 
   useEffect(() => {
@@ -419,64 +461,85 @@ export function useEngineState(
     return () => window.removeEventListener(ADAPTER_VISIBILITY_EVENT, onVisibilityChange);
   }, []);
 
-  const persistAdapters = useCallback((next: AdapterView[], nextMode = modeRef.current, nextWeighted = weightedRef.current, nextStrategy = strategyRef.current) => {
-    if ((phase === "running" || phase === "degraded") && !next.some((adapter) => adapter.selected)) {
-      onErrorRef.current("聚合运行时至少需要保留一张参与网卡 / Keep at least one adapter enabled while aggregation is running.");
+  const persistAdapters = useCallback((next: AdapterView[], edit: AdapterEdit = {}) => {
+    const { mode: nextMode = modeRef.current, strategy: nextStrategy = strategyRef.current, selection } = edit;
+    if (!selection && (phase === "running" || phase === "degraded") && !next.some((adapter) => adapter.selected)) {
+      onErrorRef.current(lastLinkNotice);
       return Promise.resolve(adaptersRef.current);
     }
     ++snapshotEpoch.current;
-    const changes = next.filter((adapter) =>
-      adaptersRef.current.find((previous) => previous.id === adapter.id)?.selected !== adapter.selected,
-    );
-    const pendingChanges = new Map(selectionChanges.current.map((change) => [change.id, change]));
-    changes.forEach(({ id, name, selected }) => pendingChanges.set(id, { id, name, selected }));
-    selectionChanges.current = [...pendingChanges.values()];
-    const feedbackChanges = selectionChanges.current;
+    const previous = new Map(adaptersRef.current.map(item => [item.id, item]));
+    const pending = new Map(pendingEdits.current.map(change => [change.id, change]));
+    for (const { id, name, selected, weight } of next) {
+      const prior = previous.get(id);
+      const membershipChanged = prior?.selected !== selected;
+      const weightChanged = !selection && prior !== undefined && prior.weight !== weight;
+      if (!membershipChanged && !weightChanged) continue;
+      const change = { ...pending.get(id), id, name };
+      if (membershipChanged) change.selected = selected;
+      if (weightChanged) change.weight = weight;
+      pending.set(id, change);
+    }
+    const feedbackChanges = [...pending.values()];
+    pendingEdits.current = feedbackChanges;
     if (feedbackChanges.length) setAdapterFeedback({ status: "pending", changes: feedbackChanges });
     adaptersRef.current = next;
     setAdapters(next);
     if (preview) {
       if (feedbackChanges.length) setAdapterFeedback({ status: "success", changes: feedbackChanges });
-      selectionChanges.current = [];
+      pendingEdits.current = [];
       return Promise.resolve(next);
     }
-    const handle = adapterSaveQueue.enqueue(adapterSaveInput(nextMode, nextWeighted, next, nextStrategy));
+    const handle = selection ?? adapterSaveQueue.enqueue(adapterSaveInput(nextMode, nextStrategy === "weighted", next, nextStrategy));
     void handle.done.then((saved) => {
       if (!mounted.current || !adapterSaveQueue.isCurrent(handle.revision)) return;
       const authoritative = saved ?? next;
       adaptersRef.current = authoritative;
       setAdapters(authoritative);
       if (feedbackChanges.length) {
-        const applied = feedbackChanges.every((change) =>
-          authoritative.some((adapter) => adapter.id === change.id && adapter.selected === change.selected),
-        );
+        const applied = changesApplied(feedbackChanges, authoritative);
         setAdapterFeedback({ status: applied ? "success" : "error", changes: feedbackChanges });
       }
-      selectionChanges.current = [];
+      pendingEdits.current = [];
     }).catch((error) => {
       if (!mounted.current || !adapterSaveQueue.isCurrent(handle.revision)) return;
       if (feedbackChanges.length) setAdapterFeedback({ status: "error", changes: feedbackChanges });
-      selectionChanges.current = [];
-      onErrorRef.current(error instanceof Error ? error.message : String(error), () => {
-        selectionChanges.current = feedbackChanges;
-        void persistAdapters(next, nextMode, nextWeighted, nextStrategy);
+      pendingEdits.current = [];
+      if (!selection) onErrorRef.current(error instanceof Error ? error.message : String(error), () => {
+        if (!mounted.current || !adapterSaveQueue.isCurrent(handle.revision) || operationActive.current) return;
+        pendingEdits.current = feedbackChanges;
+        void persistAdapters(next, { mode: nextMode, strategy: nextStrategy });
       });
       void load(false);
     });
     return handle.done;
   }, [load, preview, phase]);
 
+  const applyHealthUpdate = useCallback((update: HealthUpdate) => {
+    if (update.kind === "diagnostics") {
+      ++diagnosticRead.current;
+      setDiagnostics(update.results);
+    } else if (update.kind === "selection") {
+      // Share the already enqueued selection, including pending/error feedback.
+      void persistAdapters(update.adapters, { selection: update.handle });
+    } else {
+      ++inventoryRead.current;
+      adaptersRef.current = update.adapters;
+      setAdapters(update.adapters);
+    }
+  }, [persistAdapters]);
+
   const setMode = useCallback((nextMode: EngineMode) => {
     setModeState(nextMode);
     modeRef.current = nextMode;
-    void persistAdapters(adaptersRef.current, nextMode, weightedRef.current);
+    void persistAdapters(adaptersRef.current, { mode: nextMode });
   }, [persistAdapters]);
 
   const setStrategy = useCallback((value: string) => {
     setStrategyState(value); strategyRef.current = value;
     const weighted = value === "weighted";
     setWeightedState(weighted); weightedRef.current = weighted;
-    void persistAdapters(adaptersRef.current, modeRef.current, weighted, value);
+    void persistAdapters(adaptersRef.current, { strategy: value });
   }, [persistAdapters]);
   const setWeighted = useCallback((value: boolean) => setStrategy(value ? "weighted" : "round-robin"), [setStrategy]);
 
@@ -486,6 +549,7 @@ export function useEngineState(
 
   const updateWeight = useCallback((id: string, value: number) => {
     if (!Number.isInteger(value) || value < 1 || value > 100) return;
+    if (!adaptersRef.current.some(adapter => adapter.id === id && adapter.weight !== value)) return;
     void persistAdapters(adaptersRef.current.map((adapter) => adapter.id === id ? { ...adapter, weight: value } : adapter));
   }, [persistAdapters]);
 
@@ -494,23 +558,26 @@ export function useEngineState(
   }, [persistAdapters, hideVirtualAdapters]);
 
   const refreshAdapters = useCallback(async () => {
-    setRefreshing(true);
+    if (rescan.current || adapterSaveQueue.isPending() || operationActive.current || egressPending.current) return;
+    rescan.current = true;
+    const epoch = snapshotEpoch.current;
+    const inventory = ++inventoryRead.current;
+    setRescanStatus("pending");
+    let applied = false;
     try {
-      if (preview) {
-        const refreshed = Array.from({ length: browserFixtureCount() }, (_, index) => previewAdapter(index));
+      const refreshed = preview ? adaptersRef.current : await appServices.adapters.refresh() ?? [];
+      if (mounted.current && inventory === inventoryRead.current && epoch === snapshotEpoch.current) {
         adaptersRef.current = refreshed;
         setAdapters(refreshed);
-      } else {
-        const refreshed = await appServices.adapters.refresh();
-        if (mounted.current) {
-          adaptersRef.current = refreshed ?? [];
-          setAdapters(refreshed ?? []);
-        }
+        applied = true;
       }
     } catch (error) {
-      onErrorRef.current(error instanceof Error ? error.message : String(error), () => void refreshAdapters());
+      if (mounted.current && inventory === inventoryRead.current && epoch === snapshotEpoch.current) {
+        onErrorRef.current(error instanceof Error ? error.message : String(error), () => void refreshAdapters());
+      }
     } finally {
-      if (mounted.current) setRefreshing(false);
+      rescan.current = false;
+      if (mounted.current) setRescanStatus(applied ? "success" : "idle");
     }
   }, [preview]);
 
@@ -541,7 +608,7 @@ export function useEngineState(
     const cancelStart = phase === "starting";
     if (phase === "stopping" || (previous && (!cancelStart || previous.stopping))) return;
     const operationEpoch = ++snapshotEpoch.current;
-    const stopping = cancelStart || phase === "running" || phase === "degraded";
+    const stopping = cancelStart || cleanupPending || phase === "running" || phase === "degraded";
     // During a local save or TUN preflight no start has reached the Agent yet.
     // Invalidating the ticket here keeps a late completion from starting it.
     if (cancelStart && previous && !previous.submitted) {
@@ -636,20 +703,17 @@ export function useEngineState(
         await refreshTelemetry();
       }
     }
-  }, [adapters, applySnapshot, load, mode, onError, onTunPreflight, phase, preview, refreshTelemetry]);
+  }, [adapters, applySnapshot, cleanupPending, load, mode, onError, onTunPreflight, phase, preview, refreshTelemetry]);
 
   const selected = useMemo(() => adapters.filter((adapter) => adapter.selected), [adapters]);
   const runtimeByID = useMemo(
     () => new Map((snapshot.adapters ?? []).map((adapter) => [adapter.id, adapter])),
     [snapshot.adapters],
   );
-  const diagnosticByID = useMemo(
-    () => new Map(diagnostics.map((result) => [result.adapter_id, result])),
-    [diagnostics],
-  );
+  const diagnosticByID = useDiagnosticIndex(diagnostics);
   const homeAdapters: HomeAdapter[] = useMemo(
     () => adapters.map((adapter, index) => {
-      const runtime = runtimeByID.get(adapter.id) ?? runtimeByID.get(adapter.name);
+      const runtime = runtimeByID.get(adapter.id);
       const metricFixture = isBrowserPreview() && new URLSearchParams(window.location.search).get("metrics") === "demo";
       const diagnostic = metricFixture ? {
         status: "available", received: 4, sent: 4,
@@ -674,18 +738,23 @@ export function useEngineState(
     [adapters, diagnosticByID, runtimeByID],
   );
   const totalWeight = selected.reduce((sum, adapter) => sum + adapter.weight, 0);
+  const activeProxy = (phase === "running" || phase === "degraded") && snapshot.mode === "proxy"
+    ? snapshot.active_proxy : undefined;
   const visibleAdapters = useMemo(() => visibleHomeAdapters(homeAdapters, hideVirtualAdapters), [homeAdapters, hideVirtualAdapters]);
 
   return {
     visibleAdapters,
+    applyHealthUpdate,
     adapterFeedback,
     hiddenAdapterCount: homeAdapters.length - visibleAdapters.length,
     hiddenSelectedCount: hideVirtualAdapters ? selected.filter((adapter) => adapter.is_virtual).length : 0,
-    phase, mode, weighted, strategy, adapters: homeAdapters, selected, totalWeight, startedAt: snapshot.started_at,
-    loading, refreshing, preview, transitioning: transition,
+    phase, cleanupPending, bindingRefresh: phase === "starting" ? snapshot.binding_refresh : undefined,
+    mode, weighted, strategy, adapters: homeAdapters, selected, totalWeight, startedAt: snapshot.started_at,
+    loading, refreshing: rescanStatus === "pending", refreshed: rescanStatus === "success", preview, transitioning: transition,
     coreConnected: snapshot.core_connected, coreVersion: snapshot.core_version ?? "—",
     coreElevated: snapshot.core_elevated,
-    ports, systemProxyTakeover,
+    ports: activeProxy ? { http: activeProxy.http_port, socks: activeProxy.socks_port } : ports,
+    systemProxyTakeover: activeProxy?.system_proxy_takeover ?? systemProxyTakeover,
     history,
     totalDownload: snapshot.download_bps,
     telemetryError, refreshTelemetry,

@@ -6,13 +6,42 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/networkplan"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 // Use the lifecycle gate for both runtime updates and persistence, preventing
 // a queued edit from racing start/stop or another configuration transaction.
 func (s *EngineService) saveRuntimeSelection(mode string, weighted bool, adapters []AdapterView) ([]AdapterView, error) {
-	strategy, _ := normalizeSchedulingStrategy("", weighted)
+	strategy, _ := config.NormalizeStrategy("", weighted)
 	return s.SaveScheduling(mode, strategy, adapters)
+}
+
+// Enumeration can outlive the operation or overlap an exit request. Check
+// both before using the result to change Core state or the saved profile.
+func (s *EngineService) adaptersForEdit(ctx context.Context) ([]AdapterView, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	available, err := s.availableRuntimeAdapters()
+	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closing {
+		return nil, fmt.Errorf("HypoMux 正在退出")
+	}
+	if s.runtimeBindingRecovery != nil {
+		return nil, fmt.Errorf("网卡绑定正在恢复，请稍后重试")
+	}
+	return available, nil
 }
 
 // Diagnostics owns only the selected IDs. Resolve the current adapters and
@@ -20,20 +49,12 @@ func (s *EngineService) saveRuntimeSelection(mode string, weighted bool, adapter
 func (s *EngineService) SaveDiagnosticSelection(ids []string) ([]AdapterView, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	if err := s.acquireLifecycle(ctx); err != nil {
-		return nil, err
+	release, err := s.acquireIdle(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("请先停止聚合，再修改体检网卡选择：%w", err)
 	}
-	defer s.releaseLifecycle()
-	if s.client.Hello().ProtocolVersion != 0 {
-		var status engineStatusResult
-		if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
-			return nil, err
-		}
-		if status.Engine.State != "stopped" && status.Engine.State != "failed" {
-			return nil, fmt.Errorf("请先停止聚合，再修改体检网卡选择")
-		}
-	}
-	available, err := s.availableRuntimeAdapters()
+	defer release()
+	available, err := s.adaptersForEdit(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -48,10 +69,10 @@ func (s *EngineService) SaveDiagnosticSelection(ids []string) ([]AdapterView, er
 			ids = append(ids, id)
 		}
 	}
-	if err := s.settings.updateSelectedAdapters(ids); err != nil {
+	if err := s.settings.UpdateSelectedAdapters(ids); err != nil {
 		return nil, err
 	}
-	return s.adapters.List()
+	return s.settings.ApplyPreferences(available), nil
 }
 
 func (s *EngineService) SaveScheduling(mode, strategy string, adapters []AdapterView) ([]AdapterView, error) {
@@ -60,13 +81,13 @@ func (s *EngineService) SaveScheduling(mode, strategy string, adapters []Adapter
 
 // ApplyStrategy is the narrow automation operation. It never accepts a link
 // list, weights, addresses or a new mode from an external process.
-func (s *EngineService) ApplyStrategy(ctx context.Context, strategy string, expected SettingsRevisions) error {
+func (s *EngineService) ApplyStrategy(ctx context.Context, strategy string, expected config.Revisions) error {
 	_, err := s.saveScheduling(ctx, "", strategy, nil, &expected)
 	return err
 }
 
-func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *SettingsRevisions) ([]AdapterView, error) {
-	strategy, err := normalizeSchedulingStrategy(strategy, false)
+func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *config.Revisions) ([]AdapterView, error) {
+	strategy, err := config.NormalizeStrategy(strategy, false)
 	if err != nil {
 		return nil, err
 	}
@@ -77,67 +98,80 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 		return nil, err
 	}
 	defer s.releaseLifecycle()
-	if err := ctx.Err(); err != nil {
+	available, err := s.adaptersForEdit(ctx)
+	if err != nil {
 		return nil, err
 	}
 	if expected != nil {
 		cfg, rev := s.settings.Read()
 		if cfg.DisableExternalControl || rev.Automation != expected.Automation || rev.Network != expected.Network || rev.Scheduling != expected.Scheduling {
-			return nil, errPlanChanged
+			return nil, config.ErrPlanChanged
 		}
 		mode = cfg.Mode
-		adapters, err = s.availableRuntimeAdapters()
-		if err != nil {
-			return nil, err
-		}
+		adapters = available
 	}
 	if mode != "proxy" && mode != "tun" {
 		return nil, fmt.Errorf("不支持的运行模式：%s", mode)
 	}
-	for _, adapter := range adapters {
-		if adapter.Weight < AdapterWeightMin || adapter.Weight > AdapterWeightMax {
-			return nil, fmt.Errorf("网卡权重必须在 %d–%d 之间", AdapterWeightMin, AdapterWeightMax)
-		}
+	current := s.settings.Cached()
+	ids, weights, err := prepareSelection(current, adapters)
+	if err != nil {
+		return nil, err
 	}
-	if s.client.Hello().ProtocolVersion == 0 {
-		return s.adapters.saveSelectionStrategy(mode, weighted, adapters, strategy)
+	persist := func() error {
+		_, err := s.settings.UpdateHomeStrategy(mode, weighted, ids, weights, strategy)
+		return err
 	}
+	hello := s.client.Hello()
 	var status engineStatusResult
-	if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
+	if hello.ProtocolVersion == 0 {
+		status.Engine.State = "stopped"
+	} else if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
 		return nil, err
 	}
 	if status.Engine.State == "stopped" || status.Engine.State == "failed" {
-		return s.adapters.saveSelectionStrategy(mode, weighted, adapters, strategy)
+		s.mu.Lock()
+		active := s.runtimeBindingEnabled
+		s.mu.Unlock()
+		if active {
+			return nil, fmt.Errorf("聚合核心状态已变化，请等待网络恢复后再修改配置")
+		}
+		if err := persist(); err != nil {
+			return nil, err
+		}
+		return s.settings.ApplyPreferences(available), nil
 	}
 	if status.Engine.State != "running" && status.Engine.State != "degraded" {
 		return nil, fmt.Errorf("引擎正在切换状态，请稍后重试")
 	}
-	if mode != s.settings.Get().Mode {
+	if mode != current.Mode {
 		return nil, fmt.Errorf("切换系统代理或虚拟网卡模式前，请先停止聚合")
 	}
-	if !slices.Contains(s.client.Hello().Capabilities, "engine.scheduling") {
+	if !slices.Contains(hello.Capabilities, "engine.scheduling") {
 		return nil, fmt.Errorf("当前核心不支持运行中修改聚合配置，请更新核心")
 	}
-	if (strategy == "adaptive-throughput" || strategy == "latency-first") && !slices.Contains(s.client.Hello().SchedulingStrategies, strategy) {
+	if (strategy == "adaptive-throughput" || strategy == "latency-first") && !slices.Contains(hello.SchedulingStrategies, strategy) {
 		return nil, fmt.Errorf("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
 	}
 	// Bind using freshly enumerated OS data, never addresses supplied by the UI.
-	available, err := s.availableRuntimeAdapters()
-	if err != nil {
-		return nil, err
-	}
 	selected, err := schedulingAdapters(adapters, available)
 	if err != nil {
 		return nil, err
 	}
+	s.mu.Lock()
+	bound := routing.Links(s.runtimeBindings)
+	s.mu.Unlock()
+	if err := networkplan.ValidateLiveIdentities(bound, routing.Links(selected)); err != nil {
+		return nil, err
+	}
 	err = commitScheduling(ctx, s.client.Request, map[string]any{
 		"strategy": strategy, "weighted": weighted, "adapters": engineAdapters(selected),
-	}, func() error { return s.adapters.persistSelectionStrategy(mode, weighted, adapters, strategy) })
+	}, persist)
 	if err != nil {
 		return nil, err
 	}
 	s.rememberAdditionalRuntimeBindings(selected)
-	return s.adapters.List()
+	return s.settings.ApplyPreferences(available), nil
 }
 
 func commitScheduling(ctx context.Context, request func(context.Context, string, any, any) error, next any, persist func() error) error {
@@ -185,26 +219,8 @@ func schedulingAdapters(requested, available []AdapterView) ([]AdapterView, erro
 	if len(selected) == 0 {
 		return nil, fmt.Errorf("聚合运行时至少需要保留一张参与网卡")
 	}
-	if err := validateAdapterSources(selected); err != nil {
+	if err := adapters.ValidateSources(selected); err != nil {
 		return nil, err
 	}
 	return selected, nil
-}
-
-func normalizeSchedulingStrategy(strategy string, weighted bool) (string, error) {
-	if strategy == "" {
-		if weighted {
-			return "weighted", nil
-		}
-		return "round-robin", nil
-	}
-	switch strategy {
-	case "round-robin", "weighted", "adaptive-throughput", "latency-first":
-		return strategy, nil
-	}
-	return "", fmt.Errorf("未知调度策略：%s", strategy)
-}
-func effectiveSchedulingStrategy(settings AppSettings) string {
-	strategy, _ := normalizeSchedulingStrategy(settings.Strategy, settings.Weighted)
-	return strategy
 }

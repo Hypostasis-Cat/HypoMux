@@ -5,7 +5,6 @@ package services
 import (
 	"context"
 	"encoding/json"
-	"golang.org/x/sys/windows"
 	"net"
 	"os"
 	"strings"
@@ -13,6 +12,8 @@ import (
 	"testing"
 	"time"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
 
 func TestIPv6PreferredSourceSkipsTentativeDeprecatedAndExpired(t *testing.T) {
@@ -32,12 +33,12 @@ func TestIPv6PreferredSourceSkipsTentativeDeprecatedAndExpired(t *testing.T) {
 		copy(socket.Addr[:], net.ParseIP(fixture.address).To16())
 		first = &windows.IpAdapterUnicastAddress{Next: first, DadState: fixture.state, ValidLifetime: fixture.lifetime, PreferredLifetime: fixture.lifetime, Address: windows.SocketAddress{Sockaddr: raw, SockaddrLength: int32(unsafe.Sizeof(windows.RawSockaddrInet6{}))}}
 	}
-	if got := preferredIPv6Source(first, true); got != "2001:db8::5" {
+	if got := preferredIPv6Source(first, true, nil); got != "2001:db8::5" {
 		t.Fatalf("preferred=%s", got)
 	}
 	first.Next = nil
 	first.DadState = windows.IpDadStateDeprecated
-	if got := preferredIPv6Source(first, true); got != "" {
+	if got := preferredIPv6Source(first, true, nil); got != "" {
 		t.Fatalf("deprecated source=%s", got)
 	}
 }
@@ -55,17 +56,17 @@ func TestIPv6PreferredSourceKeepsStableBindingAcrossTemporaryRotation(t *testing
 	for _, temporary := range []string{"2001:db8::1", "2001:db8::2"} {
 		stable := makeAddress("2001:db8::f", windows.IpSuffixOriginLinkLayerAddress, nil)
 		first := makeAddress(temporary, windows.IpSuffixOriginRandom, stable)
-		if got := preferredIPv6Source(first, true); got != "2001:db8::f" {
+		if got := preferredIPv6Source(first, true, nil); got != "2001:db8::f" {
 			t.Fatalf("temporary rotation changed a usable stable binding: %s", got)
 		}
 		stable.DadState = windows.IpDadStateDeprecated
-		if got := preferredIPv6Source(first, true); got != temporary {
+		if got := preferredIPv6Source(first, true, nil); got != temporary {
 			t.Fatalf("temporary fallback unavailable after stable address was deprecated: %s", got)
 		}
 	}
 	private := makeAddress("fd00::1", windows.IpSuffixOriginLinkLayerAddress, nil)
 	public := makeAddress("2001:db8::1", windows.IpSuffixOriginRandom, private)
-	if got := preferredIPv6Source(public, true); got != "2001:db8::1" {
+	if got := preferredIPv6Source(public, true, nil); got != "2001:db8::1" {
 		t.Fatalf("stable ULA displaced usable public IPv6: %s", got)
 	}
 }
@@ -81,14 +82,14 @@ func TestIPv6PreferredSourceIgnoresULAWithoutIPv6Gateway(t *testing.T) {
 			Address: windows.SocketAddress{Sockaddr: raw, SockaddrLength: int32(unsafe.Sizeof(windows.RawSockaddrInet6{}))}}
 	}
 	ula := makeAddress("fd07:64c3:380b:0:6:adcd:64df:499f", nil)
-	if got := preferredIPv6Source(ula, false); got != "" {
+	if got := preferredIPv6Source(ula, false, nil); got != "" {
 		t.Fatalf("ULA-only link without an IPv6 gateway was treated as IPv6 egress: %s", got)
 	}
-	if got := preferredIPv6Source(ula, true); got != "fd07:64c3:380b:0:6:adcd:64df:499f" {
+	if got := preferredIPv6Source(ula, true, nil); got != "fd07:64c3:380b:0:6:adcd:64df:499f" {
 		t.Fatalf("ULA behind an IPv6 gateway (NAT66) must remain usable: %s", got)
 	}
 	public := makeAddress("2001:db8::1", makeAddress("fd00::1", nil))
-	if got := preferredIPv6Source(public, false); got != "2001:db8::1" {
+	if got := preferredIPv6Source(public, false, nil); got != "2001:db8::1" {
 		t.Fatalf("global IPv6 must not depend on gateway discovery: %s", got)
 	}
 }
@@ -188,6 +189,30 @@ func TestDesktopIPv6ICMPReportsNativeErrors(t *testing.T) {
 	}
 }
 
+func TestIPv6ICMPNativeErrorSurvivesLaterTimeouts(t *testing.T) {
+	for _, first := range []syscall.Errno{11050, 11010} {
+		sent := 0
+		result := probeICMPv6WithAPI(t.Context(), "::1", "::1",
+			func(...uintptr) (uintptr, uintptr, error) { return 1, 0, nil },
+			func(uintptr, *windows.RawSockaddrInet6, *windows.RawSockaddrInet6, []byte, []byte, time.Duration) (uintptr, error) {
+				sent++
+				if sent == 1 {
+					return 0, first
+				}
+				return 0, syscall.Errno(11010)
+			}, func(...uintptr) (uintptr, uintptr, error) { return 1, 0, nil })
+		if result.Status != "unavailable" || result.Received != 0 || sent != diagnosticProbeCount {
+			t.Fatal(result)
+		}
+		if first == 11050 && (result.LossRate != -1 || !strings.Contains(result.Note, "11050")) {
+			t.Fatal("native error hidden by timeout", result)
+		}
+		if first == 11010 && result.LossRate != 100 {
+			t.Fatal("request timeout was not recorded as loss", result)
+		}
+	}
+}
+
 func TestReadOnlyWindowsDefaultDNSEgress(t *testing.T) {
 	if os.Getenv("HYPOMUX_RUN_TUN_PREFLIGHT_TEST") != "1" {
 		t.Skip("set HYPOMUX_RUN_TUN_PREFLIGHT_TEST=1 for read-only native default-route inspection")
@@ -203,4 +228,13 @@ func TestReadOnlyWindowsDefaultDNSEgress(t *testing.T) {
 		t.Fatal("own TUN became default DNS egress")
 	}
 	t.Logf("native default DNS egress: %s", name)
+}
+
+func TestDiagnosticNativeIPv6DialReasons(t *testing.T) {
+	for code, want := range map[syscall.Errno]string{10013: "access_denied", 10049: "address_unavailable", 10051: "no_route", 10060: "timeout", 10061: ""} {
+		err := &net.OpError{Op: "dial", Net: "tcp6", Err: os.NewSyscallError("connectex", code)}
+		if got := diagnosticDialFailure(err); got != want {
+			t.Fatal(code, got, want)
+		}
+	}
 }

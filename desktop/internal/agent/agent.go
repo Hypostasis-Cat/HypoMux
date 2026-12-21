@@ -8,10 +8,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/app"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/session"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/update"
 )
 
 type Host struct {
@@ -26,14 +29,20 @@ type Host struct {
 type Agent struct {
 	router         *Router
 	host           Host
-	Settings       *services.SettingsService
+	Settings       *config.Store
 	Adapters       *services.AdapterService
 	Engine         *services.EngineService
 	Logs           *services.SupportLogStore
 	diagnostics    *services.DiagnosticsService
 	mtu            *services.MTUService
 	state          *observe.Store
+	schedulingMu   sync.Mutex
 	operations     *session.Manager
+	exitMu         sync.Mutex
+	updater        *update.Service
+	ruleSets       *app.RuleSets
+	requests       admission
+	draining       atomic.Bool
 	closing        atomic.Bool
 	quitSignal     chan struct{}
 	cancel         context.CancelFunc
@@ -44,7 +53,7 @@ type Agent struct {
 }
 
 func New(host Host) (*Agent, error) {
-	settings := services.NewSettingsService()
+	settings := config.New()
 	if err := settings.StartupError(); err != nil {
 		return nil, fmt.Errorf("无法安全加载配置 %s，已保留原文件：%w", settings.StartupErrorPath(), err)
 	}
@@ -55,23 +64,29 @@ func New(host Host) (*Agent, error) {
 	logs := services.NewSupportLogStore()
 	blocked := services.NewBlockedDomainService(settings)
 	engine := services.NewEngineServiceWithDomains(settings, adapters, blocked, logs)
-	d := services.NewDiagnosticsService(settings, adapters, logs, nil)
+	d := services.NewDiagnosticsService(settings, adapters, logs, engine)
 	mtu := services.NewMTUService(engine, settings)
-	initial, _ := engine.Snapshot()
+	initial, err := engine.Snapshot()
+	if err != nil {
+		initial = services.EngineSnapshot{Phase: "failed", Stale: true, Reason: err.Error()}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &Agent{
 		router: NewRouter(), host: host, Settings: settings, Adapters: adapters, Engine: engine, Logs: logs,
 		diagnostics: d, mtu: mtu, state: observe.New(initial), cancel: cancel, quitSignal: make(chan struct{}),
 	}
 	a.operations = session.New(a.state.Refresh)
+	a.updater = update.New(settings.UpdateChannel, a.handoff)
+	a.ruleSets = app.NewRuleSets(settings, adapters, engine.RulePublisher())
 	a.registerControl()
 	a.registerDesktop(desktopServices{
 		diagnostics: d, mtu: mtu, blocked: blocked,
-		routing:  services.NewRoutingRuleService(settings, adapters),
-		ruleSets: services.NewRuleSetService(settings, adapters),
-		updater:  services.NewUpdaterServiceWithSettings(settings, host.Quit),
+		routing:  app.NewRouting(settings, adapters, engine.RulePublisher()),
+		ruleSets: a.ruleSets,
 	})
-	a.workers.Go(func() { a.state.Run(ctx, engine.Snapshot) })
+	a.workers.Go(func() {
+		a.state.Run(ctx, func() (services.EngineSnapshot, error) { return engine.SampleForAgent(ctx) })
+	})
 	a.workers.Go(func() {
 		ticker := time.NewTicker(5 * time.Second)
 		defer ticker.Stop()
@@ -90,6 +105,13 @@ func New(host Host) (*Agent, error) {
 func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) control.Response {
 	if a.closing.Load() {
 		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("closing", "后台正在退出")}
+	}
+	finish, accepted := a.admit(r.Method)
+	if !accepted {
+		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("busy", "正在清理网络，请稍候")}
+	}
+	if finish != nil {
+		defer finish()
 	}
 	if !external(p.Role) {
 		return a.router.Handle(ctx, p, r)
@@ -115,6 +137,10 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 // completes. Engine.Snapshot can still describe the previous runtime while
 // an operation waits for the lifecycle gate, including a superseding Stop.
 func (a *Agent) project(view observe.View) observe.View {
+	if a.draining.Load() {
+		view.Snapshot.Phase = "stopping"
+		return view
+	}
 	op := a.operations.Current()
 	if op.State == "running" {
 		switch op.Method {
@@ -128,6 +154,14 @@ func (a *Agent) project(view observe.View) observe.View {
 }
 
 func (a *Agent) State() observe.View { return a.project(a.state.Read()) }
+
+// Read the latest commit after acquiring the publication lock so callers
+// finishing out of order cannot publish an older set of preferences.
+func (a *Agent) publishScheduling() {
+	a.schedulingMu.Lock()
+	defer a.schedulingMu.Unlock()
+	a.state.UpdateScheduling(a.Settings.Scheduling())
+}
 
 func (a *Agent) registerControl() {
 	on := a.router.register
@@ -198,7 +232,7 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 		if a.host.CancelBoot != nil {
 			a.host.CancelBoot()
 		}
-		var expected *services.SettingsRevisions
+		var expected *config.Revisions
 		if external(p.Role) {
 			expected = &revision
 		}
@@ -215,7 +249,7 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 	return projectOperation(p.Role, op), err
 }
 
-func (a *Agent) submit(role control.Role, r control.Request, mode string, expected *services.SettingsRevisions) (session.Operation, error) {
+func (a *Agent) submit(role control.Role, r control.Request, mode string, expected *config.Revisions) (session.Operation, error) {
 	return a.operations.Submit(role, r, func(ctx context.Context) (any, error) {
 		var snap services.EngineSnapshot
 		var err error
@@ -229,10 +263,12 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 			}
 			snap, err = a.Engine.Stop()
 		}
+		if err == nil || snap.CleanupPending {
+			a.state.Publish(snap)
+		}
 		if err != nil {
 			return nil, err
 		}
-		a.state.Publish(snap)
 		if external(role) {
 			return publicStatus(snap), nil
 		}
@@ -268,20 +304,36 @@ func (a *Agent) Command(ctx context.Context, start bool, mode string) (services.
 }
 
 func (a *Agent) Close() error {
-	if !a.closing.CompareAndSwap(false, true) {
+	return a.shutdown(false, a.Engine.Close)
+}
+
+// TryClose is used for a user-requested exit. Keep the native tray, UI and
+// control pipe available if restoring the network fails.
+func (a *Agent) TryClose() error {
+	return a.shutdown(true, a.Engine.TryClose)
+}
+
+func (a *Agent) shutdown(allowRetry bool, closeEngine func() error) error {
+	a.exitMu.Lock()
+	defer a.exitMu.Unlock()
+	if a.closing.Load() {
 		return nil
 	}
-	if a.host.CancelBoot != nil {
-		a.host.CancelBoot()
-	}
-	a.revokeApproval()
-	close(a.quitSignal)
-	a.cancel()
-	a.diagnostics.Shutdown()
-	a.mtu.Cancel()
 	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
 	defer cancel()
-	closeErr := a.operations.Close(ctx)
+	closeErr := a.drain(ctx)
+	if closeErr == nil || !allowRetry {
+		closeErr = errors.Join(closeErr, closeEngine())
+	}
+	if closeErr != nil && allowRetry {
+		a.resumeAfterFailure()
+		return closeErr
+	}
+	a.closing.Store(true)
+	a.updater.Close()
+	close(a.quitSignal)
+	a.cancel()
+	a.state.Refresh()
 	a.workers.Wait()
-	return errors.Join(closeErr, a.Engine.Close())
+	return closeErr
 }

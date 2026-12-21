@@ -2,6 +2,7 @@
 package storage
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -30,6 +31,33 @@ func Directory() string {
 var publish sync.Mutex
 
 func WriteFile(path string, data []byte, permission os.FileMode) error {
+	return WriteFileWithRename(path, data, permission, replace)
+}
+
+// WriteVerifiedFile rereads the flushed private file before making it visible.
+// Use this for settings and migration data that may be the only rollback copy.
+func WriteVerifiedFile(path string, data []byte, permission os.FileMode) error {
+	return WriteFileWithRename(path, data, permission, func(temporary, final string) error {
+		actual, err := os.ReadFile(temporary)
+		if err != nil {
+			return err
+		}
+		if !bytes.Equal(actual, data) {
+			return fmt.Errorf("read-back mismatch")
+		}
+		return replace(temporary, final)
+	})
+}
+
+func replace(temporary, final string) error {
+	publish.Lock()
+	defer publish.Unlock()
+	return os.Rename(temporary, final)
+}
+
+// WriteFileWithRename shares exclusive temporary creation, sync and cleanup
+// with writers that have their own publication lock and replacement policy.
+func WriteFileWithRename(path string, data []byte, permission os.FileMode, rename func(string, string) error) error {
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
@@ -65,9 +93,7 @@ func WriteFile(path string, data []byte, permission os.FileMode) error {
 		return err
 	}
 	closed = true
-	publish.Lock()
-	err = os.Rename(temporary, path)
-	publish.Unlock()
+	err = rename(temporary, path)
 	if err != nil {
 		return fmt.Errorf("replace %s: %w", filepath.Base(path), err)
 	}

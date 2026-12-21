@@ -1,19 +1,23 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AboutPage } from "./AboutPage";
+import messages from "../i18n/legacy.messages.json";
 
-const mocks = vi.hoisted(() => ({ check: vi.fn(), download: vi.fn(), installAndQuit: vi.fn(), progress: vi.fn(), openURL: vi.fn(), notify: vi.fn() }));
+const mocks = vi.hoisted(() => ({ check: vi.fn(), download: vi.fn(), redownload: vi.fn(), installAndQuit: vi.fn(), progress: vi.fn(), openURL: vi.fn(), notify: vi.fn() }));
 vi.mock("../platform/services", () => ({ appServices: { updater: {
-  check: mocks.check, download: mocks.download, installAndQuit: mocks.installAndQuit, progress: mocks.progress,
+  check: mocks.check, download: mocks.download, redownload: mocks.redownload, installAndQuit: mocks.installAndQuit, progress: mocks.progress,
 } } }));
 vi.mock("../platform/desktop", () => ({ desktopPlatform: { openURL: mocks.openURL } }));
 vi.mock("../components/notifications/AppNotifications", () => ({
   useAppNotifications: () => ({ notify: mocks.notify }),
 }));
-vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en", t: (key: string) => key }) }));
+const language = vi.hoisted(() => ({ locale: "en" as "en" | "zh" }));
+vi.mock("../i18n/i18n", () => ({ useI18n: () => ({
+  locale: language.locale,
+  t: (key: string) => key === "about_notice_text" ? messages[language.locale].about_notice_text : key,
+}) }));
 
 beforeEach(() => {
   mocks.progress.mockResolvedValue({ state: "idle", downloaded: 0, total: 0 });
@@ -26,7 +30,7 @@ beforeEach(() => {
     }
     return this.parentElement;
   });
-  // Model browser scrolling when Fluent focuses a link at the end of long notes.
+  // Model browser scrolling when a dialog focuses a link at the end of long notes.
   const focus = HTMLElement.prototype.focus;
   vi.spyOn(HTMLElement.prototype, "focus").mockImplementation(function (this: HTMLElement, options?: FocusOptions) {
     focus.call(this, options);
@@ -35,13 +39,14 @@ beforeEach(() => {
   });
 });
 
-it("retries installer startup without downloading again, and allows a fresh download", async () => {
+it("resolves an agent credential on each retry and only redownloads on request", async () => {
   mocks.check.mockResolvedValue({ available: true, current_version: "2.7.0", release: {
     tag_name: "v2.7.1", installer_digest: "sha256:one", installer_size: 100, notes: "New release",
   } });
-  mocks.download.mockResolvedValue("C:/Temp/HypoMuxUpdate-test/HypoMux_Setup_2.7.1.exe");
+  mocks.download.mockResolvedValueOnce("expired-id").mockResolvedValue("current-id");
+  mocks.redownload.mockResolvedValue("fresh-id");
   mocks.installAndQuit.mockRejectedValue(new Error("Could not start installer"));
-  render(<FluentProvider theme={webLightTheme}><AboutPage /></FluentProvider>);
+  render(<AboutPage />);
   fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
   const dialog = await screen.findByRole("dialog");
   for (let attempt = 1; attempt <= 2; attempt++) {
@@ -50,7 +55,9 @@ it("retries installer startup without downloading again, and allows a fresh down
       expect(mocks.installAndQuit).toHaveBeenCalledTimes(attempt);
       expect(within(dialog).getByRole("button", { name: "about_update_now" }).hasAttribute("disabled")).toBe(false);
     });
-    expect(mocks.download).toHaveBeenCalledTimes(1);
+    expect(mocks.download).toHaveBeenCalledTimes(attempt);
+    expect(mocks.installAndQuit).toHaveBeenLastCalledWith(attempt === 1 ? "expired-id" : "current-id");
+    expect(mocks.redownload).not.toHaveBeenCalled();
   }
   expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Update incomplete", intent: "error" }));
   fireEvent.click(within(dialog).getByRole("button", { name: "Download again" }));
@@ -59,6 +66,8 @@ it("retries installer startup without downloading again, and allows a fresh down
     expect(within(dialog).getByRole("button", { name: "about_update_now" }).hasAttribute("disabled")).toBe(false);
   });
   expect(mocks.download).toHaveBeenCalledTimes(2);
+  expect(mocks.redownload).toHaveBeenCalledOnce();
+  expect(mocks.installAndQuit).toHaveBeenLastCalledWith("fresh-id");
 
   // A later check must not install a cached package belonging to another release.
   fireEvent.click(within(dialog).getByRole("button", { name: "about_update_later" }));
@@ -67,30 +76,47 @@ it("retries installer startup without downloading again, and allows a fresh down
   mocks.check.mockResolvedValue({ available: true, current_version: "2.7.0", release: nextRelease });
   fireEvent.click(checkButton);
   const nextDialog = await screen.findByRole("dialog");
+  expect(within(nextDialog).queryByRole("button", { name: "Download again" })).toBeNull();
   fireEvent.click(within(nextDialog).getByRole("button", { name: "about_update_now" }));
   await waitFor(() => expect(mocks.installAndQuit).toHaveBeenCalledTimes(4));
   expect(mocks.download).toHaveBeenCalledTimes(3);
   expect(mocks.download).toHaveBeenLastCalledWith(nextRelease);
 });
 
+it("does not install a finished download after the requesting view closed", async () => {
+  mocks.check.mockResolvedValue({ available: true, current_version: "2.7.0", release: { tag_name: "v2.7.1" } });
+  let finish!: (value: string) => void;
+  mocks.download.mockImplementationOnce(() => new Promise<string>(resolve => { finish = resolve; }));
+  const view = render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  const button = await screen.findByRole("button", { name: "about_update_now" });
+  fireEvent.click(button);
+  fireEvent.click(button);
+  expect(mocks.download).toHaveBeenCalledOnce();
+  view.unmount();
+  finish("late-id");
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(mocks.installAndQuit).not.toHaveBeenCalled();
+});
+
 it("shows verification and launch separately and ignores late download progress", async () => {
   mocks.check.mockResolvedValue({ available: true, current_version: "2.7.0", release: {
     tag_name: "v2.7.1", installer_digest: "sha256:one", installer_size: 100,
   } });
-  let finishDownload!: (path: string) => void;
+  let finishDownload!: (id: string) => void;
   mocks.download.mockImplementation(() => new Promise<string>((resolve) => { finishDownload = resolve; }));
   let finishInstall!: () => void;
   mocks.installAndQuit.mockImplementation(() => new Promise<void>((resolve) => { finishInstall = resolve; }));
   let lateProgress!: (value: object) => void;
   mocks.progress.mockResolvedValueOnce({ state: "verifying", downloaded: 100, total: 100 })
     .mockImplementationOnce(() => new Promise((resolve) => { lateProgress = resolve; }));
-  render(<FluentProvider theme={webLightTheme}><AboutPage /></FluentProvider>);
+  render(<AboutPage />);
   fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
   const dialog = await screen.findByRole("dialog");
   fireEvent.click(within(dialog).getByRole("button", { name: "about_update_now" }));
   await within(dialog).findByRole("button", { name: "Verifying installer…" });
   await waitFor(() => expect(lateProgress).toBeTypeOf("function"));
-  finishDownload("installer.exe");
+  finishDownload("installer-id");
   await within(dialog).findByRole("button", { name: "Starting installer…" });
   lateProgress({ state: "downloading", downloaded: 20, total: 100 });
   finishInstall();
@@ -100,6 +126,7 @@ it("shows verification and launch separately and ignores late download progress"
 
 afterEach(() => {
   cleanup();
+  language.locale = "en";
   vi.restoreAllMocks();
   vi.clearAllMocks();
 });
@@ -114,7 +141,7 @@ it.each([true, false])("opens and reopens notes at the top (footer link: %s)", a
         (hasLink ? "[Full changelog](https://github.com/Hypostasis-Cat/HypoMux/releases)" : "End of notes."),
     },
   });
-  render(<FluentProvider theme={webLightTheme}><AboutPage /></FluentProvider>);
+  render(<AboutPage />);
 
   for (let attempt = 0; attempt < 3; attempt++) {
     // Dialog removal and Tabster releasing aria-hidden on the page are separate
@@ -158,7 +185,7 @@ it("renders non-http release-note links as inert text", async () => {
       notes: "[docs](file:///C:/Windows/System32) and [evil](javascript:alert(1)) stay inert; [ok](https://example.com) opens.",
     },
   });
-  render(<FluentProvider theme={webLightTheme}><AboutPage /></FluentProvider>);
+  render(<AboutPage />);
   const checkButton = await waitFor(() => {
     const button = screen.getByRole("button", { name: "about_check_update" });
     expect(button.hasAttribute("disabled")).toBe(false);
@@ -172,4 +199,23 @@ it("renders non-http release-note links as inert text", async () => {
   fireEvent.click(links[0]);
   expect(mocks.openURL).toHaveBeenCalledTimes(1);
   expect(mocks.openURL).toHaveBeenCalledWith("https://example.com");
+});
+
+it.each([
+  ["zh", "前往官网赞助", "https://hypomux.com/sponsor/"],
+  ["en", "Sponsor HypoMux", "https://hypomux.com/en/sponsor/"],
+] as const)("retains the full %s notice and one website sponsorship link with no payment images", (locale, name, href) => {
+  language.locale = locale;
+  const { container } = render(<AboutPage />);
+  expect(container.querySelector(".about-notice p")?.textContent).toBe(messages[locale].about_notice_text);
+  expect(container.querySelectorAll('a[href*="/sponsor/"]')).toHaveLength(1);
+  const sponsor = screen.getByRole("link", { name });
+  expect(sponsor.getAttribute("href")).toBe(href);
+  expect(sponsor.getAttribute("rel")).toContain("noopener");
+  expect(Array.from(container.querySelectorAll("img"), img => img.getAttribute("src"))).toEqual([
+    "/brand.svg", "/support/SignPath/SignPath.png",
+  ]);
+  fireEvent.click(sponsor);
+  expect(mocks.openURL).toHaveBeenCalledOnce();
+  expect(mocks.openURL).toHaveBeenCalledWith(href);
 });

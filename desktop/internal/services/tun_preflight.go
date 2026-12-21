@@ -9,6 +9,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
 
@@ -57,7 +59,7 @@ type startupPreflightCache struct {
 
 type TunService struct {
 	mu              sync.Mutex
-	settings        *SettingsService
+	settings        *config.Store
 	adapters        *AdapterService
 	listAdapters    func() ([]AdapterView, error)
 	inspectPlatform func(bool) tunPlatformSnapshot
@@ -68,7 +70,7 @@ type TunService struct {
 	startupCache    startupPreflightCache
 }
 
-func NewTunService(settings *SettingsService, adapters *AdapterService) *TunService {
+func NewTunService(settings *config.Store, adapters *AdapterService) *TunService {
 	return &TunService{
 		settings:        settings,
 		adapters:        adapters,
@@ -128,8 +130,8 @@ func (s *TunService) checkSelected(selected []AdapterView) TunPreflightSnapshot 
 }
 
 func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup bool, planErr error) TunPreflightSnapshot {
-	settings := s.settings.Get()
-	rememberedWFPFailure, rememberedWFPDetail := s.settings.rememberedWFPCompatibilityFailure()
+	settings := s.settings.Cached()
+	rememberedWFPFailure, rememberedWFPDetail := s.settings.RememberedWFPCompatibilityFailure()
 	platform := s.inspectPlatform(settings.StrictRoute && !rememberedWFPFailure)
 	if settings.StrictRoute && rememberedWFPFailure {
 		platform.WFPReady = false
@@ -160,7 +162,7 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 		}
 	}
 	sort.Strings(snapshot.SelectedAdapterIDs)
-	if err := validateAdapterSources(selected); err != nil {
+	if err := adapters.ValidateSources(selected); err != nil {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("duplicate_source_ip", "所选网卡源 IP 重复", err.Error()))
 	}
 	if len(selected) == 0 {
@@ -168,7 +170,7 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 			"no_adapter", "未选择活动网卡", "请至少选择一张具有有效 IPv4 或 IPv6 地址的活动网卡。",
 		))
 	}
-	if err := validateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
+	if err := config.ValidateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
 	}
 	if planErr != nil && len(snapshot.Issues) == 0 {
@@ -273,7 +275,7 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 		s.startupCache = startupPreflightCache{
 			key: tunPreflightCacheKey(
 				selected, settings.StrictRoute, settings.ForceTUNBypass, rememberedWFPFailure, rememberedWFPDetail,
-			) + fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, exitReferences(settings)),
+			) + fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, config.ExitReferences(settings)),
 			checkedAt: snapshot.CheckedAt,
 			snapshot:  cloneTunPreflight(snapshot),
 		}
@@ -289,11 +291,11 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 // identical. The short window removes duplicate PowerShell inspection without
 // turning a diagnostic snapshot into long-lived authorization for takeover.
 func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPreflightSnapshot, bool) {
-	settings := s.settings.Get()
-	rememberedWFPFailure, rememberedWFPDetail := s.settings.rememberedWFPCompatibilityFailure()
+	settings := s.settings.Cached()
+	rememberedWFPFailure, rememberedWFPDetail := s.settings.RememberedWFPCompatibilityFailure()
 	key := tunPreflightCacheKey(
 		selected, settings.StrictRoute, settings.ForceTUNBypass, rememberedWFPFailure, rememberedWFPDetail,
-	) + fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, exitReferences(settings))
+	) + fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, config.ExitReferences(settings))
 	now := s.now().UTC()
 	s.mu.Lock()
 	cached := s.startupCache

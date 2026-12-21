@@ -1,5 +1,5 @@
-import { Tooltip } from "@fluentui/react-components";
-import { Info16Regular } from "@fluentui/react-icons";
+import { Button, Tooltip } from "@heroui/react";
+import { Info } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import type { ReactNode, Ref } from "react";
 
@@ -27,8 +27,9 @@ export function PageHeader({ title, segments, description, leading, actions, cop
       <div key={copyKey} className={copyClassName ? `page-heading-copy ${copyClassName}` : "page-heading-copy"}>
         {leading}
         <h1 ref={titleRef} tabIndex={titleFocusable ? -1 : undefined}>{title}</h1>
-        {description && <Tooltip content={<>{description}</>} relationship="description" positioning="below-start">
-          <button className="workspace-hint" type="button" aria-label={locale === "en" ? "Page information" : "页面说明"}><Info16Regular /></button>
+        {description && <Tooltip delay={250}>
+          <Button className="workspace-hint" variant="ghost" size="sm" isIconOnly aria-label={locale === "en" ? "Page information" : "页面说明"}><Info size={15} /></Button>
+          <Tooltip.Content placement="bottom start">{description}</Tooltip.Content>
         </Tooltip>}
       </div>
       {segments}

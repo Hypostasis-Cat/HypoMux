@@ -5,16 +5,26 @@ package tray
 import "fmt"
 
 type Status struct {
-	Phase   string
-	Mode    string
-	English bool
+	CleanupPending bool
+	Phase          string
+	Mode           string
+	English        bool
 }
 
 type Actions struct {
-	Current func() Status
-	Show    func()
-	Command func(start bool)
-	Quit    func()
+	Current    func() Status
+	Show       func()
+	Command    func(start bool)
+	Quit       func()
+	EndSession func()
+}
+
+func (a Actions) endSession() {
+	if a.EndSession != nil {
+		a.EndSession()
+	} else {
+		a.Quit()
+	}
 }
 
 func (s Status) text(zh, en string) string {
@@ -50,6 +60,9 @@ func (s Status) label() (status, command string, start, enabled bool) {
 	command = s.text("停止聚合", "Stop aggregation")
 	if start {
 		command = s.text("启动聚合", "Start aggregation")
+	}
+	if s.CleanupPending && s.Phase == "failed" {
+		command = s.text("重试恢复网络", "Retry network cleanup")
 	}
 	return status, command, start, s.Phase != "stopping"
 }

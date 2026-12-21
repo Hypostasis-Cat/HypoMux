@@ -7,17 +7,21 @@ import (
 	"slices"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/systemproxy"
 )
 
 // A launch owns its configuration read set, side effects and cleanup. None
 // of the intermediate values need to live in a long-running service field.
 type startAttempt struct {
 	service       *EngineService
-	settings      AppSettings
-	base          SettingsRevisions
+	settings      config.Profile
+	base          config.Revisions
+	intent        uint64
 	mode          string
 	network       networkPlan
+	stagedTUN     tunRuntime
 	compatibility compatibilityPlan
 	hello         engineclient.Hello
 	policy        string
@@ -36,7 +40,7 @@ func (s *EngineService) StartContext(parent context.Context, mode string) (Engin
 
 // StartChecked lets the automation boundary bind consent to the settings
 // actually presented. The check happens after we own the lifecycle gate.
-func (s *EngineService) StartChecked(parent context.Context, mode string, expected *SettingsRevisions) (EngineSnapshot, error) {
+func (s *EngineService) StartChecked(parent context.Context, mode string, expected *config.Revisions) (EngineSnapshot, error) {
 	if mode != "proxy" && mode != "tun" {
 		return EngineSnapshot{}, fmt.Errorf("不支持的运行模式：%s", mode)
 	}
@@ -49,6 +53,12 @@ func (s *EngineService) StartChecked(parent context.Context, mode string, expect
 		return EngineSnapshot{}, err
 	}
 	defer s.releaseLifecycle()
+	s.mu.Lock()
+	pending := s.recovery.pending
+	s.mu.Unlock()
+	if pending != "" {
+		return EngineSnapshot{}, fmt.Errorf("请先重试恢复网络设置：%s", pending)
+	}
 	// Duplicate callers must never take down a working pool or reset its
 	// recovery eligibility while asking for the same mode.
 	if s.client.Hello().ProtocolVersion != 0 {
@@ -56,8 +66,17 @@ func (s *EngineService) StartChecked(parent context.Context, mode string, expect
 		if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
 			return EngineSnapshot{}, err
 		}
+		if status.CleanupPending {
+			return EngineSnapshot{}, errors.New("请先重试恢复网络设置")
+		}
 		if status.Engine.State == "running" || status.Engine.State == "degraded" {
-			if s.settings.Cached().Mode != mode {
+			s.mu.Lock()
+			activeMode := s.runtimeBindingMode
+			s.mu.Unlock()
+			if activeMode == "" {
+				activeMode = s.settings.Cached().Mode
+			}
+			if activeMode != mode {
 				return EngineSnapshot{}, errors.New("请先停止聚合再切换运行模式")
 			}
 			return s.Snapshot()
@@ -72,13 +91,13 @@ func (s *EngineService) startLocked(ctx context.Context, mode string) (EngineSna
 }
 
 // The caller owns lifecycleGate across the whole transaction.
-func (s *EngineService) launch(ctx context.Context, mode string, expected *SettingsRevisions) (snapshot EngineSnapshot, returnErr error) {
+func (s *EngineService) launch(ctx context.Context, mode string, expected *config.Revisions) (snapshot EngineSnapshot, returnErr error) {
 	if err := ctx.Err(); err != nil {
 		return EngineSnapshot{}, err
 	}
 	cfg, base := s.settings.Read()
 	if expected != nil && (cfg.DisableExternalControl || base.Automation != expected.Automation || !base.SamePlan(*expected, mode)) {
-		return EngineSnapshot{}, errPlanChanged
+		return EngineSnapshot{}, config.ErrPlanChanged
 	}
 	a := startAttempt{service: s, settings: cfg, base: base, mode: mode, external: expected != nil, takeover: shouldTakeOverSystemProxy(mode, cfg)}
 	if err := a.begin(); err != nil {
@@ -119,6 +138,9 @@ func (s *EngineService) launch(ctx context.Context, mode string, expected *Setti
 	s.recordStartStage("engine_starting", nil)
 	tx := coreLaunch{request: s.client.Request, mode: mode}
 	err = tx.run(ctx, payload, func(started engineStartResult) error {
+		if err := a.confirmListeners(started); err != nil {
+			return err
+		}
 		s.recordStartStage("engine_started", nil)
 		if err := a.check(ctx); err != nil {
 			return err
@@ -128,32 +150,60 @@ func (s *EngineService) launch(ctx context.Context, mode string, expected *Setti
 				return err
 			}
 		} else if a.takeover {
-			tx.restoreProxy = s.restoreOwnedProxy
-			if err := enableSystemProxy(cfg.HTTPPort, cfg.SOCKSPort); err != nil {
+			guard, err := systemproxy.Arm()
+			if err != nil {
 				return err
 			}
+			s.recovery.guard = guard
+			tx.restoreProxy = s.restoreOwnedProxy
+			if err := guard.TakeOver(cfg.HTTPPort, cfg.SOCKSPort); err != nil {
+				return err
+			}
+			go s.watchProxyGuard(guard, func() (proxyGuard, error) { return guard.Rearm() })
 		} else if s.logs != nil {
 			s.logs.RecordEvent("system_proxy", "takeover_skipped", map[string]any{"http_port": cfg.HTTPPort, "socks_port": cfg.SOCKSPort})
 		}
 		if err := a.check(ctx); err != nil {
 			return err
 		}
-		return s.settings.commitStart(a.base, a.mode)
+		if err := s.settings.CommitStart(a.base, a.mode); err != nil {
+			return err
+		}
+		// The profile flush can overlap Stop. Keep the final ownership
+		// check inside coreLaunch, where failure still releases resources.
+		committed, err := a.publish(ctx)
+		snapshot = committed
+		return err
 	})
 	if err != nil {
-		s.resetTUNResources()
+		if tx.cleanupErr != nil {
+			s.mu.Lock()
+			s.recovery.pending = tx.cleanupErr.Error()
+			s.mu.Unlock()
+			return cleanupSnapshot(s.settings.Observation(), a.hello, tx.cleanupErr.Error()), err
+		}
 		return EngineSnapshot{}, err
 	}
-	return a.publish()
+	return snapshot, nil
+}
+
+func (a *startAttempt) checkIntentLocked(ctx context.Context) error {
+	if a.service.closing || a.service.recoveryIntent != a.intent {
+		return context.Canceled
+	}
+	return ctx.Err()
 }
 
 func (a *startAttempt) check(ctx context.Context) error {
-	if err := ctx.Err(); err != nil {
+	a.service.mu.Lock()
+	err := a.checkIntentLocked(ctx)
+	a.service.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	r := a.service.settings.Revisions()
 	if !r.SamePlan(a.base, a.mode) || (a.external && r.Automation != a.base.Automation) {
-		return errPlanChanged
+		return config.ErrPlanChanged
 	}
 	return nil
 }
@@ -162,14 +212,11 @@ func (a *startAttempt) begin() error {
 	s := a.service
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.tunConnectivityNotice = ""
-	s.ipv4OnlyFallback = false
 	if s.closing {
 		return errors.New("HypoMux 正在退出")
 	}
-	if s.proxyRecoveryError != "" {
-		recoveryError := s.proxyRecoveryError
-		return fmt.Errorf("系统代理状态尚未安全恢复：%s", recoveryError)
+	if s.recovery.pending != "" {
+		return fmt.Errorf("请先重试恢复网络设置：%s", s.recovery.pending)
 	}
 	if a.takeover && s.hostElevated && !s.elevatedProxySafe {
 		detail := s.hostPrivilegeDetail
@@ -178,17 +225,16 @@ func (a *startAttempt) begin() error {
 		}
 		return fmt.Errorf("管理员兼容模式已阻止系统代理：%s；请恢复普通权限后重试", detail)
 	}
-	if !s.compatRestarting && !s.runtimeBindingRefresh {
-		s.dnsFallbackApplied = false
-		s.wfpFallbackApplied = false
-		s.compatibilityNotice = ""
-	}
-	a.strict = a.settings.StrictRoute && !s.wfpFallbackApplied
-	s.coreFailure = ""
-	s.transitionPhase = "starting"
-	s.clashAPI = clashAPIConfig{}
+	a.intent = s.recoveryIntent
+	s.resetCompatibilityLocked()
+	a.strict = a.settings.StrictRoute && !s.compatibility.wfpFallback
+	s.recovery.disconnected = ""
+	s.recovery.notice = ""
+	s.recovery.protectionNotice = ""
+	s.beginTransitionLocked("starting")
+	s.clearTUNResourcesLocked()
 	a.policy = a.settings.DNSPolicy
-	if a.mode == "tun" && s.dnsFallbackApplied && a.policy != "dot" && a.policy != "custom" {
+	if a.mode == "tun" && s.compatibility.dnsFallback && a.policy != "dot" && a.policy != "custom" {
 		a.policy = "off"
 	}
 	return nil
@@ -208,7 +254,7 @@ func (a *startAttempt) openLog() func(error) {
 		"http_port":             settings.HTTPPort,
 		"system_proxy_takeover": settings.SystemProxyTakeover,
 		"weighted":              settings.Weighted,
-		"strategy":              effectiveSchedulingStrategy(settings),
+		"strategy":              config.EffectiveStrategy(settings),
 		"dns_policy":            settings.DNSPolicy,
 		"dns_egress_mode":       settings.DNSEgressMode,
 	})
@@ -290,7 +336,7 @@ func (a *startAttempt) connect(ctx context.Context) error {
 		})
 		return err
 	}
-	if (effectiveSchedulingStrategy(settings) == "adaptive-throughput" || effectiveSchedulingStrategy(settings) == "latency-first") && !slices.Contains(hello.SchedulingStrategies, effectiveSchedulingStrategy(settings)) {
+	if (config.EffectiveStrategy(settings) == "adaptive-throughput" || config.EffectiveStrategy(settings) == "latency-first") && !slices.Contains(hello.SchedulingStrategies, config.EffectiveStrategy(settings)) {
 		return errors.New("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
 	}
 	if settings.SteamCDNEnabled && !slices.Contains(hello.Capabilities, "steam_cdn.configure") {
@@ -308,10 +354,10 @@ func (a *startAttempt) connect(ctx context.Context) error {
 func (a *startAttempt) payload() (map[string]any, error) {
 	s, mode, settings, plan, hello := a.service, a.mode, a.settings, a.network, a.hello
 	startPayload := map[string]any{
-		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": effectiveSchedulingStrategy(settings),
+		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": config.EffectiveStrategy(settings),
 		"connect_timeout_ms": 6000,
 		"dns": map[string]any{
-			"policy": a.policy, "legacy_servers": settingsDNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
+			"policy": a.policy, "legacy_servers": config.DNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
 			"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
 		},
 		"adapters":                engineAdapters(plan.bindings),
@@ -347,16 +393,36 @@ func (a *startAttempt) payload() (map[string]any, error) {
 	return startPayload, nil
 }
 
-func (a *startAttempt) publish() (EngineSnapshot, error) {
+func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 	s, mode, settings, hello := a.service, a.mode, a.settings, a.hello
 	s.mu.Lock()
-	s.last = telemetrySample{}
+	if err := a.checkIntentLocked(ctx); err != nil {
+		s.mu.Unlock()
+		return EngineSnapshot{}, err
+	}
+	s.throughput.Reset()
 	s.lastCDNLog = time.Time{}
 	s.lastPerformanceLog = time.Time{}
-	s.lastTUNHealthCheck = time.Now()
+	s.activeTUN = a.stagedTUN
+	if mode == "tun" {
+		s.activeTUN.lastCheck = time.Now()
+	}
 	s.rememberRuntimeBindingsLocked(mode, a.network.bindings, a.network.dns.Adapter)
-	connectivityNotice := s.tunConnectivityNotice
+	s.runtimeProxy = nil
+	var proxy *ProxySession
+	if mode == "proxy" {
+		committed := ProxySession{HTTPPort: settings.HTTPPort, SOCKSPort: settings.SOCKSPort, SystemProxyTakeover: a.takeover}
+		s.runtimeProxy = &committed
+		snapshot := committed
+		proxy = &snapshot
+	}
+	generation := s.runtimeGeneration
+	ipv4Only := s.activeTUN.ipv4OnlyFallback
+	connectivityNotice := withTUNFallbackNotice(s.activeTUN.notice, ipv4Only)
 	s.mu.Unlock()
+	if mode == "tun" {
+		s.recordTUNNetworkEnvironment(true, generation)
+	}
 	if mode == "tun" && a.strict {
 		_ = s.settings.ClearWFPCompatibilityFailure()
 	}
@@ -367,7 +433,8 @@ func (a *startAttempt) publish() (EngineSnapshot, error) {
 		})
 	}
 	return EngineSnapshot{
-		Phase: "running", Reason: connectivityNotice, Mode: mode, Weighted: settings.Weighted, Strategy: effectiveSchedulingStrategy(settings), CoreConnected: true,
-		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(),
+		Phase: "running", Reason: connectivityNotice, Mode: mode, Weighted: settings.Weighted, Strategy: config.EffectiveStrategy(settings), CoreConnected: true,
+		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(), ActiveProxy: proxy,
+		IPv4OnlyFallback: ipv4Only,
 	}, nil
 }

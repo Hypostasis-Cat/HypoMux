@@ -2,7 +2,7 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RuleSetsPanel } from "./RuleSetsPanel";
-import { appServices, type RuleSet } from "../platform/services";
+import { appServices, type RuleSet, type RuleSetSnapshot } from "../platform/services";
 import { LanguageProvider } from "../i18n/i18n";
 
 vi.mock("../platform/services", async (importOriginal) => {
@@ -38,6 +38,8 @@ const sample: RuleSet = {
   updated_at: 1758000000,
 };
 
+const snapshot = (sets: RuleSet[], revision = "initial"): RuleSetSnapshot => ({ sets, revision });
+
 const renderPanel = () =>
   render(
     <LanguageProvider>
@@ -48,7 +50,6 @@ const renderPanel = () =>
 describe("RuleSetsPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    // FluentUI MessageBar reflows through ResizeObserver, which jsdom lacks.
     if (typeof window.ResizeObserver === "undefined") {
       class ResizeObserverStub {
         observe() {}
@@ -58,27 +59,27 @@ describe("RuleSetsPanel", () => {
       (window as unknown as { ResizeObserver: unknown }).ResizeObserver = ResizeObserverStub;
     }
     vi.mocked(appServices.ruleSets.entries).mockResolvedValue({ entries: [], total: 0, downloaded: false });
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([]);
-    vi.mocked(appServices.ruleSets.save).mockImplementation(async (sets) => sets);
-    vi.mocked(appServices.ruleSets.update).mockImplementation(async () => [sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([]));
+    vi.mocked(appServices.ruleSets.save).mockImplementation(async (sets) => snapshot(sets, "saved"));
+    vi.mocked(appServices.ruleSets.update).mockImplementation(async () => snapshot([sample], "updated"));
   });
 
   afterEach(() => cleanup());
 
   it("renders the empty state when no rule sets are configured", async () => {
     renderPanel();
-    await waitFor(() => expect(screen.getByText("还没有规则集；在下方添加订阅地址即可按类别分流。")).toBeTruthy());
+    await waitFor(() => expect(screen.getByText("还没有规则集。在上方添加订阅地址即可按类别分流。")).toBeTruthy());
   });
 
   it("shows ingestion status for a fetched rule set", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     renderPanel();
     await waitFor(() => expect(screen.getAllByText("Steam")[0]).toBeTruthy());
     expect(screen.getByText(/128 条 · clash-provider/).textContent).toBeTruthy();
   });
 
   it("adds a rule set through the service and clears the draft", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([]));
     renderPanel();
     await waitFor(() => expect(screen.getByRole("button", { name: "添加规则集" })).toBeTruthy());
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Steam" } });
@@ -92,7 +93,7 @@ describe("RuleSetsPanel", () => {
   });
 
   it("reports update failures while keeping the existing rows", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     vi.mocked(appServices.ruleSets.update).mockRejectedValue(new Error("订阅服务器返回状态码 500"));
     renderPanel();
     await waitFor(() => expect(screen.getByRole("button", { name: /立即更新/ })).toBeTruthy());
@@ -102,7 +103,7 @@ describe("RuleSetsPanel", () => {
   });
 
   it("deletes a rule set after confirmation", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
 
     renderPanel();
     await waitFor(() => expect(screen.getByRole("button", { name: /删除/ })).toBeTruthy());
@@ -116,7 +117,7 @@ describe("RuleSetsPanel", () => {
   });
 
   it("blocks writes after a list failure and allows retry without losing existing sets", async () => {
-    vi.mocked(appServices.ruleSets.list).mockRejectedValueOnce(new Error("读取失败")).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockRejectedValueOnce(new Error("读取失败")).mockResolvedValue(snapshot([sample]));
     renderPanel();
     const retry = await screen.findByRole("button", { name: "重新读取规则集" });
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "New" } });
@@ -131,7 +132,7 @@ describe("RuleSetsPanel", () => {
 
   it("rejects fractional and out-of-range priorities instead of silently changing them", async () => {
     renderPanel();
-    await screen.findByText("还没有规则集；在下方添加订阅地址即可按类别分流。");
+    await screen.findByText("还没有规则集。在上方添加订阅地址即可按类别分流。");
     fireEvent.change(screen.getByLabelText("名称"), { target: { value: "New" } });
     fireEvent.change(screen.getByLabelText("订阅地址"), { target: { value: "https://example.com/new" } });
     for (const priority of ["1.5", "1000", "-1", "abc"]) {
@@ -143,7 +144,7 @@ describe("RuleSetsPanel", () => {
   });
 
   it("keeps the delete dialog and row when persistence fails", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     vi.mocked(appServices.ruleSets.save).mockRejectedValue(new Error("磁盘写入失败"));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
@@ -153,9 +154,66 @@ describe("RuleSetsPanel", () => {
     expect(screen.getAllByText("Steam").length).toBeGreaterThan(0);
   });
 
+  it("uses the revision returned by the last successful write for every action", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "禁用" }));
+    await screen.findByRole("button", { name: "启用" });
+    expect(appServices.ruleSets.save).toHaveBeenCalledWith([{ ...sample, disabled: true }], "initial");
+    fireEvent.click(screen.getByRole("button", { name: "立即更新" }));
+    await screen.findByRole("button", { name: "禁用" });
+    expect(appServices.ruleSets.update).toHaveBeenCalledWith(sample.id, "saved");
+    fireEvent.click(screen.getByRole("button", { name: "禁用" }));
+    await waitFor(() => expect(appServices.ruleSets.save).toHaveBeenLastCalledWith([{ ...sample, disabled: true }], "updated"));
+  });
+
+  it("reloads after a stale write, preserves drafts and only retries on explicit confirmation", async () => {
+    const concurrent = { ...sample, name: "Changed elsewhere" };
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(snapshot([sample])).mockResolvedValue(snapshot([concurrent], "next"));
+    vi.mocked(appServices.ruleSets.save).mockRejectedValueOnce(new Error("分流规则已更改"));
+    renderPanel();
+    await screen.findByText("Steam");
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "New" } });
+    fireEvent.change(screen.getByLabelText("订阅地址"), { target: { value: "https://example.test/other.yaml" } });
+    fireEvent.click(screen.getByRole("button", { name: "添加规则集" }));
+    await screen.findByText("Changed elsewhere");
+    expect(screen.getByDisplayValue("New")).toBeTruthy();
+    expect(appServices.ruleSets.save).toHaveBeenCalledTimes(1);
+    fireEvent.click(screen.getByRole("button", { name: "添加规则集" }));
+    await waitFor(() => expect(appServices.ruleSets.save).toHaveBeenLastCalledWith([concurrent, expect.objectContaining({ name: "New" })], "next"));
+  });
+
+  it("requires a new delete confirmation after the subscription changed elsewhere", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(snapshot([sample]))
+      .mockResolvedValue(snapshot([{ ...sample, name: "Renamed" }], "newer"));
+    vi.mocked(appServices.ruleSets.save).mockRejectedValueOnce(new Error("订阅已更改"));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "删除" }));
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
+    await screen.findByText("Renamed");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(appServices.ruleSets.save).toHaveBeenCalledTimes(1);
+    expect(screen.getByText(/订阅已更改/)).toBeTruthy();
+  });
+
+  it("shows a busy indicator only on the requested action and ignores repeated clicks", async () => {
+    let finish!: (result: RuleSetSnapshot) => void;
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    vi.mocked(appServices.ruleSets.update).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderPanel();
+    const button = await screen.findByRole("button", { name: "立即更新" });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(appServices.ruleSets.update).toHaveBeenCalledTimes(1);
+    expect(button.querySelector('[data-slot="spinner"]')).toBeTruthy();
+    expect(screen.getByRole("button", { name: "删除" }).querySelector('[data-slot="spinner"]')).toBeNull();
+    finish(snapshot([sample]));
+    await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  });
+
   it("notifies the parent after a subscription change", async () => {
     const onChanged = vi.fn();
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     render(<LanguageProvider><RuleSetsPanel outbounds={outbounds} onChanged={onChanged} /></LanguageProvider>);
     fireEvent.click(await screen.findByRole("button", { name: "立即更新" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledOnce());
@@ -168,14 +226,15 @@ describe("RuleSetsPanel null tolerance", () => {
   });
   afterEach(() => cleanup());
 
-  it("renders the empty state when the backend returns null", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue(null as unknown as RuleSet[]);
+  it("keeps writes locked when the agent returned no revision", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(null as unknown as RuleSetSnapshot);
     render(
       <LanguageProvider>
         <RuleSetsPanel outbounds={outbounds} />
       </LanguageProvider>,
     );
-    await waitFor(() => expect(screen.getByText("还没有规则集；在下方添加订阅地址即可按类别分流。")).toBeTruthy());
+    expect(await screen.findByRole("button", { name: "重新读取规则集" })).toBeTruthy();
+    expect((screen.getByRole("button", { name: "添加规则集" }) as HTMLButtonElement).disabled).toBe(true);
   });
 });
 
@@ -183,7 +242,7 @@ describe("RuleSetsPanel contents", () => {
   afterEach(() => cleanup());
   it("opens, switches and collapses rule set contents explicitly", async () => {
     vi.clearAllMocks();
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample, { ...sample, id: "other-id", name: "Other" }]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample, { ...sample, id: "other-id", name: "Other" }]));
     vi.mocked(appServices.ruleSets.entries).mockResolvedValue({ entries: [], total: 0, downloaded: false });
     renderPanel();
     const buttons = await screen.findAllByRole("button", { name: "查看内容" });
@@ -200,7 +259,7 @@ describe("RuleSetsPanel contents", () => {
     expect(screen.getAllByRole("button", { name: "查看内容" })).toHaveLength(2);
   });
   it("shows downloaded entries and filters through the service", async () => {
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     vi.mocked(appServices.ruleSets.entries).mockResolvedValue({ entries: [{ kind: "domain_suffix", value: "steamcommunity.com" }], total: 1, downloaded: true });
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "查看内容" }));
@@ -211,7 +270,7 @@ describe("RuleSetsPanel contents", () => {
   });
   it("cancels deletion without saving", async () => {
     vi.clearAllMocks();
-    vi.mocked(appServices.ruleSets.list).mockResolvedValue([sample]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));

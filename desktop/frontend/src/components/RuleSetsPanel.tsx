@@ -1,11 +1,26 @@
-import { Field, Dialog, DialogSurface, DialogBody, DialogTitle, DialogContent, DialogActions, SearchBox, Badge, Button, Dropdown, Input, MessageBar, MessageBarBody, Option, Spinner } from "@fluentui/react-components";
-import { ArrowClockwise20Regular, Add20Regular, Delete16Regular, ChevronDown16Regular, ChevronRight16Regular } from "@fluentui/react-icons";
+import { Panel, DialogBackdrop } from "./ui/Surfaces";
+import { Button, Chip, FieldError, Input, Label, Modal, SearchField, Spinner, Table, TextField } from "@heroui/react";
+import { Notice } from "./ui/Notice";
+import { Choice } from "./ui/Choice";
+import { ChevronDown, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { appServices, type RuleSet, type RuleSetEntries } from "../platform/services";
+import { appServices, type RuleSet, type RuleSetEntries, type RuleSetSnapshot } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
-import { GlassSurface } from "./material/GlassSurface";
 
 export type RuleSetOutboundOption = { id: string; label: string };
+
+type Mutation =
+  | { kind: "add" }
+  | { kind: "update" | "toggle" | "remove"; set: RuleSet };
+
+const sample: RuleSetSnapshot = {
+  revision: "preview",
+  sets: [{ id: "preview-steam", name: "Steam · 示例", url: "https://rules.example.com/steam.yaml", outbound: "direct", entry_count: 3, format: "clash-provider" }],
+};
+
+function isSnapshot(value: RuleSetSnapshot | null): value is RuleSetSnapshot {
+  return typeof value?.revision === "string" && value.revision.length > 0 && Array.isArray(value.sets);
+}
 
 type DraftRuleSet = {
   name: string;
@@ -49,29 +64,43 @@ export function RuleSetsPanel({
   const [contentLoading, setContentLoading] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RuleSet | null>(null);
   const [deleteError, setDeleteError] = useState("");
-  const [sets, setSets] = useState<RuleSet[]>([]);
+  const [snapshot, setSnapshot] = useState<RuleSetSnapshot | null>(null);
+  const sets = snapshot?.sets ?? [];
   const [loading, setLoading] = useState(true);
-  const [loadFailed, setLoadFailed] = useState(false);
   const [loadError, setLoadError] = useState("");
-  const [busyId, setBusyId] = useState("");
+  const [pending, setPending] = useState<Mutation | null>(null);
+  const writing = useRef(false);
+  const generation = useRef(0);
   const [draft, setDraft] = useState<DraftRuleSet>(emptyDraft);
   const [notice, setNotice] = useState<{ intent: "success" | "error"; message: string } | null>(null);
+  const invalidResponse = text("规则集版本缺失，请重新读取或重启后台。", "Missing rule set revision. Reload or restart the agent.");
+  const locked = preview || loading || !snapshot || pending !== null;
+  const active = (kind: Mutation["kind"], id: string) =>
+    pending && pending.kind !== "add" && pending.kind === kind && pending.set.id === id;
 
   const load = useCallback(async () => {
+    const request = ++generation.current;
     setLoading(true);
-    setLoadFailed(false);
     setLoadError("");
     try {
-      setSets(preview ? [{ id: "preview-steam", name: "Steam · 示例", url: "https://rules.example.com/steam.yaml", outbound: "direct", entry_count: 3, format: "clash-provider" }] : (await appServices.ruleSets.list()) ?? []);
+      const next = preview ? sample : await appServices.ruleSets.list();
+      if (!isSnapshot(next)) throw new Error(invalidResponse);
+      if (request !== generation.current) return;
+      setSnapshot(next);
+      return next;
     } catch (reason) {
-      setLoadFailed(true);
-      setLoadError(String(reason));
+      if (request !== generation.current) return;
+      setSnapshot(null);
+      setLoadError(String(reason) || invalidResponse);
     } finally {
-      setLoading(false);
+      if (request === generation.current) setLoading(false);
     }
-  }, [preview]);
+  }, [preview, invalidResponse]);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    return () => { generation.current++; };
+  }, [load]);
 
   const selected = sets.find((set) => set.id === selectedID);
   useEffect(() => {
@@ -97,83 +126,68 @@ export function RuleSetsPanel({
   const chooseSet = (id: string) => { setSelectedID(current => current === id ? "" : id); setQuery(""); setPage(0); };
   const kindLabel = (kind: string) => ({ domain: text("完整域名", "Domain"), domain_suffix: text("域名后缀", "Domain suffix"), domain_keyword: text("域名关键词", "Domain keyword"), domain_regex: text("域名正则", "Domain regex"), ip_cidr: "IP / CIDR" }[kind] ?? kind);
 
-  const save = useCallback(async (next: RuleSet[]) => {
-    const saved = (await appServices.ruleSets.save(next)) ?? [];
-    setSets(saved);
-    onChanged?.();
-  }, [onChanged]);
-
   const priorityValid = /^\d+$/.test(draft.priority) && Number(draft.priority) <= 999;
+  const canAdd = priorityValid && !!draft.name.trim() && !!draft.url.trim();
 
-  const addSet = useCallback(async () => {
-    if (loading || loadFailed || busyId || !priorityValid || !draft.name.trim() || !draft.url.trim()) return;
-    setBusyId("draft");
+  const mutate = async (action: Mutation) => {
+    if (locked || writing.current || !snapshot || (action.kind === "add" && !canAdd)) return;
+    writing.current = true;
+    const request = ++generation.current;
+    const revision = snapshot.revision;
+    setPending(action);
     setNotice(null);
-    try {
-      await save([
-        ...sets,
-        {
-          id: "", // The service mints an identifier for new rows.
-          name: draft.name.trim(),
-          url: draft.url.trim(),
-          outbound: draft.outbound,
-          priority: Number(draft.priority),
-        },
-      ]);
-      setDraft(emptyDraft);
-      setNotice({ intent: "success", message: t("rulesets_save_success") });
-    } catch (reason) {
-      setNotice({ intent: "error", message: t("rulesets_save_failed").replace("{error}", String(reason)) });
-    } finally {
-      setBusyId("");
-    }
-  }, [draft, save, sets, t, loading, loadFailed, busyId, priorityValid]);
-
-  const updateSet = useCallback(async (set: RuleSet) => {
-    setBusyId(set.id);
-    setNotice(null);
-    try {
-      const saved = (await appServices.ruleSets.update(set.id)) ?? [];
-      setSets(saved);
-      onChanged?.();
-      setSelectedID(set.id);
-      setPage(0);
-      setNotice({ intent: "success", message: t("rulesets_update_success") });
-    } catch (reason) {
-      setNotice({ intent: "error", message: t("rulesets_update_failed").replace("{error}", String(reason)) });
-      await load();
-    } finally {
-      setBusyId("");
-    }
-  }, [load, t, onChanged]);
-
-  const toggleSet = useCallback(async (set: RuleSet) => {
-    setBusyId(set.id);
-    setNotice(null);
-    try {
-      await save(sets.map((candidate) => (candidate.id === set.id ? { ...candidate, disabled: !candidate.disabled } : candidate)));
-    } catch (reason) {
-      setNotice({ intent: "error", message: t("rulesets_save_failed").replace("{error}", String(reason)) });
-    } finally {
-      setBusyId("");
-    }
-  }, [save, sets, t]);
-
-  const removeSet = useCallback(async (set: RuleSet) => {
     setDeleteError("");
-    setBusyId(set.id);
-    setNotice(null);
     try {
-      await save(sets.filter((candidate) => candidate.id !== set.id));
-      setDeleteTarget(null);
-      setQuery("");
-      setPage(0);
+      let saved: RuleSetSnapshot;
+      if (action.kind === "update") {
+        saved = await appServices.ruleSets.update(action.set.id, revision);
+      } else {
+        const next = action.kind === "add"
+          ? [...sets, {
+              id: "", // The agent assigns the persistent ID.
+              name: draft.name.trim(),
+              url: draft.url.trim(),
+              outbound: draft.outbound,
+              priority: Number(draft.priority),
+            }]
+          : action.kind === "remove"
+            ? sets.filter(row => row.id !== action.set.id)
+            : sets.map(row => row.id === action.set.id ? { ...row, disabled: !row.disabled } : row);
+        saved = await appServices.ruleSets.save(next, revision);
+      }
+      if (request !== generation.current) return;
+      if (!isSnapshot(saved)) throw new Error(invalidResponse);
+      setSnapshot(saved);
+      if (action.kind === "add") setDraft(current => current === draft ? emptyDraft : current);
+      if (action.kind === "remove") {
+        setDeleteTarget(null);
+        if (selectedID === action.set.id) chooseSet(action.set.id);
+      }
+      if (action.kind === "update") {
+        setSelectedID(action.set.id);
+        setQuery("");
+        setPage(0);
+      }
+      setNotice({ intent: "success", message: t(action.kind === "update" ? "rulesets_update_success" : "rulesets_save_success") });
     } catch (reason) {
-      setDeleteError(String(reason));
+      if (request !== generation.current) return;
+      // A write may have reached the agent even when its response was lost.
+      // Re-read once, preserving the draft. Never replay a mutation.
+      const current = await load();
+      if (action.kind === "remove" && current?.revision === revision) {
+        setDeleteError(String(reason));
+      } else {
+        setDeleteTarget(null);
+        const label = action.kind === "update" ? "rulesets_update_failed" : "rulesets_save_failed";
+        setNotice({ intent: "error", message: t(label).replace("{error}", String(reason)) });
+      }
+      return;
     } finally {
-      setBusyId("");
+      writing.current = false;
+      setPending(null);
     }
-  }, [save, sets, t]);
+    onChanged?.();
+  };
 
   return (
     <div className="routing-rulesets-surface">
@@ -181,59 +195,43 @@ export function RuleSetsPanel({
         <h2>{text("订阅管理", "Subscription management")}</h2>
         <p>{t("rulesets_hint")}</p>
       </div>
-      {preview && <MessageBar intent="info"><MessageBarBody>{text("浏览器预览 · 以下为示例规则，未连接桌面服务。", "Browser preview · Sample rules only; desktop service is disconnected.")}</MessageBarBody></MessageBar>}
+      {preview && <Notice intent="info">{text("浏览器预览 · 以下为示例规则，未连接桌面服务。", "Browser preview · Sample rules only; desktop service is disconnected.")}</Notice>}
       {notice && (
-        <MessageBar intent={notice.intent}>
-          <MessageBarBody>{notice.message}</MessageBarBody>
-        </MessageBar>
+        <Notice intent={notice.intent}>
+          {notice.message}
+        </Notice>
       )}
-      <GlassSurface className="ruleset-add-section" tone="secondary">
+      <Panel className="ruleset-add-section">
       <h3 className="ruleset-add-title">{text("添加订阅", "Add subscription")}</h3>
       <div className="routing-rulesets-add">
-        <Field label={t("rulesets_col_name")}><Input
-          aria-label={t("rulesets_col_name")}
-          placeholder={t("rulesets_name_placeholder")}
-          value={draft.name}
-          onChange={(_, data) => setDraft({ ...draft, name: data.value })}
-        /></Field>
-        <Field className="routing-rulesets-url" label={t("rulesets_col_url")}><Input
-          type="url"
-          aria-label={t("rulesets_col_url")}
-          placeholder={t("rulesets_url_placeholder")}
-          value={draft.url}
-          onChange={(_, data) => setDraft({ ...draft, url: data.value })}
-        /></Field>
-        <Field label={t("rulesets_col_outbound")}><Dropdown
-          aria-label={t("rulesets_col_outbound")}
-          value={(outbounds.find((option) => option.id === draft.outbound)?.label) ?? draft.outbound}
-          selectedOptions={[draft.outbound]}
-          onOptionSelect={(_, data) => data.optionValue && setDraft({ ...draft, outbound: String(data.optionValue) })}
-        >
-          {outbounds.map((option) => (
-            <Option key={option.id} value={option.id}>{option.label}</Option>
-          ))}
-        </Dropdown></Field>
-        <Field label={text("优先级", "Priority")} validationState={priorityValid ? "none" : "error"} validationMessage={priorityValid ? undefined : text("请输入 0–999 的整数", "Enter an integer from 0 to 999")}><Input
-          inputMode="numeric"
-          aria-label={text("优先级", "Priority")}
-          placeholder={t("rulesets_priority").replace("{priority}", "0–999")}
-          value={draft.priority}
-          onChange={(_, data) => setDraft({ ...draft, priority: data.value })}
-        /></Field>
+        <TextField value={draft.name} onChange={name => setDraft({ ...draft, name })}>
+          <Label>{t("rulesets_col_name")}</Label>
+          <Input placeholder={t("rulesets_name_placeholder")} />
+        </TextField>
+        <TextField className="routing-rulesets-url" type="url" value={draft.url} onChange={url => setDraft({ ...draft, url })}>
+          <Label>{t("rulesets_col_url")}</Label>
+          <Input placeholder={t("rulesets_url_placeholder")} />
+        </TextField>
+        <Choice label={t("rulesets_col_outbound")} caption={t("rulesets_col_outbound")}
+          items={outbounds} value={draft.outbound} onChange={outbound => setDraft({ ...draft, outbound })} />
+        <TextField value={draft.priority} inputMode="numeric" isInvalid={!priorityValid}
+          onChange={priority => setDraft({ ...draft, priority })}>
+          <Label>{text("优先级", "Priority")}</Label>
+          <Input placeholder={t("rulesets_priority").replace("{priority}", "0–999")} />
+          <FieldError>{text("请输入 0–999 的整数", "Enter an integer from 0 to 999")}</FieldError>
+        </TextField>
         <Button
-          appearance="primary"
-          icon={busyId === "draft" ? <Spinner size="tiny" /> : <Add20Regular />}
-          disabled={preview || loading || loadFailed || !priorityValid || busyId !== "" || !draft.name.trim() || !draft.url.trim()}
-          onClick={() => void addSet()}
-        >{t("rulesets_add")}</Button>
+          isDisabled={locked || !canAdd}
+          onPress={() => void mutate({ kind: "add" })}
+          size="sm">{pending?.kind === "add" ? <Spinner aria-hidden="true" size="sm" /> : <Plus size={17} />}{t("rulesets_add")}</Button>
       </div>
       <p className="routing-rulesets-note">{t("rulesets_restart_hint")}</p>
-      </GlassSurface>
+      </Panel>
       <div className="ruleset-list-heading"><h3>{text("已添加的订阅", "Your subscriptions")}</h3><span>{text(`${sets.length} 个订阅`, `${sets.length} subscriptions`)}</span></div>
       {loading ? (
-        <Spinner label={t("rulesets_loading")} />
-      ) : loadFailed ? (
-        <MessageBar intent="error"><MessageBarBody>{loadError} <Button onClick={() => void load()}>{text("重新读取规则集", "Retry loading rule sets")}</Button></MessageBarBody></MessageBar>
+        <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("rulesets_loading")}</span>
+      ) : loadError ? (
+        <Notice intent="error">{loadError} <Button onPress={() => void load()} variant="secondary" size="sm">{text("重新读取规则集", "Retry loading rule sets")}</Button></Notice>
       ) : sets.length === 0 ? (
         <p className="routing-rulesets-empty">{t("rulesets_empty")}</p>
       ) : (
@@ -241,7 +239,7 @@ export function RuleSetsPanel({
           {sets.map((set) => (
             <li key={set.id} className={`routing-rulesets-row${set.disabled ? " is-disabled" : ""}`}>
               <div className="routing-rulesets-main">
-                <div className="ruleset-title-line"><span className="routing-rulesets-name">{set.name}</span><Badge appearance="tint" color={set.disabled ? "subtle" : "success"}>{set.disabled ? t("rulesets_disabled") : text("已启用", "Enabled")}</Badge></div>
+                <div className="ruleset-title-line"><span className="routing-rulesets-name">{set.name}</span><Chip color={set.disabled ? "default" : "success"} variant="soft" size="sm">{set.disabled ? t("rulesets_disabled") : text("已启用", "Enabled")}</Chip></div>
                 <span className="ruleset-source">{set.url}</span>
                 <span className="routing-rulesets-meta">
                   {(outbounds.find((option) => option.id === set.outbound)?.label) ?? set.outbound.replace(/^nic_/, "")}
@@ -257,52 +255,89 @@ export function RuleSetsPanel({
                 )}
               </div>
               <div className="routing-rulesets-actions">
-                <Button size="small" icon={selected?.id === set.id ? <ChevronDown16Regular /> : <ChevronRight16Regular />} appearance="subtle" aria-expanded={selected?.id === set.id} aria-controls={selected?.id === set.id ? contentID : undefined} onClick={() => chooseSet(set.id)}>{selected?.id === set.id ? text("收起内容", "Hide contents") : text("查看内容", "View contents")}</Button>
                 <Button
-                  size="small"
-                  icon={busyId === set.id ? <Spinner size="tiny" /> : <ArrowClockwise20Regular />}
-                  disabled={preview || busyId !== ""}
-                  onClick={() => void updateSet(set)}
-                >{t("rulesets_update_now")}</Button>
+                  size="sm"
+                  aria-expanded={selected?.id === set.id}
+                  aria-controls={selected?.id === set.id ? contentID : undefined}
+                  onPress={() => chooseSet(set.id)}
+                  variant="ghost">{selected?.id === set.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{selected?.id === set.id ? text("收起内容", "Hide contents") : text("查看内容", "View contents")}</Button>
                 <Button
-                  size="small"
-                  disabled={preview || busyId !== ""}
-                  onClick={() => void toggleSet(set)}
-                >{set.disabled ? t("rulesets_enable") : t("rulesets_disable")}</Button>
+                  size="sm"
+                  isDisabled={locked}
+                  onPress={() => void mutate({ kind: "update", set })}
+                  variant="secondary">{active("update", set.id) ? <Spinner aria-hidden="true" size="sm" /> : <RotateCw size={17} />}{t("rulesets_update_now")}</Button>
                 <Button
-                  size="small"
-                  appearance="subtle"
-                  icon={busyId === set.id ? <Spinner size="tiny" /> : <Delete16Regular />}
-                  disabled={busyId !== ""}
-                  onClick={() => { setDeleteError(""); setDeleteTarget(set); }}
-                >{t("rulesets_delete")}</Button>
+                  size="sm"
+                  isDisabled={locked}
+                  onPress={() => void mutate({ kind: "toggle", set })}
+                  variant="secondary">{active("toggle", set.id) && <Spinner aria-hidden="true" size="sm" />}{set.disabled ? t("rulesets_enable") : t("rulesets_disable")}</Button>
+                <Button
+                  size="sm"
+                  isDisabled={locked}
+                  onPress={() => { setDeleteError(""); setDeleteTarget(set); }}
+                  variant="ghost"><Trash2 size={15} />{t("rulesets_delete")}</Button>
               </div>
       {selected?.id === set.id && <section id={contentID} ref={contentPanel} className="ruleset-content" aria-label={text("规则集内容", "Rule set contents")}>
         <div className="ruleset-content-heading"><div><p>{text("已下载并解析的条目；实际出口还受手动规则和优先级影响。", "Downloaded entries; manual rules and priorities also affect routing.")}</p></div>
-          <Badge appearance="tint" color={selected.disabled ? "informative" : "success"}>{selected.disabled ? t("rulesets_disabled") : text("已启用", "Enabled")}</Badge>
+          <Chip color={selected.disabled ? "default" : "success"} variant="soft" size="sm">{selected.disabled ? t("rulesets_disabled") : text("已启用", "Enabled")}</Chip>
         </div>
         <div className="ruleset-content-tools">
-          <SearchBox aria-label={text("搜索规则集内容", "Search rule set contents")} placeholder={text("搜索域名或 IP", "Search domains or IPs")} value={query} onChange={(_, data) => { setQuery(data.value); setPage(0); }} />
+          <SearchField className="hm-search"
+            aria-label={text("搜索规则集内容", "Search rule set contents")}
+            value={query}
+            onChange={input => { setQuery(input); setPage(0); }}>
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input placeholder={text("搜索域名或 IP", "Search domains or IPs")} />
+              <SearchField.ClearButton />
+            </SearchField.Group>
+          </SearchField>
           <span>{content ? text(`${content.total} 条匹配`, `${content.total} matches`) : ""}</span>
         </div>
-        {contentLoading ? <Spinner label={text("正在读取规则内容", "Loading rule contents")} />
-          : contentError ? <MessageBar intent="error"><MessageBarBody>{contentError}</MessageBarBody></MessageBar>
+        {contentLoading ? <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在读取规则内容", "Loading rule contents")}</span>
+          : contentError ? <Notice intent="error">{contentError}</Notice>
           : !content?.downloaded ? <p className="ruleset-content-empty">{text("订阅地址已保存，尚无本地规则内容。点击「立即更新」下载后即可查看。", "Subscription saved, but no local rules are available. Choose Update now to download them.")}</p>
           : content.entries.length === 0 ? <p className="ruleset-content-empty">{text("没有匹配的规则。", "No matching rules.")}</p>
-          : <div className="ruleset-entry-scroll" tabIndex={0} role="region" aria-label={text("已下载规则", "Downloaded rules")}><table className="ruleset-entry-table"><thead><tr><th>{text("匹配类型", "Match type")}</th><th>{text("匹配内容", "Match value")}</th></tr></thead><tbody>{content.entries.map((entry) => <tr key={`${entry.kind}:${entry.value}`}><td>{kindLabel(entry.kind)}</td><td><code>{entry.value}</code></td></tr>)}</tbody></table></div>}
-        {content && content.total > 100 && <div className="ruleset-pagination"><Button disabled={page === 0 || contentLoading} onClick={() => setPage(page - 1)}>{text("上一页", "Previous")}</Button><span>{page + 1} / {Math.ceil(content.total / 100)}</span><Button disabled={(page + 1) * 100 >= content.total || contentLoading} onClick={() => setPage(page + 1)}>{text("下一页", "Next")}</Button></div>}
+          : <Table className="ruleset-entry-table">
+              <Table.ScrollContainer className="ruleset-entry-scroll">
+                <Table.Content aria-label={text("已下载规则", "Downloaded rules")}>
+                  <Table.Header>
+                    <Table.Column>{text("匹配类型", "Match type")}</Table.Column>
+                    <Table.Column isRowHeader>{text("匹配内容", "Match value")}</Table.Column>
+                  </Table.Header>
+                  <Table.Body>
+                    {content.entries.map((entry, index) => (
+                      <Table.Row key={index} id={index} textValue={entry.value}>
+                        <Table.Cell>{kindLabel(entry.kind)}</Table.Cell>
+                        <Table.Cell><code>{entry.value}</code></Table.Cell>
+                      </Table.Row>
+                    ))}
+                  </Table.Body>
+                </Table.Content>
+              </Table.ScrollContainer>
+            </Table>}
+        {content && content.total > 100 && <div className="ruleset-pagination"><Button isDisabled={page === 0 || contentLoading} onPress={() => setPage(page - 1)} variant="secondary" size="sm">{text("上一页", "Previous")}</Button><span>{page + 1} / {Math.ceil(content.total / 100)}</span><Button
+          isDisabled={(page + 1) * 100 >= content.total || contentLoading}
+          onPress={() => setPage(page + 1)}
+          variant="secondary"
+          size="sm">{text("下一页", "Next")}</Button></div>}
       </section>}
             </li>
           ))}
         </ul>
       )}
-      <Dialog open={deleteTarget !== null} onOpenChange={(_, data) => { if (!data.open && !busyId) setDeleteTarget(null); }}>
-        <DialogSurface className="glass-surface" data-tone="primary"><DialogBody>
-          <DialogTitle>{text("删除规则集？", "Delete rule set?")}</DialogTitle>
-          <DialogContent><p>{t("rulesets_delete_confirm").replace("{name}", deleteTarget?.name ?? "")}</p>{deleteError && <MessageBar intent="error"><MessageBarBody>{deleteError}</MessageBarBody></MessageBar>}</DialogContent>
-          <DialogActions><Button disabled={busyId !== ""} onClick={() => setDeleteTarget(null)}>{text("取消", "Cancel")}</Button><Button appearance="primary" disabled={preview || busyId !== ""} onClick={() => deleteTarget && void removeSet(deleteTarget)}>{text("确认删除", "Delete subscription")}</Button></DialogActions>
-        </DialogBody></DialogSurface>
-      </Dialog>
+      <DialogBackdrop isOpen={deleteTarget !== null} onOpenChange={open => { if (!open && !pending) setDeleteTarget(null); }}>
+        <Modal.Container size="md" placement="center">
+          <Modal.Dialog>
+          <Modal.Header><Modal.Heading>{text("删除规则集？", "Delete rule set?")}</Modal.Heading></Modal.Header>
+          <Modal.Body><p>{t("rulesets_delete_confirm").replace("{name}", deleteTarget?.name ?? "")}</p>{deleteError && <Notice intent="error">{deleteError}</Notice>}</Modal.Body>
+          <Modal.Footer><Button isDisabled={!!pending} onPress={() => setDeleteTarget(null)} variant="secondary" size="sm">{text("取消", "Cancel")}</Button><Button
+            isDisabled={locked}
+            onPress={() => deleteTarget && void mutate({ kind: "remove", set: deleteTarget })}
+            size="sm">{pending?.kind === "remove" && <Spinner aria-hidden="true" size="sm" />}{text("确认删除", "Delete subscription")}</Button></Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
     </div>
   );
 }

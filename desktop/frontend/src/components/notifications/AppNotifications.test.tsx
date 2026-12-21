@@ -141,6 +141,33 @@ describe("AppNotificationCenter", () => {
     expect(screen.getByRole("status").classList.contains("is-leaving")).toBe(true);
   });
 
+  it("consumes a retry once and keeps a new failure with the same key", () => {
+    vi.useFakeTimers();
+    const retry = vi.fn();
+    function Trigger() {
+      const { notify } = useAppNotifications();
+      const report = (title: string) => notify({
+        title, dedupeKey: "save", intent: "error",
+        action: {
+          label: "Retry", onClick: () => {
+            retry();
+            if (retry.mock.calls.length === 1) report("Second failure");
+          },
+        },
+      });
+      return <button onClick={() => report("First failure")}>Save</button>;
+    }
+    render(<AppNotificationProvider><AppNotificationCenter /><Trigger /></AppNotificationProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(screen.getByRole("alert").textContent).toContain("Second failure");
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledTimes(2);
+    act(() => vi.advanceTimersByTime(300));
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("does not expire notifications while the document is hidden", () => {
     renderTimed();
     const hidden = vi.spyOn(document, "hidden", "get");

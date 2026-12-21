@@ -1,5 +1,5 @@
-import { Badge } from "@fluentui/react-components";
-import { CheckmarkCircle16Filled, Clock16Regular, ErrorCircle16Filled, Warning16Filled } from "@fluentui/react-icons";
+import { Chip } from "@heroui/react";
+import { CircleAlert, CircleCheck, Clock, TriangleAlert } from "lucide-react";
 import type { AdapterHealth } from "../../state/useEngineState";
 import { useI18n } from "../../i18n/i18n";
 
@@ -20,25 +20,12 @@ export function NetworkHealthBadge({ health }: { health: AdapterHealth }) {
     probing: "探测中",
     failed: "不可用",
   };
-  const icon = health === "failed"
-    ? <ErrorCircle16Filled />
-    : health === "cooldown" || health === "unstable"
-      ? <Warning16Filled />
-      : health === "probing" || health === "idle"
-        ? <Clock16Regular />
-        : <CheckmarkCircle16Filled />;
-  const color = health === "healthy" ? "success"
-    : health === "failed" ? "danger"
-      : health === "unstable" || health === "cooldown" ? "warning"
-        : "informative";
-  return (
-    <Badge
-      className="health-badge"
-      appearance="tint"
-      color={color}
-      icon={icon}
-    >
-      {labels[health]}
-    </Badge>
-  );
+  const Icon = health === "failed" ? CircleAlert
+    : health === "cooldown" || health === "unstable" ? TriangleAlert
+    : health === "probing" || health === "idle" ? Clock : CircleCheck;
+  const color = health === "healthy" ? "success" : health === "failed" ? "danger"
+    : health === "unstable" || health === "cooldown" ? "warning" : "default";
+  return <Chip className="health-badge" variant="soft" size="sm" color={color}>
+    <Icon size={14} />{labels[health]}
+  </Chip>;
 }

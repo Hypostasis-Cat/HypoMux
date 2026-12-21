@@ -50,7 +50,7 @@ func TestRejectMalformedReleaseVersions(t *testing.T) {
 
 func TestMetadataRoundTripInIsolatedCheckout(t *testing.T) {
 	root := t.TempDir()
-	for _, path := range []string{"VERSION", "Taskfile.yml", "build/config.yml", "frontend/package.json", "frontend/src/product.ts", "internal/services/updater.go", "build/windows/nsis/wails_tools.nsh", "build/windows/nsis/version.nsh", "build/windows/info.json", "build/windows/wails.exe.manifest", "build/windows/msix/template.xml", "build/windows/msix/app_manifest.xml"} {
+	for _, path := range []string{"VERSION", "Taskfile.yml", "build/config.yml", "frontend/package.json", "frontend/src/product.ts", "internal/update/updater.go", "build/windows/nsis/wails_tools.nsh", "build/windows/nsis/version.nsh", "build/windows/info.json", "build/windows/wails.exe.manifest", "build/windows/msix/template.xml", "build/windows/msix/app_manifest.xml"} {
 		data, err := os.ReadFile(filepath.Join("../..", path))
 		if err != nil {
 			t.Fatal(err)

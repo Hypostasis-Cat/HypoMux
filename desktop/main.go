@@ -16,12 +16,16 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agent"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/controlapi"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/maintenance"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/startup"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/systemproxy"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/tray"
 )
 
@@ -72,11 +76,15 @@ func recoverOffline() error {
 		return err
 	}
 	defer release()
-	return services.RecoverSystemProxy()
+	_, err = systemproxy.Restore()
+	return err
 }
 
 func runAgent(silent, background bool) error {
-	listener, err := control.Listen()
+	if err := maintenance.Check(); err != nil {
+		return err
+	}
+	listener, err := controlapi.Listen()
 	if err != nil {
 		// The first process reserves the pipe before opening any user files. It
 		// may still be starting, so allow time for the first request to complete.
@@ -86,7 +94,7 @@ func runAgent(silent, background bool) error {
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
 		defer cancel()
-		if connectErr := control.LocalClient().Call(ctx, method, nil); connectErr != nil {
+		if connectErr := agentclient.LocalClient().Call(ctx, method, nil); connectErr != nil {
 			return fmt.Errorf("无法启动或连接后台：%w", errors.Join(err, connectErr))
 		}
 		return nil
@@ -97,22 +105,33 @@ func runAgent(silent, background bool) error {
 		return err
 	}
 	defer release()
+	if err := maintenance.Check(); err != nil {
+		return err
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	boot, cancelBoot := context.WithCancel(ctx)
 	defer cancelBoot()
-	exit, quit := signal.NotifyContext(ctx, os.Interrupt)
-	defer quit()
+	exit, endSession := signal.NotifyContext(ctx, os.Interrupt)
+	defer endSession()
+	quitRequests := make(chan struct{}, 1)
+	var quitPending atomic.Bool
+	quit := func() {
+		if quitPending.CompareAndSwap(false, true) {
+			quitRequests <- struct{}{}
+		}
+	}
 	var waiting atomic.Bool
 	cancelStartup := func() { cancelBoot(); waiting.Store(false) }
-	show := func() error { return control.LaunchSibling("hypomux-ui.exe", "--from-agent") }
+	show := func() error { return agentclient.LaunchSibling("hypomux-ui.exe", "--from-agent") }
 	a, err := agent.New(agent.Host{Show: show, Quit: quit, CancelBoot: cancelStartup, Approve: tray.Approve})
 	if err != nil {
 		return err
 	}
-	server := control.Server{Listener: listener, Handler: a, Identify: control.Identify}
+	server := controlapi.Server{Listener: listener, Handler: a, Identify: controlapi.Identify}
 	fatal := make(chan error, 2)
-	go func() { fatal <- server.Serve(ctx) }()
+	serverDone := make(chan struct{})
+	go func() { defer close(serverDone); fatal <- server.Serve(ctx) }()
 	go func() {
 		fatal <- tray.Run(ctx, tray.Actions{
 			Current: func() tray.Status {
@@ -124,7 +143,7 @@ func runAgent(silent, background bool) error {
 				if waiting.Load() {
 					phase = "waiting_network"
 				}
-				return tray.Status{Phase: phase, Mode: snapshot.Mode, English: a.Settings.Cached().Language == "en"}
+				return tray.Status{Phase: phase, Mode: snapshot.Mode, CleanupPending: snapshot.CleanupPending, English: a.Settings.Cached().Language == "en"}
 			},
 			Show: func() {
 				if err := show(); err != nil {
@@ -137,7 +156,8 @@ func runAgent(silent, background bool) error {
 					platform.ShowErrorMessage("HypoMux", err.Error())
 				}
 			},
-			Quit: quit,
+			Quit:       quit,
+			EndSession: endSession,
 		})
 	}()
 	settings := a.Settings.Get()
@@ -168,13 +188,34 @@ func runAgent(silent, background bool) error {
 	}
 	var serveErr error
 	var remaining = 2
-	select {
-	case serveErr = <-fatal:
-		remaining--
-	case <-exit.Done():
+waitForExit:
+	for {
+		select {
+		case serveErr = <-fatal:
+			remaining--
+			break waitForExit
+		case <-exit.Done():
+			break waitForExit
+		case <-quitRequests:
+			if err := a.TryClose(); err != nil {
+				quitPending.Store(false)
+				message := "网络清理未完成，后台和托盘已保留。请检查后重试停止并退出。"
+				if a.Settings.Cached().Language == "en" {
+					message = "Network cleanup failed. The background agent and tray are still available. Check the error and retry Stop and quit."
+				}
+				go platform.ShowErrorMessage("HypoMux", message+"\n\n"+err.Error())
+				continue
+			}
+			break waitForExit
+		}
 	}
 	cancelStartup()
 	closeErr := a.Close()
+	_ = listener.Close()
+	select {
+	case <-serverDone:
+	case <-time.After(time.Second):
+	}
 	cancel()
 	for range remaining {
 		select {
@@ -207,7 +248,7 @@ func runCoreServiceSelfTest(ctx context.Context) error {
 	return nil
 }
 
-func shouldAutoStartAcceleration(startSilent bool, settings services.AppSettings) bool {
+func shouldAutoStartAcceleration(startSilent bool, settings config.Profile) bool {
 	return startSilent && settings.Autostart && settings.AutoStartEngine
 }
 
@@ -218,7 +259,7 @@ const (
 
 func runAutoStartAcceleration(
 	ctx context.Context,
-	settings services.AppSettings,
+	settings config.Profile,
 	waitUntilReady func(context.Context) error,
 	start func(string) (services.EngineSnapshot, error),
 	setStatus func(string, string),
@@ -248,7 +289,7 @@ func runAutoStartAcceleration(
 
 // Re-read preferences while waiting: disabling startup or changing its inputs
 // cancels this boot attempt instead of starting an obsolete configuration.
-func prepareBootWiFi(ctx context.Context, expected, current services.AppSettings, connect func(context.Context, []string) error) error {
+func prepareBootWiFi(ctx context.Context, expected, current config.Profile, connect func(context.Context, []string) error) error {
 	if !shouldAutoStartAcceleration(true, current) || current.Mode != expected.Mode || !slices.Equal(current.SelectedAdapterIDs, expected.SelectedAdapterIDs) {
 		return context.Canceled
 	}

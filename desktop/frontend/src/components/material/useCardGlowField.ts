@@ -103,7 +103,7 @@ export function useCardGlowField() {
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      if (reducedMotion.matches || ["reduced", "off"].includes(document.documentElement.dataset.motion ?? "")) {
+      if (document.documentElement.dataset.glow === "false" || reducedMotion.matches || ["reduced", "off"].includes(document.documentElement.dataset.motion ?? "")) {
         if (litCards.size) clear();
         return;
       }

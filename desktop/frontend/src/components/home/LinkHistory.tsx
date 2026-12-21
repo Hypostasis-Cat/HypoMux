@@ -2,12 +2,12 @@ import { memo, useId } from "react";
 import type { TrafficPoint } from "../../platform/contracts";
 import { baseline, chartWidth, timeline, trace } from "./timeline";
 
-type Props = { samples?: TrafficPoint[]; id: string; name: string; hidden: boolean };
+type Props = { samples?: TrafficPoint[]; id: string; hidden: boolean };
 
-export const LinkHistory = memo(function LinkHistory({ samples, id, name, hidden }: Props) {
+export const LinkHistory = memo(function LinkHistory({ samples, id, hidden }: Props) {
   const gradient = useId().replace(/:/g, "");
   const readings = hidden ? [] : samples?.map(sample => ({
-    ...sample, download_bps: sample.links?.[id] ?? sample.links?.[name] ?? NaN, upload_bps: 0,
+    ...sample, download_bps: sample.links?.[id] ?? NaN, upload_bps: 0,
   })) ?? [];
   const { groups, y } = timeline(readings, 30);
   return (

@@ -4,10 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/netip"
 	"slices"
-	"strconv"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/hotspot"
 )
 
 const (
@@ -19,7 +20,38 @@ const (
 // Survives a failed automatic restart, including its original hotspot intent.
 // Explicit Start/Stop clears it before waiting for the lifecycle gate.
 type runtimeBindingRecovery struct {
-	hotspot *HotspotConfig
+	hotspot         *HotspotConfig
+	hotspotRevision uint64
+	cause           string
+	changes         []adapters.BindingChange
+	waiting         bool
+	failures        int
+	retryAt         time.Time
+}
+
+// Both kinds of automatic restart must preserve the running worker's
+// configuration. Preferences may already describe a different future hotspot.
+func captureRecovery(session *hotspotSession, revision uint64) *runtimeBindingRecovery {
+	recovery := &runtimeBindingRecovery{hotspotRevision: revision}
+	if session != nil && session.snapshot().State == "running" {
+		config := session.config
+		recovery.hotspot = &config
+	}
+	return recovery
+}
+
+func (s *EngineService) restoreHotspot(ctx context.Context, recovery *runtimeBindingRecovery, actions runtimeBindingActions) error {
+	if err := ctx.Err(); err != nil || recovery.hotspot == nil {
+		return err
+	}
+	err := s.hotspotLifecycle.Start(ctx, recovery.hotspotRevision, func(ctx context.Context) error {
+		return actions.hotspot(ctx, *recovery.hotspot)
+	})
+	// An explicit stop or a newer manual start supersedes restoration.
+	if errors.Is(err, hotspot.ErrCanceled) || errors.Is(err, hotspot.ErrBusy) {
+		return nil
+	}
+	return err
 }
 
 // The service owns this monitor, so hiding the WebView or starting silently
@@ -49,144 +81,59 @@ func (s *EngineService) availableRuntimeAdapters() ([]AdapterView, error) {
 	return s.adapters.List()
 }
 
-func cloneRuntimeBindings(adapters []AdapterView) []AdapterView {
-	result := append([]AdapterView(nil), adapters...)
-	for i := range result {
-		result[i].DNSServers = append([]string(nil), result[i].DNSServers...)
-	}
-	return result
-}
-
 // Track explicit NIC channels as well as the aggregation pool and TUN DNS
 // uplink. An unrelated interface or route change cannot trigger a restart.
 func (s *EngineService) rememberRuntimeBindingsLocked(mode string, selected []AdapterView, dns AdapterView) {
-	s.runtimeBindings = cloneRuntimeBindings(selected)
-	if mode == "tun" && dns.ID != "" {
-		s.addRuntimeBindingsLocked([]AdapterView{dns})
+	s.runtimeBindings = adapters.Clone(selected)
+	s.runtimeFixedCount = 0
+	if mode == "tun" {
+		if dns.ID != "" && !slices.ContainsFunc(selected, func(a AdapterView) bool { return a.ID == dns.ID }) {
+			s.runtimeBindings = append(s.runtimeBindings, dns.Clone())
+		}
+		// TUN opens named channels at startup. Their bindings stay fixed
+		// even if the scheduler later removes the NIC from its live pool.
+		s.runtimeFixedCount = len(s.runtimeBindings)
 	}
 	s.runtimeBindingMode = mode
 	s.runtimeBindingEnabled = true
 	s.runtimeBindingNotice = ""
+	s.bindingReview = bindingReview{}
 }
 
-func (s *EngineService) addRuntimeBindingsLocked(adapters []AdapterView) {
-	for _, adapter := range adapters {
-		found := false
-		for _, previous := range s.runtimeBindings {
-			found = found || previous.ID == adapter.ID
-		}
-		if !found {
-			s.runtimeBindings = append(s.runtimeBindings, cloneRuntimeBindings([]AdapterView{adapter})[0])
-		}
-	}
-}
-
-func (s *EngineService) rememberAdditionalRuntimeBindings(adapters []AdapterView) {
+// All historic identities remain reserved for counters and existing flows.
+// Only startup TUN channels, DNS and the latest scheduler pool can receive
+// new work. A retired pool-only device must not cause a reconnect.
+func (s *EngineService) rememberAdditionalRuntimeBindings(selected []AdapterView) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.runtimeBindingEnabled {
-		// Do not replace an old explicit-channel binding with a new pool
-		// binding: the subsequent scan must still notice that it is stale.
-		s.addRuntimeBindingsLocked(adapters)
+	if !s.runtimeBindingEnabled {
+		return
 	}
-}
-
-// Logged with each automatic restart. Addresses are reduced to set/empty and
-// DNS lists to counts so a support log never needs values to name the trigger.
-type runtimeBindingChange struct {
-	Adapter string `json:"adapter"`
-	Field   string `json:"field"`
-	Before  string `json:"before"`
-	After   string `json:"after"`
-}
-
-func runtimeBindingChanges(previous, available []AdapterView) ([]runtimeBindingChange, error) {
-	current := make(map[string]AdapterView, len(available))
-	for _, adapter := range available {
-		current[adapter.ID] = adapter
-	}
-	var changes []runtimeBindingChange
-	var missing error
-	installed := make(map[string]bool, len(previous))
-	for _, old := range previous {
-		installed[old.ID] = true
-		next, ok := current[old.ID]
-		if !ok || !usableRuntimeBinding(next) {
-			// Disconnection alone must not interrupt the remaining working NICs.
-			missing = fmt.Errorf("等待网卡 %s 恢复可用地址", old.Name)
-			continue
-		}
-		changes = append(changes, adapterBindingChanges(old, next)...)
-	}
-	// A restart may have omitted a disconnected NIC. Its persisted selection
-	// still matters even if it returns with exactly the same address/index.
-	for _, next := range available {
-		if next.Selected && usableRuntimeBinding(next) && !installed[next.ID] {
-			changes = append(changes, runtimeBindingChange{Adapter: next.Name, Field: "selection", Before: "absent", After: "usable"})
+	registered := make(map[string]int, len(s.runtimeBindings))
+	for i := range s.runtimeBindings {
+		registered[s.runtimeBindings[i].ID] = i
+		if i >= s.runtimeFixedCount {
+			s.runtimeBindings[i].Selected = false
 		}
 	}
-	if len(changes) == 0 && missing != nil {
-		return nil, missing
-	}
-	return changes, nil
-}
-
-func adapterBindingChanges(old, next AdapterView) []runtimeBindingChange {
-	var changes []runtimeBindingChange
-	add := func(field, before, after string) {
-		changes = append(changes, runtimeBindingChange{Adapter: next.Name, Field: field, Before: before, After: after})
-	}
-	if old.Name != next.Name {
-		add("name", old.Name, next.Name)
-	}
-	if old.Address != next.Address {
-		add("ipv4", bindingAddressState(old.Address), bindingAddressState(next.Address))
-	}
-	if old.SourceIPv6 != next.SourceIPv6 {
-		add("ipv6", bindingAddressState(old.SourceIPv6), bindingAddressState(next.SourceIPv6))
-	}
-	if old.IfIndex != next.IfIndex {
-		add("if_index", strconv.Itoa(old.IfIndex), strconv.Itoa(next.IfIndex))
-	}
-	if old.IPv6IfIndex != next.IPv6IfIndex {
-		add("ipv6_if_index", strconv.Itoa(old.IPv6IfIndex), strconv.Itoa(next.IPv6IfIndex))
-	}
-	oldDNS4, oldDNS6 := dnsServersByFamily(old.DNSServers)
-	nextDNS4, nextDNS6 := dnsServersByFamily(next.DNSServers)
-	if dnsFamilyChanged(oldDNS4, nextDNS4) {
-		add("dns_ipv4", strconv.Itoa(len(oldDNS4)), strconv.Itoa(len(nextDNS4)))
-	}
-	if dnsFamilyChanged(oldDNS6, nextDNS6) {
-		add("dns_ipv6", strconv.Itoa(len(oldDNS6)), strconv.Itoa(len(nextDNS6)))
-	}
-	return changes
-}
-
-func bindingAddressState(address string) string {
-	if address == "" {
-		return "empty"
-	}
-	return "set"
-}
-
-func dnsServersByFamily(servers []string) (ipv4, ipv6 []string) {
-	for _, server := range servers {
-		if ip, err := netip.ParseAddr(server); err == nil && ip.Unmap().Is4() {
-			ipv4 = append(ipv4, server)
-		} else {
-			ipv6 = append(ipv6, server)
+	for _, a := range selected {
+		if i, ok := registered[a.ID]; !ok {
+			registered[a.ID] = len(s.runtimeBindings)
+			s.runtimeBindings = append(s.runtimeBindings, a.Clone())
+		} else if i >= s.runtimeFixedCount {
+			s.runtimeBindings[i] = a.Clone()
 		}
 	}
-	return ipv4, ipv6
 }
 
-// Windows can report an empty per-family DNS list while the TUN is up and
-// restore it once the TUN stops, even though the NIC's addresses never changed
-// (phone hotspots advertising IPv6 DNS, #109). Restarting removes the TUN, so
-// the next snapshot holds the list again and the restart repeats indefinitely.
-// An empty list names no replacement server, so only a new list is a change.
-func dnsFamilyChanged(before, after []string) bool {
-	return len(after) > 0 && !slices.Equal(before, after)
+func (s *EngineService) monitoredBindingsLocked() []AdapterView {
+	live := make([]AdapterView, 0, len(s.runtimeBindings))
+	for i, a := range s.runtimeBindings {
+		if i < s.runtimeFixedCount || a.Selected {
+			live = append(live, a)
+		}
+	}
+	return live
 }
 
 // A running session keeps working on its old binding, so holding back a restart
@@ -204,22 +151,19 @@ func (s *EngineService) allowRuntimeBindingRestart(now time.Time) bool {
 	return true
 }
 
-func usableRuntimeBinding(adapter AdapterView) bool {
-	return adapter.Operational && (adapter.Address != "" || adapter.SourceIPv6 != "")
-}
-
 // Explicit Start/Stop wins over a pending automatic recovery. In particular,
 // a late scan may never restart aggregation after the user pressed Stop.
 func (s *EngineService) cancelRuntimeBindingRefresh() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.recoveryIntent++
-	if s.compatCancel != nil {
-		s.compatCancel()
+	if s.compatibility.cancel != nil {
+		s.compatibility.cancel()
 	}
 	s.runtimeBindingEnabled = false
 	s.runtimeBindingRecovery = nil
 	s.runtimeBindingRestarts = nil
+	s.bindingReview = bindingReview{}
 	if s.runtimeBindingCancel != nil {
 		// Serialize cancellation with the startup commit so it cannot re-enable
 		// monitoring after an explicit Stop has already revoked recovery.
@@ -286,49 +230,49 @@ func (s *EngineService) runtimeBindingActions() runtimeBindingActions {
 // activation. A full owned-session restart retires explicit channels, DNS/DoH
 // pools, NAT64 cache, WFP rules and the sidecar's DNS source binding together.
 func (s *EngineService) refreshRuntimeBindings(ctx context.Context, actions runtimeBindingActions) error {
+	hotspotRevision := s.hotspotLifecycle.Revision()
 	s.mu.Lock()
-	previous, mode := cloneRuntimeBindings(s.runtimeBindings), s.runtimeBindingMode
+	previous, mode := s.monitoredBindingsLocked(), s.runtimeBindingMode
 	recovery := s.runtimeBindingRecovery
 	closing := s.closing
 	enabled := s.runtimeBindingEnabled
-	hotspot := s.hotspot
+	session := s.hotspot
 	s.mu.Unlock()
-	if closing || !enabled || len(previous) == 0 {
+	if closing || !enabled || len(previous) == 0 || (recovery != nil && time.Now().Before(recovery.retryAt)) {
 		return nil
 	}
 	available, err := s.availableRuntimeAdapters()
 	if err != nil {
+		s.mu.Lock()
+		s.bindingReview.pending = adapters.BindingDelta{}
+		s.mu.Unlock()
 		return err
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	changes, err := runtimeBindingChanges(previous, available)
-	hasSelected := slices.ContainsFunc(available, func(a AdapterView) bool { return a.Selected && usableRuntimeBinding(a) })
-	if err != nil && (recovery == nil || !hasSelected) {
-		s.setRuntimeBindingNotice("提示："+err.Error(), "waiting_for_adapter")
-		return nil
-	}
-	if len(changes) == 0 && recovery == nil {
-		s.setRuntimeBindingNotice("", "")
-		return nil
-	}
+	delta, missing := adapters.DiffBindings(previous, available)
 	if recovery == nil {
-		state, err := actions.status(ctx)
-		if err != nil {
+		changes := s.reviewRuntimeChanges(ctx, delta, missing)
+		if len(changes) == 0 {
+			return ctx.Err()
+		}
+		ready, err := s.preflightRebind(ctx, actions, mode, available)
+		if !ready || err != nil {
 			return err
 		}
-		if state != "running" && state != "degraded" {
+		recovery = captureRecovery(session, hotspotRevision)
+		recovery.changes, recovery.cause = changes, bindingCause(changes)
+	} else {
+		// A failed restart still needs to resume even when the original
+		// address returns. Preserve the initial cause throughout all retries.
+		hasSelected := slices.ContainsFunc(available, func(a AdapterView) bool { return a.Selected && a.Usable() })
+		s.mu.Lock()
+		recovery.waiting = !hasSelected
+		s.mu.Unlock()
+		if !hasSelected {
+			s.setRuntimeBindingNotice("提示：等待已选网卡恢复可用地址", "waiting_for_adapter")
 			return nil
-		}
-		if !s.allowRuntimeBindingRestart(time.Now()) {
-			s.setRuntimeBindingNotice("提示：网卡配置短时间内反复变化，已暂停自动重新绑定，稍后会自动重试；也可以手动停止后重新启动", "refresh_suspended")
-			return nil
-		}
-		recovery = &runtimeBindingRecovery{}
-		if hotspot != nil && hotspot.snapshot().State == "running" {
-			config := hotspot.config
-			recovery.hotspot = &config
 		}
 	}
 	s.mu.Lock()
@@ -339,35 +283,93 @@ func (s *EngineService) refreshRuntimeBindings(ctx context.Context, actions runt
 	s.runtimeBindingRecovery = recovery
 	s.mu.Unlock()
 	if s.logs != nil {
-		s.logs.RecordEvent("adapter_binding", "refresh_requested", map[string]any{"mode": mode, "changes": changes})
+		s.logs.RecordEvent("adapter_binding", "refresh_requested", map[string]any{"mode": mode, "changes": recovery.changes, "cause": recovery.cause, "attempt": recovery.failures + 1})
 	}
 	if err := actions.stop(ctx); err != nil {
+		s.mu.Lock()
+		recovery.failedAt(time.Now())
+		s.mu.Unlock()
 		return fmt.Errorf("清理旧绑定失败：%w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
 	if err := actions.start(ctx, mode); err != nil {
+		s.mu.Lock()
+		recovery.failedAt(time.Now())
+		s.mu.Unlock()
 		return fmt.Errorf("建立新绑定失败：%w", err)
 	}
 	s.mu.Lock()
 	if s.runtimeBindingRecovery == recovery {
+		outstanding, _ := adapters.DiffBindings(s.monitoredBindingsLocked(), available)
+		s.bindingReview.restarted(delta, outstanding, time.Now())
 		s.runtimeBindingRecovery = nil
 	}
 	s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if recovery.hotspot != nil {
-		if err := actions.hotspot(ctx, *recovery.hotspot); err != nil {
-			return fmt.Errorf("聚合已恢复，恢复原热点失败：%w", err)
-		}
+	if err := s.restoreHotspot(ctx, recovery, actions); err != nil {
+		return fmt.Errorf("聚合已恢复，恢复原热点失败：%w", err)
 	}
 	s.setRuntimeBindingNotice("", "")
 	if s.logs != nil {
-		s.logs.RecordEvent("adapter_binding", "refresh_completed", map[string]any{"mode": mode})
+		s.logs.RecordEvent("adapter_binding", "refresh_completed", map[string]any{"mode": mode, "cause": recovery.cause, "attempt": recovery.failures + 1})
 	}
 	return nil
+}
+
+func (s *EngineService) reviewRuntimeChanges(ctx context.Context, delta adapters.BindingDelta, missing error) []adapters.BindingChange {
+	s.mu.Lock()
+	if !s.runtimeBindingEnabled || s.closing || ctx.Err() != nil {
+		s.mu.Unlock()
+		return nil
+	}
+	decision, trigger := s.bindingReview.observe(delta, time.Now())
+	s.mu.Unlock()
+	switch {
+	case missing != nil:
+		s.setRuntimeBindingNotice("提示："+missing.Error(), "waiting_for_adapter")
+	case decision == bindingRepeated:
+		s.setRuntimeBindingNotice("提示：上次重新绑定后仍检测到相同变化，已保留当前连接并暂缓重复重启。", "refresh_unchanged")
+	case decision == bindingConfirm:
+		s.setRuntimeBindingNotice("", "")
+	default:
+		return trigger.Changes()
+	}
+	return nil
+}
+
+func (s *EngineService) preflightRebind(ctx context.Context, actions runtimeBindingActions, mode string, available []AdapterView) (bool, error) {
+	state, err := actions.status(ctx)
+	if err != nil {
+		return false, err
+	}
+	if state != "running" && state != "degraded" {
+		return false, nil
+	}
+	// The next startup re-enumerates the devices after cleanup. Reject
+	// conflicts already visible now before tearing down a usable session
+	// or spending a restart attempt. A missing unrelated pool member
+	// remains legal, but a missing pinned exit must block a TUN restart.
+	cfg, revisions := s.settings.Read()
+	_, planErr := planForStart(cfg, available, mode == "tun")
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if !s.settings.Revisions().SamePlan(revisions, mode) {
+		return false, nil // Retry against a consistent profile on the next scan.
+	}
+	if planErr != nil {
+		s.setRuntimeBindingNotice("提示：已暂缓重新绑定，当前会话保持运行。"+planErr.Error(), "refresh_blocked")
+		return false, nil
+	}
+	if !s.allowRuntimeBindingRestart(time.Now()) {
+		s.setRuntimeBindingNotice("提示：网卡配置短时间内反复变化，已暂停自动重新绑定，稍后会自动重试；也可以手动停止后重新启动", "refresh_suspended")
+		return false, nil
+	}
+	return true, nil
 }
 
 func (s *EngineService) setRuntimeBindingNotice(notice, event string) {

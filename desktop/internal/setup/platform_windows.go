@@ -182,9 +182,19 @@ func (p windowsPlatform) ValidateTarget(path string) error {
 		return err
 	}
 	defer f.Close()
+	return checkPayloadHandle(windows.Handle(f.Fd()))
+}
+
+func checkPayloadHandle(handle windows.Handle) error {
 	var details windows.ByHandleFileInformation
-	if err = windows.GetFileInformationByHandle(windows.Handle(f.Fd()), &details); err != nil {
+	if err := windows.GetFileInformationByHandle(handle, &details); err != nil {
 		return err
+	}
+	if details.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+		return errors.New("linked payload is not supported")
+	}
+	if details.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY != 0 {
+		return errors.New("payload is not a regular file")
 	}
 	if details.NumberOfLinks != 1 {
 		return errors.New("hard-linked installation file is not supported")

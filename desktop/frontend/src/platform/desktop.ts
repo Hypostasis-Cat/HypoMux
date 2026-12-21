@@ -9,20 +9,30 @@ const ignoreOutsideWails = (error: unknown) => {
 };
 
 const windowCloseAnimationMS = 180;
+const windowCloseFlushLimitMS = 2500;
 let windowCloseRequest: Promise<void> | undefined;
 
-const closeWithAnimation = () => {
+const closeWithAnimation = (flush?: () => Promise<void>) => {
   if (windowCloseRequest) return windowCloseRequest;
   const root = document.documentElement;
   const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
     root.dataset.motion === "off" || root.dataset.motion === "reduced";
   root.classList.add("window-closing");
-  windowCloseRequest = new Promise<void>((resolve) => {
-    window.setTimeout(resolve, reduceMotion ? 0 : windowCloseAnimationMS);
-  })
+  // The native host can destroy the WebView immediately after Window.Close.
+  // Let the last debounced write finish, without trapping a stalled window.
+  let deadline: number | undefined;
+  const pending = flush && Promise.race([
+    Promise.resolve().then(flush).catch(ignoreOutsideWails),
+    new Promise<void>(resolve => { deadline = window.setTimeout(resolve, windowCloseFlushLimitMS); }),
+  ]);
+  windowCloseRequest = Promise.all([
+    pending,
+    new Promise<void>(resolve => window.setTimeout(resolve, reduceMotion ? 0 : windowCloseAnimationMS)),
+  ])
     .then(() => Window.Close())
     .catch(ignoreOutsideWails)
     .finally(() => {
+      window.clearTimeout(deadline);
       root.classList.remove("window-closing");
       windowCloseRequest = undefined;
     });

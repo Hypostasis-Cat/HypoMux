@@ -1,11 +1,9 @@
-import { memo, useCallback, useMemo } from "react";
-import {
-  checkboxClassNames, createTableColumn, DataGrid, DataGridBody, DataGridCell,
-  DataGridHeader, DataGridHeaderCell, DataGridRow, Dropdown, Input, Option,
-  Spinner, Switch, type TableColumnDefinition, type TableRowId,
-} from "@fluentui/react-components";
-import { CheckmarkCircle16Regular, ErrorCircle16Regular } from "@fluentui/react-icons";
+import { Checkbox, Input, Spinner, Table } from "@heroui/react";
+import { CircleAlert, CircleCheck } from "lucide-react";
+import { memo, useMemo } from "react";
 import { EgressIcon } from "../../components/EgressIcon";
+import { Choice } from "../../components/ui/Choice";
+import { Toggle } from "../../components/ui/Toggle";
 import { useI18n } from "../../i18n/i18n";
 import type { RoutingRule, RoutingSnapshot } from "../../platform/services";
 
@@ -20,8 +18,8 @@ type RuleTableProps = {
   activeRules: DraftRule[];
   outbounds: RoutingSnapshot["outbounds"];
   outboundLabel: (id: string) => string;
-  selected: Set<TableRowId>;
-  setSelected: (value: Set<TableRowId>) => void;
+  selected: Set<string>;
+  setSelected: (value: Set<string>) => void;
   updateRule: (id: string, patch: Partial<RoutingRule>) => void;
 };
 
@@ -30,96 +28,72 @@ export const RuleTable = memo(function RuleTable({
   activeRules, outbounds, outboundLabel, selected, setSelected, updateRule,
 }: RuleTableProps) {
   const { locale, t } = useI18n();
-  const text = useCallback((zh: string, en: string) => locale === "en" ? en : zh, [locale]);
-  const columns: TableColumnDefinition<DraftRule>[] = useMemo(() => [
-    createTableColumn<DraftRule>({
-      columnId: "enabled",
-      renderHeaderCell: () => text("启用", "Enabled"),
-      renderCell: (item) => <Switch checked={!item.disabled} aria-label={text(`启用规则 ${item.value}`, `Enable rule ${item.value}`)} onChange={(_, data) => updateRule(item.id, { disabled: !data.checked })} />,
-    }),
-    createTableColumn<DraftRule>({
-      columnId: "value",
-      renderHeaderCell: () => text("匹配值", "Match value"),
-      renderCell: (item) => (
-        <Input
-          aria-label={text(`匹配值：${item.value}`, `Match value: ${item.value}`)} spellCheck={false} autoComplete="off" className="routing-cell-input"
-          value={item.value}
-          appearance="filled-darker"
-          aria-invalid={Boolean(item.error)}
-          onChange={(_, data) => updateRule(item.id, { value: data.value })}
-        />
-      ),
-    }),
-    createTableColumn<DraftRule>({
-      columnId: "outbound",
-      renderHeaderCell: () => t("routing_col_nic"),
-      renderCell: (item) => (
-        <div className="routing-egress">
-          <EgressIcon outbound={item.outbound} />
-          <Dropdown
-            aria-label={text(`出口：${item.value}`, `Egress: ${item.value}`)} className="routing-cell-dropdown"
-            appearance="filled-darker"
-            value={outboundLabel(item.outbound)}
-            selectedOptions={[item.outbound]}
-            onOptionSelect={(_, data) => data.optionValue && updateRule(item.id, { outbound: data.optionValue })}
-          >
-            {(outbounds ?? []).map((outbound) => (
-              <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
-            ))}
-            {!(outbounds ?? []).some((outbound) => outbound.id === item.outbound) && (
-              <Option value={item.outbound}>{outboundLabel(item.outbound)}</Option>
-            )}
-          </Dropdown>
-        </div>
-      ),
-    }),
-    createTableColumn<DraftRule>({
-      columnId: "status",
-      renderHeaderCell: () => text("状态", "Status"),
-      renderCell: (item) => item.validating
-        ? <span className="routing-rule-status is-validating"><Spinner size="tiny" />{text("校验中", "Validating")}</span>
-        : item.error
-          ? <span className="routing-rule-status is-error" title={item.error}><ErrorCircle16Regular /><span>{item.error}</span></span>
-          : item.disabled ? <span className="routing-rule-status">{text("已禁用", "Disabled")}</span>
-          : <span className="routing-rule-status is-valid"><CheckmarkCircle16Regular />{text("有效", "Valid")}</span>,
-    }),
-  ], [outboundLabel, outbounds, t, text, updateRule]);
+  const text = (zh: string, en: string) => locale === "en" ? en : zh;
+  const items = useMemo(() => (outbounds ?? []).map(({ id }) => ({ id, label: outboundLabel(id) })), [outbounds, outboundLabel]);
+  const checked = activeRules.filter(rule => selected.has(rule.id)).length;
+  const selectAll = text("全选当前规则", "Select all current rules");
 
+  // Edits and row selection are independent. Only checkboxes change the bulk action target.
   return (
-    <DataGrid
-      className="routing-grid"
-      items={activeRules}
-      columns={columns}
-      getRowId={(item) => item.id}
-      selectionMode="multiselect"
-      selectedItems={selected}
-      onSelectionChange={(event, data) => {
-        // DataGrid also selects on row clicks; only accept checkbox interactions.
-        if (event.target instanceof Element && event.target.closest(`.${checkboxClassNames.root}`)) {
-          setSelected(data.selectedItems);
-        }
-      }}
-      sortable={false}
-    >
-      <DataGridHeader>
-        <DataGridRow className="routing-grid-header" selectionCell={{ checkboxIndicator: { "aria-label": text("全选当前规则", "Select all current rules") } }}>
-          {({ renderHeaderCell }) => <DataGridHeaderCell>{renderHeaderCell()}</DataGridHeaderCell>}
-        </DataGridRow>
-      </DataGridHeader>
-      <DataGridBody<DraftRule>>
-        {({ item, rowId }) => (
-          <DataGridRow<DraftRule>
-            key={rowId}
-            className={`routing-row${selected.has(rowId) ? " is-selected" : ""}${item.error ? " has-error" : ""}${item.disabled ? " is-disabled" : ""}`}
-            selectionCell={{ checkboxIndicator: { "aria-label": text(`选择 ${item.value}`, `Select ${item.value}`) } }}
-          >
-            {({ renderCell, columnId }) => (
-              // Control cells hand focus straight to their labelled switch, input or dropdown.
-              <DataGridCell focusMode={columnId === "status" ? "cell" : "none"}>{renderCell(item)}</DataGridCell>
-            )}
-          </DataGridRow>
-        )}
-      </DataGridBody>
-    </DataGrid>
+    <Table className="routing-grid">
+      <Table.ScrollContainer>
+        <Table.Content aria-label={text("分流规则", "Routing rules")}>
+          <Table.Header>
+            <Table.Column aria-label={selectAll}>
+              <Checkbox slot={null} aria-label={selectAll} isSelected={checked === activeRules.length}
+                isIndeterminate={checked > 0 && checked < activeRules.length}
+                onChange={all => setSelected(new Set(all ? activeRules.map(rule => rule.id) : []))}>
+                <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+              </Checkbox>
+            </Table.Column>
+            <Table.Column>{text("启用", "Enabled")}</Table.Column>
+            <Table.Column isRowHeader>{text("匹配值", "Match value")}</Table.Column>
+            <Table.Column>{t("routing_col_nic")}</Table.Column>
+            <Table.Column>{text("状态", "Status")}</Table.Column>
+          </Table.Header>
+          <Table.Body>
+            {activeRules.map(item => (
+              <Table.Row key={item.id} id={item.id} textValue={item.value}
+                className={`routing-row${selected.has(item.id) ? " is-selected" : ""}${item.error ? " has-error" : ""}${item.disabled ? " is-disabled" : ""}`}>
+                <Table.Cell>
+                  <Checkbox slot={null} aria-label={text(`选择 ${item.value}`, `Select ${item.value}`)} isSelected={selected.has(item.id)}
+                    onChange={on => {
+                      const next = new Set(selected);
+                      if (on) next.add(item.id); else next.delete(item.id);
+                      setSelected(next);
+                    }}>
+                    <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+                  </Checkbox>
+                </Table.Cell>
+                <Table.Cell>
+                  <Toggle label={text(`启用规则 ${item.value}`, `Enable rule ${item.value}`)} checked={!item.disabled}
+                    onChange={on => updateRule(item.id, { disabled: !on })} />
+                </Table.Cell>
+                <Table.Cell>
+                  <Input className="routing-cell-input" value={item.value} autoComplete="off" spellCheck={false}
+                    aria-label={text(`匹配值：${item.value}`, `Match value: ${item.value}`)} aria-invalid={Boolean(item.error)}
+                    onChange={event => updateRule(item.id, { value: event.target.value })} />
+                </Table.Cell>
+                <Table.Cell>
+                  <Choice label={text(`出口：${item.value}`, `Egress: ${item.value}`)} className="routing-cell-dropdown"
+                    value={item.outbound} icon={<EgressIcon outbound={item.outbound} />}
+                    items={items.some(option => option.id === item.outbound)
+                      ? items : [...items, { id: item.outbound, label: outboundLabel(item.outbound) }]}
+                    onChange={outbound => updateRule(item.id, { outbound })} />
+                </Table.Cell>
+                <Table.Cell>
+                  {item.validating
+                    ? <span className="routing-rule-status"><Spinner aria-hidden="true" size="sm" />{text("校验中", "Validating")}</span>
+                    : item.error
+                    ? <span className="routing-rule-status is-error" title={item.error}><CircleAlert size={15} />{item.error}</span>
+                    : item.disabled ? <span className="routing-rule-status">{text("已禁用", "Disabled")}</span>
+                    : <span className="routing-rule-status is-valid"><CircleCheck size={15} />{text("有效", "Valid")}</span>}
+                </Table.Cell>
+              </Table.Row>
+            ))}
+          </Table.Body>
+        </Table.Content>
+      </Table.ScrollContainer>
+    </Table>
   );
 });

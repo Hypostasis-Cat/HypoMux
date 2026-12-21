@@ -1,11 +1,14 @@
-import { useCallback, useEffect } from "react";
-import { Button } from "@fluentui/react-components";
+import { designPreviewEnabled } from "../preview/enabled";
+import { memo, useCallback, useEffect } from "react";
+import { Button } from "@heroui/react";
 import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
+import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
 import { useEngineState, type EnginePhase, type HomeAdapter } from "../state/useEngineState";
 import { EngineHero } from "../components/home/EngineHero";
 import { SessionOptions } from "../components/home/SessionOptions";
 import { RuntimeStatusBar } from "../components/home/RuntimeStatusBar";
+import { usePageActive } from "../components/shell/PageActivity";
 import type { AppPage } from "../components/shell/CompactNavigation";
 import { useI18n } from "../i18n/i18n";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
@@ -13,16 +16,28 @@ import { useAppNotifications } from "../components/notifications/AppNotification
 export function HomePage({
   onNavigate,
   onAdapterRuntimeChange,
+  subscribeHealth,
   onEnginePhaseChange,
 }: {
   onNavigate?: (page: AppPage, adapterName?: string) => void;
   onAdapterRuntimeChange?: (adapters: HomeAdapter[] | undefined) => void;
+  subscribeHealth?: (listener: (update: HealthUpdate) => void) => () => void;
   onEnginePhaseChange?: (phase: EnginePhase) => void;
 }) {
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
   const { notify } = useAppNotifications();
+  const active = usePageActive();
   const notifyError = useCallback((message: string, retry?: () => void) => {
+    if (message === lastLinkNotice) {
+      notify({
+        title: text("运行中至少保留一条链路", "One active link is required"),
+        message: text("请先启用另一条链路，或停止聚合后再关闭。", "Enable another link or stop aggregation first."),
+        intent: "info",
+        dedupeKey: "home:last-link",
+      });
+      return;
+    }
     const informational = message.includes("Steam") || message.startsWith("提示：");
     notify({
       title: informational ? t("infobar_info") : text("操作未完成", "Operation not completed"),
@@ -34,6 +49,7 @@ export function HomePage({
   }, [locale, notify, t]);
   const { confirm, dialog } = useStartCheck(notifyError);
   const engine = useEngineState(notifyError, confirm);
+  useEffect(() => subscribeHealth?.(engine.applyHealthUpdate), [subscribeHealth, engine.applyHealthUpdate]);
   useEffect(
     () => onAdapterRuntimeChange?.(engine.loading ? undefined : engine.adapters),
     [engine.adapters, engine.loading, onAdapterRuntimeChange],
@@ -42,50 +58,66 @@ export function HomePage({
 
   return (
     <main className="home-page" aria-label={text("网络聚合", "Aggregation")}>
+      <HomeView active={active} engine={engine} onNavigate={onNavigate} />
+      {dialog}
+    </main>
+  );
+}
+
+// Keep the engine and confirmations alive across navigation. Offscreen samples
+// should not redraw the plot, selectors or adapter rows behind another page.
+const HomeView = memo(function HomeView({ engine, onNavigate }: {
+  active: boolean;
+  engine: ReturnType<typeof useEngineState>;
+  onNavigate?: (page: AppPage, adapterName?: string) => void;
+}) {
+  const en = useI18n().locale === "en";
+  const text = (zh: string, english: string) => en ? english : zh;
+  const options = {
+    mode: engine.mode, phase: engine.phase, weighted: engine.weighted, selectedStrategy: engine.strategy,
+    transitioning: engine.transitioning || engine.changingEgress || engine.cleanupPending,
+    socksPort: engine.ports.socks, httpPort: engine.ports.http, systemProxyTakeover: engine.systemProxyTakeover,
+    onModeChange: engine.setMode, onWeightedChange: engine.setWeighted, onStrategyChange: engine.setStrategy,
+  };
+
+  return (
+    <div className="home-scroll">
       <EngineHero
-        telemetryUnavailable={Boolean(engine.telemetryError)}
         phase={engine.phase}
+        bindingRefresh={engine.bindingRefresh}
+        cleanupPending={engine.cleanupPending}
         links={engine.selected}
         download={engine.totalDownload / (1024 * 1024)}
         upload={engine.totalUpload / (1024 * 1024)}
         startedAt={engine.startedAt}
         history={engine.history}
         transitioning={engine.transitioning || engine.changingEgress}
-        onToggle={engine.toggleEngine}
-      />
-
-      {engine.telemetryError && <div className="live-alert" role="alert">
-        <strong>{text("实时统计暂不可用", "Live telemetry unavailable")}</strong>
-        <p>{text("无法读取核心统计，不能将当前速度或连接数判定为 0。", "Unable to read Core telemetry; current throughput and connection counts are unknown.")} {engine.telemetryError}</p>
-        <Button onClick={() => void engine.refreshTelemetry()}>{text("重试读取统计", "Retry telemetry")}</Button>
-      </div>}
-
-      <LinkInventory engine={engine} onNavigate={onNavigate} />
-
-      <SessionOptions
-        mode={engine.mode}
-        phase={engine.phase}
-        transitioning={engine.transitioning || engine.changingEgress}
-        weighted={engine.weighted}
-        socksPort={engine.ports.socks}
-        httpPort={engine.ports.http}
-        systemProxyTakeover={engine.systemProxyTakeover}
-        onModeChange={engine.setMode}
-        onWeightedChange={engine.setWeighted}
-        selectedStrategy={engine.strategy}
-        onStrategyChange={engine.setStrategy}
-      />
-
-      <RuntimeStatusBar
         telemetryUnavailable={Boolean(engine.telemetryError)}
-        sessionBytes={engine.sessionBytes}
-        connections={engine.totalConnections}
-        coreVersion={engine.coreVersion}
-        preview={engine.preview}
-        onOpenConnections={() => onNavigate?.("connections")}
+        onToggle={engine.toggleEngine}
+        mode={<SessionOptions {...options} control="mode" />}
+        strategy={<SessionOptions {...options} control="strategy" />}
+        summary={
+          <RuntimeStatusBar
+            telemetryUnavailable={Boolean(engine.telemetryError)}
+            sessionBytes={engine.sessionBytes}
+            connections={engine.totalConnections}
+            coreVersion={engine.coreVersion}
+            preview={engine.preview && !designPreviewEnabled()}
+            onOpenConnections={() => onNavigate?.("connections")}
+          />
+        }
       />
-
-      {dialog}
-    </main>
+      {engine.telemetryError && (
+        <div className="live-alert" role="alert">
+          <strong>{text("实时统计暂不可用", "Live telemetry unavailable")}</strong>
+          <p>
+            {text("当前速率和连接数未知。", "Current throughput and connection counts are unknown.")}
+            {" "}{engine.telemetryError}
+          </p>
+          <Button size="sm" onPress={() => void engine.refreshTelemetry()}>{text("重试读取统计", "Retry telemetry")}</Button>
+        </div>
+      )}
+      <LinkInventory engine={engine} onNavigate={onNavigate} />
+    </div>
   );
-}
+}, (previous, next) => !previous.active && !next.active);

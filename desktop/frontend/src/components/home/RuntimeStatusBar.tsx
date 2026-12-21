@@ -1,4 +1,5 @@
-import { ArrowUpRight16Regular, DataUsage20Regular } from "@fluentui/react-icons";
+import { Button } from "@heroui/react";
+import { ArrowUpRight, ArrowLeftRight, Info, Link2 } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 
 const formatBytes = (value: number) => {
@@ -19,19 +20,22 @@ type SessionProps = {
 
 export function RuntimeStatusBar({ connections, sessionBytes, coreVersion, preview, telemetryUnavailable, onOpenConnections }: SessionProps) {
   const en = useI18n().locale === "en";
+  const label = en ? "Active connections" : "活动连接";
+  const count = telemetryUnavailable ? "—" : connections.toLocaleString(en ? "en" : "zh-CN");
   return (
-    <footer className="session-bar" aria-label={en ? "Session runtime status" : "会话运行状态"}>
-      <div title={coreVersion && coreVersion !== "—" ? `Core ${coreVersion}` : undefined}>
-        <DataUsage20Regular aria-hidden="true" />
-        {en ? "Session traffic" : "本次流量"}
+    <div className="session-bar" role="group" aria-label={en ? "Session runtime status" : "会话运行状态"}>
+      <div className="session-volume" title={coreVersion && coreVersion !== "—" ? `Core ${coreVersion}` : undefined}>
+        <ArrowLeftRight size={16} aria-hidden="true" />
+        <span>{en ? "Session traffic" : "本次流量"}</span>
         <strong>{telemetryUnavailable ? "—" : formatBytes(sessionBytes)}</strong>
       </div>
-      {preview && <span className="preview-indicator">{en ? "Preview" : "预览"}</span>}
-      <button type="button" onClick={onOpenConnections}>
-        <strong>{telemetryUnavailable ? "—" : connections}</strong>
-        {en ? (connections === 1 ? "active connection" : "active connections") : "个活动连接"}
-        <ArrowUpRight16Regular />
-      </button>
-    </footer>
+      <Button variant="ghost" size="sm" className="session-connections" aria-label={`${label} ${count}`} onPress={onOpenConnections}>
+        <Link2 size={16} aria-hidden="true" />
+        <span>{label}</span>
+        <strong>{count}</strong>
+        <ArrowUpRight size={14} aria-hidden="true" />
+      </Button>
+      {preview && <span className="preview-indicator"><Info size={15} />{en ? "Demo data" : "模拟数据"}</span>}
+    </div>
   );
 }

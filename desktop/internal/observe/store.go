@@ -6,8 +6,6 @@ import (
 	"context"
 	"sync"
 	"time"
-
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
 
 type Point struct {
@@ -18,9 +16,9 @@ type Point struct {
 }
 
 type View struct {
-	Sequence uint64                  `json:"sequence"`
-	Snapshot services.EngineSnapshot `json:"snapshot"`
-	History  []Point                 `json:"history,omitempty"`
+	Sequence uint64         `json:"sequence"`
+	Snapshot EngineSnapshot `json:"snapshot"`
+	History  []Point        `json:"history,omitempty"`
 }
 
 const HistorySize = 60
@@ -33,7 +31,7 @@ type Store struct {
 	wake     chan struct{}
 }
 
-func New(initial services.EngineSnapshot) *Store {
+func New(initial EngineSnapshot) *Store {
 	return &Store{view: View{Sequence: 1, Snapshot: initial}, changed: make(chan struct{}), wake: make(chan struct{}, 1)}
 }
 
@@ -61,7 +59,7 @@ func (s *Store) Wait(ctx context.Context, sequence uint64) View {
 	return s.Read()
 }
 
-func (s *Store) publishLocked(next services.EngineSnapshot) {
+func (s *Store) publishLocked(next EngineSnapshot) {
 	prev := s.view.Snapshot
 	if next.Phase == "stopped" || next.Phase == "starting" || !prev.StartedAt.Equal(next.StartedAt) || next.SessionBytes < prev.SessionBytes {
 		s.view.History = nil
@@ -90,11 +88,28 @@ func (s *Store) signalLocked() {
 }
 
 // Publish invalidates any sample that started before this lifecycle commit.
-func (s *Store) Publish(next services.EngineSnapshot) {
+func (s *Store) Publish(next EngineSnapshot) {
 	s.mu.Lock()
 	s.revision++
 	s.publishLocked(next)
 	s.mu.Unlock()
+}
+
+// Publish committed choices without adding a traffic point or replacing a
+// running session's mode. A pending sample may still contain the old strategy.
+func (s *Store) UpdateScheduling(mode, strategy string, weighted bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	snap := &s.view.Snapshot
+	if snap.Phase == "running" || snap.Phase == "degraded" {
+		mode = snap.Mode
+	}
+	if snap.Mode == mode && snap.Strategy == strategy && snap.Weighted == weighted {
+		return
+	}
+	s.revision++
+	snap.Mode, snap.Strategy, snap.Weighted = mode, strategy, weighted
+	s.signalLocked()
 }
 
 // A lifecycle transition changes the projected view immediately, even
@@ -111,7 +126,7 @@ func (s *Store) Refresh() {
 	}
 }
 
-func (s *Store) sample(read func() (services.EngineSnapshot, error)) {
+func (s *Store) sample(read func() (EngineSnapshot, error)) {
 	s.mu.Lock()
 	revision := s.revision
 	s.mu.Unlock()
@@ -129,7 +144,7 @@ func (s *Store) sample(read func() (services.EngineSnapshot, error)) {
 	s.publishLocked(snap)
 }
 
-func (s *Store) Run(ctx context.Context, read func() (services.EngineSnapshot, error)) {
+func (s *Store) Run(ctx context.Context, read func() (EngineSnapshot, error)) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {

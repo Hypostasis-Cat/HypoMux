@@ -1,6 +1,6 @@
 # HypoMux 后端架构设计
 
-**决策已确定。采用独立的用户后台 Agent，桌面界面可完全退出，聚合会话继续运行。** 本文描述完整目标，尚未实现。主程序移除内置 AI。CLI 作为正式的本地自动化入口，MCP 是独立可选工具。具体进程名、权限范围和策略默认值是本设计的建议。现状依据本地 `b4add2b` 及工作区。
+**独立用户后台 Agent 已有实现，桌面界面可以单独退出。** 本文保留完整设计目标。进程入口和界面行为见[实现与验收记录](../validation/agent-desktop-2026-12-21.md)。配置、分流、更新和网络恢复的实现见[后续回归](../validation/backend-completion-2026-12-21.md)。CLI 提供本地自动化入口，MCP 为独立可选的只读工具。
 
 - [进程通信、授权与故障处理](backend-control.md) 定义命令、状态订阅、并发、重连和清理。
 - [配置迁移、发布与架构验收](backend-migration.md) 定义数据转换、安装升级、回滚及可执行的验收条件。
@@ -68,24 +68,28 @@ flowchart TB
 
 ## 3. 代码如何拆分
 
-目标目录以现有两个 Go 模块为基础。使用静态编译的领域模块，各入口只负责装配。接口由消费方定义，跨进程只共享协议类型和测试样本。
+仓库包含两个 Go 模块。当前 Agent 入口位于 [desktop/main.go](../../desktop/main.go)，[客户端](../../desktop/internal/agentclient/)与[服务端](../../desktop/internal/controlapi/)分别负责拨号和监听，共用[协议类型](../../desktop/internal/control/)与[进程核对](../../desktop/internal/agentpeer/)。[adapters](../../desktop/internal/adapters/) 处理网卡快照、偏好、源地址冲突和绑定变化，[networkplan](../../desktop/internal/networkplan/) 计算出口依赖和通道。下表对应当前目录。
 
 | 位置 | 边界 |
 | --- | --- |
-| `desktop/cmd/hypomux`、`desktop/cmd/hypomux-ui` | 分别创建 Agent 和 UI。原 [main.go](../../desktop/main.go) 的自启、WebView2、业务服务、单实例四类工作拆开 |
+| `desktop/main.go`、`desktop/cmd/hypomux-ui` | 分别创建 Agent 和 UI。原 [main.go](../../desktop/main.go) 的自启、WebView2、业务服务、单实例四类工作拆开 |
 | `desktop/internal/ui`、`agentclient` | UI 的 Wails 适配和通用本地控制客户端。界面和 CLI 共用协议库。原有页面方法可以保留，清除对业务服务的直接依赖 |
 | `desktop/internal/agent`、`controlapi` | 选主、就绪、用户会话通知、关闭。管道适配层只做身份验证、解码、限流和订阅 |
-| `desktop/internal/app` | 以启动、停止、修改选卡、发布分流、执行诊断等用例组织。每个用例声明前置条件、可取消点、提交点和补偿动作 |
+| [app](../../desktop/internal/app/) | 手动规则和规则集各自提供版本化快照。编辑、下载与发布的调用顺序在这里定义，过期编辑不能覆盖新草稿 |
+| [config](../../desktop/internal/config/) | Agent 持有唯一写入口。区分完整配置、页面偏好及启动读集。发布配置和版本之前，完成校验、备份与落盘 |
+| [routing](../../desktop/internal/routing/) | 校验与标准化、备份兼容、订阅解析、排序、冲突处理和纯规则编译 |
+| [rulepublish](../../desktop/internal/rulepublish/)、[subscription](../../desktop/internal/subscription/) | 前者协调启动与在线保存的同一批文件，失败后补偿。后者负责有界下载、条件刷新与本地源校验 |
+| [update](../../desktop/internal/update/)、[maintenance](../../desktop/internal/maintenance/) | 版本和渠道、下载任务、签名校验、安装交接与维护标记。Agent 负责暂停写入并停止网络 |
+| [services](../../desktop/internal/services/) | 启停、运行期选卡、TUN、热点、体检与支持日志。保留依赖当前会话与实际资源的协调工作 |
 | `desktop/internal/session` | 独占网络写入权、操作代次、取消和清理进度。只负责顺序和结果有效性，不构建配置或执行领域算法 |
-| `desktop/internal/plan`、`adapters`、`routing`、`scheduling`、`tunplan` | 用给定的事实计算目标、依赖和差异。设备枚举与纯计算分开。领域模块不发 RPC，不获取其他模块的锁 |
-| `desktop/internal/config`、`recovery`、`observe` | 分别管理已保存的配置、异常中断后的恢复记录、可过期的读视图。三者不能相互替代 |
+| `desktop/internal/networkplan`、`adapters` | 用给定的事实计算目标、依赖和差异。设备枚举与纯计算分开。领域模块不发 RPC，不获取其他模块的锁 |
+| `desktop/internal/observe`、`storage`、`jsonobject` | 分别负责只读观测、文件提交和 JSON 字段一致性。观测快照不持有写配置能力 |
 | `desktop/internal/engineclient`、`systemproxy`、`hotspot`、`platform` | 按需提供类型化 Core 调用、代理恢复、共享资源和平台操作。只能由对应的用例取得写能力 |
-| `desktop/internal/diagnostics`、`authorization`、`update`、`support` | 体检、工具授权、更新、诊断日志各自拥有任务和取消。需要网络变更时调用同一应用接口 |
 | `engine/internal/server`、`control`、`runtime` | 分别负责协议、实际资源、Core 状态转换。解析器不拥有资源，状态机不调用操作系统 |
 | `engine/internal/proxy`、`dns`、`tun`、`wfp`、`diagnostic` | 负责连接数据路径、解析、侧车、过滤器和系统检测。Steam 逻辑通过专用扩展接入连接建立和传输结束 |
-| `protocol/control`、`protocol/v1` | 前者定义客户端到 Agent 的业务契约，后者保留 Agent 到 Core 的私有资源契约。两者独立协商能力 |
+| [protocol/control](../../protocol/control/README.md)、[protocol/v1](../../protocol/v1/README.md) | 前者定义客户端到 Agent 的业务契约，后者保留 Agent 到 Core 的私有资源契约。两者独立协商能力 |
 
-**防止新的大对象出现。** [EngineService](../../desktop/internal/services/engine.go) 现有 42 个字段、54 个方法，单个启动函数跨 506 行。设计禁止领域包反向依赖应用入口、服务定位器或万能事件总线。启动步骤属于启动用例，热点取消句柄属于热点，连接健康属于 Core。新增调度算法不改启动流程，新增客户端不改选路和 WFP，新增功能不向共享连接结构塞入专用状态。
+**控制共享状态的范围。** [启动事务](../../desktop/internal/services/engine_start.go)保留本次配置、前置条件和待发布的 TUN 状态。[会话协调器](../../desktop/internal/session/)负责网络命令的顺序与取消，[观测模块](../../desktop/internal/observe/)保留只读快照和速率基线。[EngineService](../../desktop/internal/services/engine.go)仍协调多种资源。继续拆分时应按资源的创建、发布与释放边界迁移，避免新领域逻辑反向依赖应用入口。桌面与 Core 分别用[桌面依赖测试](../../desktop/architecture_test.go)和[核心依赖测试](../../engine/cmd/hypomux-engine/architecture_test.go)检查实际编译依赖。
 
 ## 4. 四种状态，各自有唯一来源
 
@@ -118,7 +122,7 @@ flowchart TB
 | 需要重建 | 切换接管方式、增加缺少的通道、改变需要重新绑定的 DNS 出口 | 展示连接中断、热点影响和替代方案。用户可只保存或确认应用 |
 | 冲突或能力不足 | 删除仍被指名的出口、设备身份不明、缺少必要能力 | 返回具体引用，保持原计划和配置。不能以重启冒充热更新 |
 
-[现有通道构造](../../desktop/internal/services/engine.go)会把空的有线组或无线组填为全部网卡，[旧协议校验](../../engine/internal/proxy/config.go)要求基线通道非空。目标协议用能力声明支持缺省空组。兼容连接即使保留占位通道，规划、规则发布和界面也不得把空组当作可选出口。无法隔离占位通道时拒绝应用关联配置。
+[桌面通道规划](../../desktop/internal/services/network_plan.go)与 [Core 校验](../../engine/internal/proxy/config.go)通过 `sparse_nic_channels` 协商缺省空组。没有无线网卡时不创建无线组，指向缺失组的规则会报告冲突。旧 Core 未声明该能力且缺少有线组或无线组时，桌面端会提示更新核心，避免把其他网卡放入空组。
 
 **例子。** 有线和 Wi-Fi 都参与聚合，一个游戏指定 Wi-Fi，DNS 也固定 Wi-Fi。首页选择「退出聚合」后，新聚合连接只走有线，现有 Wi-Fi 下载自然结束，游戏和指定 DNS 仍走 Wi-Fi。重启后同样的配置仍能使用这两个出口。若选择「停止使用此出口」，先列出游戏、DNS、旧连接和可能的重建影响，用户解决固定依赖后再提交。系统自行路由的流量仍由 Windows 决定。
 
@@ -152,7 +156,7 @@ flowchart LR
 | Steam 优选 | 在合适的连接建立时选择性参与，扩展拥有候选、首包、背压、失败归因和计数。关闭时普通转发不发起额外探测。已建立的连接不中断，扩展清理或统计失败不能阻断普通转发 |
 | 可观测性 | 收发路径只更新本地计数和必要的连接记录。分别统计引擎可见总量、聚合通道、指定出口和可观测直连，未经过引擎的流量不估算。不能把[含直连的总量](../../engine/internal/proxy/registry.go)当作聚合贡献 |
 
-Core 复用[六态状态机](../../engine/internal/runtime/runtime.go)。`server` 调用 `control` 执行资源操作，连接处理不等控制锁、日志队列或 Agent。网络事件只携带资源事实和原因，是否重启由 Agent 结合用户意图决定。Core 可在失去宿主时独立清理所属资源。
+Core 复用[六态状态机](../../engine/internal/runtime/runtime.go)。[协议处理](../../engine/internal/server/server.go)校验请求和受信路径，[资源控制器](../../engine/internal/control/)负责代理池、TUN 代次、DNS 豁免、热调度和重试清理。网络事件携带资源事实和原因，是否重启由 Agent 结合用户意图决定。Core 在失去宿主时独立尝试清理所属资源。连接处理不需要逐包调用 Agent。
 
 ## 6. 横向能力
 

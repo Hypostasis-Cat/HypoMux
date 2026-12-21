@@ -1,10 +1,6 @@
-# HypoMux Wails v3 架构
+# HypoMux 早期 Wails v3 架构记录
 
-> 本文记录早期 Wails 迁移过程。现行的进程边界及 UI 设计参见[后端架构](../architecture/backend-redesign.md)和[桌面体验](../architecture/frontend-redesign.md)。
-
-> 正式候选栈：Wails v3 + React + TypeScript + Vite + Fluent UI React v9。
->
-> Wails v3 当前仍为 Alpha。采用它是明确的产品决策，因此必须通过版本锁定、适配层和可替换边界控制风险。
+本文记录早期 Wails 迁移过程。现行的进程边界和窗口行为见[后端架构](../architecture/backend-redesign.md)和[桌面交互与验证](../architecture/frontend-redesign.md)。
 
 ## 1. 架构目标
 
@@ -14,7 +10,6 @@
 - Wails Host 不长期以管理员权限运行。
 - 业务代码不直接散落调用 Wails API。
 - v2.2.0 的功能、配置语义、工作流、提示、权限和恢复保障全部保留。
-- 新 UI 不复制 Qt 视觉，也不采用通用 Dashboard 模板。
 
 ## 2. 进程与权限模型
 
@@ -111,7 +106,7 @@ UI 仍为 `asInvoker`，普通主题、日志、规则编辑和状态查看不�
 
 职责：
 
-- 页面结构、Fluent 控件、图标、排版、主题和动效。
+- 页面结构、控件、图标、排版、主题和动效。
 - 仅做展示级校验；权威校验来自 Go。
 - 根据 ViewModel 渲染 loading/empty/error/disabled 状态。
 - 订阅应用级语义事件。
@@ -287,57 +282,9 @@ desktop/
 
 旧 WPF 和旧 Python 前端已在 Wails 完整迁移后从仓库移除。
 
-## 5. 前端设计系统
+## 5. 前端原型
 
-### 5.1 官方组件优先
-
-使用：
-
-- `FluentProvider`
-- `Button`
-- `Switch`
-- `Checkbox`
-- `Input`
-- `SpinButton`
-- `Field`
-- `Tooltip`
-- `Menu`
-- `Dialog`
-- `Toast` / `Toaster`
-- `Badge`
-- `TabList`
-- `Popover`
-- `ProgressBar` / `Spinner`
-- `@fluentui/react-icons`
-
-布局：
-
-- CSS Grid 负责应用壳层、首页主区域、网卡行和响应式变化。
-- Flex 负责局部工具栏、按钮组和状态带。
-- Fluent tokens 负责颜色、字体、圆角、间距、焦点和交互状态。
-
-允许自写：
-
-- 页面布局容器。
-- 标题栏命中区域。
-- 紧凑导航布局。
-- 首页速度视觉中心。
-- 网卡遥测行。
-- 少量 160-220ms 淡入、位移和数值过渡。
-
-不自写已有成熟行为控件，不自写 Switch、Dialog、Toast、Menu、Tooltip、Input 或焦点管理。
-
-### 5.2 视觉约束
-
-- 不是后台 Dashboard。
-- 不使用“标题 + 四统计卡”的套版。
-- 首页只有一个主任务：选择模式/网卡并控制聚合引擎。
-- 速度是唯一强视觉中心。
-- 网卡以紧凑设备行呈现，不为每张网卡堆大卡片。
-- 底部运行指标使用连续状态带。
-- 浅色、深色都保持明确层级。
-- 不直接复制 Microsoft 365/Teams 导航和页面。
-- 不滥用玻璃、渐变、阴影和大面积留白。
+原型的窗口、主题、托盘和交互验证结果见[原型验证记录](../validation/wails/visual-foundation.md)。
 
 ## 6. 状态模型
 
@@ -446,7 +393,6 @@ app.notice
   - DPI；
   - WebView2 缺失；
   - 安装/升级/卸载。
-- 不在同一阶段同时升级 Wails、React、Fluent UI 和 Core 协议。
 - `desktop/`、`engine/` 与 `protocol/` 保持独立模块边界，任一模块均可单独验证。
 
 ## 10. WebView2
@@ -457,33 +403,8 @@ app.notice
 - 安装失败返回可复制错误。
 - 打包验收覆盖 Evergreen Runtime 缺失环境。
 
-## 11. 原型边界
-
-第二阶段只实现：
-
-- Wails v3 工程壳。
-- React/TypeScript/Vite。
-- Fluent 主题。
-- 标题栏和导航。
-- 首页静态原型。
-- 两张模拟网卡。
-- 模拟启停。
-- 深浅色。
-- 托盘显示、隐藏和退出。
-
-原型不得：
-
-- 启动 `hypomux-engine.exe`。
-- 写系统代理或路由。
-- 请求管理员权限。
-- 创建 TUN/WFP。
-- 读取真实网卡。
-- 实现其他页面。
-- 修改现有发布入口。
-
-## 12. 参考
+## 11. 参考
 
 - Wails v3 API：https://v3.wails.io/reference/overview/
 - Wails v3 System Tray：https://v3.wails.io/features/menus/systray/
 - Wails v3 Window Options：https://v3.wails.io/features/windows/options/
-- Fluent UI React：https://github.com/microsoft/fluentui

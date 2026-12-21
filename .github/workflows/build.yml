@@ -377,7 +377,7 @@ jobs:
         shell: pwsh
         run: |
           $env:HYPOMUX_SIGNED_INSTALLER_TEST = (Resolve-Path "${{ env.INSTALLER_PATH }}").Path
-          go -C desktop test ./internal/services -run TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialSignedInstaller -count=1 -v
+          go -C desktop test ./internal/update -run TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialSignedInstaller -count=1 -v
 
       - name: Resolve build artifact name
         id: artifact_name
@@ -497,7 +497,7 @@ jobs:
           go -C desktop run ./cmd/update-manifest-sign \
             -input ../artifacts/latest.json \
             -output ../artifacts/latest.json.sig \
-            -verify-public-key "$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
+            -verify-public-key "$(tr -d '\r\n' < desktop/internal/update/update_manifest_ed25519_public_key.txt)"
           test "$(stat -c%s artifacts/latest.json.sig)" -eq 64
 
       - name: Preflight synchronized GitHub and CNB tags
@@ -777,7 +777,7 @@ jobs:
           fetch_exact "CNB latest.json.sig" \
             "https://cnb.cool/Hypostasis-Cat/HypoMux/-/git/raw/${{ steps.version.outputs.channel }}/latest.json.sig" \
             artifacts/latest.json.sig channel-verify/cnb-latest.json.sig
-          public_key="$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
+          public_key="$(tr -d '\r\n' < desktop/internal/update/update_manifest_ed25519_public_key.txt)"
           go -C desktop run ./cmd/update-manifest-sign \
             -verify-only \
             -input ../channel-verify/github-latest.json \

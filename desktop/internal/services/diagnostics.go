@@ -9,9 +9,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 const diagnosticTargetIPv4 = "223.5.5.5"
+
 const diagnosticTargetIPv6 = "2400:3200::1"
 
 type DiagnosticCheck struct {
@@ -19,12 +22,16 @@ type DiagnosticCheck struct {
 	Level  string `json:"level"`
 	Detail string `json:"detail"`
 	Mode   string `json:"mode,omitempty"`
+	Reason string `json:"reason,omitempty"`
 }
 
 type DiagnosticResult struct {
 	AdapterID      string            `json:"adapter_id"`
 	Name           string            `json:"name"`
 	Address        string            `json:"address"`
+	SourceIPv6     string            `json:"source_ipv6"`
+	IfIndex        int               `json:"if_index,omitempty"`
+	IPv6IfIndex    int               `json:"ipv6_if_index,omitempty"`
 	Status         string            `json:"status"`
 	LossRate       int               `json:"loss_rate"` // -1 means no valid ICMP loss measurement.
 	AvgLatencyMS   int               `json:"avg_latency_ms"`
@@ -67,38 +74,40 @@ type diagnosticProbe interface {
 }
 
 type DiagnosticsService struct {
-	mu           sync.Mutex
-	settings     *SettingsService
-	adapters     *AdapterService
-	logs         *SupportLogStore
-	probe        diagnosticProbe
-	listAdapters func() ([]AdapterView, error)
-	cancel       context.CancelFunc
-	natCancel    context.CancelFunc
-	natRunning   bool
-	natRunGuard  func() error
-	detectNAT    func(context.Context, AdapterView, []NATServer) NATDetectionResult
-	natServers   *natServerStore
-	latest       DiagnosticSnapshot
-	natLatest    NATDetectionResult
+	mu             sync.Mutex
+	settings       *config.Store
+	adapters       *AdapterService
+	logs           *SupportLogStore
+	probe          diagnosticProbe
+	listAdapters   func() ([]AdapterView, error)
+	cancel         context.CancelFunc
+	natCancel      context.CancelFunc
+	natAcquireIdle func(context.Context) (func(), error)
+	detectNAT      func(context.Context, AdapterView, []NATServer) NATDetectionResult
+	natServers     *natServerStore
+	latest         DiagnosticSnapshot
+	natLatest      NATDetectionResult
 }
 
 func NewDiagnosticsService(
-	settings *SettingsService,
+	settings *config.Store,
 	adapters *AdapterService,
 	logs *SupportLogStore,
-	natRunGuard func() error,
+	engine *EngineService,
 ) *DiagnosticsService {
-	return &DiagnosticsService{
+	service := &DiagnosticsService{
 		settings: settings, adapters: adapters, logs: logs,
 		probe:        newDiagnosticProbe(),
-		natRunGuard:  natRunGuard,
 		detectNAT:    detectAdapterNAT,
 		natServers:   newDefaultNATServerStore(),
 		listAdapters: adapters.List,
 		latest:       DiagnosticSnapshot{State: "idle", TargetIP: diagnosticTargetIPv4, Results: []DiagnosticResult{}},
 		natLatest:    NATDetectionResult{State: "idle"},
 	}
+	if engine != nil {
+		service.natAcquireIdle = engine.acquireIdle
+	}
+	return service
 }
 
 func (s *DiagnosticsService) Latest() DiagnosticSnapshot {
@@ -150,96 +159,53 @@ func (s *DiagnosticsService) natServerStore() *natServerStore {
 	return s.natServers
 }
 
+// Reserve a cancellable run before waiting for the lifecycle gate or scanning
+// adapters. An immediate Cancel must also cover those two slow operations.
 func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetectionResult, error) {
 	s.mu.Lock()
-	if s.natRunning {
+	if s.natCancel != nil {
 		s.mu.Unlock()
 		return NATDetectionResult{}, errors.New("NAT 类型检测已在运行")
 	}
-	guard := s.natRunGuard
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	previous := s.natLatest
+	s.natCancel = cancel
+	s.natLatest = NATDetectionResult{State: "running", AdapterID: adapterID, StartedAt: time.Now()}
 	s.mu.Unlock()
-	if guard != nil {
-		if err := guard(); err != nil {
-			return NATDetectionResult{}, err
-		}
-	}
+
+	result, err := s.runNAT(ctx, adapterID, serverID)
 	s.mu.Lock()
-	if s.natRunning {
-		s.mu.Unlock()
-		return NATDetectionResult{}, errors.New("NAT 类型检测已在运行")
+	// Serialize cancellation with publication. A stale detector result must
+	// never turn a cancelled probe into a successful NAT classification.
+	if ctx.Err() != nil {
+		result = s.natLatest
+		result.State, result.Detail, err = "cancelled", "NAT detection cancelled", nil
 	}
-	s.natRunning = true
-	s.mu.Unlock()
-	reserved := true
-	defer func() {
-		if !reserved {
-			return
+	if err != nil {
+		s.natLatest = previous
+	} else {
+		if result.AdapterID == "" {
+			result.AdapterID, result.Name, result.Address = adapterID, s.natLatest.Name, s.natLatest.Address
 		}
-		s.mu.Lock()
-		s.natRunning = false
-		s.mu.Unlock()
-	}()
-	servers, err := s.natServerStore().selectedServers(serverID)
+		if result.StartedAt.IsZero() {
+			result.StartedAt = s.natLatest.StartedAt
+		}
+		if result.CompletedAt.IsZero() {
+			result.CompletedAt = time.Now()
+		}
+		if result.DurationMS == 0 {
+			result.DurationMS = result.CompletedAt.Sub(result.StartedAt).Milliseconds()
+		}
+		s.natLatest = result
+	}
+	s.natCancel = nil
+	s.mu.Unlock()
 	if err != nil {
 		return NATDetectionResult{}, err
 	}
-
-	available, err := s.listAdapters()
-	if err != nil {
-		return NATDetectionResult{}, fmt.Errorf("扫描网络适配器失败：%w", err)
-	}
-	var selected AdapterView
-	for _, adapter := range available {
-		if adapter.ID == adapterID && adapter.Operational && adapter.Address != "" {
-			selected = adapter
-			break
-		}
-	}
-	if selected.ID == "" {
-		return NATDetectionResult{}, errors.New("请选择一张拥有有效 IPv4 的活动网卡")
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	started := time.Now()
-	s.mu.Lock()
-	s.natCancel = cancel
-	s.natLatest = NATDetectionResult{
-		State: "running", AdapterID: selected.ID, Name: selected.Name,
-		Address: selected.Address, StartedAt: started,
-	}
-	s.mu.Unlock()
-
-	detector := s.detectNAT
-	if detector == nil {
-		detector = detectAdapterNAT
-	}
-	result := detector(ctx, selected, servers)
-	if result.AdapterID == "" {
-		result.AdapterID, result.Name, result.Address = selected.ID, selected.Name, selected.Address
-	}
-	if result.StartedAt.IsZero() {
-		result.StartedAt = started
-	}
-	if result.CompletedAt.IsZero() {
-		result.CompletedAt = time.Now()
-	}
-	if result.DurationMS == 0 {
-		result.DurationMS = result.CompletedAt.Sub(result.StartedAt).Milliseconds()
-	}
-	if ctx.Err() != nil {
-		result.State = "cancelled"
-		result.Detail = "NAT detection cancelled"
-	}
-	cancel()
-
-	s.mu.Lock()
-	s.natCancel = nil
-	s.natRunning = false
-	s.natLatest = result
-	s.mu.Unlock()
-	reserved = false
 	s.logs.RecordEvent("nat_detection", result.State, map[string]any{
-		"adapter": selected.Name, "source_ip": selected.Address,
+		"adapter": result.Name, "source_ip": result.Address,
 		"nat_type": result.NATType, "mapping": result.MappingBehavior,
 		"filtering": result.FilteringBehavior, "public_endpoint": result.PublicEndpoint,
 		"server": result.Server, "duration_ms": result.DurationMS, "detail": result.Detail,
@@ -247,14 +213,53 @@ func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetec
 	return result, nil
 }
 
+func (s *DiagnosticsService) runNAT(ctx context.Context, adapterID, serverID string) (NATDetectionResult, error) {
+	if s.natAcquireIdle != nil {
+		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
+		release, err := s.natAcquireIdle(wait)
+		cancel()
+		if err != nil {
+			return NATDetectionResult{}, err
+		}
+		defer release()
+	}
+	if err := ctx.Err(); err != nil {
+		return NATDetectionResult{}, err
+	}
+	servers, err := s.natServerStore().selectedServers(serverID)
+	if err != nil {
+		return NATDetectionResult{}, err
+	}
+	available, err := s.listAdapters()
+	if err != nil {
+		return NATDetectionResult{}, fmt.Errorf("扫描网络适配器失败：%w", err)
+	}
+	for _, adapter := range available {
+		if adapter.ID != adapterID || !adapter.Operational || adapter.Address == "" {
+			continue
+		}
+		s.mu.Lock()
+		s.natLatest.Name, s.natLatest.Address = adapter.Name, adapter.Address
+		s.mu.Unlock()
+		if err := ctx.Err(); err != nil {
+			return NATDetectionResult{}, err
+		}
+		detector := s.detectNAT
+		if detector == nil {
+			detector = detectAdapterNAT
+		}
+		return detector(ctx, adapter, servers), nil
+	}
+	return NATDetectionResult{}, errors.New("请选择一张拥有有效 IPv4 的活动网卡")
+}
+
 func (s *DiagnosticsService) CancelNAT() NATDetectionResult {
 	s.mu.Lock()
-	cancel := s.natCancel
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
+	defer s.mu.Unlock()
+	if s.natCancel != nil {
+		s.natCancel()
 	}
-	return s.NATLatest()
+	return s.natLatest
 }
 
 func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error) {
@@ -268,15 +273,20 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 	s.cancel = cancel
 	// Reserve the run before adapter discovery, so concurrent callers cannot
 	// replace each other's cancellation handle or results.
-	s.latest.State = "running"
+	started := time.Now()
+	runID := fmt.Sprintf("diag-%x", started.UnixNano())
+	s.latest = DiagnosticSnapshot{
+		State: "running", RunID: runID, TargetIP: diagnosticTargetIPv4,
+		StartedAt: started, Total: len(adapterIDs), Results: []DiagnosticResult{},
+	}
 	s.mu.Unlock()
 
 	available, err := s.listAdapters()
+	if ctx.Err() != nil {
+		return s.completeRun("cancelled", "", false), nil
+	}
 	if err != nil {
 		return s.failRun(fmt.Errorf("扫描网络适配器失败：%w", err))
-	}
-	if ctx.Err() != nil {
-		return s.failRun(errors.New("网络体检已取消"))
 	}
 	wanted := make(map[string]struct{}, len(adapterIDs))
 	for _, id := range adapterIDs {
@@ -294,17 +304,13 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 		return s.failRun(errors.New("请至少选择一张拥有有效 IPv4 或 IPv6 的活动网卡"))
 	}
 
-	started := time.Now()
 	targetIP := diagnosticTargetIPv4
 	if !selectedAdaptersHaveIPv4(selected) {
 		targetIP = diagnosticTargetIPv6
 	}
-	runID := fmt.Sprintf("diag-%x", started.UnixNano())
 	s.mu.Lock()
-	s.latest = DiagnosticSnapshot{
-		State: "running", RunID: runID, TargetIP: targetIP,
-		StartedAt: started, Total: len(selected), Results: []DiagnosticResult{},
-	}
+	s.latest.TargetIP = targetIP
+	s.latest.Total = len(selected)
 	s.mu.Unlock()
 
 	names := make([]string, 0, len(selected))
@@ -330,6 +336,9 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 			return s.completeRun("cancelled", "", logOwned), nil
 		}
 		current, scanErr := s.listAdapters()
+		if ctx.Err() != nil {
+			return s.completeRun("cancelled", "", logOwned), nil
+		}
 		if scanErr != nil || !diagnosticAdapterUnchanged(adapter, current) {
 			result.Status = "unverified"
 			result.Checks = append(result.Checks, DiagnosticCheck{Key: "environment", Level: "warn", Detail: "体检期间网卡地址、接口或路由配置变化，或无法复查；本次结果仅供参考，请重新体检"})
@@ -380,6 +389,7 @@ func (s *DiagnosticsService) ExportLogs() (string, error) {
 	}
 	return string(data), nil
 }
+
 func (s *DiagnosticsService) LogDirectory() (string, error) {
 	path := s.logs.Directory()
 	if err := os.MkdirAll(path, 0o700); err != nil {
@@ -435,7 +445,8 @@ func (s *DiagnosticsService) runAdapter(ctx context.Context, adapter AdapterView
 		}
 	}
 	result := DiagnosticResult{
-		AdapterID: adapter.ID, Name: adapter.Name, Address: source,
+		AdapterID: adapter.ID, Name: adapter.Name, Address: source, SourceIPv6: adapter.SourceIPv6,
+		IfIndex: adapter.IfIndex, IPv6IfIndex: adapter.IPv6IfIndex,
 		Status: icmp.Status, LossRate: icmp.LossRate,
 		AvgLatencyMS: icmp.AvgLatencyMS, JitterMS: icmp.JitterMS,
 		Sent: icmp.Sent, Received: icmp.Received, TargetIP: target,
@@ -465,7 +476,7 @@ func (s *DiagnosticsService) runAdapter(ctx context.Context, adapter AdapterView
 		if family.probe.TLS {
 			level = "pass"
 		}
-		result.Checks = append(result.Checks, DiagnosticCheck{Key: family.key, Level: level, Detail: family.probe.Detail})
+		result.Checks = append(result.Checks, DiagnosticCheck{Key: family.key, Level: level, Detail: family.probe.Detail, Reason: family.probe.Reason})
 	}
 	result.Checks = append(result.Checks, DiagnosticCheck{Key: "scope", Level: "info", Detail: "结果仅验证指定目标的接口绑定 TCP/TLS；不验证 DNS、所有网站或聚合转发。TUN/VPN/防火墙可能影响探测路径。ICMP 未回应率仅针对所示目标。"})
 	return result
@@ -479,23 +490,26 @@ func diagnosticAdapterUnchanged(before AdapterView, current []AdapterView) bool 
 		return after.Operational && before.Address == after.Address && before.SourceIPv6 == after.SourceIPv6 &&
 			before.IfIndex == after.IfIndex && before.IPv6IfIndex == after.IPv6IfIndex &&
 			before.Gateway == after.Gateway && before.IPv6Gateway == after.IPv6Gateway &&
-			before.Metric == after.Metric && before.IPv6Metric == after.IPv6Metric && reflect.DeepEqual(before.DNSServers, after.DNSServers)
+			before.AutoMetric == after.AutoMetric && before.IPv6AutoMetric == after.IPv6AutoMetric &&
+			// Wi-Fi rate changes can adjust automatic costs during an explicitly bound probe.
+			(before.AutoMetric || before.Metric == after.Metric) && (before.IPv6AutoMetric || before.IPv6Metric == after.IPv6Metric) &&
+			reflect.DeepEqual(before.DNSServers, after.DNSServers)
 	}
 	return false
 }
 
 func buildDiagnosticChecks(adapter AdapterView, result DiagnosticResult) []DiagnosticCheck {
 	sourceLevel := "pass"
-	sourceDetail := adapter.Address
-	if sourceDetail == "" {
-		sourceDetail = adapter.SourceIPv6
+	var sources []string
+	if adapter.Address != "" {
+		sources = append(sources, fmt.Sprintf("%s · ifIndex %d", adapter.Address, adapter.IfIndex))
 	}
-	if result.BoundTCPDetail != "" {
-		sourceDetail = result.BoundTCPDetail
+	if adapter.SourceIPv6 != "" {
+		sources = append(sources, fmt.Sprintf("%s · ifIndex %d", adapter.SourceIPv6, adapter.IPv6IfIndex))
 	}
+	sourceDetail := strings.Join(sources, " | ")
 	if !result.BoundTCPOK {
 		sourceLevel = "warn"
-		sourceDetail = result.BoundTCPDetail
 	}
 	dns := ""
 	for _, server := range adapter.DNSServers {

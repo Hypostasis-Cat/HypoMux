@@ -13,6 +13,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"golang.org/x/net/proxy"
 )
 
@@ -22,28 +24,28 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 	cases := []struct {
 		name            string
 		compat          bool
-		rules           []RoutingRule
+		rules           []routing.Rule
 		target, want    string
 		defaultOutbound string
 	}{
-		{"ip-domain-plain", false, []RoutingRule{{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", ""},
-		{"ip-domain-compat", true, []RoutingRule{{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", ""},
-		{"ip-literal-compat", true, []RoutingRule{{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "203.0.113.7:443", "nic_wifi", ""},
-		{"subdomain-specific", false, []RoutingRule{{MatchType: MatchDomain, Value: "example.com", Outbound: "nic_wifi"}, {MatchType: MatchDomain, Value: "www.example.com", Outbound: "nic_ethernet"}}, "www.example.com:443", "nic_ethernet", ""},
+		{"ip-domain-plain", false, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", ""},
+		{"ip-domain-compat", true, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", ""},
+		{"ip-literal-compat", true, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "203.0.113.7:443", "nic_wifi", ""},
+		{"subdomain-specific", false, []routing.Rule{{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "nic_wifi"}, {MatchType: routing.MatchDomain, Value: "www.example.com", Outbound: "nic_ethernet"}}, "www.example.com:443", "nic_ethernet", ""},
 		{"default-legacy", false, nil, "audit.example:443", "aggregation", ""},
 		{"default-direct", false, nil, "audit.example:443", "direct", "direct"},
 		{"default-nic", false, nil, "audit.example:443", "nic_wifi", "nic_wifi"},
-		{"default-reject", false, nil, "audit.example:443", OutboundReject, OutboundReject},
+		{"default-reject", false, nil, "audit.example:443", routing.OutboundReject, routing.OutboundReject},
 	}
-	orders := [][]string{{MatchProcess, MatchDomain, MatchIP}, {MatchProcess, MatchIP, MatchDomain}, {MatchDomain, MatchProcess, MatchIP}, {MatchDomain, MatchIP, MatchProcess}, {MatchIP, MatchProcess, MatchDomain}, {MatchIP, MatchDomain, MatchProcess}}
-	destinations := map[string]string{MatchProcess: "nic_ethernet", MatchDomain: "direct", MatchIP: "nic_wifi"}
+	orders := [][]string{{routing.MatchProcess, routing.MatchDomain, routing.MatchIP}, {routing.MatchProcess, routing.MatchIP, routing.MatchDomain}, {routing.MatchDomain, routing.MatchProcess, routing.MatchIP}, {routing.MatchDomain, routing.MatchIP, routing.MatchProcess}, {routing.MatchIP, routing.MatchProcess, routing.MatchDomain}, {routing.MatchIP, routing.MatchDomain, routing.MatchProcess}}
+	destinations := map[string]string{routing.MatchProcess: "nic_ethernet", routing.MatchDomain: "direct", routing.MatchIP: "nic_wifi"}
 	for i, order := range orders {
 		for _, compat := range []bool{false, true} {
-			rules := rulesWithMatchOrder([]RoutingRule{{MatchType: MatchProcess, Value: filepath.Base(os.Args[0]), Outbound: "nic_ethernet"}, {MatchType: MatchDomain, Value: "audit.example", Outbound: "direct"}, {MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi"}}, order)
+			rules := routing.WithMatchOrder([]routing.Rule{{MatchType: routing.MatchProcess, Value: filepath.Base(os.Args[0]), Outbound: "nic_ethernet"}, {MatchType: routing.MatchDomain, Value: "audit.example", Outbound: "direct"}, {MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi"}}, order)
 			cases = append(cases, struct {
 				name            string
 				compat          bool
-				rules           []RoutingRule
+				rules           []routing.Rule
 				target, want    string
 				defaultOutbound string
 			}{fmt.Sprintf("order-%d-compat-%v", i, compat), compat, rules, "audit.example:443", destinations[order[0]], ""})
@@ -65,8 +67,8 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var config map[string]any
-			if err = json.Unmarshal(data, &config); err != nil {
+			var document map[string]any
+			if err = json.Unmarshal(data, &document); err != nil {
 				t.Fatal(err)
 			}
 			listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -76,13 +78,13 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			address := listener.Addr().String()
 			port := listener.Addr().(*net.TCPAddr).Port
 			listener.Close()
-			config["inbounds"] = []any{map[string]any{"type": "socks", "tag": "audit", "listen": "127.0.0.1", "listen_port": port}}
-			config["dns"] = map[string]any{"servers": []any{map[string]any{"type": "hosts", "tag": "dns-local", "predefined": map[string]any{"audit.example": []string{"203.0.113.7"}, "www.example.com": []string{"203.0.113.7"}}}}, "final": "dns-local"}
-			delete(config, "experimental")
-			route := config["route"].(map[string]any)
+			document["inbounds"] = []any{map[string]any{"type": "socks", "tag": "audit", "listen": "127.0.0.1", "listen_port": port}}
+			document["dns"] = map[string]any{"servers": []any{map[string]any{"type": "hosts", "tag": "dns-local", "predefined": map[string]any{"audit.example": []string{"203.0.113.7"}, "www.example.com": []string{"203.0.113.7"}}}}, "final": "dns-local"}
+			delete(document, "experimental")
+			route := document["route"].(map[string]any)
 			route["rules"] = route["rules"].([]any)[3:] // Remove sniff and self-process bypass for this local test client.
 			observed := make(chan string, 16)
-			for _, raw := range config["outbounds"].([]any) {
+			for _, raw := range document["outbounds"].([]any) {
 				entry := raw.(map[string]any)
 				tag := entry["tag"].(string)
 				endpoint, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -110,8 +112,8 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 				}()
 			}
 			logPath := filepath.Join(directory, "router.log")
-			config["log"] = map[string]any{"level": "debug", "output": logPath, "disabled": false}
-			data, err = json.MarshalIndent(config, "", "  ")
+			document["log"] = map[string]any{"level": "debug", "output": logPath, "disabled": false}
+			data, err = json.MarshalIndent(document, "", "  ")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -157,7 +159,7 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 					if conn != nil {
 						conn.Close()
 					}
-					if want == OutboundReject {
+					if want == routing.OutboundReject {
 						if dialErr == nil {
 							t.Fatal("global reject allowed unmatched traffic")
 						}
@@ -192,31 +194,31 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			}
 			assertRoute(tc.want, false)
 			if tc.defaultOutbound != "" || tc.name == "default-legacy" {
-				if err := refreshSingBoxRuleSets([]RoutingRule{{MatchType: MatchDomain, Value: "audit.example", Outbound: "direct"}}, nil); err != nil {
+				if err := refreshRules([]routing.Rule{{MatchType: routing.MatchDomain, Value: "audit.example", Outbound: "direct"}}, nil); err != nil {
 					t.Fatal(err)
 				}
 				assertRoute("direct", true)
 			}
 			if tc.name == "subdomain-specific" {
-				childDisabled := append([]RoutingRule(nil), tc.rules...)
+				childDisabled := append([]routing.Rule(nil), tc.rules...)
 				childDisabled[1].Disabled = true
-				if err := refreshSingBoxRuleSets(childDisabled, nil); err != nil {
+				if err := refreshRules(childDisabled, nil); err != nil {
 					t.Fatal(err)
 				}
 				assertRoute("nic_wifi", true)
-				if err := refreshSingBoxRuleSets(tc.rules, nil); err != nil {
+				if err := refreshRules(tc.rules, nil); err != nil {
 					t.Fatal(err)
 				}
 				assertRoute("nic_ethernet", true)
 			}
-			disabled := append([]RoutingRule(nil), tc.rules...)
+			disabled := append([]routing.Rule(nil), tc.rules...)
 			for i := range disabled {
 				disabled[i].Disabled = true
 			}
-			if err := refreshSingBoxRuleSets(disabled, nil); err != nil {
+			if err := refreshRules(disabled, nil); err != nil {
 				t.Fatal(err)
 			}
-			wantDisabled, _ := normalizeDefaultOutbound(tc.defaultOutbound)
+			wantDisabled, _ := config.NormalizeDefaultOutbound(tc.defaultOutbound)
 			if tc.compat {
 				wantDisabled = "system-direct"
 			}

@@ -478,166 +478,46 @@ func TestApplicationIdentityAndSingleInstanceAreStable(t *testing.T) {
 	}
 }
 
-func TestFrontendUsesWailsV3RuntimeDetection(t *testing.T) {
-	runtimeData, err := os.ReadFile("frontend/src/platform/runtime.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	runtimeSource := string(runtimeData)
-	if !strings.Contains(runtimeSource, `System.IsDesktop()`) {
-		t.Fatal("frontend runtime detection does not use the Wails v3 API")
-	}
-	if !strings.Contains(runtimeSource, `runtimeWindow.chrome?.webview?.postMessage`) {
-		t.Fatal("desktop detection still depends only on the asynchronously injected Wails environment")
-	}
-
-	paths := []string{
-		"frontend/src/theme/background.service.ts",
-		"frontend/src/state/useEngineState.ts",
-		"frontend/src/pages/HealthPage.tsx",
-		"frontend/src/pages/RoutingPage.tsx",
-	}
-	for _, path := range paths {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(data), "__WAILS__") {
-			t.Fatalf("%s still uses the obsolete Wails v2 runtime marker", path)
-		}
-	}
-
-	backgroundData, err := os.ReadFile("frontend/src/theme/background.service.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Count(string(backgroundData), "isDesktopRuntime()") < 2 {
-		t.Fatal("appearance persistence is not guarded by the Wails v3 desktop check")
-	}
-	backgroundSource := string(backgroundData)
-	if strings.Contains(backgroundSource, `const { localBackgroundUrl, ...persistable }`) {
-		t.Fatal("frontend still strips the custom background before durable persistence")
-	}
-	for _, required := range []string{
-		`let persistedLocalBackgroundURL: string | undefined`,
-		`let appearanceSaveQueue: Promise<void> = Promise.resolve()`,
-		`localBackgroundURL === persistedLocalBackgroundURL`,
-		`await appServices.appearance.save(JSON.stringify(settingsToSave))`,
-		`persistedLocalBackgroundURL = localBackgroundURL`,
-	} {
-		if !strings.Contains(backgroundSource, required) {
-			t.Fatalf("appearance persistence protocol is missing %q", required)
-		}
-	}
-	if strings.Contains(backgroundSource, `localBackgroundUrl.length > 100000`) {
-		t.Fatal("frontend still guesses background persistence from Data URL size")
-	}
-}
-
-// Runtime event delivery and page lifetime are exercised by the frontend
-// and Agent suites. Here we verify the deployment boundary that connects them.
-func TestDesktopFrontendUsesAgentBridge(t *testing.T) {
-	services, err := os.ReadFile("frontend/src/platform/services.ts")
-	if err != nil {
-		t.Fatal(err)
-	}
-	source := string(services)
-	if !strings.Contains(source, "desktop/internal/ui.Bridge.Invoke") || strings.Contains(source, "bindings/") {
-		t.Fatal("desktop requests must pass through the Agent bridge")
-	}
-	agent, err := os.ReadFile("main.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(agent), "pkg/application") || strings.Contains(string(agent), "frontend/dist") {
-		t.Fatal("the always-on Agent must be independent of WebView")
-	}
-}
-
-func TestHomeTelemetryExcludesConnectionDetails(t *testing.T) {
-	engine, err := os.ReadFile("internal/services/engine.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(engine), `map[string]any{"include_connections": false}`) {
-		t.Fatal("summary sampling must not require a full connection listing")
-	}
-}
-
+// Navigation, chart timing and Wails appearance persistence are exercised
+// by the frontend suite. The summary RPC must not request connection details.
 func TestFrontendFreshInstallAppearanceDefaults(t *testing.T) {
 	mainData, err := os.ReadFile("cmd/hypomux-ui/main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	mainSource := string(mainData)
-	if !strings.Contains(mainSource, `BackgroundType:   application.BackgroundTypeTranslucent`) {
+	mainSource := strings.Join(strings.Fields(string(mainData)), " ")
+	if !strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeTranslucent`) {
 		t.Fatal("window does not support the translucent composition path used by optional Mica")
 	}
-	if strings.Contains(mainSource, `BackgroundType:   application.BackgroundTypeTransparent`) {
+	if strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeTransparent`) {
 		t.Fatal("Mica window still uses the transparent path that skips backdrop initialisation")
 	}
-	if !strings.Contains(mainSource, `BackdropType:                      application.None`) {
+	if !strings.Contains(mainSource, `BackdropType: application.None`) {
 		t.Fatal("fresh installs still request a native backdrop before appearance settings load")
 	}
 
-	presetData, err := os.ReadFile("frontend/src/theme/appearance.presets.ts")
+	// The frontend suite exercises the live Surface, Card and Modal variants.
+	// The desktop package must ship the same version of the controls and styles.
+	manifestData, err := os.ReadFile("frontend/package.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	preset := string(presetData)
-	for _, required := range []string{
-		`schemaVersion: 3`,
-		`presetId: "aqua"`,
-		`mode: "light"`,
-		`material: "mica"`,
-		`panelOpacity: 50`,
-		`panelBlur: 20`,
-	} {
-		if !strings.Contains(preset, required) {
-			t.Fatalf("appearance defaults are missing %q", required)
-		}
+	var manifest struct {
+		Dependencies map[string]string `json:"dependencies"`
 	}
-
-	tokenData, err := os.ReadFile("frontend/src/theme/material.tokens.css")
-	if err != nil {
+	if err := json.Unmarshal(manifestData, &manifest); err != nil {
 		t.Fatal(err)
 	}
-	tokens := string(tokenData)
-	if !strings.Contains(tokens, `--hm-panel-opacity: 0.5`) ||
-		!strings.Contains(tokens, `--hm-panel-blur: 20px`) {
-		t.Fatal("pre-hydration material tokens do not match the appearance defaults")
-	}
-	if !strings.Contains(tokens, `:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="blur"] .glass-surface`) ||
-		!strings.Contains(tokens, `:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="blur"] .network-adapter`) {
-		t.Fatal("card frosting is not scoped to local and built-in backgrounds")
+	if react := manifest.Dependencies["@heroui/react"]; react == "" || react != manifest.Dependencies["@heroui/styles"] {
+		t.Fatal("HeroUI React and styles must have matching versions")
 	}
 
-	settingsPageData, err := os.ReadFile("frontend/src/pages/SettingsPage.tsx")
+	settingsPageData, err := os.ReadFile("frontend/src/pages/preferences/usePreferences.ts")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(string(settingsPageData), `close_to_tray: true`) {
 		t.Fatal("fresh installs should preserve the session when the UI closes")
-	}
-	settingsPage := string(settingsPageData)
-	for _, required := range []string{
-		`updateAppearance({ backgroundSource: "system" })`,
-		`value={appearance.material}`,
-		`{ value: "mica", label: "Mica" }`,
-		`disabled={appearance.backgroundSource !== "local" && appearance.backgroundSource !== "builtin"}`,
-		`disabled={(appearance.backgroundSource !== "local" && appearance.backgroundSource !== "builtin") || appearance.panelMaterial !== "blur"}`,
-	} {
-		if !strings.Contains(settingsPage, required) {
-			t.Fatalf("appearance controls are missing %q", required)
-		}
-	}
-
-	storeData, err := os.ReadFile("frontend/src/theme/appearance.store.tsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(storeData), `return { ...value, ...(radius === undefined ? {} : { radius }), schemaVersion: 3 }`) {
-		t.Fatal("legacy appearance settings are not migrated without overwriting the selected preset")
 	}
 }
 
@@ -689,46 +569,20 @@ func TestWindowsTaskManagerUsesProductName(t *testing.T) {
 	}
 }
 
-func TestCardsUseThemeAccentHoverGlow(t *testing.T) {
+func TestCardsUseSharedHoverTreatment(t *testing.T) {
 	cssData, err := os.ReadFile("frontend/src/app.css")
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := string(cssData)
-	for _, required := range []string{
-		`.hm-card:hover:not(:has(.hm-card:hover))`,
-		`.hm-card::before`,
-		`.hm-card::after`,
-		`--hm-card-light-strength: 0.72`,
-		`var(--hm-card-glow-border) 34%`,
-		`drop-shadow(0 0 20px var(--hm-card-glow-far))`,
-		`@media (hover: hover) and (pointer: fine)`,
-	} {
-		if !strings.Contains(css, required) {
-			t.Fatalf("card hover treatment is missing %q", required)
-		}
-	}
-	for _, removed := range []string{
-		`.network-adapter:hover {`,
-	} {
-		if strings.Contains(css, removed) {
-			t.Fatalf("card hover still changes the surface fill via %q", removed)
-		}
+	if strings.Contains(string(cssData), ".network-adapter:hover {") {
+		t.Fatal("network adapter hover still changes the card surface fill")
 	}
 
-	tokenData, err := os.ReadFile("frontend/src/theme/material.tokens.css")
+	surfaceData, err := os.ReadFile("frontend/src/components/ui/Surfaces.tsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(tokenData), `--hm-card-glow-border: color-mix(in srgb, var(--hm-accent)`) {
-		t.Fatal("card glow border is not derived from the active theme accent")
-	}
-
-	surfaceData, err := os.ReadFile("frontend/src/components/material/GlassSurface.tsx")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(surfaceData), `glass-surface hm-card`) {
+	if !strings.Contains(string(surfaceData), `<Card`) || !strings.Contains(string(surfaceData), `hm-card`) {
 		t.Fatal("shared card component does not opt into the hover glow")
 	}
 }
@@ -742,9 +596,6 @@ func TestNotificationIslandKeepsWebViewBackdropSampling(t *testing.T) {
 	for _, required := range []string{
 		`inset-inline: 0`,
 		`margin-inline: auto`,
-		`backdrop-filter: blur(28px) saturate(155%)`,
-		`.global-notification-frost::before`,
-		`var(--hm-wallpaper-background, var(--hm-system-background))`,
 		`.global-notification-region.is-leaving`,
 		`@keyframes dynamic-island-leave`,
 	} {
@@ -754,39 +605,5 @@ func TestNotificationIslandKeepsWebViewBackdropSampling(t *testing.T) {
 	}
 	if strings.Contains(css, `clip-path: inset(0 42% round 22px)`) {
 		t.Fatal("notification island still uses the flashing clip-path entrance animation")
-	}
-}
-
-func TestFrontendUsesThemePaletteAndDistinctWindowMaterials(t *testing.T) {
-	tokenData, err := os.ReadFile("frontend/src/theme/material.tokens.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tokens := string(tokenData)
-	for _, required := range []string{
-		`--hm-window-base: #f5f7fa`,
-		`--hm-window-base: #171a21`,
-		`--hm-solid-chrome: #edf1f6`,
-		`--hm-solid-chrome: #1c2029`,
-	} {
-		if !strings.Contains(tokens, required) {
-			t.Fatalf("theme appearance token is missing %q", required)
-		}
-	}
-
-	cssData, err := os.ReadFile("frontend/src/app.css")
-	if err != nil {
-		t.Fatal(err)
-	}
-	css := string(cssData)
-	for _, required := range []string{
-		`[data-material="mica"][data-background-source="system"] .app-shell`,
-		`[data-material="solid"][data-background-source="system"] .app-shell`,
-		`background: var(--hm-window-base)`,
-		`[data-material="solid"][data-background-source="system"] .wallpaper-noise`,
-	} {
-		if !strings.Contains(css, required) {
-			t.Fatalf("window material distinction is missing %q", required)
-		}
 	}
 }

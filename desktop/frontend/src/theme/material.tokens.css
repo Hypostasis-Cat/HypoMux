@@ -1,183 +1,144 @@
+/* The document and the Wails window share the same appearance settings. */
 :root {
   --hm-panel-opacity: 0.5;
   --hm-panel-blur: 20px;
-  --hm-panel-saturation: 118%;
-  --hm-border-brightness: 0.52;
-  --hm-shadow-strength: 0.24;
-  --hm-radius: 8px;
-  --hm-bg-overlay: 0.26;
-  --hm-bg-blur: 0px;
-  --hm-bg-brightness: 100%;
-  --hm-bg-saturation: 94%;
-  --hm-bg-contrast: 100%;
-  --hm-bg-scale: cover;
-  --hm-bg-position: center;
-  --hm-gradient-background: linear-gradient(135deg, #cbd8e2 0%, #e9e3da 52%, #c7d9e4 100%);
-  --hm-solid-background: #dce4ea;
-  --hm-card-glow-border: color-mix(in srgb, var(--hm-accent) 62%, transparent);
-  --hm-card-glow-near: color-mix(in srgb, var(--hm-accent) 46%, transparent);
-  --hm-card-glow-far: color-mix(in srgb, var(--hm-accent) 26%, transparent);
-  --hm-card-glow-spot: color-mix(in srgb, var(--hm-accent) 78%, white);
-  --hm-card-glow-rest: color-mix(in srgb, var(--hm-accent) 6%, transparent);
-  --hm-card-glow-edge-opacity: 0.9;
-  --hm-card-glow-halo-opacity: 0.62;
-  --hm-card-glow-radius: 220px;
-  --hm-card-glow-halo-radius: 270px;
+  --hm-window-base: #f6f8fb;
+  --hm-solid-chrome: #f8f9fb;
+  --hm-system-background: var(--chrome);
+  --hm-accent: #1674f5;
+  --hm-radius: 14px;
+  --hm-caption-close: #ce3744;
+  --hm-caption-close-pressed: #b72c36;
+  --hm-danger: #c63450;
+  --hm-warning: #a15b0d;
+  --hm-success: #0e805b;
+  --hm-density-multiplier: 1;
+  --hm-page-max-width: 1360px;
+  --hm-soft-bloom:
+    radial-gradient(ellipse at 0% 100%, #a4f2d6, transparent 68%),
+    radial-gradient(ellipse at 100% 12%, #f7d4f2, transparent 61%),
+    radial-gradient(ellipse at 16% 8%, #c7b8fa, transparent 65%), #e7ecfc;
+  --hm-soft-dots:
+    radial-gradient(ellipse at 40% 70%, #decdf4a6, transparent 64%),
+    radial-gradient(circle, #7784a84d 1px, transparent 1.4px),
+    linear-gradient(140deg, #ecf2fe, #f5e7e2);
+  --inset-panel: var(--surface-secondary);
+  --item: calc(52px * var(--hm-density-multiplier));
+  --page-gap: calc(clamp(13px, 2.5vh, 26px) * var(--hm-density-multiplier));
+  --page-top: clamp(16px, 3vh, 34px);
 }
+
+[data-density="compact"] { --hm-density-multiplier: .85; }
+[data-density="comfortable"] { --hm-density-multiplier: 1.16; }
 
 [data-appearance="light"] {
-  --hm-window-base: #f5f7fa;
-  --hm-system-background:
-    radial-gradient(circle at 78% 5%, rgba(0, 95, 184, 0.055), transparent 34%),
-    radial-gradient(circle at 14% 92%, rgba(180, 91, 0, 0.035), transparent 38%),
-    linear-gradient(135deg, #fafafa 0%, #f3f3f3 52%, #eeeeee 100%);
-  --hm-window-tint: rgba(255, 255, 255, 0.62);
-  --hm-shell: rgba(250, 250, 250, 0.56);
-  --hm-solid-chrome: #edf1f6;
-  --hm-surface-rgb: 255, 255, 255;
-  --hm-surface-secondary-rgb: 241, 244, 248;
-  --hm-inner-highlight: rgba(255, 255, 255, calc(0.76 * var(--hm-border-brightness)));
-  --hm-outer-border: rgba(38, 57, 83, 0.09);
-  --hm-shadow-colour: 17, 29, 48;
-  --hm-card-glow-spot: color-mix(in srgb, var(--hm-accent) 74%, white);
-  --hm-card-glow-edge-opacity: 0.82;
-  --hm-card-glow-halo-opacity: 0.5;
-}
-
-[data-appearance="light"][data-background-source="local"] {
-  --hm-window-tint: rgba(231, 237, 241, 0.2);
-  --hm-shell: rgba(226, 233, 238, 0.3);
-  --hm-surface-rgb: 247, 249, 250;
-  --hm-surface-secondary-rgb: 239, 243, 246;
-  --hm-inner-highlight: rgba(255, 255, 255, calc(0.72 * var(--hm-border-brightness)));
-  --hm-outer-border: rgba(32, 48, 59, 0.13);
-  --hm-shadow-colour: 25, 40, 51;
-  --hm-card-glow-edge-opacity: 0.94;
-  --hm-card-glow-halo-opacity: 0.66;
-  --hm-local-wallpaper-veil: linear-gradient(105deg, rgba(218, 227, 234, 0.12), rgba(240, 244, 246, 0.03) 48%, rgba(221, 229, 236, 0.08));
-  --hm-local-shell-veil: linear-gradient(110deg, rgba(222, 230, 236, 0.08), rgba(241, 244, 246, 0.02) 52%, rgba(225, 232, 238, 0.05));
-}
-
-[data-appearance="dark"][data-background-source="local"] {
-  --hm-local-wallpaper-veil: linear-gradient(105deg, rgba(18, 23, 28, 0.12), rgba(8, 12, 16, 0.03) 48%, rgba(15, 20, 25, 0.08));
-  --hm-local-shell-veil: linear-gradient(110deg, rgba(22, 28, 33, 0.08), rgba(12, 16, 20, 0.02) 52%, rgba(18, 24, 29, 0.05));
+  color-scheme: light;
+  --hm-window-base: #fff;
+  --hm-solid-chrome: #f8f9fb;
 }
 
 [data-appearance="dark"] {
-  --hm-window-base: #171a21;
-  --hm-system-background:
-    radial-gradient(circle at 82% 4%, rgba(0, 120, 212, 0.075), transparent 34%),
-    radial-gradient(circle at 12% 92%, rgba(116, 85, 195, 0.05), transparent 36%),
-    linear-gradient(140deg, #181818 0%, #202020 52%, #151515 100%);
-  --hm-window-tint: rgba(8, 8, 8, 0.62);
-  --hm-shell: rgba(20, 20, 20, 0.58);
-  --hm-solid-chrome: #1c2029;
-  --hm-surface-rgb: 36, 42, 53;
-  --hm-surface-secondary-rgb: 28, 33, 43;
-  --hm-inner-highlight: rgba(255, 255, 255, calc(0.16 * var(--hm-border-brightness)));
-  --hm-outer-border: rgba(255, 255, 255, 0.083);
-  --hm-shadow-colour: 17, 29, 48;
-  --hm-card-glow-spot: color-mix(in srgb, var(--hm-accent) 80%, white);
-  --hm-card-glow-edge-opacity: 1;
-  --hm-card-glow-halo-opacity: 0.74;
+  color-scheme: dark;
+  --hm-window-base: #202228;
+  --hm-solid-chrome: #17191e;
+  --hm-danger: #ff8a9e;
+  --hm-warning: #ffc469;
+  --hm-success: #56d8ac;
+  --hm-soft-bloom:
+    radial-gradient(ellipse at 0% 100%, #1e5149, transparent 70%),
+    radial-gradient(ellipse at 100% 12%, #603960, transparent 64%),
+    radial-gradient(ellipse at 12% 0%, #443879, transparent 65%), #192337;
+  --hm-soft-dots:
+    radial-gradient(ellipse at 40% 70%, #7055b742, transparent 68%),
+    radial-gradient(circle, #b4c0df40 1px, transparent 1.4px),
+    linear-gradient(140deg, #202c43, #342a3f);
 }
 
-.glass-surface {
-  position: relative;
-  border: 1px solid var(--hm-outer-border);
-  border-radius: var(--hm-radius);
-  background: var(--hm-surface-fill);
-  box-shadow:
-    inset 0 1px 0 var(--hm-inner-highlight),
-    0 2px 5px rgba(var(--hm-shadow-colour), calc(0.1 * var(--hm-shadow-strength))),
-    0 8px 24px rgba(var(--hm-shadow-colour), calc(0.1 * var(--hm-shadow-strength)));
-  backdrop-filter: none;
+.wallpaper-layer, .wallpaper-layer > div {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
 }
 
-.network-adapter {
-  backdrop-filter: none;
+.wallpaper-layer { background: var(--chrome); }
+.wallpaper-layer.is-native-mica { background: transparent; }
+:is([data-background-source="local"], [data-background-source="builtin"]) .wallpaper-layer .wallpaper-image {
+  background-size: var(--hm-wallpaper-size) !important;
+  background-position: var(--hm-bg-position) !important;
+  filter: brightness(var(--hm-bg-brightness)) contrast(var(--hm-bg-contrast)) saturate(var(--hm-bg-saturation)) blur(var(--hm-bg-blur));
+  transform: scale(var(--wallpaper-bleed, 1));
 }
-
-.glass-surface[data-tone="secondary"] {
-  background: var(--hm-surface-secondary-fill);
-  box-shadow:
-    inset 0 1px 0 var(--hm-inner-highlight),
-    0 8px 24px rgba(var(--hm-shadow-colour), calc(0.12 * var(--hm-shadow-strength)));
+[data-background-source="local"] .wallpaper-layer .wallpaper-image { background-repeat: no-repeat !important; }
+:root[data-background-source]:not([data-background-source="system"]) .wallpaper-overlay {
+  background: var(--chrome);
+  opacity: var(--hm-bg-overlay);
 }
-
-:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="blur"] .glass-surface,
-:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="blur"] .network-adapter {
-  backdrop-filter: blur(var(--hm-panel-blur)) saturate(var(--hm-panel-saturation));
+.wallpaper-noise {
+  opacity: .035;
+  background-size: 3px 3px;
+  background-image: radial-gradient(circle, var(--ink) .6px, transparent .9px);
 }
-
-:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="solid"] .glass-surface,
-:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="solid"] .network-adapter {
-  backdrop-filter: none;
+[data-material="solid"][data-background-source="system"] .app-shell {
+  background: var(--hm-window-base);
+  --chrome: var(--hm-solid-chrome);
 }
+[data-material="solid"][data-background-source="system"] .wallpaper-noise { opacity: 0; }
+[data-material="mica"][data-background-source="system"] .app-shell { background: color-mix(in srgb, var(--chrome) 72%, transparent); }
 
-
-[data-appearance="light"]:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="blur"] .glass-surface,
-[data-appearance="light"]:is([data-background-source="local"], [data-background-source="builtin"])[data-panel-material="blur"] .network-adapter {
-  backdrop-filter:
-    blur(calc(var(--hm-panel-blur) + 3px))
-    saturate(88%)
-    brightness(1.035);
-}
-
-/* Companion-inspired wallpapers: CSS-only, with matching light and dark palettes. */
-:root, [data-appearance="light"] {
-  --hm-soft-dots: radial-gradient(ellipse at 50% 65%, #c6b3ee80, transparent 75%), radial-gradient(circle, #7784a84d 1px, transparent 1.3px), linear-gradient(145deg, #eef0fb, #f5e9e2);
-}
-[data-appearance="dark"] {
-  --hm-soft-dots: radial-gradient(ellipse at 50% 65%, #8571c640, transparent 75%), radial-gradient(circle, #b4c0df40 1px, transparent 1.3px), linear-gradient(145deg, #222b40, #342a3f);
-}
-
-/* Surface roles: one background field, distinct coverage for content and rows. */
+/* Apply the same surface tint over the full wallpaper and the small preview.
+   Native system material keeps HeroUI's original opaque surfaces. */
 :root {
-  --hm-content-opacity: var(--hm-panel-opacity);
-  --hm-row-opacity: var(--hm-panel-opacity);
-  --hm-surface-fill: rgba(var(--hm-surface-rgb), var(--hm-content-opacity));
-  --hm-surface-secondary-fill: rgba(var(--hm-surface-secondary-rgb), var(--hm-content-opacity));
-  --hm-row-fill: rgba(var(--hm-surface-rgb), var(--hm-row-opacity));
-  --hm-selected-fill: color-mix(in srgb, var(--hm-accent) 9%, var(--hm-row-fill));
-  /* One selected-card treatment everywhere: this border plus --hm-selected-fill. */
-  --hm-selected-border: color-mix(in srgb, var(--hm-accent) 55%, var(--hm-outer-border));
+  --workspace-color: var(--surface);
+  --workspace-strength: 26%;
+  --workspace-tint: color-mix(in srgb, var(--workspace-color) var(--workspace-strength), transparent);
 }
-[data-background-source="system"], [data-background-source="solid"] {
-  --hm-content-opacity: max(0.9, var(--hm-panel-opacity));
-  --hm-row-opacity: max(0.94, var(--hm-panel-opacity));
+:root[data-background-source]:not([data-background-source="system"]) {
+  --ink-secondary: color-mix(in srgb, var(--ink) 86%, var(--surface));
+  --ink-muted: color-mix(in srgb, var(--ink) 81%, var(--surface));
 }
-[data-background-source="builtin"], [data-background-source="gradient"] {
-  --hm-content-opacity: var(--hm-panel-opacity);
-  --hm-row-opacity: calc(var(--hm-panel-opacity) * 0.84);
+:root[data-workspace="secondary"] { --workspace-color: var(--surface-secondary); }
+:root[data-workspace="tertiary"] { --workspace-color: var(--surface-tertiary); }
+:root[data-workspace="transparent"] { --workspace-color: transparent; }
+:root[data-background-source]:not([data-background-source="system"]) .page-viewport {
+  background-color: var(--workspace-tint);
 }
-:root, [data-appearance="light"] {
-  --hm-soft-bloom:
-    radial-gradient(ellipse at 0% 100%, #b8efbc 0%, transparent 62%),
-    radial-gradient(ellipse at 6% 0%, #d0bcfa 0%, transparent 64%),
-    radial-gradient(ellipse at 65% 35%, #e3e2fc 0%, transparent 66%),
-    linear-gradient(120deg, #d8eee9, #f5f6fc 85%);
+.demo-wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--workspace-tint);
 }
-[data-appearance="dark"] {
-  --hm-soft-bloom:
-    radial-gradient(ellipse at 0% 100%, #234c43 0%, transparent 62%),
-    radial-gradient(ellipse at 6% 0%, #473969 0%, transparent 64%),
-    radial-gradient(ellipse at 65% 35%, #292c48 0%, transparent 66%),
-    linear-gradient(120deg, #1c3033, #191d29 85%);
+/* Keep the wallpaper blur below unpositioned content after page transitions end. */
+:root[data-background-source="local"]:not([data-workspace="transparent"]) .page-viewport {
+  isolation: isolate;
+}
+:root[data-background-source="local"]:not([data-workspace="transparent"]) .page-viewport::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  backdrop-filter: blur(4px);
+}
+:root[data-background-source="local"]:not([data-workspace="transparent"]) .demo-wallpaper::after {
+  backdrop-filter: blur(4px);
+}
+.card.hm-card { min-width: 0; }
+.hm-card.card--default { --panel-color: var(--surface); }
+.hm-card.card--secondary { --panel-color: var(--surface-secondary); }
+.hm-card.card--tertiary { --panel-color: var(--surface-tertiary); }
+:root[data-background-source]:not([data-background-source="system"]) .card.hm-card:not(.card--transparent) {
+  background-color: color-mix(in srgb, var(--panel-color) calc(100% * var(--hm-panel-opacity)), transparent);
+}
+:is([data-background-source="local"], [data-background-source="builtin"]) .card.hm-card:not(.card--transparent) {
+  backdrop-filter: blur(var(--hm-panel-blur));
+}
+:root[data-field-outline="true"] {
+  --field-border-width: 1px;
+  --field-border: var(--border-secondary);
 }
 
-/* White is an opaque neutral theme; wallpaper palettes remain independent. */
-[data-appearance="light"][data-material="solid"][data-background-source="system"] {
-  --hm-window-base: #ffffff;
-  --hm-solid-chrome: #fafafa;
-  --hm-surface-secondary-rgb: 248, 248, 248;
-  --hm-content-opacity: 1;
-  --hm-row-opacity: 1;
-  --hm-hero-fill: #ffffff;
-  --hm-outer-border: rgba(0, 0, 0, 0.08);
-  --hm-shadow-colour: 0, 0, 0;
-  --hm-text-primary: #242424;
-  --hm-text-secondary: #4a4a4a;
-  --hm-text-tertiary: #666666;
-  --hm-selected-fill: color-mix(in srgb, var(--hm-accent) 4%, white);
+@media (width < 890px), (height < 600px) {
+  :root { --page-top: 14px; --page-gap: 12px; }
 }

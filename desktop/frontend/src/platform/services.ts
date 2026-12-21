@@ -67,11 +67,13 @@ export const appServices = {
       invoke<T.RoutingValidation>("routing.validate", rule, existing),
     previewBatch: (type: string, values: string[], outbound: string, existing: T.RoutingRule[]) =>
       invoke<T.RoutingBatchPreview>("routing.preview", type, values, outbound, existing),
-    save: (rules: T.RoutingRule[], order: string[] = ["process", "domain", "ip"], revision = "") =>
-      invoke<T.RoutingSnapshot>("routing.save", rules, order, revision),
+    save: (rules: T.RoutingRule[], order: string[] = ["process", "domain", "ip"], revision: string) => {
+      if (!revision?.trim()) return Promise.reject(new Error("Reload the routing rules before saving."));
+      return invoke<T.RoutingSnapshot>("routing.save", rules, order, revision);
+    },
     listProcesses: () => invoke<string[] | null>("routing.processes"),
     listProcessChoices: () => invoke<T.RunningProcess[] | null>("routing.choices"),
-    importRules: () => invoke<T.RoutingSnapshot>("routing.import"),
+    importRules: () => invoke<T.RoutingDraft | null>("routing.import"),
     exportRules: (rules: T.RoutingRule[], order: string[] = ["process", "domain", "ip"]) =>
       invoke<string>("routing.export", rules, order),
   },
@@ -107,7 +109,9 @@ export const appServices = {
   settings: {
     get: () => invoke<T.CompleteAppSettings>("config.get"),
     update: (settings: T.CompleteAppSettings, fields: string[]) =>
-      invoke<T.CompleteAppSettings>("config.patch", settings, fields),
+      invoke<T.CompleteAppSettings>("config.patch", Object.fromEntries(
+        fields.map(field => [field, settings[field as keyof T.CompleteAppSettings]]),
+      ), fields),
     setAutostart: (enabled: boolean) => invoke<T.CompleteAppSettings>("config.autostart", enabled),
     setAutoStartEngine: (enabled: boolean) => invoke<T.CompleteAppSettings>("config.autoconnect", enabled),
     configPath: () => invoke<string>("config.path"),
@@ -127,14 +131,15 @@ export const appServices = {
   updater: {
     check: () => invoke<T.UpdateCheckResult>("update.check"),
     download: (release: T.ReleaseInfo) => invoke<string>("update.download", release),
+    redownload: (release: T.ReleaseInfo) => invoke<string>("update.redownload", release),
     installAndQuit: (artifact: string) => invoke<void>("update.install", artifact),
     progress: () => invoke<T.UpdateProgress>("update.progress"),
   },
   ruleSets: {
     entries: (id: string, query: string, offset: number, limit: number) =>
       invoke<T.RuleSetEntries>("rulesets.entries", id, query, offset, limit),
-    list: () => invoke<T.RuleSet[]>("rulesets.list"),
-    save: (sets: T.RuleSet[]) => invoke<T.RuleSet[]>("rulesets.save", sets),
-    update: (id: string) => invoke<T.RuleSet[]>("rulesets.refresh", id),
+    list: () => invoke<T.RuleSetSnapshot>("rulesets.snapshot"),
+    save: (sets: T.RuleSet[], revision: string) => invoke<T.RuleSetSnapshot>("rulesets.save", sets, revision),
+    update: (id: string, revision: string) => invoke<T.RuleSetSnapshot>("rulesets.refresh", id, revision),
   },
 };

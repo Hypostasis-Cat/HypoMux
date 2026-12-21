@@ -4,7 +4,22 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/systemproxy"
 )
+
+// The explicit system takeover integration launches this test executable
+// as its child, just as the packaged Agent dispatches its native helper.
+func TestMain(m *testing.M) {
+	if len(os.Args) == 2 && os.Args[1] == systemproxy.GuardArgument {
+		if systemproxy.RunGuard() != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	os.Exit(m.Run())
+}
 
 func TestRealProxyStartStopAndNetworkRestore(t *testing.T) {
 	if os.Getenv("HYPOMUX_RUN_NETWORK_TEST") != "1" {
@@ -23,11 +38,11 @@ func TestRealProxyStartStopAndNetworkRestore(t *testing.T) {
 	}
 	t.Setenv("HYPOMUX_ENGINE_PATH", enginePath)
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	nextSettings := settings.Get()
 	nextSettings.SOCKSPort = 18080
 	nextSettings.HTTPPort = 18081
-	if _, err := settings.Update(nextSettings); err != nil {
+	if _, err := settings.UpdateFields(nextSettings.Settings, []string{"http_port", "socks_port"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -80,7 +95,7 @@ func TestRealProxyStartStopAndNetworkRestore(t *testing.T) {
 	if stopped.Phase != "stopped" {
 		t.Fatalf("stop phase = %q", stopped.Phase)
 	}
-	if _, err := os.Stat(proxyMarkerPath()); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(settingsDirectory(), "proxy-owned")); !os.IsNotExist(err) {
 		t.Fatalf("proxy ownership marker remains after stop: %v", err)
 	}
 }

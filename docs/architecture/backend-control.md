@@ -2,7 +2,7 @@
 
 [架构总览](backend-redesign.md) · [配置迁移、发布与验收](backend-migration.md)
 
-本文定义目标契约。命令和字段是设计名称，当前程序尚未提供这些命令。界面、托盘、CLI 和可选 MCP 都使用同一套用例，只有 Agent 掌握网络意图。普通客户端可以随时消失，不能改变已接受操作的归属。
+本文定义目标契约。已实现的[协议与角色清单](../../protocol/control/README.md)由握手测试核对，命令见 [CLI 入口](../../desktop/cmd/hypomux-cli/main.go)和 [Agent 路由](../../desktop/internal/agent/)，可用操作以当前角色的 `hello` 返回值为准。[可选 MCP](../../desktop/cmd/hypomux-mcp/main.go) 只提供 `hypomux_status` 和 `hypomux_links`。客户端退出不改变已接受操作的归属。设计与当前实现的差异见[验收记录](../validation/agent-desktop-2026-12-21.md)。
 
 ## 1. 启动与唯一所有权
 
@@ -13,7 +13,7 @@
 5. **登录自启。** 保留 [HKCU 自启命令](../../desktop/internal/platform/autostart_windows.go) 的 `hypomux.exe --silent`。只有本次登录满足自启及自动聚合偏好时才等待网卡和已授权的 Wi-Fi 连接。等待可以立即取消。UI 重连、CLI 查询和 Agent 故障重启均不能触发开机自启。
 6. **多用户。** 不同用户的偏好与代理记录隔离。机器级网络资源由 Core 在获取时互斥仲裁，服务和便携提权入口遵守同一排他规则。不同用户不能夺取正在使用的 TUN、WFP 或热点。切换交互用户时原 Agent 撤销外部授权，停止原会话、恢复其代理并释放机器级资源，不自动在另一用户下启动。尚未确认释放时新用户收到「其他会话占用」。单纯锁屏不触发用户交接。
 
-本机[代理文件锁](../../desktop/internal/services/system_proxy_lock_windows.go)目前超时会继续，不能承担选主。启动器锁、机器资源所有权、代理跨进程恢复互斥和 UI 单实例各有不同用途。安装维护持有独立的全局禁止启动标记，所有入口先检查它。
+[用户目录锁](../../desktop/internal/storage/lease_windows.go)在 Agent 和离线恢复命令之间排他。[代理文件锁](../../desktop/internal/systemproxy/lock_windows.go)保护接管、正常恢复和崩溃恢复的读写，等待超时会保留记录并返回错误。锁的作用范围限于同一用户目录。启动器锁、机器资源所有权、代理跨进程恢复互斥和 UI 单实例各有不同用途。安装维护持有独立的全局禁止启动标记，所有入口先检查它。
 
 ## 2. 两条通信边界
 
@@ -30,16 +30,20 @@
 
 | 能力组 | 代表操作 | 约束 |
 | --- | --- | --- |
-| 发现与观测 | `hello`、`state.get`、`state.subscribe`、`operation.get` | 只读，不启动 Core、不探测、不写盘。返回权限过滤后的快照 |
-| 网络 | `network.preview`、`network.start`、`network.stop`、`network.apply` | 预览只计算影响。不会因缺少热更新能力而自动切为重启 |
-| 配置和策略 | `config.read`、`config.patch`、`routing.preview`、`routing.publish`、`rulesets.refresh` | 显式字段和预期版本。导入、订阅下载、文件发布是三个独立动作 |
-| 连接与速率 | `connections.list`、`traffic.history`、`steam.status`、`steam.reset` | 明细和图标按需请求。重置统计属于写操作，与查询分开 |
-| 作业与工具 | `jobs.start`、`jobs.cancel`、`hotspot.start`、`hotspot.stop`、`maintenance.repair` | 只接受登记的任务和严格参数，区分发包探测、持久变更及提权修复 |
-| 确认和退出 | `approval.decide`、`agent.quit`、`update.install` | 仅允许指定的受信交互入口。后台退出和停止聚合是两个命令。安装传已验证制品 ID |
+| 发现与观测 | `hello`、`state.view`、`state.wait`、`operation.get` | 读取内存快照和回执。CLI 使用脱敏的 `status` 与 `status.wait` |
+| 网络 | `tun.preflight`、`network.start`、`network.stop`、`adapters.schedule` | 预检和启动分开。运行中更改聚合成员只影响新连接 |
+| 配置 | `config.get`、`config.patch`、`config.import`、`config.rollback` | 页面只提交明确选中的偏好字段。替换整个配置需要网络处于空闲状态 |
+| 规则与订阅 | `routing.get`、`routing.preview`、`routing.save`、`rulesets.snapshot`、`rulesets.save`、`rulesets.refresh` | 编辑版本分开核对。导入仅建立草稿。下载、文件发布、运行时采用分别确认 |
+| 连接与速率 | `connections.list`、`state.view`、`steam.status`、`steam.reset` | 查询和写入分开，完整历史只给桌面端 |
+| 作业与工具 | `diagnostics.run`、`mtu.cancel`、`hotspot.start`、`hotspot.stop`、`maintenance.wfp` | 区分只读查询、主动探测、持久变更及提权修复 |
+| 更新和退出 | `update.check`、`update.download`、`update.redownload`、`update.progress`、`update.install`、`agent.quit` | 安装只接受后台颁发的制品 ID。停止聚合和退出 Agent 分开处理 |
 
-窗口、文件对话框、剪贴板、打开目录和界面壁纸保留在 UI。导入由 UI 读取用户选中的文件并传输限长内容，导出由 UI 保存结果，不能向 Agent 或 Core 提交任意路径要求读写。大规则集、日志、图标和连接表采用按需分页或限总量的分块流，带版本、游标和取消。默认每页 100 项，单页最多 200 项并遵守字节上限。游标过期需重新查询。
+窗口、文件对话框、剪贴板、打开目录和界面壁纸保留在 UI。分流备份传输文件内容，规则集条目按 ID、查询、偏移和数量读取。当前签名与返回值见[桌面调用协议](../../protocol/control/README.md)。实际可用方法以本次握手为准。
+
 
 ## 3. CLI 与可选 MCP
+
+当前实现中，[流量订阅](../../desktop/cmd/hypomux-cli/watch.go)在一次握手后通过 `status.wait` 读取脱敏状态。客户端按序号去重，遇到后台实例变化时结束本次订阅。旧 Agent 缺少该能力，或调用超时配置不超过 5 秒时，客户端改为每秒查询一次 `status`。完整链路历史只提供给桌面界面。
 
 **CLI 可以独立使用。** 规范命令名建议为 `hypomux-cli`，避免和启动器混淆。用户可读文本与 `--json` 使用同一个结果模型。MCP 仅为需要工具发现和工具调用的外部宿主提供协议转换，不解析 CLI 文本，不执行 shell，不为主程序增加常驻端口。
 
@@ -112,10 +116,23 @@ Agent 自身区分启动核对、就绪、维护、退出。网络会话区分�
 
 ### 进程故障与恢复记录
 
+当前 [Core 资源控制器](../../engine/internal/control/) 在停止失败后保留未清理的资源。此时 `engine.status` 返回 `failed` 和可选的 `cleanup_pending: true`，再次停止只处理剩余资源。`host.shutdown` 只在停止成功后确认。Agent 还会汇总本机代理和共享恢复结果，向界面和托盘提供重试。CLI 与 MCP 可看到待恢复标记，不能取得恢复记录和原始错误内容。
+
+[普通用户助手](../../desktop/internal/systemproxy/guard_windows.go) 随系统代理接管启动。它等待原进程和解除保护事件，使用本次接管标识核对恢复记录。正常停止时先完成恢复再解除保护。助手异常退出后 [Agent](../../desktop/internal/services/proxy_guard.go) 尝试一次重建。重建失败后撤销接管，保留本地监听。仅端口模式和 TUN 模式不使用这个助手。
+
 - **Agent 存活、Core 异常。** 停止共享，恢复仍指向本会话的系统代理。核对 TUN、过滤器、监听和辅助进程。无法确认旧资源归属时停止重试并提示检查。不能按进程名结束未知程序。
 - **Agent 崩溃。** Core 感知控制通道断开后清理，热点工作进程失去输入管道后尝试恢复。接管系统代理期间额外保留一个普通用户恢复助手，它只持有原 Agent 的进程句柄和该次所有权标识，不能启动网络。若 Agent 异常退出，助手与重启的 Agent 通过同一恢复互斥权核对记录，只有一个执行者。新一代接管、已还原或用户自行改变代理时不得覆盖。助手异常时报告保护失效，无法重建保护时撤销接管。
 - **系统断电或强制结束所有进程。** 记录操作 ID、资源范围、原值引用、预期写入值和完成阶段，改变外部状态前先持久化。下次启动或显式恢复时核对真实状态。无法证明归属时只报告，不能因端口外观相似就禁用用户代理。保留损坏的记录和诊断材料。普通用户恢复不交由 SYSTEM 代写另一用户的 HKCU。
 - **可恢复网络变化。** 设备变化、DNS 兼容问题和 WFP 事件只能附带当前代次提交建议。同因合并、限制重试、连续失败后暂停。自动恢复只适用于已授权的同一运行意图，重新检查计划和权限。热点仅限本次会话原本拥有、且未收到关闭命令时恢复，登录和故障重启不自动开启共享。
+
+### 重复重启保护
+
+[绑定监测](../../desktop/internal/services/runtime_bindings.go)每 5 秒检查运行会话。保留 TUN 启动时的具名通道和 DNS 出口。运行中新增的普通聚合成员、系统代理池按最新调度结果监测，退出聚合后保留历史身份，防止旧计数被新设备继承。
+
+- 某个地址族的 DNS 列表突然为空时继续使用已知绑定。仅自动跃点变化、网卡枚举顺序变化和未参与的设备变化不触发重启。
+- 同一设备仍有一个源地址和接口编号不变时，连续两次观察到同一项变化才继续。完全换址、接口更名或缺席的已选设备恢复时直接核对计划。固定出口冲突会阻止重启。
+- [恢复判断](../../desktop/internal/services/binding_review.go)核对实际目标。若重启后仍取回原绑定，持续出现的同一非紧急差异不会在次数窗口到期时重复断流。独立的新目标仍可恢复。10 分钟内最多启动 3 次网卡重绑事务，已停池的失败恢复单独退避，首次失败等到下次轮询，随后等待 10、20、40、60 秒，最长 60 秒。
+- 自动恢复意图仍有效时，桌面快照提供 `binding_refresh`。手动停止撤销重试和原热点恢复。清理失败优先提示用户恢复网络。诊断日志可按 `adapter_binding`、`dns_compatibility`、`wfp_compatibility`、`core_disconnected` 区分触发来源。
 
 ## 6. 采样与过载
 

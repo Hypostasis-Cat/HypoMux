@@ -81,4 +81,4 @@ npm test -- src/pages/SettingsPage.test.tsx src/pages/ConnectionsPage.test.tsx s
 
 Wails 原生窗口按钮、托盘与退出、文件选择／导入、真实更新安装、网卡状态与热点运行、AI 真实服务调用，以及 Windows 不同 DPI、系统高对比度与屏幕阅读器行为，本次浏览器检查不能证明它们通过。它们应作为发布前桌面冒烟验收的一部分。
 
-检查方法参考仓库 `web-design-guidelines` 技能及 [Web Interface Guidelines](https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md)。
+此次审查参考了 [Web Interface Guidelines](https://raw.githubusercontent.com/vercel-labs/web-interface-guidelines/main/command.md)。

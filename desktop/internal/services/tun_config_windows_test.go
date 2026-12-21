@@ -11,6 +11,9 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 func TestGeneratedTunConfigPassesBundledSingBoxCheck(t *testing.T) {
@@ -66,12 +69,12 @@ func TestGeneratedTunConfigWithHotRuleSetsPassesBundledAndFutureSingBoxCheck(t *
 		"nic_wifi":     "127.0.0.1:19112",
 		"aggregation":  "127.0.0.1:19113",
 	}
-	rules, err := normalizeRulesStrict([]RoutingRule{
-		{MatchType: MatchProcess, Value: "game.exe", Outbound: "nic_wifi"},
-		{MatchType: MatchDomain, Value: "a.example.com", Outbound: "nic_wifi"},
-		{MatchType: MatchDomain, Value: "example.com", Outbound: "direct"},
-		{MatchType: MatchIP, Value: "10.0.0.1/32", Outbound: "nic_wifi"},
-		{MatchType: MatchIP, Value: "10.0.0.0/24", Outbound: "direct"},
+	rules, err := routing.NormalizeStrict([]routing.Rule{
+		{MatchType: routing.MatchProcess, Value: "game.exe", Outbound: "nic_wifi"},
+		{MatchType: routing.MatchDomain, Value: "a.example.com", Outbound: "nic_wifi"},
+		{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct"},
+		{MatchType: routing.MatchIP, Value: "10.0.0.1/32", Outbound: "nic_wifi"},
+		{MatchType: routing.MatchIP, Value: "10.0.0.0/24", Outbound: "direct"},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -141,14 +144,14 @@ func checkSingBoxConfig(t *testing.T, executable, configPath string) {
 }
 
 func TestDefaultOutboundGeneratedTunConfig(t *testing.T) {
-	for _, outbound := range []string{"", "aggregation", "direct", "nic_test-adapter", OutboundReject} {
+	for _, outbound := range []string{"", "aggregation", "direct", "nic_test-adapter", routing.OutboundReject} {
 		t.Run("outbound="+outbound, func(t *testing.T) {
 			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 			endpoints := map[string]string{
 				"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102",
 				"aggregation": "127.0.0.1:19103", "nic_test-adapter": "127.0.0.1:19104",
 			}
-			rules := []RoutingRule{{MatchType: MatchProcess, Value: "game.exe", Outbound: "direct"}}
+			rules := []routing.Rule{{MatchType: routing.MatchProcess, Value: "game.exe", Outbound: "direct"}}
 			for _, ipv6 := range []bool{true, false} {
 				executable, path, _, err := writeSingBoxConfigWithOptions(endpoints,
 					AdapterView{Name: "Ethernet", Address: "192.0.2.10"},
@@ -162,13 +165,13 @@ func TestDefaultOutboundGeneratedTunConfig(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				var config map[string]any
-				if err := json.Unmarshal(data, &config); err != nil {
+				var document map[string]any
+				if err := json.Unmarshal(data, &document); err != nil {
 					t.Fatal(err)
 				}
-				route := config["route"].(map[string]any)
-				want, _ := normalizeDefaultOutbound(outbound)
-				if want == OutboundReject {
+				route := document["route"].(map[string]any)
+				want, _ := config.NormalizeDefaultOutbound(outbound)
+				if want == routing.OutboundReject {
 					want = "aggregation"
 				}
 				if route["final"] != want {
@@ -185,7 +188,7 @@ func TestDefaultOutboundGeneratedTunConfig(t *testing.T) {
 						rejectIndex = i
 					}
 				}
-				if manualIndex < 0 || (outbound == OutboundReject && (rejectIndex != len(routeRules)-1 || rejectIndex <= manualIndex)) || (outbound != OutboundReject && rejectIndex >= 0) {
+				if manualIndex < 0 || (outbound == routing.OutboundReject && (rejectIndex != len(routeRules)-1 || rejectIndex <= manualIndex)) || (outbound != routing.OutboundReject && rejectIndex >= 0) {
 					t.Fatalf("explicit rule=%d, terminal reject=%d, total=%d", manualIndex, rejectIndex, len(routeRules))
 				}
 			}
@@ -204,7 +207,7 @@ func TestTunRouteResolvesFakeIPBeforeUserCIDRRules(t *testing.T) {
 		endpoints,
 		AdapterView{Name: "Ethernet", Address: "192.0.2.10"},
 		dnsResolveResult{Transport: "udp", Server: "1.1.1.1"},
-		[]RoutingRule{{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "direct"}},
+		[]routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "direct"}},
 		compatibilityPlan{ProcessNames: []string{"mihomo.exe"}},
 		true,
 	)
@@ -259,7 +262,7 @@ func TestExplicitAdapterIPRuleOverridesProxyCompatibilityFallback(t *testing.T) 
 		endpoints,
 		AdapterView{Name: "Ethernet", Address: "192.0.2.10"},
 		dnsResolveResult{Transport: "udp", Server: "1.1.1.1"},
-		[]RoutingRule{{MatchType: MatchIP, Value: "203.0.113.7/32", Outbound: "nic_wifi"}},
+		[]routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.7/32", Outbound: "nic_wifi"}},
 		compatibilityPlan{
 			ProcessNames: []string{"verge-mihomo.exe"},
 			ProcessPaths: []string{`C:\Program Files\Clash Verge\verge-mihomo.exe`},

@@ -179,6 +179,102 @@ func TestAppearanceJSONFailurePreservesOldBackgroundAndRestart(t *testing.T) {
 	}
 }
 
+func TestAppearanceSaveProtectsUnreadableProfiles(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	service := NewAppearanceService()
+	for _, source := range []string{`{"version":`, `{"version":2,"settings":{"mode":"dark"}}`} {
+		if err := storage.WriteFile(service.path, []byte(source), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := service.Save(`{"mode":"light"}`); err == nil {
+			t.Fatal("invalid profile was silently overwritten")
+		}
+		if got, err := os.ReadFile(service.path); err != nil || string(got) != source {
+			t.Fatalf("stored profile changed: %q, %v", got, err)
+		}
+	}
+}
+
+func TestAppearanceReuploadRestoresMissingAsset(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	service := NewAppearanceService()
+	payload := appearanceTestPayload(appearanceTestImage(t, color.RGBA{G: 255, A: 255}))
+	first, err := service.Save(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := service.readDocumentLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(storage.Directory(), "appearance", doc.BackgroundFile)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Save(`{"backgroundSource":"local","radius":19}`); err == nil {
+		t.Fatal("a metadata edit lost the missing photo")
+	}
+	if fallback, err := service.Load(); err != nil || !strings.Contains(fallback, `"backgroundSource":"system"`) {
+		t.Fatalf("missing photo did not fall back on load: %s %v", fallback, err)
+	}
+	if restored, err := service.Save(payload); err != nil || restored != first {
+		t.Fatalf("failed to restore identical upload: %s %v", restored, err)
+	}
+}
+
+func TestAppearanceRecoversCorruptPhotoWithoutDiscardingPreferences(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	s := NewAppearanceService()
+	photo := appearanceTestImage(t, color.RGBA{G: 255, A: 255})
+	payload := strings.Replace(appearanceTestPayload(photo), "{", `{"mode":"dark","radius":17,`, 1)
+	first, err := s.Save(payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc, err := s.readDocumentLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(storage.Directory(), "appearance", doc.BackgroundFile)
+	for _, damage := range []string{"empty", "bad_header", "same_size"} {
+		t.Run(damage, func(t *testing.T) {
+			corrupt := bytes.Clone(photo)
+			switch damage {
+			case "empty":
+				corrupt = nil
+			case "bad_header":
+				corrupt[0] ^= 1
+			case "same_size":
+				corrupt[len(corrupt)-1] ^= 1
+			}
+			if err := storage.WriteFile(path, corrupt, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			loaded, err := NewAppearanceService().Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			var settings map[string]any
+			if err := json.Unmarshal([]byte(loaded), &settings); err != nil {
+				t.Fatal(err)
+			}
+			if settings["backgroundSource"] != "system" || settings["localBackgroundUnavailable"] != true || settings["localBackgroundUrl"] != nil ||
+				settings["mode"] != "dark" || settings["radius"] != float64(17) {
+				t.Fatal("bad recovery", loaded)
+			}
+			unmodified, err := s.readDocumentLocked()
+			if err != nil || unmodified.BackgroundFile != doc.BackgroundFile || unmodified.Settings["backgroundSource"] != "local" {
+				t.Fatal("loading changed the profile", err)
+			}
+			if _, err := s.Save(payload); err != nil {
+				t.Fatal(err)
+			}
+			if repaired, err := s.Load(); err != nil || repaired != first {
+				t.Fatal("could not repair original photo", repaired, err)
+			}
+		})
+	}
+}
+
 func TestAppearanceSuccessfulReplacementAndLegacyBackground(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()

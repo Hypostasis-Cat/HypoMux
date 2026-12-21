@@ -3,10 +3,12 @@ package services
 import (
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestSystemProxyTakeoverPolicy(t *testing.T) {
-	settings := DefaultSettings()
+	settings := config.Defaults()
 	if !shouldTakeOverSystemProxy("proxy", settings) {
 		t.Fatal("default proxy mode must manage the Windows system proxy")
 	}
@@ -22,7 +24,7 @@ func TestSystemProxyTakeoverPolicy(t *testing.T) {
 
 func TestElevatedDifferentUserBlocksSystemProxyBeforeAdapterDiscovery(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	service := NewEngineServiceWithDomainsAndHostPrivilege(
 		settings,
 		NewAdapterService(settings),
@@ -43,7 +45,7 @@ func TestElevatedDifferentUserBlocksSystemProxyBeforeAdapterDiscovery(t *testing
 
 func TestElevatedSameUserCanProceedPastPrivilegeGate(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	service := NewEngineServiceWithDomainsAndHostPrivilege(
 		settings,
 		NewAdapterService(settings),
@@ -60,10 +62,10 @@ func TestElevatedSameUserCanProceedPastPrivilegeGate(t *testing.T) {
 
 func TestElevatedDifferentUserCanUseLocalProxyPortsWithoutTakeover(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	next := settings.Get()
 	next.SystemProxyTakeover = false
-	if _, err := settings.Update(next); err != nil {
+	if _, err := settings.UpdateFields(next.Settings, []string{"system_proxy_takeover"}); err != nil {
 		t.Fatal(err)
 	}
 	service := NewEngineServiceWithDomainsAndHostPrivilege(

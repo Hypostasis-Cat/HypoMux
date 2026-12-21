@@ -5,12 +5,9 @@ import (
 	"fmt"
 	"sort"
 	"strings"
-)
 
-const (
-	DNSEgressAuto    = "auto"
-	DNSEgressSystem  = "system"
-	DNSEgressAdapter = "adapter"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 type tunDNSEgressDecision struct {
@@ -38,9 +35,9 @@ func defaultDNSRouteAdapter(routes []networkRoute) (string, bool) {
 }
 
 func resolveTUNDNSEgress(
-	settings AppSettings,
+	settings config.Profile,
 	selected []AdapterView,
-	rules []RoutingRule,
+	rules []routing.Rule,
 	systemDefaultID string,
 	systemDefaultErr error,
 ) (tunDNSEgressDecision, error) {
@@ -49,7 +46,7 @@ func resolveTUNDNSEgress(
 	}
 
 	switch settings.DNSEgressMode {
-	case DNSEgressAdapter:
+	case config.DNSEgressAdapter:
 		adapter, ok := selectedAdapterByID(selected, settings.DNSAdapterID)
 		if !ok {
 			return tunDNSEgressDecision{}, fmt.Errorf(
@@ -58,9 +55,9 @@ func resolveTUNDNSEgress(
 			)
 		}
 		return tunDNSEgressDecision{
-			Adapter: adapter, Mode: DNSEgressAdapter, Source: "explicit_adapter",
+			Adapter: adapter, Mode: config.DNSEgressAdapter, Source: "explicit_adapter",
 		}, nil
-	case DNSEgressSystem:
+	case config.DNSEgressSystem:
 		if systemDefaultErr != nil {
 			return tunDNSEgressDecision{}, fmt.Errorf("读取 Windows 默认路由失败：%w", systemDefaultErr)
 		}
@@ -72,9 +69,9 @@ func resolveTUNDNSEgress(
 			)
 		}
 		return tunDNSEgressDecision{
-			Adapter: adapter, Mode: DNSEgressSystem, Source: "system_default_route",
+			Adapter: adapter, Mode: config.DNSEgressSystem, Source: "system_default_route",
 		}, nil
-	case "", DNSEgressAuto:
+	case "", config.DNSEgressAuto:
 		return resolveAutomaticTUNDNSEgress(selected, rules, systemDefaultID, systemDefaultErr), nil
 	default:
 		return tunDNSEgressDecision{}, fmt.Errorf("不支持的 DNS 出口模式：%s", settings.DNSEgressMode)
@@ -83,13 +80,13 @@ func resolveTUNDNSEgress(
 
 func resolveAutomaticTUNDNSEgress(
 	selected []AdapterView,
-	rules []RoutingRule,
+	rules []routing.Rule,
 	systemDefaultID string,
 	systemDefaultErr error,
 ) tunDNSEgressDecision {
 	var ipv4Default, ipv6Default *AdapterView
 	for _, rule := range rules {
-		if rule.Disabled || rule.MatchType != MatchIP {
+		if rule.Disabled || rule.MatchType != routing.MatchIP {
 			continue
 		}
 		var target **AdapterView
@@ -109,7 +106,7 @@ func resolveAutomaticTUNDNSEgress(
 
 	if ipv4Default != nil {
 		decision := tunDNSEgressDecision{
-			Adapter: *ipv4Default, Mode: DNSEgressAuto, Source: "ipv4_default_rule",
+			Adapter: *ipv4Default, Mode: config.DNSEgressAuto, Source: "ipv4_default_rule",
 		}
 		if ipv6Default != nil && !strings.EqualFold(ipv4Default.ID, ipv6Default.ID) {
 			decision.Ambiguous = true
@@ -122,7 +119,7 @@ func resolveAutomaticTUNDNSEgress(
 	}
 	if ipv6Default != nil {
 		return tunDNSEgressDecision{
-			Adapter: *ipv6Default, Mode: DNSEgressAuto, Source: "ipv6_default_rule",
+			Adapter: *ipv6Default, Mode: config.DNSEgressAuto, Source: "ipv6_default_rule",
 		}
 	}
 	// A dedicated link enters automatic DNS selection only through an explicit default rule.
@@ -131,7 +128,7 @@ func resolveAutomaticTUNDNSEgress(
 	}
 	if adapter, ok := adapterForSystemRoute(selected, systemDefaultID); ok {
 		return tunDNSEgressDecision{
-			Adapter: adapter, Mode: DNSEgressAuto, Source: "system_default_route",
+			Adapter: adapter, Mode: config.DNSEgressAuto, Source: "system_default_route",
 		}
 	}
 
@@ -141,7 +138,7 @@ func resolveAutomaticTUNDNSEgress(
 		detail = fmt.Sprintf("无法读取 Windows 默认路由（%v）；已按最低接口跃点值选择 DNS 出口", systemDefaultErr)
 	}
 	return tunDNSEgressDecision{
-		Adapter: adapter, Mode: DNSEgressAuto, Source: "metric_fallback",
+		Adapter: adapter, Mode: config.DNSEgressAuto, Source: "metric_fallback",
 		Ambiguous: len(selected) > 1, Detail: detail,
 	}
 }

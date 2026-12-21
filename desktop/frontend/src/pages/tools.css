@@ -1,0 +1,175 @@
+.tools-page { padding: 0; }
+.tools-page .tool-view {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-height: 100%;
+  height: auto;
+  overflow: visible;
+  gap: var(--page-gap);
+  padding: var(--page-top) var(--window-gutter) 24px;
+}
+.tool-view > * { flex: none; }
+.toolbox-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(12px, 1.85cqw, 24px); }
+.toolbox-tile.card {
+  --tile: var(--symbol-blue);
+  --inset: clamp(17px, 2.2cqw, 26px);
+  display: grid;
+  grid-template-rows: 1fr auto;
+  grid-template-columns: minmax(0, 1fr);
+  position: relative;
+  overflow: hidden;
+  gap: 0;
+  padding: 0;
+}
+.toolbox-tile + .toolbox-tile { --tile: var(--symbol-teal); }
+.toolbox-tile-open.button {
+  grid-area: 1 / 1;
+  display: flex;
+  justify-content: flex-start;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  white-space: normal;
+  color: var(--ink);
+  padding: var(--inset) var(--inset) 16px;
+  border-radius: 0;
+}
+.toolbox-tile-open:is(:hover, [data-hovered]) { background: color-mix(in srgb, var(--tile) 3%, transparent); }
+.toolbox-tile-open:focus-visible, .diagnostic-list > .button:focus-visible { outline-offset: -3px; }
+.toolbox-tile-open h2 { font: 640 17px/1.4 var(--display-font); margin-top: 7px; }
+.toolbox-tile-description { color: var(--ink-muted); font-size: 13px; font-weight: 430; line-height: 1.6; }
+.tool-icon, .diagnostic-list button > span:first-child, .hotspot-hero-icon, .hotspot-phone-icon {
+  display: grid;
+  place-items: center;
+  width: 41px;
+  height: 41px;
+  flex: none;
+  border-radius: clamp(8px, var(--hm-radius), 13px);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--tile, var(--symbol-blue));
+  transition: transform var(--hm-motion-page) var(--hm-spring-release);
+}
+.tool-view .tool-icon .lucide { width: 21px; height: 21px; color: inherit; }
+.toolbox-tile-open:is(:hover,:focus-visible) .tool-icon { transform: translateY(-2px) scale(1.065); }
+.toolbox-tile-open:active .tool-icon { transform: scale(.93); }
+.toolbox-tile-switch { grid-area: 1 / 1; justify-self: end; align-self: start; z-index: 1; padding: var(--inset); }
+.toolbox-tile-footer { display: flex; width: 100%; justify-content: space-between; align-items: center; margin-top: auto; padding-top: 14px; gap: 8px; }
+.toolbox-tile-footer > span:last-child { color: var(--focus-blue); display: flex; gap: 6px; align-items: center; font-size: 13px; }
+.tool-view .toolbox-tile-footer .chip, .tool-title .chip { background: color-mix(in srgb, var(--tile, var(--symbol-blue)) 10%, transparent); color: var(--tile, var(--symbol-blue)); }
+.toolbox-tile-status { display: flex; align-items: center; gap: 8px; min-width: 0; height: 49px; margin: 0 var(--inset); border-top: 1px solid var(--hairline); color: var(--ink-muted); font-size: 12px; }
+.toolbox-status-text { display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
+.toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
+.toolbox-tile-status[role=alert] { color: var(--hm-danger); }
+.diagnostic-shortcuts h2 { font: 630 17px/1.4 var(--display-font); margin: 5px 2px 12px; }
+.diagnostic-shortcuts .diagnostic-list { display: grid; gap: 0; padding: 0; overflow: hidden; }
+.diagnostic-list [data-diagnostic="link"] { --tile: var(--teal); }
+.diagnostic-list [data-diagnostic="nat"] { --tile: var(--symbol-blue); }
+.diagnostic-list [data-diagnostic="mtu"] { --tile: var(--up); }
+.diagnostic-list .button.plain {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  align-items: center;
+  text-align: left;
+  padding: calc(clamp(11px, 1.85vh, 18px) * var(--hm-density-multiplier)) clamp(16px, 2.1cqw, 24px);
+  color: var(--ink);
+  font: 565 14px/1.5 var(--ui-font);
+  transition: background-color var(--hm-transition-fast);
+}
+.diagnostic-list > button + button { border-top: 1px solid var(--hairline); }
+.diagnostic-list > button:hover { background: color-mix(in srgb, var(--tile) 4%, transparent); }
+.diagnostic-list > button:active { background: color-mix(in srgb, var(--tile) 8%, transparent); }
+.diagnostic-list button > span:first-child { width: 36px; height: 36px; border-radius: 10px; }
+.diagnostic-list button > span:first-child svg { width: 18px; height: 18px; color: inherit; }
+.diagnostic-list button:hover > span:first-child { transform: scale(1.065); }
+.diagnostic-list button > svg { color: color-mix(in srgb, var(--tile) 72%, var(--ink-muted)); }
+.diagnostic-list button small { display: block; margin-top: 2px; font: 425 12px/1.55 var(--ui-font); color: var(--ink-muted); }
+.toolbox-tile-footer svg, .diagnostic-list button > svg { transition: transform var(--hm-motion-page) var(--hm-spring-smooth); }
+.toolbox-tile-open:is(:hover,:focus-visible) .toolbox-tile-footer svg,
+.diagnostic-list button:is(:hover,:focus-visible) > svg { transform: translateX(3px); }
+
+.tool-card.card, .hotspot-panel, .hotspot-settings-content, .steam-cdn-panel, .hotspot-connect-body, .hotspot-device-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 15px; }
+.tool-card.card { padding: clamp(18px, 2.2cqw, 28px); }
+.tool-card-heading, .tool-title, .steam-status-banner, .tool-activity, .tool-actions,
+.steam-node-filters, .hotspot-control, .hotspot-section-heading, .hotspot-summary, .hotspot-actions {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+.tool-card-heading > .switch, .hotspot-control > .switch { margin-left: auto; }
+.tool-card-copy p, .steam-cdn-panel, .hotspot-panel { color: var(--ink-secondary); font-size: 13px; line-height: 1.65; }
+.tool-card-copy h2, .steam-cdn-panel :is(h3, strong), .hotspot-panel :is(h2,strong) { color: var(--ink); }
+.tool-description, .node-table-caption, .steam-core-info, .hotspot-section-heading span, .hotspot-save-hint, .steam-live-summary p { font-size: 12px; color: var(--ink-muted); }
+.steam-status-banner { padding: 12px 16px; background: var(--wash); border-radius: var(--field-radius); }
+.steam-status-banner .chip { margin-left: auto; }
+.steam-live-summary, .tool-metrics, .steam-transfer-summary { display: grid; gap: 12px; }
+.steam-live-summary { grid-template-columns: repeat(2, minmax(0,1fr)); padding: 7px 4px; }
+.steam-live-summary p { grid-column: 1/-1; }
+.steam-live-summary strong { display: block; font: 590 clamp(24px,3cqw,38px)/1.35 var(--display-font); margin-top: 5px; letter-spacing: -.03em; }
+.steam-live-summary > div + div strong { color: var(--symbol-teal); }
+.tool-metrics { grid-template-columns: repeat(4,1fr); }
+.steam-transfer-summary { grid-template-columns: repeat(3, 1fr); }
+.tool-metric, .steam-transfer-summary span { background: var(--wash); border-radius: var(--field-radius); padding: 12px 15px; }
+.tool-metric strong, .steam-transfer-summary strong { display: block; margin-top: 4px; font-size: 17px; }
+.tool-activity, .tool-actions, .steam-node-filters, .hotspot-actions { flex-wrap: wrap; }
+.tool-actions { justify-content: space-between; padding-top: 12px; border-top: 1px solid var(--hairline); }
+.steam-node-heading h3 { display: flex; gap: 9px; align-items: center; }
+.steam-node-filters .input { flex: 1 1 160px; }
+.steam-node-filters .hm-choice { width: 165px; }
+.tool-node-table { min-width: 0; }
+.tool-node-table .table__content { min-width: 790px; }
+.tool-node-table .table__cell { vertical-align: top; font-size: 12px; }
+.steam-node-identity > *, .steam-node-state > * { display: block; overflow-wrap: anywhere; }
+.steam-node-state { max-width: 255px; }
+.steam-node-evidence dl { display: grid; grid-template-columns: auto auto; gap: 4px 8px; }
+:is(.steam-cdn-panel,.hotspot-panel) .disclosure__trigger { padding-block: 7px; font-size: 13px; color: var(--focus-blue); gap: 8px; }
+:is(.steam-cdn-panel,.hotspot-panel) .disclosure__body { padding: 12px; border-radius: var(--field-radius); background: var(--wash); font-size: 12px; overflow-wrap: anywhere; }
+
+.hotspot-control.card { flex-direction: row; }
+.hotspot-control, .hotspot-surface { padding: 19px 21px; }
+.hotspot-hero-icon, .hotspot-phone-icon { --tile: var(--symbol-teal); }
+.hotspot-control-copy { display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; align-items: center; }
+.hotspot-control-copy .hotspot-eyebrow { display: none; }
+.hotspot-control-copy p { grid-area: 2 / 1 / 3 / -1; }
+.hotspot-panel .disclosure__trigger { display: flex; justify-content: space-between; align-items: center; width: 100%; }
+.hotspot-panel .disclosure__indicator { color: var(--symbol-blue); }
+.hotspot-eyebrow { color: var(--ink-muted); font-size: 12px; }
+.hotspot-control-copy strong { font-size: 16px; }
+.hotspot-layout { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(255px, 1fr); gap: 16px; }
+.hotspot-section-heading { justify-content: space-between; margin-bottom: 17px; }
+.hotspot-section-heading .lucide { color: var(--symbol-teal); }
+.hotspot-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
+.hotspot-wide-field { grid-column: 1/-1; }
+.hotspot-fields > div.hotspot-wide-field:not(.textfield) { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; }
+.hotspot-wide-field > .button { margin-top: 24px; }
+.hotspot-qr-content { text-align: center; display: grid; justify-items: center; gap: 12px; }
+.hotspot-qr-content svg { width: min(224px, 100%); height: auto; border-radius: 12px; }
+.hotspot-connect-intro { display: grid; justify-items: center; text-align: center; gap: 8px; padding: 24px 10px; }
+.hotspot-connect-steps { list-style: decimal; padding-left: 2em; line-height: 2; }
+.hotspot-devices li { padding: 8px; font-size: 12px; overflow-wrap: anywhere; }
+.hotspot-qr-toggle { align-self: center; }
+.hotspot-connect { display: flex; flex-direction: column; }
+.hotspot-connect-body { flex: 1; }
+.hotspot-feedback:empty { display: none; }
+.hotspot-error, .steam-feedback[role=alert] { color: var(--hm-danger); }
+.hotspot-notice, .steam-feedback[role=status] { color: var(--hm-success); }
+@container workspace (width < 780px) {
+  .toolbox-tile.card { --inset: 16px; }
+  .hotspot-layout { grid-template-columns: minmax(0, 1fr); }
+  .tool-metrics { grid-template-columns: 1fr 1fr; }
+}
+@container workspace (width < 505px) {
+  .toolbox-grid, .hotspot-fields, .steam-live-summary, .steam-transfer-summary { grid-template-columns: minmax(0, 1fr); }
+  .hotspot-control-copy { gap: 4px; }
+  .tool-card-heading { flex-wrap: wrap; }
+}
+@media (height < 650px) {
+  .toolbox-tile.card { --inset: 14px; }
+  .toolbox-tile-open.button { padding-bottom: 11px; gap: 3px; }
+  .toolbox-tile-footer { padding-top: 8px; }
+  .toolbox-tile-status { height: 37px; }
+  .diagnostic-list .button.plain { padding-block: 9px; }
+}

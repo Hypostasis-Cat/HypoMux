@@ -12,6 +12,7 @@ import (
 	"image"
 	_ "image/jpeg"
 	_ "image/png"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -69,7 +70,10 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	if len(settings) == 0 {
 		return "", fmt.Errorf("外观设置必须是非空 JSON 对象")
 	}
-	current, _ := s.readDocumentLocked()
+	current, err := s.readDocumentLocked()
+	if err != nil && !os.IsNotExist(err) {
+		return "", fmt.Errorf("读取现有外观设置失败，已保留原文件：%w", err)
+	}
 	document := appearanceDocument{Version: 1, Settings: settings}
 	committed := false
 	newBackground := ""
@@ -81,6 +85,8 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	backgroundSource, _ := settings["backgroundSource"].(string)
 	backgroundURL, _ := settings["localBackgroundUrl"].(string)
 	delete(settings, "localBackgroundUrl")
+	delete(settings, "localBackgroundMime")
+	delete(settings, "localBackgroundUnavailable")
 
 	if backgroundSource == "local" {
 		if strings.HasPrefix(backgroundURL, "data:") {
@@ -94,22 +100,31 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 			// new document commits. A crash can leave an orphan, not a broken old image.
 			document.BackgroundFile = "background-" + document.BackgroundSHA256 + extension
 			backgroundPath := filepath.Join(storage.Directory(), "appearance", document.BackgroundFile)
-			if current.BackgroundSHA256 != document.BackgroundSHA256 || current.BackgroundFile != document.BackgroundFile {
-				_, statErr := os.Stat(backgroundPath)
-				if err := s.write(backgroundPath, content); err != nil {
-					return "", fmt.Errorf("保存背景图片失败，请检查配置目录权限：%w", err)
-				}
-				if os.IsNotExist(statErr) {
-					newBackground = backgroundPath
-				}
+			_, statErr := os.Stat(backgroundPath)
+			// An explicit upload can repair a damaged file, even if its size
+			// did not change. Slider edits never supply the image bytes.
+			if err := s.write(backgroundPath, content); err != nil {
+				return "", fmt.Errorf("保存背景图片失败，请检查配置目录权限：%w", err)
+			}
+			if os.IsNotExist(statErr) {
+				newBackground = backgroundPath
 			}
 			settings["localBackgroundMime"] = mimeType
 		} else if current.BackgroundFile != "" {
+			if backgroundURL != "" && backgroundURL != AppearanceBackgroundPath+"?v="+current.BackgroundSHA256 {
+				return "", fmt.Errorf("本地背景已变更，请重新选择图片")
+			}
 			document.BackgroundFile = current.BackgroundFile
 			document.BackgroundSHA256 = current.BackgroundSHA256
 		} else {
 			return "", fmt.Errorf("本地背景设置缺少图片数据")
 		}
+	}
+	// Check the referenced asset before committing. A metadata-only edit must
+	// not silently turn a vanished photo into a successful system background.
+	response, err := appearancePayload(document, false)
+	if err != nil {
+		return "", err
 	}
 	data, err := json.MarshalIndent(document, "", "  ")
 	if err != nil {
@@ -122,7 +137,7 @@ func (s *AppearanceService) Save(payload string) (string, error) {
 	if current.BackgroundFile != "" && current.BackgroundFile != document.BackgroundFile {
 		_ = os.Remove(filepath.Join(storage.Directory(), "appearance", filepath.Base(current.BackgroundFile)))
 	}
-	return s.loadLocked()
+	return response, nil
 }
 
 func (s *AppearanceService) loadLocked() (string, error) {
@@ -133,28 +148,68 @@ func (s *AppearanceService) loadLocked() (string, error) {
 	if err != nil {
 		return "", err
 	}
+	return appearancePayload(document, true)
+}
+
+// Verify the stored digest on load. Metadata-only edits need just the header.
+// A missing or corrupt photo is recoverable. An I/O failure must still block
+// writes so a temporary access problem cannot destroy the user's settings.
+func storedBackgroundType(document appearanceDocument, verify bool) (string, error) {
+	if document.BackgroundFile == "" {
+		return "", nil
+	}
+	path := filepath.Join(storage.Directory(), "appearance", filepath.Base(document.BackgroundFile))
+	file, err := os.Open(path)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+	var header [30]byte
+	n, err := io.ReadFull(file, header[:])
+	if err != nil && err != io.ErrUnexpectedEOF && err != io.EOF {
+		return "", err
+	}
+	mimeType, _, valid := detectBackgroundType(header[:n])
+	if !valid {
+		return "", nil
+	}
+	if verify && len(document.BackgroundSHA256) == sha256.Size*2 {
+		digest := sha256.New()
+		digest.Write(header[:n])
+		copied, err := io.Copy(digest, io.LimitReader(file, int64(maxBackgroundBytes-n+1)))
+		if err != nil {
+			return "", err
+		}
+		if copied+int64(n) > maxBackgroundBytes || hex.EncodeToString(digest.Sum(nil)) != document.BackgroundSHA256 {
+			return "", nil
+		}
+	}
+	return mimeType, nil
+}
+
+func appearancePayload(document appearanceDocument, allowMissing bool) (string, error) {
 	settings := cloneAnyMap(document.Settings)
-	if document.BackgroundFile != "" {
-		path := filepath.Join(storage.Directory(), "appearance", filepath.Base(document.BackgroundFile))
-		content, readErr := os.ReadFile(path)
-		if os.IsNotExist(readErr) {
-			settings["backgroundSource"] = "system"
-			delete(settings, "localBackgroundUrl")
-			payload, marshalErr := json.Marshal(settings)
-			if marshalErr != nil {
-				return "", fmt.Errorf("读取外观设置失败：%w", marshalErr)
+	delete(settings, "localBackgroundUnavailable")
+	if settings["backgroundSource"] == "local" {
+		mimeType, err := storedBackgroundType(document, allowMissing)
+		if err != nil {
+			return "", fmt.Errorf("读取背景图片失败：%w", err)
+		}
+		if mimeType == "" {
+			if !allowMissing {
+				return "", fmt.Errorf("本地背景图片已丢失或损坏，请重新选择图片")
 			}
-			return string(payload), nil
+			settings["backgroundSource"] = "system"
+			settings["localBackgroundUnavailable"] = true
+			delete(settings, "localBackgroundUrl")
+			delete(settings, "localBackgroundMime")
+		} else {
+			settings["localBackgroundMime"] = mimeType
+			settings["localBackgroundUrl"] = AppearanceBackgroundPath + "?v=" + document.BackgroundSHA256
 		}
-		if readErr != nil {
-			return "", fmt.Errorf("读取背景图片失败：%w", readErr)
-		}
-		mimeType, _, valid := detectBackgroundType(content)
-		if !valid {
-			return "", fmt.Errorf("保存的背景图片格式无效")
-		}
-		settings["localBackgroundMime"] = mimeType
-		settings["localBackgroundUrl"] = AppearanceBackgroundPath + "?v=" + document.BackgroundSHA256
 	}
 	payload, err := json.Marshal(settings)
 	if err != nil {

@@ -77,8 +77,12 @@ func hashFile(path string) (string, error) {
 		return "", e
 	}
 	defer f.Close()
+	return hashContents(f)
+}
+
+func hashContents(r io.Reader) (string, error) {
 	h := sha256.New()
-	if _, e = io.Copy(h, f); e != nil {
+	if _, e := io.Copy(h, r); e != nil {
 		return "", e
 	}
 	return hex.EncodeToString(h.Sum(nil)), nil

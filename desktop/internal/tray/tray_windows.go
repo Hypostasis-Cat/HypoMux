@@ -165,12 +165,12 @@ func Run(ctx context.Context, a Actions) error {
 			return 1
 		case wmEndSession:
 			if wp != 0 {
-				go a.Quit()
+				go a.endSession()
 			}
 		case wmSessionChange:
 			// Console / remote disconnection and logoff are different from locking.
 			if wp == 2 || wp == 4 || wp == 6 {
-				go a.Quit()
+				go a.endSession()
 			}
 		case wmDestroy:
 			if added {

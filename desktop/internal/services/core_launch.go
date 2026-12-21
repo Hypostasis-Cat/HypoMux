@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/networkplan"
 )
 
 type requestCore func(context.Context, string, any, any) error
@@ -14,6 +16,7 @@ type requestCore func(context.Context, string, any, any) error
 // coreLaunch represents exactly one launch on a private, single-owner Core.
 // Never roll back a pre-existing session, including when status is unknown.
 type coreLaunch struct {
+	cleanupErr   error
 	request      requestCore
 	mode         string
 	restoreProxy func() error
@@ -31,6 +34,7 @@ func (tx *coreLaunch) run(ctx context.Context, payload any, activate func(engine
 	case "stopped":
 	case "failed":
 		if err = tx.request(ctx, "engine.stop", nil, nil); err != nil {
+			tx.cleanupErr = err
 			return fmt.Errorf("清理上次聚合状态失败：%w", err)
 		}
 	default:
@@ -46,6 +50,7 @@ func (tx *coreLaunch) run(ctx context.Context, payload any, activate func(engine
 		cleanupCtx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 		defer cancel()
 		if cleanupErr := releaseNetwork(cleanupCtx, tx.request, tx.mode == "tun", tx.restoreProxy); cleanupErr != nil {
+			tx.cleanupErr = cleanupErr
 			err = errors.Join(err, fmt.Errorf("启动失败后的网络回滚不完整：%w", cleanupErr))
 		}
 	}()
@@ -57,6 +62,39 @@ func (tx *coreLaunch) run(ctx context.Context, payload any, activate func(engine
 		return err
 	}
 	return activate(started)
+}
+
+// Validate the reply inside the launch transaction, before claiming Windows
+// proxy settings, probing DNS or handing any address to the TUN process.
+func (a *startAttempt) confirmListeners(started engineStartResult) error {
+	if started.State.State != "running" {
+		return errors.New("聚合核心未确认监听就绪")
+	}
+	endpoints := started.Endpoints
+	if a.mode == "proxy" {
+		http, socks := a.settings.HTTPPort, a.settings.SOCKSPort
+		if started.Mode != "proxy" || len(endpoints.Channels) != 0 ||
+			http <= 0 || http > 65535 || socks <= 0 || socks > 65535 || http == socks ||
+			endpoints.HTTP != fmt.Sprintf("127.0.0.1:%d", http) || endpoints.SOCKS != fmt.Sprintf("127.0.0.1:%d", socks) {
+			return errors.New("聚合核心返回的代理监听地址与启动配置不一致")
+		}
+		return nil
+	}
+	// Channel ports are assigned dynamically by Core. Their names, host
+	// and one-to-one mapping must still match the compiled network plan.
+	if a.mode != "tun" || started.Mode != "tun_tcp_pool" || endpoints.HTTP != "" || endpoints.SOCKS != "" ||
+		len(endpoints.Channels) != len(a.network.Channels) || endpoints.Channels[networkplan.Aggregation] == "" {
+		return errors.New("聚合核心返回的 TUN 通道与启动配置不一致")
+	}
+	seen := make(map[uint16]bool, len(a.network.Channels))
+	for _, ch := range a.network.Channels {
+		addr, err := netip.ParseAddrPort(endpoints.Channels[ch.Name])
+		if err != nil || addr.Addr() != netip.AddrFrom4([4]byte{127, 0, 0, 1}) || addr.Port() == 0 || seen[addr.Port()] {
+			return fmt.Errorf("聚合核心返回的 TUN 通道 %s 监听地址无效或端口重复", ch.Name)
+		}
+		seen[addr.Port()] = true
+	}
+	return nil
 }
 
 // Release a claimed system proxy before removing its listener. A TUN cleanup
@@ -75,7 +113,7 @@ func releaseNetwork(ctx context.Context, request requestCore, tun bool, restore 
 			defer cancel()
 			err := request(step, method, nil, nil)
 			var remote *engineclient.RemoteError
-			if err != nil && !(errors.As(err, &remote) && remote.Code == "invalid_state") {
+			if err != nil && !(method == "tun.deactivate" && errors.As(err, &remote) && remote.Code == "invalid_state") {
 				failures = append(failures, fmt.Errorf("%s：%w", label, err))
 			}
 		}
@@ -87,27 +125,7 @@ func releaseNetwork(ctx context.Context, request requestCore, tun bool, restore 
 	return errors.Join(failures...)
 }
 
-func (s *EngineService) restoreOwnedProxy() error {
-	notice, err := restoreSystemProxyDetailed()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.proxyRecoveryError = errorText(err)
-	if notice != "" {
-		s.proxyRecoveryNotice = notice
-	}
-	return err
-}
-
-func (s *EngineService) resetTUNResources() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.clearTUNResourcesLocked()
-}
-
 func (s *EngineService) clearTUNResourcesLocked() {
-	s.clashAPI = clashAPIConfig{}
-	s.tunAggregationEndpoint = ""
-	s.tunDNSBootstrap = dnsResolveResult{}
-	s.tunDefaultOutbound = ""
-	s.ipv4OnlyFallback = false
+	s.activeTUN.cancelCheck()
+	s.activeTUN = tunRuntime{}
 }

@@ -2,6 +2,7 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useEngineState } from "./useEngineState";
+import { publishProxyPreferences } from "./systemProxyTakeover";
 
 const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), start: vi.fn(), stop: vi.fn(), preflight: vi.fn(), latest: vi.fn(), polls: [] as Array<() => Promise<void>> }));
 vi.mock("../platform/runtime", () => ({ isDesktopRuntime: () => true }));
@@ -26,7 +27,7 @@ vi.mock("../platform/services", async importOriginal => ({
 
 const snapshot = {
   phase: "running", mode: "proxy", download_bps: 4096, upload_bps: 1024, connections: 2,
-  adapters: [{ id: "Ethernet", download_bps: 4096, upload_bps: 1024, connections: 2 }],
+  adapters: [{ id: "a", download_bps: 4096, upload_bps: 1024, connections: 2 }],
 };
 beforeEach(() => {
   vi.clearAllMocks(); mocks.polls = [];
@@ -43,6 +44,28 @@ it("loads manual-proxy throughput even when optional diagnostics fail", async ()
   expect(result.current.totalDownload).toBe(4096);
   expect(result.current.adapters[0].uploadBPS).toBe(1024);
   expect(result.current.telemetryError).toBe("");
+});
+
+it("does not credit a replacement adapter with traffic keyed by a former alias", async () => {
+  mocks.snapshot.mockResolvedValue({ ...snapshot, adapters: [{ ...snapshot.adapters[0], id: "Ethernet" }] });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.phase).toBe("running"));
+  expect(result.current.totalDownload).toBe(4096);
+  expect(result.current.adapters[0]).toMatchObject({ downloadBPS: 0, uploadBPS: 0, connections: 0 });
+});
+
+it("reports the committed proxy until stopped, then shows the new saved preferences", async () => {
+  const active_proxy = { http_port: 8110, socks_port: 8111, system_proxy_takeover: false };
+  mocks.snapshot.mockResolvedValue({ ...snapshot, active_proxy });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.phase).toBe("running"));
+  act(() => publishProxyPreferences({ http_port: 8120, socks_port: 8121, system_proxy_takeover: true }));
+  expect(result.current.ports).toEqual({ http: 8110, socks: 8111 });
+  expect(result.current.systemProxyTakeover).toBe(false);
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "stopped" });
+  await act(async () => { await result.current.refreshTelemetry(); });
+  expect(result.current.ports).toEqual({ http: 8120, socks: 8121 });
+  expect(result.current.systemProxyTakeover).toBe(true);
 });
 
 it("marks failed polls unavailable and restores live data after retry", async () => {
@@ -160,4 +183,40 @@ it("recovers the actual phase on a lost response without posting another toggle"
   expect(result.current.phase).toBe("stopped");
   expect(mocks.stop).toHaveBeenCalledOnce();
   expect(mocks.start).not.toHaveBeenCalled();
+});
+
+it("retries a failed cleanup with Stop and clears the recovery action on success", async () => {
+  const failed = { ...snapshot, mode: "tun", phase: "failed", cleanup_pending: true };
+  mocks.snapshot.mockResolvedValue(failed);
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.cleanupPending).toBe(true));
+  mocks.stop.mockRejectedValueOnce(new Error("cleanup pending"));
+  await act(async () => { await result.current.toggleEngine(); });
+  expect(result.current.cleanupPending).toBe(true);
+  const stopped = { ...snapshot, phase: "stopped" };
+  mocks.snapshot.mockResolvedValue(stopped);
+  mocks.stop.mockResolvedValueOnce(stopped);
+  await act(async () => { await result.current.toggleEngine(); });
+  expect(mocks.stop).toHaveBeenCalledTimes(2);
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(mocks.preflight).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe("stopped");
+  expect(result.current.cleanupPending).toBe(false);
+});
+
+it("keeps polling a remote rebind and routes cancellation to stop without submitting another start", async () => {
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "starting", binding_refresh: "ipv6" });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.bindingRefresh).toBe("ipv6"));
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "starting", binding_refresh: "retry" });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.bindingRefresh).toBe("retry");
+  const stopped = { ...snapshot, phase: "stopped" };
+  mocks.stop.mockResolvedValueOnce(stopped);
+  mocks.snapshot.mockResolvedValue(stopped);
+  await act(async () => { await result.current.toggleEngine(); });
+  expect(mocks.stop).toHaveBeenCalledTimes(1);
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(result.current.phase).toBe("stopped");
+  expect(result.current.bindingRefresh).toBeUndefined();
 });

@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/wailsapp/wails/v3/pkg/application"
@@ -20,6 +21,7 @@ type DesktopHost struct {
 	app          *application.App
 	window       application.Window
 	startupShown atomic.Bool
+	closing      atomic.Bool
 	quitting     atomic.Bool
 	fitOnce      sync.Once
 }
@@ -35,8 +37,7 @@ func (d *DesktopHost) OnClose(onClose func()) {
 			return
 		}
 		event.Cancel()
-		d.window.Hide()
-		go func() { onClose(); d.Quit() }()
+		d.requestQuit(onClose)
 	})
 }
 
@@ -53,24 +54,60 @@ func (d *DesktopHost) HideToTray() {
 }
 
 func (d *DesktopHost) Show() {
+	if d.closing.Load() {
+		return
+	}
 	d.startupShown.Store(true)
 	d.fitToScreen()
 	d.window.Show().Focus()
 }
 
 func (d *DesktopHost) ShowStartup() {
-	if !d.startupShown.CompareAndSwap(false, true) {
+	if d.closing.Load() || !d.startupShown.CompareAndSwap(false, true) {
 		return
 	}
 	d.fitToScreen()
 	d.window.Show().Focus()
 }
 
-func (d *DesktopHost) Quit() {
-	if !d.quitting.CompareAndSwap(false, true) {
+func (d *DesktopHost) Quit() { d.requestQuit(nil) }
+
+// Alt+F4 and Agent shutdown bypass the React caption. Keep the WebView alive
+// while its last debounced appearance write finishes. Do not fire the close
+// preference again if the Agent has already asked this window to exit.
+func (d *DesktopHost) requestQuit(onClose func()) {
+	if !d.closing.CompareAndSwap(false, true) {
 		return
 	}
-	d.app.Quit()
+	d.window.Hide()
+	go func() {
+		waitForAppearanceFlush(d.app.Event, 2500*time.Millisecond)
+		if onClose != nil {
+			onClose()
+		}
+		d.quitting.Store(true)
+		d.app.Quit()
+	}()
+}
+
+type appearanceEvents interface {
+	On(string, func(*application.CustomEvent)) func()
+	Emit(string, ...any) bool
+}
+
+func waitForAppearanceFlush(events appearanceEvents, budget time.Duration) {
+	ack := make(chan struct{})
+	complete := sync.OnceFunc(func() { close(ack) })
+	unsubscribe := events.On("hypomux:appearance-flushed", func(*application.CustomEvent) { complete() })
+	defer unsubscribe()
+	if events.Emit("hypomux:flush-appearance") {
+		return // A Wails hook canceled dispatch.
+	}
+	select {
+	case <-ack:
+	case <-time.After(budget):
+		// A failed frontend must not prevent exit.
+	}
 }
 
 func (d *DesktopHost) OpenJSONFile(title string) (string, error) {

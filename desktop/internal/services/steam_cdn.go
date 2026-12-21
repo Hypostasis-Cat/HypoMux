@@ -3,8 +3,11 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 type SteamCDNEntry struct {
@@ -45,6 +48,7 @@ type SteamCDNDiagnostic struct {
 	Stage   string    `json:"stage"`
 	At      time.Time `json:"at"`
 }
+
 type SteamCDNStatus struct {
 	RuntimeState    string `json:"runtime_state"`
 	SpeedProbeBytes int    `json:"speed_probe_bytes"`
@@ -86,32 +90,30 @@ func (s *EngineService) SteamCDNStatus(reset bool) (SteamCDNStatus, error) {
 
 // Keep runtime changes and persistence serialized with lifecycle operations.
 // Only this field is persisted, preserving unrelated settings and routing.
-func (s *EngineService) SetSteamCDNEnabled(enabled bool) (AppSettings, error) {
+func (s *EngineService) SetSteamCDNEnabled(enabled bool) (config.Profile, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.acquireLifecycle(ctx); err != nil {
-		return AppSettings{}, err
+		return config.Profile{}, err
 	}
 	defer s.releaseLifecycle()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	previous := s.settings.Get().SteamCDNEnabled
+	previous := s.settings.Cached().SteamCDNEnabled
 	if s.logs != nil {
 		if status, e := s.configureSteamCDNLocked(nil, false); e == nil {
 			s.logs.RecordEvent("steam_cdn", "before_toggle", map[string]any{"status": status, "next_enabled": enabled})
 		}
 	}
 	if _, err := s.configureSteamCDNLocked(&enabled, false); err != nil {
-		return AppSettings{}, err
+		return config.Profile{}, err
 	}
-	s.settings.mu.Lock()
-	next := cloneSettings(s.settings.settings)
-	next.SteamCDNEnabled = enabled
-	err := s.settings.commitLocked(next)
-	s.settings.mu.Unlock()
+	next, err := s.settings.SetSteamCDNEnabled(enabled)
 	if err != nil {
-		_, _ = s.configureSteamCDNLocked(&previous, false)
-		return AppSettings{}, err
+		if _, restoreErr := s.configureSteamCDNLocked(&previous, false); restoreErr != nil {
+			return config.Profile{}, errors.Join(err, fmt.Errorf("恢复 Steam 优选状态失败：%w", restoreErr))
+		}
+		return config.Profile{}, err
 	}
 	return next, nil
 }
@@ -123,7 +125,7 @@ func (s *EngineService) configureSteamCDNLocked(enabled *bool, reset bool) (Stea
 		return result, nil
 	}
 	result.CoreVersion, result.CoreCommit = hello.EngineVersion, hello.Commit
-	result.ConfiguredMode = s.settings.Get().Mode
+	result.ConfiguredMode = s.settings.Cached().Mode
 	if !slices.Contains(hello.Capabilities, "steam_cdn.configure") {
 		result.RuntimeState = "unsupported"
 		if enabled != nil && *enabled {
@@ -141,7 +143,7 @@ func (s *EngineService) configureSteamCDNLocked(enabled *bool, reset bool) (Stea
 		return result, err
 	}
 	result.CoreVersion, result.CoreCommit = hello.EngineVersion, hello.Commit
-	result.ConfiguredMode = s.settings.Get().Mode
+	result.ConfiguredMode = s.settings.Cached().Mode
 	result.Available = true
 	result.RuntimeState = "stopped"
 	if !result.StartedAt.IsZero() {

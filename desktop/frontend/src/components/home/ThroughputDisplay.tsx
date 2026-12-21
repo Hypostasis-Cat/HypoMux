@@ -1,3 +1,4 @@
+import { ArrowDown, ArrowUp } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { animate } from "motion/react";
 import { useI18n } from "../../i18n/i18n";
@@ -38,7 +39,7 @@ export function Rate({ direction, rate, unavailable }: { direction: "down" | "up
   return (
     <div className={`throughput-display is-${direction}`}>
       <div className="reading-label">
-        <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v12m-5-5 5 5 5-5" /></svg>
+        {direction === "down" ? <ArrowDown size={18} /> : <ArrowUp size={18} />}
         {direction === "down" ? (en ? "Download" : "下载") : (en ? "Upload" : "上传")}
       </div>
       <div className="reading-value">

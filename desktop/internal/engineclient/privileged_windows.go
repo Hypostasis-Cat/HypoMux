@@ -19,6 +19,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"golang.org/x/sys/windows"
 )
 
@@ -57,24 +58,6 @@ type sessionReadyMessage struct {
 type namedPipeServer struct {
 	handle windows.Handle
 	name   string
-}
-
-type shellExecuteInfo struct {
-	Size        uint32
-	Mask        uint32
-	Window      windows.Handle
-	Verb        *uint16
-	File        *uint16
-	Parameters  *uint16
-	Directory   *uint16
-	Show        int32
-	Instance    windows.Handle
-	IDList      uintptr
-	Class       *uint16
-	ClassKey    windows.Handle
-	HotKey      uint32
-	IconMonitor windows.Handle
-	Process     windows.Handle
 }
 
 type windowsCoreProcess struct {
@@ -409,7 +392,7 @@ func launchElevatedCore(path, pipeName string) (*windowsCoreProcess, error) {
 	if err != nil {
 		return nil, err
 	}
-	info := shellExecuteInfo{
+	info := platform.ShellExecuteInfo{
 		Mask:       seeMaskNoCloseProcess,
 		Verb:       verb,
 		File:       file,
@@ -417,10 +400,7 @@ func launchElevatedCore(path, pipeName string) (*windowsCoreProcess, error) {
 		Directory:  directory,
 		Show:       0,
 	}
-	info.Size = uint32(unsafe.Sizeof(info))
-	procedure := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
-	result, _, callErr := procedure.Call(uintptr(unsafe.Pointer(&info)))
-	if result == 0 {
+	if callErr := info.Execute(); callErr != nil {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) || errors.Is(callErr, syscall.Errno(windows.ERROR_CANCELLED)) {
 			return nil, ErrElevationCancelled
 		}

@@ -1,8 +1,9 @@
+import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
-import { Badge, Button, Switch, Tooltip } from "@fluentui/react-components";
-import { ArrowRouting20Regular, Ruler20Regular, HeartPulse20Regular, ChevronRight16Regular, ArrowLeft20Regular, ArrowRight20Regular, Games24Regular, Wifi124Regular } from "@fluentui/react-icons";
+import { Button, Chip, Tooltip } from "@heroui/react";
+import { Toggle } from "../components/ui/Toggle";
+import { ArrowLeft, ArrowRight, ChevronRight, Download, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { GlassSurface } from "../components/material/GlassSurface";
 import { SteamCDNPanel } from "../components/SteamCDNPanel";
 import { HotspotPanel } from "../components/HotspotPanel";
 import { HotspotQuickControl } from "../components/HotspotQuickControl";
@@ -94,13 +95,13 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
     : status.entries?.some(entry => (entry.switched_active ?? 0) > 0) ? text("正在优选 · 试用候选", "Optimizing · trying candidates")
     : (status.recognized ?? 0) > 0 ? text("已识别下载 · 沿用原节点", "Download recognized · using original nodes")
     : text("已开启 · 等待下载", "Enabled · waiting for download");
-  const control = <Switch aria-label={name} checked={enabled} disabled={loading || saving || !!error} onChange={(_, data) => void toggle(data.checked)} />;
-  const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onClick={() => setRevision(value => value + 1)}>{text("重试", "Retry")}</Button></div>;
+  const control = <Toggle checked={enabled} disabled={loading || saving || !!error} onChange={checked => void toggle(checked)} label={name} />;
+  const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{text("重试", "Retry")}</Button></div>;
 
   return <main className="tools-page">
     {detail === "hotspot" ? <div key="hotspot" className="tool-view hotspot-view page-transition-layer is-entering">
       <PageHeader
-        leading={<Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(false)}>{text("返回工具箱", "Back to toolbox")}</Button>}
+        leading={<Button onPress={() => navigate(false)} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回工具箱", "Back to toolbox")}</Button>}
         title={text("聚合热点", "Aggregation hotspot")}
         titleRef={titleRef}
         titleFocusable
@@ -109,64 +110,65 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
       <HotspotPanel />
     </div> : detail ? <div key="detail" className="tool-view page-transition-layer is-entering">
       <PageHeader
-        leading={<Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(false)}>{text("返回工具箱", "Back to toolbox")}</Button>}
+        leading={<Button onPress={() => navigate(false)} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回工具箱", "Back to toolbox")}</Button>}
         title={name}
         titleRef={titleRef}
         titleFocusable
         description={text("查看下载表现、候选节点与诊断。开关作用于新连接。", "Inspect downloads, candidate nodes and diagnostics. Changes apply to new connections.")}
       />
-      <GlassSurface className="tool-card steam-tool-card" aria-label={name}>
+      <Panel className="tool-card steam-tool-card" aria-label={name}>
         <header className="tool-card-heading">
-          <span className="tool-icon" aria-hidden="true"><Games24Regular /></span>
-          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载节点优选", "Download node optimization")}</h2><Badge appearance="tint">{text("实验性", "Experimental")}</Badge></div><p>{text("根据实际下载表现，学习适合当前网络的节点。", "Learn suitable nodes from actual download performance.")}</p></div>
+          <span className="tool-icon" aria-hidden="true"><Download size={22} /></span>
+          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载节点优选", "Download node optimization")}</h2><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip></div><p>{text("根据实际下载表现，学习适合当前网络的节点。", "Learn suitable nodes from actual download performance.")}</p></div>
           {control}
         </header>
         {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
-      </GlassSurface>
+      </Panel>
     </div> : <div key="overview" className={`tool-view${navigated.current ? " page-transition-layer is-entering" : ""}`} data-direction="backward">
       <PageHeader title={text("工具箱", "Toolbox")} />
       <div className="toolbox-grid">
-        <GlassSurface className="toolbox-tile" aria-labelledby="steam-tool-title">
-          <button ref={entryRef} className="toolbox-tile-open" aria-label={text("查看 Steam 下载优选详情", "View Steam download optimization details")} onClick={() => navigate("steam")}>
-            <span className="tool-icon" aria-hidden="true"><Games24Regular /></span>
+        <Panel className="toolbox-tile" aria-labelledby="steam-tool-title">
+          <Button variant="ghost" ref={entryRef} className="plain toolbox-tile-open" aria-label={text("查看 Steam 下载优选详情", "View Steam download optimization details")} onPress={() => navigate("steam")}>
+            <span className="tool-icon" aria-hidden="true"><Download size={22} /></span>
             <h2 id="steam-tool-title">{name}</h2>
             <span className="toolbox-tile-description">{text("为 Steam 下载寻找更合适的节点。", "Find suitable nodes for your Steam downloads.")}</span>
-            <span className="toolbox-tile-footer"><Badge appearance="tint">{text("实验性", "Experimental")}</Badge><span>{text("查看详情", "View details")} <ArrowRight20Regular /></span></span>
-          </button>
+            <span className="toolbox-tile-footer"><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip><span>{text("查看详情", "View details")} <ArrowRight size={17} /></span></span>
+          </Button>
           <div className="toolbox-tile-switch">{control}</div>
           <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
             <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError} />
-            <Tooltip content={error || stateText} relationship={error ? "description" : "label"}>
-              <span className="toolbox-status-text" tabIndex={error ? 0 : undefined}>{stateText}</span>
+            <Tooltip delay={450}>
+              <Tooltip.Trigger className="toolbox-status-text">{stateText}</Tooltip.Trigger>
+              <Tooltip.Content>{error || stateText}</Tooltip.Content>
             </Tooltip>
-            {error && <Button size="small" appearance="subtle" onClick={() => setRevision(value => value + 1)}>{text("重试", "Retry")}</Button>}
+            {error && <Button size="sm" onPress={() => setRevision(value => value + 1)} variant="ghost">{text("重试", "Retry")}</Button>}
           </div>
-        </GlassSurface>
-        <GlassSurface className="toolbox-tile" aria-labelledby="hotspot-tool-title">
-          <button ref={hotspotEntryRef} className="toolbox-tile-open" onClick={() => navigate("hotspot")} aria-label={text("查看聚合热点详情", "View aggregation hotspot details")}>
-            <span className="tool-icon" aria-hidden="true"><Wifi124Regular /></span>
+        </Panel>
+        <Panel className="toolbox-tile" aria-labelledby="hotspot-tool-title">
+          <Button variant="ghost" ref={hotspotEntryRef} className="plain toolbox-tile-open" onPress={() => navigate("hotspot")} aria-label={text("查看聚合热点详情", "View aggregation hotspot details")}>
+            <span className="tool-icon" aria-hidden="true"><Radio size={22} /></span>
             <h2 id="hotspot-tool-title">{text("聚合热点", "Aggregation hotspot")}</h2>
             <span className="toolbox-tile-description">{text("手机连上 Wi-Fi，共享电脑的聚合网络。", "Share your PC’s aggregated network over Wi-Fi.")}</span>
-            <span className="toolbox-tile-footer"><Badge appearance="tint">{text("实验性", "Experimental")}</Badge><span>{text("查看详情", "View details")} <ArrowRight20Regular /></span></span>
-          </button>
+            <span className="toolbox-tile-footer"><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip><span>{text("查看详情", "View details")} <ArrowRight size={17} /></span></span>
+          </Button>
           <HotspotQuickControl onConfigure={() => navigate("hotspot")} />
-        </GlassSurface>
+        </Panel>
       </div>
       {onDiagnosis && <section className="diagnostic-shortcuts">
         <h2>{text("诊断与检测", "Diagnostics")}</h2>
-        <GlassSurface className="diagnostic-list">
+        <Panel className="diagnostic-list">
           {([
-            { id: "link", icon: <HeartPulse20Regular />, name: text("链路体检", "Link diagnostics"), description: text("检查各网卡的连通性、延迟与抖动", "Check connectivity, latency and jitter per link") },
-            { id: "nat", icon: <ArrowRouting20Regular />, name: text("NAT 类型检测", "NAT type detection"), description: text("查看 UDP 映射与过滤行为", "Inspect UDP mapping and filtering behavior") },
-            { id: "mtu", icon: <Ruler20Regular />, name: text("路径 MTU", "Path MTU"), description: text("测量并调整网卡的最大传输单元", "Measure and adjust the maximum transmission unit") },
+            { id: "link", icon: <Activity size={17} />, name: text("链路体检", "Link diagnostics"), description: text("检查各网卡的连通性、延迟与抖动", "Check connectivity, latency and jitter per link") },
+            { id: "nat", icon: <Waypoints size={17} />, name: text("NAT 类型检测", "NAT type detection"), description: text("查看 UDP 映射与过滤行为", "Inspect UDP mapping and filtering behavior") },
+            { id: "mtu", icon: <MoveHorizontal size={17} />, name: text("路径 MTU", "Path MTU"), description: text("测量并调整网卡的最大传输单元", "Measure and adjust the maximum transmission unit") },
           ] as const).map(item => (
-            <button type="button" key={item.id} onClick={() => onDiagnosis(item.id)}>
+            <Button variant="ghost" className="plain" key={item.id} data-diagnostic={item.id} onPress={() => onDiagnosis(item.id)}>
               <span aria-hidden="true">{item.icon}</span>
               <span>{item.name}<small>{item.description}</small></span>
-              <ChevronRight16Regular />
-            </button>
+              <ChevronRight size={15} />
+            </Button>
           ))}
-        </GlassSurface>
+        </Panel>
       </section>}
     </div>}
   </main>;

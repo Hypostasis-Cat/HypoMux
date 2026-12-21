@@ -193,6 +193,78 @@ func TestCloseDuringInFlightEnsureTerminatesLaunchedCore(t *testing.T) {
 	}
 }
 
+func TestShutdownWaitsForProcessExitEvenAfterTransportEOF(t *testing.T) {
+	parent, child := net.Pipe()
+	process := newTestCoreProcess(91)
+	defer process.Kill()
+	session := &coreSession{reader: parent, writer: parent, close: parent.Close, process: process, source: coreSourceStdio}
+	client := New()
+	defer client.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+	defer cancel()
+	go func() {
+		defer child.Close()
+		decoder, encoder := json.NewDecoder(child), json.NewEncoder(child)
+		for _, method := range []string{"engine.hello", "host.shutdown"} {
+			var req struct{ ID, Method string }
+			if decoder.Decode(&req) != nil || req.Method != method {
+				return
+			}
+			if encoder.Encode(map[string]any{"protocol": ProtocolVersion, "id": req.ID, "result": map[string]any{
+				"protocol_version": ProtocolVersion, "accepted": true,
+			}}) != nil {
+				return
+			}
+		}
+	}()
+	if _, err := client.negotiateSession(ctx, "test", session, false); err != nil {
+		t.Fatal(err)
+	}
+	returned := make(chan struct{})
+	go func() { client.Shutdown(ctx); close(returned) }()
+	select {
+	case <-client.Disconnected():
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	select {
+	case <-returned:
+		t.Fatal("an EOF is not confirmation that the Core exited")
+	case <-process.done:
+		t.Fatal("killed a Core still completing normal cleanup")
+	case <-time.After(30 * time.Millisecond):
+	}
+	_ = process.Kill() // release the simulated process waiter
+	select {
+	case <-returned:
+	case <-ctx.Done():
+		t.Fatal("shutdown did not return after process exit")
+	}
+}
+
+func TestShutdownDeadlineBoundsUnresponsiveCore(t *testing.T) {
+	client := New()
+	defer client.Close()
+	session, process := helloProtocolSessionWithProcess(coreSourceStdio, 92, ProtocolVersion)
+	if _, err := client.negotiateSession(t.Context(), "test", session, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 40*time.Millisecond)
+	defer cancel()
+	done := make(chan struct{})
+	go func() { client.Shutdown(ctx); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("shutdown exceeded its deadline")
+	}
+	select {
+	case <-process.done:
+	default:
+		t.Fatal("unresponsive Core left running")
+	}
+}
+
 func TestEnsureAfterCloseNeverInvokesLauncher(t *testing.T) {
 	executable, err := os.Executable()
 	if err != nil {

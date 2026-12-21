@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 func nestedRouteValues(rule map[string]any, key string) []any {
@@ -150,7 +152,7 @@ func priorityRouteFor(t *testing.T, path string, flow priorityFlow) string {
 		}
 		if priorityRuleMatches(t, rule, sets, flow) {
 			if rule["action"] == "reject" {
-				return OutboundReject
+				return routing.OutboundReject
 			}
 			if rule["action"] == "hijack-dns" {
 				return "hijack-dns"
@@ -186,18 +188,18 @@ func TestTUNRoutingPriorityAndHotReload(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				rules, err := normalizeRulesStrict([]RoutingRule{
-					{MatchType: MatchIP, Value: "0.0.0.0/0", Outbound: "nic_wifi"},
-					{MatchType: MatchIP, Value: "::/0", Outbound: "nic_wifi"},
-					{MatchType: MatchIP, Value: "202.118.0.0/16", Outbound: "nic_ethernet"},
-					{MatchType: MatchIP, Value: "203.0.113.7/32", Outbound: "direct"},
-					{MatchType: MatchProcess, Value: "DeltaForceClient-Win64-Shipping.exe", Outbound: "nic_ethernet"},
-					{MatchType: MatchDomain, Value: "example.com", Outbound: "direct"},
+				rules, err := routing.NormalizeStrict([]routing.Rule{
+					{MatchType: routing.MatchIP, Value: "0.0.0.0/0", Outbound: "nic_wifi"},
+					{MatchType: routing.MatchIP, Value: "::/0", Outbound: "nic_wifi"},
+					{MatchType: routing.MatchIP, Value: "202.118.0.0/16", Outbound: "nic_ethernet"},
+					{MatchType: routing.MatchIP, Value: "203.0.113.7/32", Outbound: "direct"},
+					{MatchType: routing.MatchProcess, Value: "DeltaForceClient-Win64-Shipping.exe", Outbound: "nic_ethernet"},
+					{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct"},
 				})
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+				if err := refreshRules(rules, nil); err != nil {
 					t.Fatal(err)
 				}
 				checkSingBoxConfig(t, executable, path)
@@ -259,22 +261,22 @@ func TestTUNRoutingPriorityAndHotReload(t *testing.T) {
 						rules[i].Value = "109.244.0.0/16"
 					}
 				}
-				if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+				if err := refreshRules(rules, nil); err != nil {
 					t.Fatal(err)
 				}
 				if got := priorityRouteFor(t, path, priorityFlow{process: "DeltaForceClient-Win64-Shipping.exe", ip: "109.244.227.99"}); got != "nic_ethernet" {
 					t.Fatalf("subnet overrode game process: %s", got)
 				}
 				// Add a user rule for a compatibility process without rewriting the main config.
-				rules = append(rules, RoutingRule{MatchType: MatchProcess, Value: "mihomo.exe", Outbound: "nic_ethernet"})
-				if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+				rules = append(rules, routing.Rule{MatchType: routing.MatchProcess, Value: "mihomo.exe", Outbound: "nic_ethernet"})
+				if err := refreshRules(rules, nil); err != nil {
 					t.Fatal(err)
 				}
 				if got := priorityRouteFor(t, path, priorityFlow{process: "mihomo.exe", domain: "example.com", ip: "109.244.227.99"}); got != "nic_ethernet" {
 					t.Fatalf("hot process override = %s", got)
 				}
 				// Removing user rules restores the compatibility bypass or normal final route.
-				if err := refreshSingBoxRuleSets(nil, nil); err != nil {
+				if err := refreshRules(nil, nil); err != nil {
 					t.Fatal(err)
 				}
 				want := "aggregation"
@@ -298,11 +300,11 @@ func TestTUNRoutingPriorityAndHotReload(t *testing.T) {
 
 func TestCustomRoutingPriorityAndDisabledRulesHotReload(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	rules := []RoutingRule{
-		{MatchType: MatchProcess, Value: "app.exe", Outbound: "nic_wifi"},
-		{MatchType: MatchDomain, Value: "example.com", Outbound: "direct", Priority: 20},
-		{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "aggregation", Priority: 30},
-		{MatchType: MatchDomain, Value: "disabled.example", Outbound: "nic_missing", Disabled: true, Priority: 999},
+	rules := []routing.Rule{
+		{MatchType: routing.MatchProcess, Value: "app.exe", Outbound: "nic_wifi"},
+		{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct", Priority: 20},
+		{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "aggregation", Priority: 30},
+		{MatchType: routing.MatchDomain, Value: "disabled.example", Outbound: "nic_missing", Disabled: true, Priority: 999},
 	}
 	executable, path, _, err := writeSingBoxConfigWithOptions(
 		map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"},
@@ -318,14 +320,14 @@ func TestCustomRoutingPriorityAndDisabledRulesHotReload(t *testing.T) {
 		t.Fatalf("IP priority got %s", got)
 	}
 	rules[2].Disabled = true
-	if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+	if err := refreshRules(rules, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := priorityRouteFor(t, path, flow); got != "direct" {
 		t.Fatalf("disabled IP still matches: %s", got)
 	}
 	rules[0].Priority = 50
-	if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+	if err := refreshRules(rules, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := priorityRouteFor(t, path, flow); got != "nic_wifi" {
@@ -333,13 +335,13 @@ func TestCustomRoutingPriorityAndDisabledRulesHotReload(t *testing.T) {
 	}
 	rules[0].Disabled = true
 	rules[1].Disabled = true
-	if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+	if err := refreshRules(rules, nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := priorityRouteFor(t, path, flow); got != "system-direct" {
 		t.Fatalf("disabled rules block compatibility fallback: %s", got)
 	}
-	if tunDNSNeedsFakeIP("off", rules, nil) {
+	if routing.NeedsFakeIP("off", rules, nil) {
 		t.Fatal("disabled domains still require FakeIP")
 	}
 	checkSingBoxConfig(t, executable, path)
@@ -347,15 +349,15 @@ func TestCustomRoutingPriorityAndDisabledRulesHotReload(t *testing.T) {
 
 func TestAllTypeOrdersHotReload(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	rules := []RoutingRule{{MatchType: MatchProcess, Value: "app.exe", Outbound: "nic_wifi"}, {MatchType: MatchDomain, Value: "example.com", Outbound: "direct"}, {MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: "aggregation"}}
+	rules := []routing.Rule{{MatchType: routing.MatchProcess, Value: "app.exe", Outbound: "nic_wifi"}, {MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct"}, {MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "aggregation"}}
 	exe, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, rules, compatibilityPlan{}, true, tunConfigOptions{DNSPolicy: "auto"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	orders := [][]string{{MatchProcess, MatchDomain, MatchIP}, {MatchProcess, MatchIP, MatchDomain}, {MatchDomain, MatchProcess, MatchIP}, {MatchDomain, MatchIP, MatchProcess}, {MatchIP, MatchProcess, MatchDomain}, {MatchIP, MatchDomain, MatchProcess}}
-	outbounds := map[string]string{MatchProcess: "nic_wifi", MatchDomain: "direct", MatchIP: "aggregation"}
+	orders := [][]string{{routing.MatchProcess, routing.MatchDomain, routing.MatchIP}, {routing.MatchProcess, routing.MatchIP, routing.MatchDomain}, {routing.MatchDomain, routing.MatchProcess, routing.MatchIP}, {routing.MatchDomain, routing.MatchIP, routing.MatchProcess}, {routing.MatchIP, routing.MatchProcess, routing.MatchDomain}, {routing.MatchIP, routing.MatchDomain, routing.MatchProcess}}
+	outbounds := map[string]string{routing.MatchProcess: "nic_wifi", routing.MatchDomain: "direct", routing.MatchIP: "aggregation"}
 	for _, order := range orders {
-		if err := refreshSingBoxRuleSets(rulesWithMatchOrder(rules, order), nil); err != nil {
+		if err := refreshRules(routing.WithMatchOrder(rules, order), nil); err != nil {
 			t.Fatal(err)
 		}
 		flow := priorityFlow{process: "app.exe", domain: "example.com", ip: "203.0.113.7", port: 443}
@@ -363,11 +365,11 @@ func TestAllTypeOrdersHotReload(t *testing.T) {
 			t.Fatalf("order %v: %s", order, got)
 		}
 		switch order[0] {
-		case MatchProcess:
+		case routing.MatchProcess:
 			flow.process = "other.exe"
-		case MatchDomain:
+		case routing.MatchDomain:
 			flow.domain = "other.test"
-		case MatchIP:
+		case routing.MatchIP:
 			flow.ip = "192.0.2.1"
 		}
 		if got := priorityRouteFor(t, path, flow); got != outbounds[order[1]] {

@@ -22,7 +22,7 @@ func (a *startAttempt) startTUN(ctx context.Context, started engineStartResult) 
 	if err := a.check(ctx); err != nil {
 		return err
 	}
-	if err := tun.writeConfig(); err != nil {
+	if err := tun.writeConfig(ctx); err != nil {
 		return err
 	}
 	if err := a.check(ctx); err != nil {
@@ -70,7 +70,7 @@ func (t *tunLaunch) prepareDNS(ctx context.Context) error {
 	return nil
 }
 
-func (t *tunLaunch) writeConfig() error {
+func (t *tunLaunch) writeConfig(ctx context.Context) error {
 	s, settings, selected := t.service, t.settings, t.network.bindings
 	dnsEgress, systemDirectEgress := t.network.dns, t.network.bypass
 	started, routingRules, compatibility := t.started, t.network.rules, t.compatibility
@@ -84,6 +84,7 @@ func (t *tunLaunch) writeConfig() error {
 		s.logs.RecordEvent("tun_address", "selected", map[string]any{"ipv4": tunAddress})
 	}
 	configOptions := tunConfigOptions{
+		Rules:               &tunRulePlan{publisher: s.rules, validate: func() error { return t.check(ctx) }},
 		DefaultOutbound:     settings.DefaultOutbound,
 		ForceStart:          settings.ForceTUNBypass,
 		IPv4Address:         tunAddress,
@@ -177,9 +178,6 @@ func (t *tunLaunch) activate(ctx context.Context) error {
 			"adapter": "HypoMux-Tun",
 		})
 	}
-	s.mu.Lock()
-	s.ipv4OnlyFallback = activated.IPv4OnlyFallback
-	s.mu.Unlock()
 	if activated.IPv4OnlyFallback && s.logs != nil {
 		s.logs.RecordEvent("tun_compatibility", "ipv4_only_fallback", map[string]any{
 			"reason": "sing-box could not configure the IPv6 TUN address",
@@ -188,13 +186,12 @@ func (t *tunLaunch) activate(ctx context.Context) error {
 	if activated.Tun.State != "running" {
 		return fmt.Errorf("TUN 未进入稳定运行状态：%s", activated.Tun.LastError)
 	}
-	s.mu.Lock()
-	s.clashAPI = t.clash
-	s.tunAggregationEndpoint = t.started.Endpoints.Channels["aggregation"]
-	s.tunDNSBootstrap = t.prepared.Result
-	s.tunDefaultOutbound = t.settings.DefaultOutbound
-	s.mu.Unlock()
-	s.recordTUNNetworkEnvironment(true)
+	// Publish these together only after the launch and its settings commit.
+	t.stagedTUN = tunRuntime{
+		clash: t.clash, endpoint: t.started.Endpoints.Channels["aggregation"],
+		dns: t.prepared.Result, outbound: t.settings.DefaultOutbound,
+		bypass: t.settings.ForceTUNBypass, ipv4OnlyFallback: activated.IPv4OnlyFallback,
+	}
 	return nil
 }
 
@@ -206,7 +203,7 @@ func (t *tunLaunch) verify(ctx context.Context) {
 			ctx, started.Endpoints.Channels["aggregation"], dnsResult, s.resolveConnectivityDNS,
 		)
 		validationReport, validationErr = discountRejectedTUNDataPath(validationReport, validationErr, settings.DefaultOutbound)
-		s.recordTUNConnectivityOutcome(validationErr)
+		t.stagedTUN.setConnectivityOutcome(validationErr)
 		event := "startup_validated"
 		if validationErr != nil {
 			event = "startup_unverified"

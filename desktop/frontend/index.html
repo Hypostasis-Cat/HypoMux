@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light" data-appearance="light">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" href="/brand.svg" />
@@ -7,21 +7,24 @@
     <meta name="color-scheme" content="light dark" />
     <title>HypoMux</title>
     <script>
-      // Set initial appearance mode before any rendering to prevent flash of unstyled content
-      (function() {
-        document.documentElement.dataset.appearance = 'light';
-        document.documentElement.dataset.material = 'mica';
-        document.documentElement.dataset.panelMaterial = 'blur';
-        document.documentElement.dataset.backgroundSource = 'system';
-      })();
+      // Match the first WebView frame to the last mode without loading a wallpaper.
+      try {
+        const mode = localStorage.getItem("hypomux.appearance.mode");
+        const dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
+        if (dark) {
+          document.documentElement.dataset.appearance = "dark";
+          document.documentElement.dataset.theme = "dark";
+        }
+      } catch {
+        // WebView storage can be disabled. The desktop settings still load in React.
+      }
     </script>
   </head>
   <body>
     <style>
-      html, body { margin: 0; background: #eef3ff; }
-      html[data-appearance="dark"], html[data-appearance="dark"] body { background: #151b31; }
-      .boot-placeholder { height: 100vh; display: grid; place-content: center; gap: 8px; place-items: center; text-align: center; font: 14px system-ui, sans-serif; color: #656565; }
-      html[data-appearance="dark"] .boot-placeholder { color: #b8b8b8; }
+      body { margin: 0; }
+      .boot-placeholder { height: 100vh; display: grid; place-items: center; background: #f6f8fb; }
+      html[data-appearance="dark"] .boot-placeholder { background: #181a1f; }
     </style>
     <div id="root"><div class="boot-placeholder" role="status"><img alt="HypoMux" width="78" height="78" src="/brand.svg" /></div></div>
     <script type="module" src="/src/main.tsx"></script>

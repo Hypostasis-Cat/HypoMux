@@ -4,14 +4,14 @@ import { useAppNotifications } from "../../components/notifications/AppNotificat
 import { appServices, type AdapterView, type CompleteAppSettings, type ConfigMigrationStatus } from "../../platform/services";
 import { SettingsSaveQueue, type SaveOutcome } from "../../platform/settingsQueue";
 import { adapterListKey } from "../../state/adapterRuntime";
-import { SYSTEM_PROXY_TAKEOVER_EVENT } from "../../state/systemProxyTakeover";
+import { publishProxyPreferences } from "../../state/systemProxyTakeover";
 import { ADAPTER_VISIBILITY_EVENT } from "../../state/adapterVisibility";
 import { useAppearance } from "../../theme/appearance.store";
 import { useI18n } from "../../i18n/i18n";
 import { useSettingsCategory } from "../SettingsNavigation";
 import { validDNSAddress, validDoHAddress, validDoTAddress } from "../dnsSettings";
 
-const emptySettings: CompleteAppSettings = {
+export const emptySettings: CompleteAppSettings = {
   default_outbound: "aggregation",
   steam_cdn_enabled: false,
   mode: "tun",
@@ -37,7 +37,6 @@ const emptySettings: CompleteAppSettings = {
   dns_adapter_id: "",
   selected_adapter_ids: [],
   adapter_weights: {},
-  routing_rules: [],
 };
 
 export function usePreferences({
@@ -80,7 +79,8 @@ export function usePreferences({
   const [migrationDialogOpen, setMigrationDialogOpen] = useState(false);
   const [proxyChainOpen, setProxyChainOpen] = useState(false);
   const [category, selectCategory] = useSettingsCategory();
-  const { settings: appearance, update: updateAppearance, persistenceError: appearancePersistenceError } = useAppearance();
+  const { settings: appearance, update: updateAppearance, persistenceError: appearancePersistenceError,
+    persistenceState, retryPersistence } = useAppearance();
   const { locale, setLocale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
   const unavailableLinks = (settings.allowed_adapter_ids ?? []).filter(id => !adapters.some(a => a.id === id));
@@ -116,7 +116,7 @@ export function usePreferences({
   const backgroundInput = useRef<HTMLInputElement>(null);
   const settingsPageRef = useRef<HTMLElement>(null);
   const adapterRuntimeRef = useRef(adapterRuntime);
-  const adapterRuntimeKeyRef = useRef<string>();
+  const adapterRuntimeKeyRef = useRef<string>(undefined);
   adapterRuntimeRef.current = adapterRuntime;
 
   useEffect(() => {
@@ -132,13 +132,6 @@ export function usePreferences({
   useEffect(() => {
     saveQueue.attach((updater) => setSettings(updater));
   }, [saveQueue]);
-
-  useEffect(() => {
-    if (loading || loadFailed) return;
-    window.dispatchEvent(new CustomEvent(SYSTEM_PROXY_TAKEOVER_EVENT, {
-      detail: settings.system_proxy_takeover,
-    }));
-  }, [loading, loadFailed, settings.system_proxy_takeover]);
 
   useEffect(() => {
     if (loading || loadFailed) return;
@@ -164,9 +157,9 @@ export function usePreferences({
 
   useEffect(() => {
     if (appearancePersistenceError) {
-      notify(t("settings_background_image_save_failed"), appearancePersistenceError, "error");
+      notify(text("外观配置读写失败", "Could not load or save appearance"), appearancePersistenceError, "error");
     }
-  }, [appearancePersistenceError, notify, t]);
+  }, [appearancePersistenceError, notify, locale]);
 
   useEffect(() => {
     if (adapterRuntime === undefined) return;
@@ -193,6 +186,7 @@ export function usePreferences({
       .then(([loaded, path, migrationStatus, loadedAdapters]) => {
         if (cancelled) return;
         if (revision === settingsRevision.current) {
+          publishProxyPreferences(loaded);
           setSettings(current => saveQueue.mergeAuthoritative({ ...emptySettings, ...loaded }, current));
         }
         setConfigPath(path);
@@ -220,6 +214,7 @@ export function usePreferences({
       setSaving(true);
       try {
         const persisted = await appServices.settings.update(next, fields);
+        publishProxyPreferences(persisted);
         setLocale(persisted.language);
         notify(t("infobar_success"), success ?? text("设置已保存", "Settings saved"));
         return { ok: true as const, value: true, authoritative: persisted };
@@ -390,8 +385,9 @@ export function usePreferences({
     }
   }, ["allowed_adapter_ids", "selected_adapter_ids", "adapter_weights"]);
 
+  const migrationDisabled = loading || loadFailed || saving || networkDirty;
   const runMigrationAction = (): Promise<void> => {
-    if (!migrationDialog) return Promise.resolve();
+    if (!migrationDialog || migrationDisabled) return Promise.resolve();
     // Route through the save queue: a migration must not interleave with a
     // queued full-replace save, or the migration result could be overwritten
     // by an older payload.
@@ -402,7 +398,12 @@ export function usePreferences({
           ? await appServices.settings.migrateLegacy()
           : await appServices.settings.rollbackLegacy();
         setLocale(next.language);
-        setMigration(await appServices.settings.migrationStatus());
+        setNetworkDraft({});
+        setNetworkValidationAttempted(false);
+        publishProxyPreferences(next);
+        // Refresh all consumers after the commit. A failed follow-up read must
+        // never prompt the user to repeat a migration that already succeeded.
+        window.dispatchEvent(new CustomEvent("hypomux:config-changed"));
         notify(
           migrationDialog === "migrate"
             ? text("旧版配置迁移完成", "Legacy settings migrated")
@@ -433,7 +434,8 @@ export function usePreferences({
       setAutoStartEngine, setLocale, t,
     },
     appearance: {
-      text, backgroundInput, notify, t, appearance, updateAppearance,
+      text, backgroundInput, notify, t, appearance, updateAppearance, appearancePersistenceError,
+      persistenceState, retryPersistence,
     },
     network: {
       settings, setNetworkDraft, networkValidationAttempted, networkSettings, dnsServers,
@@ -448,12 +450,12 @@ export function usePreferences({
       onOpenBlockedDomains,
     },
     configuration: {
-      configPath, saving, migration, setMigrationDialog, setMigrationDialogOpen, text, t,
+      configPath, migrationDisabled, networkDirty, migration, setMigrationDialog, setMigrationDialogOpen, text, t,
     },
     panel: {
       settingsPageRef, category, selectCategory, networkDirty, loading, saving, loadFailed,
       setLoadRevision, saveNetwork, t, text, migrationDialogOpen, setMigrationDialogOpen,
-      migrationDialog, runMigrationAction,
+      migrationDialog, migrationDisabled, runMigrationAction,
     },
   };
 }

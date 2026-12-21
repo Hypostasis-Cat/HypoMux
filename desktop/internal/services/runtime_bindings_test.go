@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
 
@@ -134,54 +137,15 @@ func runtimeBindingFixture() AdapterView {
 		DNSServers: []string{"fe80::1%7"}, Operational: true, Selected: true, Weight: 1}
 }
 
-func runtimeBindingsChanged(previous, available []AdapterView) (bool, error) {
-	changes, err := runtimeBindingChanges(previous, available)
-	return len(changes) > 0, err
-}
-
-func TestRuntimeBindingDNSFamilyLossIsNotAChange(t *testing.T) {
-	const v4, v4b, v6, v6b = "192.0.2.53", "192.0.2.54", "2001:db8::53", "2001:db8::54"
-	for name, test := range map[string]struct {
-		before, after []string
-		want          []string
-	}{
-		"ipv6 list emptied while tun is up": {before: []string{v4, v6}, after: []string{v4}},
-		"ipv4 list emptied":                 {before: []string{v4, v6}, after: []string{v6}},
-		"both lists emptied":                {before: []string{v4, v6}, after: nil},
-		"unchanged":                         {before: []string{v4, v6}, after: []string{v4, v6}},
-		"ipv6 replaced":                     {before: []string{v6}, after: []string{v6b}, want: []string{"dns_ipv6"}},
-		"ipv4 replaced":                     {before: []string{v4}, after: []string{v4b}, want: []string{"dns_ipv4"}},
-		"ipv6 reordered":                    {before: []string{v6, v6b}, after: []string{v6b, v6}, want: []string{"dns_ipv6"}},
-		"ipv6 gained":                       {before: []string{v4}, after: []string{v4, v6}, want: []string{"dns_ipv6"}},
-		"ipv6 lost while ipv4 replaced":     {before: []string{v4, v6}, after: []string{v4b}, want: []string{"dns_ipv4"}},
-		"zoned ipv6 is not ipv4":            {before: []string{"fe80::1%7"}, after: []string{v4}, want: []string{"dns_ipv4"}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			old, next := runtimeBindingFixture(), runtimeBindingFixture()
-			old.DNSServers, next.DNSServers = test.before, test.after
-			changes, err := runtimeBindingChanges([]AdapterView{old}, []AdapterView{next})
-			if err != nil {
-				t.Fatal(err)
-			}
-			var fields []string
-			for _, change := range changes {
-				fields = append(fields, change.Field)
-			}
-			if !reflect.DeepEqual(fields, test.want) {
-				t.Fatal(fields, test.want)
-			}
-		})
-	}
-}
-
 // Issue #109: the list returns whenever the TUN stops, so each restart would
 // capture it again and lose it again. The session must simply keep running.
 func TestRuntimeBindingTUNHiddenDNSDoesNotRestart(t *testing.T) {
 	old := runtimeBindingFixture()
 	old.DNSServers = []string{"2001:db8::53"}
-	next := cloneRuntimeBindings([]AdapterView{old})[0]
+	next := old.Clone()
 	next.DNSServers = nil
-	service := &EngineService{runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
+	service := &EngineService{settings: config.Open(t.TempDir(), config.Autostart{}),
+		runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
 		runtimeAdapters: func() ([]AdapterView, error) { return []AdapterView{next}, nil }}
 	fail := func(context.Context) error { t.Fatal("hidden DNS restarted the session"); return nil }
 	err := service.refreshRuntimeBindings(context.Background(), runtimeBindingActions{
@@ -194,35 +158,12 @@ func TestRuntimeBindingTUNHiddenDNSDoesNotRestart(t *testing.T) {
 	}
 }
 
-func TestRuntimeBindingChangesNameTheTriggerWithoutAddresses(t *testing.T) {
-	old := runtimeBindingFixture()
-	old.Address, old.IfIndex = "192.0.2.1", 6
-	old.DNSServers = []string{"2001:db8::53"}
-	next := old
-	next.Address, next.SourceIPv6, next.IfIndex = "192.0.2.2", "", 8
-	next.DNSServers = []string{"2001:db8::54", "2001:db8::55"}
-	returning := AdapterView{ID: "eth", Name: "Ethernet", Address: "192.0.2.9", Operational: true, Selected: true}
-	changes, err := runtimeBindingChanges([]AdapterView{old}, []AdapterView{next, returning})
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []runtimeBindingChange{
-		{Adapter: "WLAN", Field: "ipv4", Before: "set", After: "set"},
-		{Adapter: "WLAN", Field: "ipv6", Before: "set", After: "empty"},
-		{Adapter: "WLAN", Field: "if_index", Before: "6", After: "8"},
-		{Adapter: "WLAN", Field: "dns_ipv6", Before: "1", After: "2"},
-		{Adapter: "Ethernet", Field: "selection", Before: "absent", After: "usable"},
-	}
-	if !reflect.DeepEqual(changes, want) {
-		t.Fatal(changes)
-	}
-}
-
 func TestRuntimeBindingRestartBudgetHoldsBackALoop(t *testing.T) {
 	old := runtimeBindingFixture()
-	next := cloneRuntimeBindings([]AdapterView{old})[0]
+	next := old.Clone()
 	next.SourceIPv6 = "2001:db8::2"
-	service := &EngineService{runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
+	service := &EngineService{settings: config.Open(t.TempDir(), config.Autostart{}),
+		runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
 		runtimeAdapters: func() ([]AdapterView, error) { return []AdapterView{next}, nil }}
 	stops, starts := 0, 0
 	actions := runtimeBindingActions{
@@ -230,7 +171,7 @@ func TestRuntimeBindingRestartBudgetHoldsBackALoop(t *testing.T) {
 		stop:   func(context.Context) error { stops++; return nil },
 		start: func(context.Context, string) error {
 			starts++
-			// Each restart captures the old value again, as a TUN-dependent field would.
+			// Distinct addresses still share the overall restart budget.
 			service.rememberRuntimeBindingsLocked("tun", []AdapterView{old}, AdapterView{})
 			return nil
 		},
@@ -241,12 +182,14 @@ func TestRuntimeBindingRestartBudgetHoldsBackALoop(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for range runtimeBindingRestartLimit {
+	for i := range runtimeBindingRestartLimit {
+		next.SourceIPv6 = "2001:db8::" + strconv.Itoa(i+2)
 		refresh()
 	}
 	if stops != runtimeBindingRestartLimit || starts != runtimeBindingRestartLimit || service.runtimeBindingNotice != "" {
 		t.Fatal("restarts within budget were blocked", stops, starts, service.runtimeBindingNotice)
 	}
+	next.SourceIPv6 = "2001:db8::99"
 	refresh()
 	if stops != runtimeBindingRestartLimit || starts != runtimeBindingRestartLimit {
 		t.Fatal("restart loop was not held back", stops, starts)
@@ -271,7 +214,8 @@ func TestRuntimeBindingRestartBudgetHoldsBackALoop(t *testing.T) {
 
 func TestRuntimeBindingRestartBudgetSparesFailedRecoveryRetries(t *testing.T) {
 	old := runtimeBindingFixture()
-	service := &EngineService{runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
+	service := &EngineService{settings: config.Open(t.TempDir(), config.Autostart{}),
+		runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
 		runtimeBindingRecovery: &runtimeBindingRecovery{},
 		runtimeAdapters:        func() ([]AdapterView, error) { return []AdapterView{old}, nil }}
 	for range runtimeBindingRestartLimit {
@@ -287,50 +231,48 @@ func TestRuntimeBindingRestartBudgetSparesFailedRecoveryRetries(t *testing.T) {
 	}
 }
 
-func TestRuntimeBindingChangeIncludesBothFamiliesIndicesAndDNS(t *testing.T) {
-	old := runtimeBindingFixture()
-	old.Address, old.IfIndex = "192.0.2.1", 6
-	for _, field := range []string{"ipv6", "ipv4", "index6", "index4", "dns", "lost_v4", "lost_v6"} {
-		t.Run(field, func(t *testing.T) {
-			next := cloneRuntimeBindings([]AdapterView{old})[0]
-			switch field {
-			case "ipv6":
-				next.SourceIPv6 = "2001:db8::2"
-			case "ipv4":
-				next.Address = "192.0.2.2"
-			case "index6":
-				next.IPv6IfIndex++
-			case "index4":
-				next.IfIndex++
-			case "dns":
-				next.DNSServers[0] = "2001:db8::53"
-			case "lost_v4":
-				next.Address = ""
-			case "lost_v6":
-				next.SourceIPv6 = ""
+func TestRuntimeBindingConflictDefersRestartUntilRequiredExitReturns(t *testing.T) {
+	for _, mode := range []string{"tun", "proxy"} {
+		t.Run(mode, func(t *testing.T) {
+			cfg, links := testLinkPlan()
+			cfg.Mode = mode
+			cfg.DNSEgressMode, cfg.DNSAdapterID = config.DNSEgressAdapter, links[1].ID
+			old := adapters.Clone(links[:2])
+			links[0].Address = "192.0.2.35"
+			current := links[:1]
+			s := &EngineService{
+				settings: testProfile(t, cfg), runtimeBindings: old, runtimeBindingMode: mode, runtimeBindingEnabled: true,
+				runtimeAdapters: func() ([]AdapterView, error) { return current, nil },
 			}
-			changed, err := runtimeBindingsChanged([]AdapterView{old}, []AdapterView{next})
-			if !changed || err != nil {
-				t.Fatal(changed, err)
+			var stops, starts int
+			actions := runtimeBindingActions{
+				status: func(context.Context) (string, error) { return "running", nil },
+				stop:   func(context.Context) error { stops++; return nil },
+				start:  func(context.Context, string) error { starts++; return nil },
+			}
+			refresh := func() {
+				t.Helper()
+				if err := s.refreshRuntimeBindings(t.Context(), actions); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if mode == "tun" {
+				for range runtimeBindingRestartLimit + 1 {
+					refresh()
+				}
+				if stops != 0 || starts != 0 || s.runtimeBindingRecovery != nil || len(s.runtimeBindingRestarts) > 0 {
+					t.Fatal("tore down a live TUN or spent its restart budget despite missing pinned egress", stops, starts)
+				}
+				if !strings.Contains(s.runtimeBindingNotice, "DNS") || !strings.Contains(s.runtimeBindingNotice, "全局默认规则") {
+					t.Fatal("missing dependencies were not explained", s.runtimeBindingNotice)
+				}
+				current = links
+			}
+			refresh()
+			if stops != 1 || starts != 1 || s.runtimeBindingNotice != "" {
+				t.Fatal("ready session did not recover", stops, starts, s.runtimeBindingNotice)
 			}
 		})
-	}
-	old.DNSServers = nil
-	next := old
-	next.Weight, next.IPv6Metric, next.Description = 5, 30, "renamed description"
-	next.DNSServers = []string{}
-	changed, err := runtimeBindingsChanged([]AdapterView{old}, []AdapterView{next, {ID: "other", SourceIPv6: "2001:db8::99"}})
-	if changed || err != nil {
-		t.Fatal("unrelated metadata or nil/empty DNS triggered recovery", changed, err)
-	}
-	if changed, err = runtimeBindingsChanged([]AdapterView{old}, nil); changed || err == nil {
-		t.Fatal("missing NIC must wait for a usable binding", changed, err)
-	}
-	peer := old
-	peer.ID, peer.Name = "peer", "peer"
-	next.SourceIPv6 = "2001:db8::2"
-	if changed, err = runtimeBindingsChanged([]AdapterView{peer, old}, []AdapterView{next}); !changed || err != nil {
-		t.Fatal("missing peer blocked recovery of the still-selected usable NIC", changed, err)
 	}
 }
 
@@ -338,9 +280,10 @@ func TestRuntimeBindingRecoveryGatesCleanupStartupAndOwnedHotspot(t *testing.T) 
 	for _, scenario := range []string{"changed", "unchanged", "missing", "scan_error", "stopped", "status_error", "stop_error", "start_error", "cancel_after_stop", "hotspot", "hotspot_error"} {
 		t.Run(scenario, func(t *testing.T) {
 			old := runtimeBindingFixture()
-			next := cloneRuntimeBindings([]AdapterView{old})[0]
+			next := old.Clone()
 			next.SourceIPv6 = "2001:db8::2"
-			service := &EngineService{runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true}
+			service := &EngineService{settings: config.Open(t.TempDir(), config.Autostart{}),
+				runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true}
 			service.runtimeAdapters = func() ([]AdapterView, error) {
 				if scenario == "scan_error" {
 					return nil, errors.New("inspection incomplete")
@@ -353,9 +296,9 @@ func TestRuntimeBindingRecoveryGatesCleanupStartupAndOwnedHotspot(t *testing.T) 
 				}
 				return []AdapterView{next}, nil
 			}
-			config := HotspotConfig{SSID: "owned", Password: "owned-secret", Band: "auto"}
+			hotspot := HotspotConfig{SSID: "owned", Password: "owned-secret", Band: "auto"}
 			if strings.HasPrefix(scenario, "hotspot") {
-				service.hotspot = &hotspotSession{config: config, status: HotspotStatus{State: "running"}}
+				service.hotspot = &hotspotSession{config: hotspot, status: HotspotStatus{State: "running"}}
 			}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -392,7 +335,7 @@ func TestRuntimeBindingRecoveryGatesCleanupStartupAndOwnedHotspot(t *testing.T) 
 					return nil
 				},
 				hotspot: func(_ context.Context, got HotspotConfig) error {
-					if got != config {
+					if got != hotspot {
 						t.Fatal("recovery changed the owned hotspot")
 					}
 					calls = append(calls, "hotspot")
@@ -478,7 +421,8 @@ func TestRuntimeBindingStopCancelsScanAndPreventsLateRestart(t *testing.T) {
 
 func TestRuntimeBindingPoolUpdateRetainsOldExplicitBindingAndCopiesDNS(t *testing.T) {
 	old := runtimeBindingFixture()
-	service := &EngineService{runtimeBindings: cloneRuntimeBindings([]AdapterView{old}), runtimeBindingEnabled: true}
+	service := &EngineService{}
+	service.rememberRuntimeBindingsLocked("tun", []AdapterView{old}, AdapterView{})
 	next, added := old, old
 	next.SourceIPv6 = "2001:db8::2"
 	added.ID, added.Name = "new", "new"
@@ -489,36 +433,15 @@ func TestRuntimeBindingPoolUpdateRetainsOldExplicitBindingAndCopiesDNS(t *testin
 	}
 }
 
-func TestRuntimeBindingReturningSelectionIgnoresUnselectedOrUnusableNICs(t *testing.T) {
-	old := runtimeBindingFixture()
-	for _, scenario := range []string{"selected", "unselected", "down", "no_address"} {
-		t.Run(scenario, func(t *testing.T) {
-			next := old
-			next.ID, next.Name = "returning", "returning"
-			switch scenario {
-			case "unselected":
-				next.Selected = false
-			case "down":
-				next.Operational = false
-			case "no_address":
-				next.SourceIPv6 = ""
-			}
-			changed, err := runtimeBindingsChanged([]AdapterView{old}, []AdapterView{old, next})
-			if err != nil || changed != (scenario == "selected") {
-				t.Fatal(changed, err)
-			}
-		})
-	}
-}
-
 func TestRuntimeBindingRetryWaitsForAddressAndPreservesHotspot(t *testing.T) {
 	old := runtimeBindingFixture()
 	next := old
 	next.SourceIPv6 = "2001:db8::2"
 	available := []AdapterView{next}
-	config := HotspotConfig{SSID: "owned", Password: "owned-secret", Band: "auto"}
-	s := &EngineService{runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
-		hotspot:         &hotspotSession{config: config, status: HotspotStatus{State: "running"}},
+	hotspot := HotspotConfig{SSID: "owned", Password: "owned-secret", Band: "auto"}
+	s := &EngineService{settings: config.Open(t.TempDir(), config.Autostart{}),
+		runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
+		hotspot:         &hotspotSession{config: hotspot, status: HotspotStatus{State: "running"}},
 		runtimeAdapters: func() ([]AdapterView, error) { return available, nil }}
 	starts, stops, restores := 0, 0, 0
 	actions := runtimeBindingActions{
@@ -534,7 +457,7 @@ func TestRuntimeBindingRetryWaitsForAddressAndPreservesHotspot(t *testing.T) {
 		},
 		hotspot: func(_ context.Context, got HotspotConfig) error {
 			restores++
-			if got != config {
+			if got != hotspot {
 				t.Fatal("lost original hotspot configuration")
 			}
 			return nil
@@ -559,9 +482,36 @@ func TestRuntimeBindingRetryWaitsForAddressAndPreservesHotspot(t *testing.T) {
 	}
 }
 
+func TestRuntimeBindingStopDuringRestartPreventsHotspotRelaunch(t *testing.T) {
+	old := runtimeBindingFixture()
+	next := old
+	next.SourceIPv6 = "2001:db8::2"
+	s := &EngineService{settings: config.Open(t.TempDir(), config.Autostart{}),
+		runtimeBindings: []AdapterView{old}, runtimeBindingMode: "tun", runtimeBindingEnabled: true,
+		hotspot:         &hotspotSession{status: HotspotStatus{State: "running"}},
+		runtimeAdapters: func() ([]AdapterView, error) { return []AdapterView{next}, nil }}
+	var finish func()
+	err := s.refreshRuntimeBindings(t.Context(), runtimeBindingActions{
+		status: func(context.Context) (string, error) { return "running", nil },
+		stop:   func(context.Context) error { return nil },
+		start: func(context.Context, string) error {
+			finish = s.hotspotLifecycle.BeginStop()
+			return nil
+		},
+		hotspot: func(context.Context, HotspotConfig) error {
+			t.Fatal("stop was overtaken by a hotspot restart")
+			return nil
+		},
+	})
+	if err != nil || finish == nil {
+		t.Fatal("aggregation should have recovered", err)
+	}
+	finish()
+}
+
 func TestRuntimeBindingStopHotspotRevokesPendingHotspotRestore(t *testing.T) {
-	config := HotspotConfig{SSID: "owned", Password: "owned-secret", Band: "auto"}
-	s := &EngineService{lifecycleGate: make(chan struct{}, 1), runtimeBindingRecovery: &runtimeBindingRecovery{hotspot: &config}}
+	hotspot := HotspotConfig{SSID: "owned", Password: "owned-secret", Band: "auto"}
+	s := &EngineService{lifecycleGate: make(chan struct{}, 1), runtimeBindingRecovery: &runtimeBindingRecovery{hotspot: &hotspot}}
 	if _, err := s.StopHotspot(); err != nil {
 		t.Fatal(err)
 	}

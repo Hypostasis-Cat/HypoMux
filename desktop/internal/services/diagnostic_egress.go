@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -13,6 +14,7 @@ import (
 type diagnosticEgressResult struct {
 	TCP, TLS bool
 	Detail   string
+	Reason   string
 }
 
 type diagnosticTLSTarget struct{ Address, Host string }
@@ -24,7 +26,7 @@ func probeDiagnosticTLS(ctx context.Context, target diagnosticTLSTarget,
 ) diagnosticEgressResult {
 	conn, err := dial(ctx, target.Address)
 	if err != nil {
-		return diagnosticEgressResult{Detail: fmt.Sprintf("%s TCP: %v", target.Address, err)}
+		return diagnosticEgressResult{Reason: diagnosticDialFailure(err), Detail: fmt.Sprintf("%s TCP: %v", target.Address, err)}
 	}
 	defer conn.Close()
 	result := diagnosticEgressResult{TCP: true}
@@ -35,6 +37,14 @@ func probeDiagnosticTLS(ctx context.Context, target diagnosticTLSTarget,
 	tlsConfig.ServerName = target.Host
 	secure := tls.Client(conn, tlsConfig)
 	if err := secure.HandshakeContext(ctx); err != nil {
+		if errors.Is(err, context.DeadlineExceeded) {
+			result.Reason = "tls_timeout"
+		} else {
+			var certError *tls.CertificateVerificationError
+			if errors.As(err, &certError) {
+				result.Reason = "tls_certificate"
+			}
+		}
 		result.Detail = fmt.Sprintf("%s via %s TCP OK; TLS %s: %v", target.Address, conn.LocalAddr(), target.Host, err)
 		return result
 	}
@@ -64,6 +74,12 @@ func probeDiagnosticTargets(ctx context.Context, targets []diagnosticTLSTarget,
 		}
 		wg.Wait()
 		for _, outcome := range outcomes {
+			// Report a single cause only if every attempt agrees.
+			if len(evidence) == 0 {
+				result.Reason = outcome.Reason
+			} else if result.Reason != outcome.Reason {
+				result.Reason = ""
+			}
 			result.TCP = result.TCP || outcome.TCP
 			result.TLS = result.TLS || outcome.TLS
 			evidence = append(evidence, fmt.Sprintf("#%d %s", round+1, outcome.Detail))

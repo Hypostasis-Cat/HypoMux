@@ -127,6 +127,24 @@ func TestEvictAndCommit(t *testing.T) {
 	}
 }
 
+func TestDomainMaintenanceSkipsBusyAndReplacedSessions(t *testing.T) {
+	records := newBlockedDomainTestService(t, false)
+	s := &EngineService{
+		settings: records.settings, blockedDomains: records, lifecycleGate: make(chan struct{}, 1),
+		runtimeGeneration: 3, runtimeBindingEnabled: true,
+	}
+	token := records.runtimeSampleToken()
+	expires := records.now().Add(time.Hour)
+	sample := quarantineTelemetry(nil, expires, "one.example.com")
+	s.lifecycleGate <- struct{}{}
+	s.reconcileQuarantines(context.Background(), 3, token, nil, sample)
+	<-s.lifecycleGate
+	s.reconcileQuarantines(context.Background(), 2, token, nil, sample)
+	requireBlockedDomainRecords(t, records, nil)
+	s.reconcileQuarantines(context.Background(), 3, token, nil, sample)
+	requireBlockedDomainRecords(t, records, map[string]time.Time{"WLAN/one.example.com": expires})
+}
+
 func TestEvictDomainQuarantinesReportsBusyLifecycle(t *testing.T) {
 	if testing.Short() {
 		t.Skip("waits for the lifecycle timeout")

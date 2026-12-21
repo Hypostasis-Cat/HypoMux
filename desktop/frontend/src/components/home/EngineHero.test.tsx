@@ -20,6 +20,7 @@ const props: ComponentProps<typeof EngineHero> = {
 };
 
 const options: ComponentProps<typeof SessionOptions> = {
+  control: "mode",
   mode: "proxy",
   phase: "stopped",
   transitioning: false,
@@ -36,7 +37,7 @@ afterEach(cleanup);
 describe("connection controls", () => {
   it("shows the proxy scope and locks mode changes while preserving stop and strategy edits", () => {
     const { rerender } = render(<><EngineHero {...props} /><SessionOptions {...options} /></>);
-    const mode = screen.getByRole("combobox", { name: "Aggregation mode" }) as HTMLButtonElement;
+    const mode = screen.getByRole("button", { name: /Aggregation mode$/ }) as HTMLButtonElement;
     expect(mode.disabled).toBe(false);
     expect(mode.textContent).toContain("Local proxy");
     expect(screen.getByText(/Local proxy ports only/)).toBeTruthy();
@@ -47,10 +48,12 @@ describe("connection controls", () => {
     expect(screen.getByRole("button", { name: "Stop network service" })).toBeTruthy();
   });
 
-  it("moves from the link diagram to real samples and lets the keyboard inspect either end", () => {
+  it("shows real samples first, switches views and lets the keyboard inspect either end", () => {
     const history = [1, 2, 3].map(n => ({ at: new Date(n * 1000).toISOString(), download_bps: n * 1024, upload_bps: 17, links: {} }));
     const { container } = render(<EngineHero {...props} phase="running" history={history} />);
-    expect(container.querySelectorAll(".stack-port")).toHaveLength(1);
+    expect(screen.getByRole("slider", { name: "Traffic history" })).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Hide history" }));
+    expect(container.querySelectorAll(".route-ports .stack-port")).toHaveLength(1);
     expect(screen.queryByRole("slider")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Traffic history" }));
     const plot = screen.getByRole("slider", { name: "Traffic history" });
@@ -65,11 +68,35 @@ describe("connection controls", () => {
     expect(screen.queryByRole("slider")).toBeNull();
   });
 
+  it.each([
+    ["ipv6", "Reconnecting after an IPv6 change…"],
+    ["dns", "Reconnecting after a DNS change…"],
+    ["waiting", "Waiting for a selected link…"],
+    ["retry", "Reconnection failed. Retrying soon…"],
+  ] as const)("explains %s and keeps automatic recovery cancellable with no available links", (binding, message) => {
+    const onToggle = vi.fn();
+    render(<EngineHero {...props} phase="starting" links={[]} transitioning bindingRefresh={binding} onToggle={onToggle} />);
+    expect(screen.getByText(message).getAttribute("aria-live")).toBe("polite");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel reconnection" }));
+    expect(onToggle).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Start network service" })).toBeNull();
+  });
+
   it("lets a user cancel startup but locks an in-flight stop", () => {
     const { rerender } = render(<EngineHero {...props} phase="starting" transitioning />);
     expect((screen.getByRole("button", { name: "Cancel start" }) as HTMLButtonElement).disabled).toBe(false);
     rerender(<EngineHero {...props} phase="stopping" transitioning />);
     expect((screen.getByRole("button", { name: "Stopping" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("enables cleanup without a selected adapter and preserves normal startup failure actions", () => {
+    const { rerender } = render(<EngineHero {...props} phase="failed" cleanupPending links={[]} />);
+    expect(screen.getByText("Recovery needed")).toBeTruthy();
+    const retry = screen.getByRole("button", { name: "Retry network cleanup" }) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    expect(screen.queryByText("Enable a link to start")).toBeNull();
+    rerender(<EngineHero {...props} phase="failed" />);
+    expect(screen.getByRole("button", { name: "Start network service" })).toBeTruthy();
   });
 
   it("keeps a stale active connection stoppable and does not invent traffic", () => {

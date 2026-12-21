@@ -13,7 +13,10 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
 )
 
 type clashAPIConfig struct {
@@ -34,7 +37,37 @@ type dnsResolveResult struct {
 	Cached       bool     `json:"cached"`
 }
 
+// tunRulePlan is local to one start attempt. The IPv4 fallback changes only
+// address-family data. It must use the exact rules and DNS behavior of the
+// primary plan, without compiling or publishing a second time.
+type tunRulePlan struct {
+	publisher *rulepublish.Publisher
+	validate  func() error
+	prepared  *routing.Plan
+}
+
+func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string) (routing.Plan, error) {
+	if p == nil {
+		p = &tunRulePlan{publisher: rulepublish.New(settingsDirectory(), nil)}
+	}
+	if p.prepared != nil {
+		if p.validate != nil {
+			if err := p.validate(); err != nil {
+				return routing.Plan{}, err
+			}
+		}
+		return *p.prepared, nil
+	}
+	plan, err := p.publisher.WritePlan(rules, sets, outbounds, policy, p.validate)
+	if err != nil {
+		return routing.Plan{}, err
+	}
+	p.prepared = &plan
+	return plan, nil
+}
+
 type tunConfigOptions struct {
+	Rules           *tunRulePlan
 	DefaultOutbound string
 	ForceStart      bool
 	IPv4Address     string
@@ -48,7 +81,7 @@ type tunConfigOptions struct {
 	// RuleSets are the subscribed external lists. They travel in the options
 	// struct rather than the parameter list so the pinned-config call sites keep
 	// their shape; only the sets that already have a published file matter here.
-	RuleSets []RuleSet
+	RuleSets []routing.RuleSet
 	// Executable is used by compatibility tests; production resolves the
 	// bundled runtime asset through the trusted installation layout.
 	Executable string
@@ -64,7 +97,7 @@ func writeSingBoxConfig(
 	endpoints map[string]string,
 	dnsAdapter AdapterView,
 	dnsResult dnsResolveResult,
-	rules []RoutingRule,
+	rules []routing.Rule,
 	compatibility compatibilityPlan,
 	strictRoute bool,
 ) (string, string, clashAPIConfig, error) {
@@ -82,12 +115,12 @@ func writeSingBoxConfigWithOptions(
 	endpoints map[string]string,
 	dnsAdapter AdapterView,
 	dnsResult dnsResolveResult,
-	rules []RoutingRule,
+	rules []routing.Rule,
 	compatibility compatibilityPlan,
 	strictRoute bool,
 	options tunConfigOptions,
 ) (string, string, clashAPIConfig, error) {
-	defaultOutbound, err := normalizeDefaultOutbound(options.DefaultOutbound)
+	defaultOutbound, err := config.NormalizeDefaultOutbound(options.DefaultOutbound)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -96,7 +129,7 @@ func writeSingBoxConfigWithOptions(
 			return "", "", clashAPIConfig{}, fmt.Errorf("全局默认规则的网卡出口不可用：%w", err)
 		}
 	}
-	stack, err := normalizeTunStack(options.Stack)
+	stack, err := config.NormalizeTUNStack(options.Stack)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -147,20 +180,20 @@ func writeSingBoxConfigWithOptions(
 		}
 	}
 	// Reserve reject rule-sets even when empty so blocking can be hot-reloaded.
-	ruleSetOutbounds := []string{"aggregation", "direct", OutboundReject}
+	ruleSetOutbounds := []string{"aggregation", "direct", routing.OutboundReject}
 	var nicTargets []string
 	for name := range endpoints {
 		if strings.HasPrefix(name, "nic_") {
 			nicTargets = append(nicTargets, name)
 		}
 	}
-	usesFakeIP := tunDNSNeedsFakeIP(dnsPolicy, rules, options.RuleSets)
 	sort.Strings(nicTargets)
 	ruleSetOutbounds = append(ruleSetOutbounds, nicTargets...)
-	ruleSetPlan, err := writeSingBoxRuleSetPlan(rules, options.RuleSets, ruleSetOutbounds, usesFakeIP)
+	ruleSetPlan, err := options.Rules.prepare(rules, options.RuleSets, ruleSetOutbounds, dnsPolicy)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
+	usesFakeIP := ruleSetPlan.UsesFakeIP
 	routeRules := []any{
 		map[string]any{"action": "sniff", "timeout": "300ms"},
 		map[string]any{"process_path": processPaths, "outbound": "system-direct"},
@@ -198,7 +231,7 @@ func writeSingBoxConfigWithOptions(
 	routeRules = append(routeRules, ruleSetPlan.UserRouteRules...)
 	// Reject is a terminal action, not an outbound tag. Keep it after every
 	// explicit rule so only unmatched traffic is blocked.
-	if defaultOutbound == OutboundReject {
+	if defaultOutbound == routing.OutboundReject {
 		routeRules = append(routeRules, map[string]any{"action": "reject"})
 		defaultOutbound = "aggregation" // Unreachable fallback required by route.final.
 	}
@@ -280,7 +313,7 @@ func writeSingBoxConfigWithOptions(
 		for _, result := range options.DNSUpstreams {
 			exclusions = append(exclusions, dnsBootstrapRouteExclusions(result)...)
 		}
-		tunInbound["route_exclude_address"] = uniqueNonEmpty(exclusions)
+		tunInbound["route_exclude_address"] = config.UniqueNonEmpty(exclusions)
 	}
 	// Keep the database outside runtime: config staging, IPv4 fallback and
 	// sidecar restarts must all reuse the same persistent FakeIP/rule-set store.
@@ -366,7 +399,7 @@ func boundSystemDirectOutbound(adapter AdapterView) map[string]any {
 // never a global IP priority layer. Both overrides and the compatibility bypass
 // yield to explicit process/domain rules, including rules added by hot reload.
 // DNS interception is placed before this block by the caller.
-func singBoxCompatibilityRouteRules(compatibility compatibilityPlan, plan singBoxRuleSetPlan) []any {
+func singBoxCompatibilityRouteRules(compatibility compatibilityPlan, plan routing.Plan) []any {
 	processes := []any{}
 	if len(compatibility.ProcessPaths) > 0 {
 		processes = append(processes, map[string]any{"process_path": compatibility.ProcessPaths})
@@ -442,18 +475,6 @@ func normalizeTunDNSPolicy(value string) string {
 		return "auto"
 	}
 	return value
-}
-
-func normalizeTunStack(value string) (string, error) {
-	value = strings.ToLower(strings.TrimSpace(value))
-	switch value {
-	case "":
-		return "system", nil
-	case "system", "mixed", "gvisor":
-		return value, nil
-	default:
-		return "", fmt.Errorf("不支持的 TUN 协议栈：%s（可选 system、mixed、gvisor）", value)
-	}
 }
 
 func buildDNSUpstreamForPolicy(
@@ -532,20 +553,6 @@ func buildDNSUpstream(adapter AdapterView, result dnsResolveResult) (map[string]
 		upstream["inet6_bind_address"] = adapter.SourceIPv6
 	}
 	return upstream, nil
-}
-
-func tunDNSNeedsFakeIP(policy string, rules []RoutingRule, sets []RuleSet) bool {
-	if policy != "off" && policy != "system" {
-		return true
-	}
-	for _, rule := range rules {
-		if !rule.Disabled && rule.MatchType == MatchDomain {
-			return true
-		}
-	}
-	// A subscribed list only matches domains, and only once it has actually been
-	// fetched; an un-fetched set is not referenced and must not force FakeIP.
-	return len(liveExternalRuleSets(ruleSetDirectory(), sets)) > 0
 }
 
 func dnsBootstrapRouteExclusions(result dnsResolveResult) []string {

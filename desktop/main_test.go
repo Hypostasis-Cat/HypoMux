@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
 
@@ -58,7 +59,7 @@ func TestPrivilegeNormalizationPrecedesDesktopSideEffects(t *testing.T) {
 		t.Fatal("desktop entry point does not exit after a successful standard-permission relaunch")
 	}
 	for _, sideEffect := range []string{
-		"control.Listen()",
+		"controlapi.Listen()",
 		"agent.New(",
 	} {
 		sideEffectAt := strings.Index(source, sideEffect)
@@ -85,7 +86,7 @@ func TestOrdinaryStartupDoesNotRunDestructiveRecovery(t *testing.T) {
 			t.Fatalf("ordinary desktop startup still contains destructive recovery %q", forbidden)
 		}
 	}
-	if !strings.Contains(source, "control.Listen()") || !strings.Contains(source, "storage.Claim()") {
+	if !strings.Contains(source, "controlapi.Listen()") || !strings.Contains(source, "storage.Claim()") {
 		t.Fatal("desktop startup lost its single-instance boundary")
 	}
 }
@@ -138,7 +139,7 @@ func TestHasArgument(t *testing.T) {
 }
 
 func TestRunAutoStartAccelerationUpdatesTrayStatus(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Mode = "proxy"
 	statuses := make([]string, 0, 2)
 	err := runAutoStartAcceleration(
@@ -180,7 +181,7 @@ func TestRunAutoStartAccelerationUpdatesTrayStatus(t *testing.T) {
 }
 
 func TestRunAutoStartAccelerationWaitsForAdapters(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Mode = "tun"
 	ready := false
 	started := false
@@ -213,7 +214,7 @@ func TestRunAutoStartAccelerationWaitsForAdapters(t *testing.T) {
 }
 
 func TestRunAutoStartAccelerationReadinessTimeoutDoesNotStart(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Mode = "proxy"
 	expected := context.DeadlineExceeded
 	started := false
@@ -276,7 +277,7 @@ func TestWaitForSelectedAdaptersReportsMissingAdaptersAtDeadline(t *testing.T) {
 }
 
 func TestShouldAutoStartAcceleration(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Autostart = true
 	settings.AutoStartEngine = true
 	if !shouldAutoStartAcceleration(true, settings) {
@@ -336,7 +337,7 @@ func TestBootWiFiCancellationDoesNotContinueWaiting(t *testing.T) {
 }
 
 func TestPrepareBootWiFiHonorsLivePreferences(t *testing.T) {
-	expected := services.DefaultSettings()
+	expected := config.Defaults()
 	expected.Autostart, expected.AutoStartEngine = true, true
 	expected.SelectedAdapterIDs = []string{"WLAN"}
 	current := expected

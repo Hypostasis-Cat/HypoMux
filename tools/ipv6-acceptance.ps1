@@ -12,10 +12,12 @@ param(
     [string]$NAT64UDP = '223.5.5.5:53',
     [string]$NAT64ServerName = 'dns.alidns.com',
     [string]$IPv4OnlyDomain,
+    [ValidateRange(0, 300)][int]$WaitForSourceSeconds = 0,
     [string]$Output = '.go-cache-local/ipv6-network-acceptance.json'
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'qualification/ipv6-source.ps1')
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $reportPath = [IO.Path]::GetFullPath($(if ([IO.Path]::IsPathRooted($Output)) { $Output } else { Join-Path $projectRoot $Output }))
 $report = [ordered]@{
@@ -29,30 +31,49 @@ $report = [ordered]@{
 $exitCode = 2
 $previousConfig = $env:HYPOMUX_IPV6_ACCEPTANCE_CONFIG
 try {
-    $eligible = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
-        $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' -and
-        (($Adapter -and $_.Name -eq $Adapter) -or (-not $Adapter -and $_.NetworkInterfaceType -in @('Ethernet', 'Wireless80211')))
-    })
-    $chosen = $null; $source = $null
-    foreach ($candidate in $eligible) {
-        $properties = $candidate.GetIPProperties()
-        $sources = @($properties.UnicastAddresses | Where-Object {
-            $_.Address.AddressFamily -eq 'InterNetworkV6' -and -not $_.Address.IsIPv6LinkLocal -and
-            -not $_.Address.IsIPv6Multicast -and -not [Net.IPAddress]::IsLoopback($_.Address) -and
-            $_.DuplicateAddressDetectionState -eq 'Preferred' -and $_.AddressPreferredLifetime -gt 0 -and $_.AddressValidLifetime -gt 0
-        } | Sort-Object {
-            # Match the Desktop's public/stable source preference.
-            $priority = 0
-            if (($_.Address.GetAddressBytes()[0] -band 0xfe) -eq 0xfc) { $priority += 2 }
-            if ($_.SuffixOrigin -eq [Net.NetworkInformation.SuffixOrigin]::Random) { $priority++ }
-            $priority
-        }, { $_.Address.ToString() })
-        if ($sources.Count -gt 0) { $chosen = $candidate; $source = $sources[0].Address.ToString(); break }
-    }
+    $watch = [Diagnostics.Stopwatch]::StartNew()
+    $chosen = $null
+    $source = $null
+    $properties = $null
+    do {
+        $candidates = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object {
+            $_.NetworkInterfaceType -ne 'Loopback' -and
+            (($Adapter -and $_.Name -eq $Adapter) -or (-not $Adapter -and $_.NetworkInterfaceType -in @('Ethernet', 'Wireless80211')))
+        })
+        $checks = @()
+        foreach ($candidate in $candidates) {
+            if ($candidate.OperationalStatus -ne 'Up') {
+                $checks += @{ adapter = $candidate.Name; state = 'disconnected' }
+                continue
+            }
+            $properties = $candidate.GetIPProperties()
+            $selection = Get-HypoMuxIPv6Source -Properties $properties
+            $checks += $selection.Evidence + @{ adapter = $candidate.Name }
+            if ($selection.Source) {
+                $chosen = $candidate
+                $source = $selection.Source
+                break
+            }
+        }
+        if ($null -ne $chosen -or $watch.Elapsed.TotalSeconds -ge $WaitForSourceSeconds) { break }
+        Start-Sleep -Milliseconds 500
+    } while ($true)
+    $report.source_checks = $checks
+    $report.source_wait_ms = $watch.ElapsedMilliseconds
     if ($null -eq $chosen) {
-        $report.reason = 'No selected active interface has a preferred, non-link-local IPv6 source; IPv4 and Teredo do not satisfy this prerequisite.'
+        $report.reason = if ($checks.Count -eq 0) { 'No matching network interface was found.' }
+            elseif ($checks.Count -gt 1) { 'No usable IPv6 source was found. See source_checks for each adapter.' }
+            else {
+                switch ($checks[0].state) {
+                    'disconnected' { 'The selected interface is disconnected.' }
+                    'expired' { 'The IPv6 source addresses have expired or have zero preferred lifetime. Wait for a new prefix.' }
+                    'not_preferred' { 'No IPv6 source has reached the Preferred state.' }
+                    'skip_as_source' { 'Windows has marked every available IPv6 source SkipAsSource.' }
+                    'ula_without_gateway' { 'Only private IPv6 addresses without an IPv6 gateway are available.' }
+                    default { 'No preferred, non-link-local IPv6 source is available.' }
+                }
+            }
     } else {
-        $properties = $chosen.GetIPProperties()
         $index6 = $properties.GetIPv6Properties().Index
         $servers = @($DNSServers)
         if ($servers.Count -eq 0) {
@@ -85,7 +106,19 @@ try {
                 $state = if ($finished.Count -eq 0) { 'missing' } else { $finished[-1].Action }
                 @{ name = $testName; status = $state; evidence = @($events | Where-Object { $_.PSObject.Properties['Test'] -and $_.Test -eq $testName -and $_.PSObject.Properties['Output'] } | ForEach-Object { $_.Output.TrimEnd() }) }
             })
-            if ($goExit -eq 0 -and @($report.tests | Where-Object { $_.status -ne 'pass' }).Count -eq 0) {
+            # Do not certify a result against a stale source after a reconnect.
+            $current = [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+                Where-Object { $_.Id -eq $chosen.Id -and $_.OperationalStatus -eq 'Up' } | Select-Object -First 1
+            $unchanged = $false
+            if ($null -ne $current) {
+                $after = $current.GetIPProperties()
+                $now = Get-HypoMuxIPv6Source -Properties $after
+                $unchanged = $now.Source -eq $source -and $after.GetIPv6Properties().Index -eq $index6
+            }
+            $report.source_unchanged = $unchanged
+            if (-not $unchanged) {
+                $report.reason = 'Adapter or preferred IPv6 binding changed during verification. Rerun on a stable link.'
+            } elseif ($goExit -eq 0 -and @($report.tests | Where-Object { $_.status -ne 'pass' }).Count -eq 0) {
                 $report.network_status = 'passed'; $exitCode = 0
                 $report.reason = 'Requested public network checks passed; system matrix is still required for full acceptance.'
             } else {
