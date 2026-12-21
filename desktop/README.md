@@ -137,6 +137,8 @@ Windows 测试覆盖三种栈的内置 sing-box 配置检查，以及仅绑定�
 
 ## Windows 生产构建
 
+更换品牌图标时，更新 `frontend/static/brand.svg`，将同一图形导出为透明正方形 PNG 存入 `build/appicon.png`。在 `desktop` 目录执行 `wails3 task common:generate:icons -f`，同步 Windows、前端和仓库说明页使用的三份 ICO。用 `go test ./build` 检查图标尺寸与副本。原生 Windows 打包直接使用提交的 `build/windows/icon.ico`，托盘从 Agent 的可执行文件读取小图标。
+
 ```powershell
 wails3 task windows:build
 ```

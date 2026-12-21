@@ -164,15 +164,21 @@ tasks:
 
 
   generate:icons:
-    summary: Generates the Windows icon from the source image
+    summary: Generates Windows, frontend and README icons from the application PNG
     run: once
     dir: build
     sources:
       - "appicon.png"
     generates:
       - "windows/icon.ico"
+      - "../frontend/static/support/icon.ico"
+      - "../../support/icon.ico"
     cmds:
-      - '"{{.WAILS3}}" generate icons -input appicon.png -windowsfilename windows/icon.ico -macfilename='
+      - '"{{.WAILS3}}" generate icons -input appicon.png -windowsfilename windows/icon.ico -macfilename= -sizes 256,128,96,80,64,48,40,32,24,20,16'
+      - cmd: powershell -NoProfile -Command "Copy-Item -LiteralPath 'windows/icon.ico' -Destination '../frontend/static/support/icon.ico' -ErrorAction Stop; Copy-Item -LiteralPath 'windows/icon.ico' -Destination '../../support/icon.ico' -ErrorAction Stop"
+        platforms: [windows]
+      - cmd: cp windows/icon.ico ../frontend/static/support/icon.ico && cp windows/icon.ico ../../support/icon.ico
+        platforms: [linux, darwin]
 
   dev:frontend:
     summary: Runs the frontend in development mode
