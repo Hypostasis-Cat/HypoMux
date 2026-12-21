@@ -1,0 +1,211 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+)
+
+// Version 1 projects Agent replies into CLI-owned fields.
+type output struct {
+	Schema      int            `json:"schemaVersion"`
+	Status      string         `json:"status"`
+	AgentID     string         `json:"agentID,omitempty"`
+	OperationID string         `json:"operationID,omitempty"`
+	Acceptance  string         `json:"acceptance,omitempty"`
+	Reconnected bool           `json:"reconnected,omitempty"`
+	Skipped     uint64         `json:"skippedSequences,omitempty,string"`
+	Data        any            `json:"data,omitempty"`
+	Error       *control.Error `json:"error,omitempty"`
+}
+
+type capabilities struct {
+	control.Hello
+	Commands []string `json:"commands"`
+}
+
+type statusData struct {
+	CleanupPending bool      `json:"cleanup_pending,omitempty"`
+	Sequence       uint64    `json:"sequence,omitempty,string"`
+	Phase          string    `json:"phase"`
+	Mode           string    `json:"mode"`
+	Strategy       string    `json:"strategy"`
+	Connected      bool      `json:"core_connected"`
+	Stale          bool      `json:"stale"`
+	Download       float64   `json:"download_bps"`
+	Upload         float64   `json:"upload_bps"`
+	Connections    int       `json:"connections"`
+	SessionBytes   int64     `json:"session_bytes,string"`
+	SampledAt      time.Time `json:"sampled_at"`
+}
+
+type linkData struct {
+	ID          string  `json:"id"`
+	Kind        string  `json:"kind"`
+	Allowed     bool    `json:"allowed"`
+	Selected    bool    `json:"selected"`
+	Weight      int     `json:"weight"`
+	Download    float64 `json:"download_bps"`
+	Upload      float64 `json:"upload_bps"`
+	Connections int     `json:"connections"`
+}
+
+type schedulingResult struct {
+	Strategy string `json:"strategy"`
+}
+
+type schedulingPreview struct {
+	schedulingResult
+	Current             string `json:"current"`
+	RequiresApproval    bool   `json:"requires_approval"`
+	ExistingConnections string `json:"existing_connections"`
+}
+
+func failed(err error, code string) output {
+	var detail *control.Error
+	if !errors.As(err, &detail) {
+		if err == nil {
+			err = errors.New("后台未返回操作回执")
+		}
+		detail = control.Failure(code, err.Error())
+	}
+	return output{Status: "failed", Error: detail}
+}
+
+func timedOut(err error) bool {
+	var timeout net.Error
+	return errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &timeout) && timeout.Timeout())
+}
+
+func connectionFailure(err error) output {
+	switch {
+	case errors.Is(err, agentclient.ErrAgentAbsent):
+		return failed(err, "offline")
+	case timedOut(err):
+		return failed(err, "timeout")
+	case errors.Is(err, agentclient.ErrInterrupted):
+		return failed(fmt.Errorf("%w。请确认 CLI 使用安装目录中的原始文件名，且与后台位于同一登录会话", err), "transport")
+	default:
+		return failed(err, "execution")
+	}
+}
+
+func pending(op control.Operation, agentID, id string, cause error) output {
+	res := output{Status: "unknown", AgentID: agentID, OperationID: id, Acceptance: "unknown"}
+	message := "提交结果待确认。先查询原操作，查不到时核对当前网络状态"
+	if op.State == "running" {
+		res.Status, res.Acceptance = "running", "accepted"
+		message = "后台已接受操作，尚无最终结果。请查询原操作"
+	}
+	var detail *control.Error
+	if errors.As(cause, &detail) {
+		message += "。原因：" + detail.Message
+	}
+	res.Error = control.Failure("pending", message)
+	return res
+}
+
+func operationOutput(op control.Operation, agentID string) output {
+	res := output{Status: op.State, AgentID: agentID, OperationID: op.ID, Acceptance: "accepted", Error: op.Error}
+	if op.State != "succeeded" {
+		return res
+	}
+	var err error
+	switch op.Method {
+	case "network.start", "network.stop":
+		res.Data, err = decode[statusData](op.Result)
+	case "scheduling.set":
+		res.Data, err = decode[schedulingResult](op.Result)
+	default:
+		err = errors.New("后台返回了未知的操作类型")
+	}
+	if err != nil {
+		res.Error = control.Failure("protocol", err.Error())
+		res.Data = nil
+	}
+	return res
+}
+
+func exitCode(e *control.Error) int {
+	if e == nil {
+		return 0
+	}
+	switch e.Code {
+	case "invalid", "version":
+		return 2
+	case "offline":
+		return 3
+	case "forbidden", "denied", "approval_required", "peer":
+		return 4
+	case "conflict", "busy", "stale", "closing", "unknown":
+		return 5
+	case "pending":
+		return 6
+	case "cleanup":
+		return 8
+	default:
+		return 7
+	}
+}
+
+func report(w, errOut io.Writer, o options, res output) int {
+	res.Schema = 1
+	code := exitCode(res.Error)
+	if o.json {
+		if err := json.NewEncoder(w).Encode(res); err != nil {
+			return 7
+		}
+		return code
+	}
+	if res.Error != nil {
+		if _, err := fmt.Fprintln(errOut, res.Error.Message); err != nil {
+			return 7
+		}
+		if res.OperationID != "" {
+			if _, err := fmt.Fprintf(errOut, "%s · 操作 ID %s · Agent ID %s\n", res.Status, res.OperationID, res.AgentID); err != nil {
+				return 7
+			}
+		}
+		return code
+	}
+	if res.OperationID != "" {
+		if _, err := fmt.Fprintf(w, "%s · 操作 ID %s · Agent ID %s\n", res.Status, res.OperationID, res.AgentID); err != nil {
+			return 7
+		}
+	}
+	if res.Data == nil {
+		return code
+	}
+	if data, ok := res.Data.(statusData); ok && res.OperationID == "" {
+		notice := ""
+		if data.Stale {
+			notice += " · 数据已过期"
+		}
+		if data.CleanupPending {
+			notice += " · 网络需要清理"
+		}
+		if res.Reconnected {
+			notice += " · 已重新连接后台"
+		}
+		if res.Skipped != 0 {
+			notice += fmt.Sprintf(" · 跳过 %d 个状态序号", res.Skipped)
+		}
+		if _, err := fmt.Fprintf(w, "%s · %s · %s   ↓ %.2f MB/s   ↑ %.2f MB/s   %d 个连接%s\n", data.Phase, data.Mode, data.Strategy, data.Download/1e6, data.Upload/1e6, data.Connections, notice); err != nil {
+			return 7
+		}
+		return code
+	}
+	printer := json.NewEncoder(w)
+	printer.SetIndent("", "  ")
+	if err := printer.Encode(res.Data); err != nil {
+		return 7
+	}
+	return code
+}

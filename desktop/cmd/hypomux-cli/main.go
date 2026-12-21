@@ -1,5 +1,4 @@
-// hypomux-cli is a short-lived local Agent client. It never starts a Core,
-// reads user settings from disk, or obtains network privileges.
+// hypomux-cli is a short-lived local Agent client.
 package main
 
 import (
@@ -11,279 +10,214 @@ import (
 	"os"
 	"os/signal"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
 
-const usage = `HypoMux CLI
-  hypomux-cli agent start                       启动后台，不自动接管网络
-  hypomux-cli status                            查看聚合和速率
-  hypomux-cli capabilities                      查看当前可用操作
-  hypomux-cli adapters list                     查看链路
-  hypomux-cli traffic watch                     持续显示流量
-  hypomux-cli start | stop [--wait]             申请启停聚合
-  hypomux-cli scheduling set --strategy NAME    修改新连接调度策略
-  hypomux-cli operation get ID [--wait]         查询操作结果
-
-选项
-  --json        标准输出仅写 JSON，持续模式每行一个对象
-  --wait        等待操作完成，超时不取消已接受的操作
-  --timeout 30s 等待上限，支持 ms、s、m
-  --dry-run     仅预览调度变更，不发出写请求
-
-策略  round-robin | weighted | latency-first | adaptive-throughput
-外部写操作需由本机用户确认。退出码 0 成功，2 参数错误，3 后台不可用，
-4 拒绝，5 冲突，6 仍在等待，7 执行失败，8 需要清理。
-`
-
-type options struct {
-	json, wait, dry bool
-	timeout         time.Duration
-	method          string
-	args            []any
-	watch, task     bool
+type backend struct {
+	connect func(context.Context) (agentclient.Application, control.Hello, error)
+	start   func(context.Context) (<-chan error, error)
 }
 
-func parse(args []string) (options, error) {
-	o := options{timeout: 2 * time.Minute}
-	var words []string
-	strategy := ""
-	for i := 0; i < len(args); i++ {
-		switch args[i] {
-		case "--json":
-			o.json = true
-		case "--wait":
-			o.wait = true
-		case "--dry-run":
-			o.dry = true
-		case "--timeout", "--strategy":
-			flag := args[i]
-			i++
-			if i == len(args) {
-				return o, fmt.Errorf("%s 缺少参数", flag)
+func (b backend) connectCLI(ctx context.Context) (agentclient.Application, control.Hello, error) {
+	app, hello, err := b.connect(ctx)
+	if err == nil && hello.Role != control.CLI {
+		err = control.Failure("peer", "后台未将此程序识别为 HypoMux CLI")
+	}
+	return app, hello, err
+}
+
+// awaitAgent waits within the caller's budget after a launch or a watch
+// disconnect. A clean child exit can mean a concurrent launch won the pipe.
+func (b backend) awaitAgent(ctx context.Context, exited <-chan error) (agentclient.Application, control.Hello, error) {
+	var lastErr error
+	for {
+		if err := ctx.Err(); err != nil {
+			if errors.Is(err, context.DeadlineExceeded) && lastErr != nil {
+				err = lastErr
 			}
-			if flag == "--timeout" {
-				d, err := time.ParseDuration(args[i])
-				if err != nil || d <= 0 || d > 10*time.Minute {
-					return o, errors.New("等待时间必须大于 0 且不超过 10 分钟")
-				}
-				o.timeout = d
-			} else {
-				strategy = args[i]
-			}
-		default:
-			words = append(words, args[i])
+			return agentclient.Application{}, control.Hello{}, err
 		}
-	}
-	if len(words) == 3 && words[0] == "operation" && words[1] == "get" && len(words[2]) <= 96 && words[2] != "" {
-		o.method = "operation.get"
-		o.args = []any{words[2], o.wait}
-	} else {
-		switch strings.Join(words, " ") {
-		case "", "help", "--help", "-h":
-			o.method = "help"
-		case "capabilities":
-			o.method = "hello"
-		case "agent start":
-			o.method = "agent.start"
-		case "status":
-			o.method = "status"
-		case "adapters list":
-			o.method = "links"
-		case "traffic watch":
-			o.method = "status"
-			o.watch = true
-		case "start", "stop":
-			o.method = "network." + words[0]
-			o.task = true
-		case "scheduling set":
-			if !slices.Contains([]string{"round-robin", "weighted", "latency-first", "adaptive-throughput"}, strategy) {
-				return o, errors.New("请提供有效的 --strategy")
+		select {
+		case err := <-exited:
+			if err != nil {
+				return agentclient.Application{}, control.Hello{}, fmt.Errorf("后台进程退出：%w", err)
 			}
-			o.method = "scheduling.set"
-			o.task = !o.dry
-			o.args = []any{strategy, o.dry}
+			exited = nil
 		default:
-			return o, errors.New("无效命令，请使用 hypomux-cli --help")
 		}
+		app, hello, err := b.connectCLI(ctx)
+		if err == nil || !reconnectable(err) {
+			return app, hello, err
+		}
+		lastErr = err
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+		case err := <-exited:
+			exited = nil
+			if err != nil {
+				timer.Stop()
+				return app, hello, fmt.Errorf("后台进程退出：%w", err)
+			}
+		case <-timer.C:
+		}
+		timer.Stop()
 	}
-	if (o.dry || strategy != "") && o.method != "scheduling.set" {
-		return o, errors.New("--strategy 和 --dry-run 仅用于调度变更")
-	}
-	if o.wait && !o.task && o.method != "operation.get" {
-		return o, errors.New("该命令不支持 --wait")
-	}
-	return o, nil
 }
 
-type output struct {
-	Schema      int            `json:"schemaVersion"`
-	Status      string         `json:"status"`
-	OperationID string         `json:"operationID,omitempty"`
-	Data        any            `json:"data,omitempty"`
-	Error       *control.Error `json:"error,omitempty"`
-}
-
-func failed(err error, code string) output {
+func reconnectable(err error) bool {
+	if errors.Is(err, agentclient.ErrAgentAbsent) || errors.Is(err, agentclient.ErrInterrupted) || timedOut(err) {
+		return true
+	}
 	var detail *control.Error
-	if !errors.As(err, &detail) {
-		detail = control.Failure(code, err.Error())
-	}
-	return output{Status: "failed", Error: detail}
+	return errors.As(err, &detail) && slices.Contains([]string{"busy", "stale", "closing"}, detail.Code)
 }
-func exitCode(e *control.Error) int {
-	if e == nil {
-		return 0
-	}
-	switch e.Code {
-	case "invalid", "version":
-		return 2
-	case "offline":
-		return 3
-	case "forbidden", "denied", "approval_required":
-		return 4
-	case "conflict", "busy", "stale", "closing", "unknown":
-		return 5
-	case "pending":
-		return 6
-	case "cleanup":
-		return 8
-	default:
-		return 7
-	}
-}
-func command(ctx context.Context, client agentclient.Client, o options) output {
+
+func command(ctx context.Context, b backend, o options) output {
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
-	app, hello, err := agentclient.Connect(ctx, client)
-	if o.method == "agent.start" && err != nil {
-		if err = agentclient.LaunchSibling("hypomux.exe", "--background"); err != nil {
-			return failed(err, "offline")
+	app, hello, err := b.connectCLI(ctx)
+	var detail *control.Error
+	if o.command.mode == launch && errors.As(err, &detail) && detail.Code == "busy" {
+		app, hello, err = b.awaitAgent(ctx, nil)
+	}
+	if o.command.mode == launch && errors.Is(err, agentclient.ErrAgentAbsent) {
+		if ctx.Err() != nil {
+			return failed(ctx.Err(), "offline")
 		}
-		for attempts := 0; attempts < 50; attempts++ {
-			select {
-			case <-ctx.Done():
-				return failed(ctx.Err(), "offline")
-			case <-time.After(100 * time.Millisecond):
-			}
-			app, hello, err = agentclient.Connect(ctx, client)
-			if err == nil {
-				break
-			}
+		exited, startErr := b.start(ctx)
+		if startErr != nil {
+			return failed(startErr, "execution")
+		}
+		app, hello, err = b.awaitAgent(ctx, exited)
+		if err != nil && ctx.Err() != nil {
+			return failed(errors.New("等待 HypoMux 后台就绪超时或已取消"), "offline")
 		}
 	}
 	if err != nil {
-		return failed(err, "offline")
+		return connectionFailure(err)
 	}
-	if o.method == "agent.start" || o.method == "hello" {
-		return output{Status: "ok", Data: hello}
+	if o.command.mode == launch || o.command.mode == discover {
+		return output{Status: "ok", Data: capabilitiesFor(hello)}
 	}
-	if !slices.Contains(hello.Methods, o.method) {
+	method := o.command.method
+	if !slices.Contains(hello.Methods, method) {
 		return failed(errors.New("该后台未提供所需能力"), "forbidden")
 	}
-	req, err := control.NewRequest(o.method, o.args...)
+	if o.command.mode == query {
+		if o.agentID != "" && o.agentID != app.AgentID {
+			res := failed(errors.New("原后台已更换，请核对当前网络状态"), "stale")
+			res.AgentID, res.OperationID = o.agentID, o.operationID
+			return res
+		}
+		op, err := app.Get(ctx, o.operationID, o.wait)
+		if err != nil {
+			res := connectionFailure(err)
+			res.AgentID, res.OperationID = app.AgentID, o.operationID
+			if o.wait && (timedOut(err) || errors.Is(err, context.Canceled)) {
+				res = pending(op, app.AgentID, o.operationID, err)
+			}
+			return res
+		}
+		return operationOutput(op, app.AgentID)
+	}
+	var req control.Request
+	if o.command.mode == scheduling {
+		req, err = control.NewRequest(method, o.strategy, o.dry)
+	} else {
+		req, err = control.NewRequest(method)
+	}
 	if err != nil {
 		return failed(err, "invalid")
 	}
-	if o.task || o.method == "operation.get" {
-		var op control.Operation
-		if o.task {
-			op, err = app.Run(ctx, req, o.wait)
-		} else {
-			op, err = app.Get(ctx, o.args[0].(string), o.wait)
+	if o.mutation() {
+		op, err := app.Run(ctx, req, o.wait)
+		var detail *control.Error
+		if errors.As(err, &detail) && detail.Code == "pending" && detail.OperationID == req.ID {
+			return output{Status: "unknown", AgentID: app.AgentID, OperationID: req.ID, Acceptance: "accepted", Error: detail}
 		}
-		if err != nil {
-			r := failed(err, "execution")
-			r.OperationID = op.ID
-			if o.method == "operation.get" {
-				r.OperationID = o.args[0].(string)
-			}
-			if r.OperationID != "" && (op.State == "unknown" || op.State == "running" || ctx.Err() != nil) {
-				r.Error = control.Failure("pending", "结果待确认，请查询原操作")
-				r.Status = "unknown"
-			}
-			return r
+		if op.State == "unknown" || (op.State == "running" && err != nil) {
+			return pending(op, app.AgentID, op.ID, err)
 		}
-		return output{Status: op.State, OperationID: op.ID, Data: op.Result, Error: op.Error}
+		if op.ID != "" {
+			return operationOutput(op, app.AgentID)
+		}
+		return connectionFailure(err)
 	}
-	result, err := app.Invoke(ctx, req)
+	raw, err := app.Invoke(ctx, req)
 	if err != nil {
-		return failed(err, "execution")
+		return connectionFailure(err)
 	}
-	return output{Status: "ok", Data: result}
+	var data any
+	switch o.command.mode {
+	case status:
+		data, err = decode[statusData](raw)
+	case links:
+		data, err = decode[[]linkData](raw)
+	case scheduling:
+		data, err = decode[schedulingPreview](raw)
+	}
+	if err != nil {
+		return failed(err, "protocol")
+	}
+	return output{Status: "ok", Data: data}
 }
 
-func report(w, errOut io.Writer, o options, res output) int {
-	res.Schema = 1
-	code := exitCode(res.Error)
-	if o.json {
-		if err := json.NewEncoder(w).Encode(res); err != nil {
-			return 7
-		}
-		return code
-	}
-	if res.Error != nil {
-		fmt.Fprintln(errOut, res.Error.Message)
-		if res.OperationID != "" {
-			fmt.Fprintln(errOut, "操作 ID", res.OperationID)
-		}
-		return code
-	}
-	if res.OperationID != "" {
-		fmt.Fprintln(w, res.Status, res.OperationID)
-	}
-	if res.Data != nil {
-		data, _ := json.Marshal(res.Data)
-		if o.method == "status" {
-			var v struct {
-				Mode, Phase, Strategy string
-				Download              float64 `json:"download_bps"`
-				Upload                float64 `json:"upload_bps"`
-				Connections           int
-				Stale                 bool
-			}
-			if json.Unmarshal(data, &v) == nil {
-				notice := ""
-				if v.Stale {
-					notice = " · 数据已过期"
-				}
-				fmt.Fprintf(w, "%s · %s · %s   ↓ %.2f MB/s   ↑ %.2f MB/s   %d 个连接%s\n", v.Phase, v.Mode, v.Strategy, v.Download/1e6, v.Upload/1e6, v.Connections, notice)
-				return 0
-			}
-		}
-		printer := json.NewEncoder(w)
-		printer.SetIndent("", "  ")
-		if printer.Encode(res.Data) != nil {
-			return 7
+func capabilitiesFor(hello control.Hello) capabilities {
+	data := capabilities{Hello: hello, Commands: []string{}}
+	for _, spec := range commands {
+		if spec.mode == launch || slices.Contains(hello.Methods, spec.method) {
+			data.Commands = append(data.Commands, spec.syntax())
 		}
 	}
-	return code
+	return data
 }
-func run(ctx context.Context, args []string, w, errOut io.Writer) int {
+
+func runWithBackend(ctx context.Context, args []string, w, errOut io.Writer, b backend) int {
 	o, err := parse(args)
 	if err != nil {
-		o.json = slices.Contains(args, "--json")
 		return report(w, errOut, o, failed(err, "invalid"))
 	}
-	if o.method == "help" {
+	if o.help {
+		help := usage(o.helpTopic)
 		if o.json {
-			return report(w, errOut, o, output{Status: "ok", Data: usage})
+			return report(w, errOut, o, output{Status: "ok", Data: help})
 		}
-		fmt.Fprint(w, usage)
+		if _, err := io.WriteString(w, help); err != nil {
+			return 7
+		}
 		return 0
 	}
-	client := agentclient.LocalClient()
-	if o.watch {
-		return watchTraffic(ctx, client, o, w, errOut)
+	if o.command.mode == watch {
+		return watchTraffic(ctx, b, o, w, errOut)
 	}
-	return report(w, errOut, o, command(ctx, client, o))
+	return report(w, errOut, o, command(ctx, b, o))
 }
+
+func run(ctx context.Context, args []string, w, errOut io.Writer) int {
+	client := agentclient.LocalClient()
+	return runWithBackend(ctx, args, w, errOut, backend{
+		connect: func(ctx context.Context) (agentclient.Application, control.Hello, error) {
+			return agentclient.Connect(ctx, client)
+		},
+		start: agentclient.StartAgent,
+	})
+}
+
 func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
 	cancel()
 	os.Exit(code)
+}
+
+func decode[T any](raw json.RawMessage) (T, error) {
+	var value T
+	if len(raw) == 0 || string(raw) == "null" {
+		return value, errors.New("后台响应缺少结果")
+	}
+	return value, json.Unmarshal(raw, &value)
 }

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -97,6 +96,9 @@ func projectOperation(role control.Role, op control.Operation) control.Operation
 		// Internal failures can include native paths or link names. The
 		// interactive client may inspect the original error via its own view.
 		op.Error = control.Failure(op.Error.Code, "操作未完成，请在 HypoMux 中查看详情")
+		if op.Error.Code == "cleanup" {
+			op.Error.Message = "网络清理未完成，请重试停止并在 HypoMux 中查看详情"
+		}
 	}
 	return op
 }
@@ -226,7 +228,7 @@ func (a *Agent) registerAutomation() {
 		if err := params(r, &strategy, &preview); err != nil {
 			return nil, err
 		}
-		if !slices.Contains([]string{"round-robin", "weighted", "adaptive-throughput", "latency-first"}, strategy) {
+		if !control.ValidSchedulingStrategy(strategy) {
 			return nil, control.Failure("invalid", "不支持的调度策略")
 		}
 		settings, revision := a.Settings.ObserveWithRevisions()

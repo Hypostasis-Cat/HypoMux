@@ -36,16 +36,16 @@ func Connect(ctx context.Context, client Client) (Application, control.Hello, er
 		return Application{}, hello, err
 	}
 	if err := json.Unmarshal(reply.Result, &hello); err != nil {
-		return Application{}, control.Hello{}, err
+		return Application{}, control.Hello{}, control.Failure("protocol", "无法读取后台握手响应")
 	}
 	// Bind the session only to an identity confirmed by both envelopes.
 	if hello.AgentID != reply.AgentID || !slices.Contains(hello.Methods, "hello") {
-		return Application{}, control.Hello{}, errors.New("无效的后台握手响应")
+		return Application{}, control.Hello{}, control.Failure("protocol", "无效的后台握手响应")
 	}
 	switch hello.Role {
 	case control.Launcher, control.Desktop, control.CLI, control.MCP:
 	default:
-		return Application{}, control.Hello{}, errors.New("后台未识别此客户端")
+		return Application{}, control.Hello{}, control.Failure("peer", "后台未识别此客户端")
 	}
 	if hello.MaxFrame < control.MaxFrame {
 		return Application{}, control.Hello{}, control.VersionError()
@@ -102,6 +102,10 @@ func (a Application) Run(ctx context.Context, req control.Request, wait bool) (c
 	if errors.As(err, &remote) {
 		return op, err
 	}
+	var uncertain uncertainRequest
+	if err != nil && !errors.As(err, &uncertain) {
+		return op, err
+	}
 	if err == nil {
 		err = json.Unmarshal(raw, &op)
 	}
@@ -133,24 +137,32 @@ func (a Application) Run(ctx context.Context, req control.Request, wait bool) (c
 // LaunchSibling never searches PATH and never accepts a program name from
 // a WebView or control.CLI argument.
 func LaunchSibling(name string, args ...string) error {
-	if name != "hypomux.exe" && name != "hypomux-ui.exe" {
-		return errors.New("不支持的 HypoMux 程序")
-	}
-	if err := maintenance.Check(); err != nil {
-		return err
-	}
-	exe, err := os.Executable()
+	command, err := siblingCommand(name, args...)
 	if err != nil {
 		return err
 	}
-	path := filepath.Join(filepath.Dir(exe), name)
-	if _, err := agentpeer.RoleForImage(filepath.Dir(exe), path); err != nil {
-		return err
-	}
-	command := exec.Command(path, args...)
-	command.Dir = filepath.Dir(exe)
 	if err := command.Start(); err != nil {
 		return err
 	}
 	return command.Process.Release()
+}
+
+func siblingCommand(name string, args ...string) (*exec.Cmd, error) {
+	if name != "hypomux.exe" && name != "hypomux-ui.exe" {
+		return nil, errors.New("不支持的 HypoMux 程序")
+	}
+	if err := maintenance.Check(); err != nil {
+		return nil, err
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	path := filepath.Join(filepath.Dir(exe), name)
+	if _, err := agentpeer.RoleForImage(filepath.Dir(exe), path); err != nil {
+		return nil, err
+	}
+	command := exec.Command(path, args...)
+	command.Dir = filepath.Dir(exe)
+	return command, nil
 }
