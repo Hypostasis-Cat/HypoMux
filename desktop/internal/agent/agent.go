@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"sync"
@@ -129,7 +130,17 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 	}
 	out := a.router.Handle(ctx, p, r)
 	if off, now := a.Settings.AutomationState(); off || now != revision {
-		return forbidden()
+		reply := forbidden()
+		// A revocation can race with a committed submit. Acknowledge only
+		// its request ID, keeping the operation result private.
+		switch r.Method {
+		case "network.start", "network.stop", "scheduling.set":
+			var op control.Operation
+			if out.Error == nil && json.Unmarshal(out.Result, &op) == nil && op.ID == r.ID && op.Method == r.Method {
+				reply.Error = &control.Error{Code: "pending", Message: "后台已接受操作，外部控制设置已更改", OperationID: r.ID}
+			}
+		}
+		return reply
 	}
 	if out.Error != nil && out.Error.Code == "execution" {
 		out.Error = control.Failure("execution", "请求失败，请在 HypoMux 中查看详情")

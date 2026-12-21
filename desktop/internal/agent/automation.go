@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -226,7 +225,7 @@ func (a *Agent) registerAutomation() {
 		if err := params(r, &strategy, &preview); err != nil {
 			return nil, err
 		}
-		if !slices.Contains([]string{"round-robin", "weighted", "adaptive-throughput", "latency-first"}, strategy) {
+		if !control.ValidSchedulingStrategy(strategy) {
 			return nil, control.Failure("invalid", "不支持的调度策略")
 		}
 		settings, revision := a.Settings.ObserveWithRevisions()

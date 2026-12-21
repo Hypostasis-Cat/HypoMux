@@ -5,12 +5,14 @@ package agentclient
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentpeer"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Microsoft/go-winio"
+	"golang.org/x/sys/windows"
 )
 
 func LocalClient() Client {
@@ -23,15 +25,21 @@ func LocalClient() Client {
 		defer cancel()
 		conn, err := winio.DialPipeContext(connect, name)
 		if err != nil {
+			if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+				return nil, ErrAgentAbsent
+			}
+			if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+				return nil, control.Failure("busy", "后台管道暂时无法接受连接")
+			}
 			return nil, err
 		}
 		peer, err := agentpeer.Server(conn)
 		if err != nil || peer.Role != control.Launcher {
 			_ = conn.Close()
 			if err != nil {
-				return nil, err
+				return nil, control.Failure("peer", fmt.Sprintf("无法确认后台身份：%v", err))
 			}
-			return nil, errors.New("未识别的 HypoMux 后台进程")
+			return nil, control.Failure("peer", "未识别的 HypoMux 后台进程")
 		}
 		return conn, nil
 	}}

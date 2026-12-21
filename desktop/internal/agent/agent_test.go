@@ -90,6 +90,30 @@ func ask(a *Agent, role control.Role, r control.Request) control.Response {
 	return a.Handle(context.Background(), control.Peer{Role: role, PID: 1234}, r)
 }
 
+func TestAutomationRevocationPreservesOnlyAcceptedRequestID(t *testing.T) {
+	a := testAgent(t, nil)
+	delete(a.router.routes, "network.stop")
+	a.router.register("network.stop", func(_ context.Context, p control.Peer, req control.Request) (any, error) {
+		op, err := a.operations.Submit(p.Role, req, func(context.Context) (any, error) {
+			return map[string]string{"phase": "stopped"}, nil
+		})
+		if err != nil {
+			return nil, err
+		}
+		_, err = a.Settings.UpdateFields(config.Settings{DisableExternalControl: true}, []string{"disable_external_control"})
+		return op, err
+	}, control.CLI)
+	req := reqFor(a, "network.stop")
+	out := ask(a, control.CLI, req)
+	if out.Error == nil || out.Error.Code != "pending" || out.Error.OperationID != req.ID || len(out.Result) != 0 {
+		t.Fatalf("expected only acceptance acknowledgement, got %+v", out)
+	}
+	out = ask(a, control.CLI, reqFor(a, "operation.get", req.ID, false))
+	if out.Error == nil || out.Error.Code != "forbidden" || len(out.Result) != 0 {
+		t.Fatalf("operation result visible after revocation: %+v", out)
+	}
+}
+
 func TestSchedulingReplyAlreadyVisibleToOtherClients(t *testing.T) {
 	a := testAgent(t, nil)
 	for _, change := range []struct {

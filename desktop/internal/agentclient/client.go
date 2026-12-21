@@ -16,6 +16,16 @@ type Client struct {
 	Dial func(context.Context) (net.Conn, error)
 }
 
+var (
+	ErrAgentAbsent = errors.New("HypoMux 后台未运行")
+	ErrInterrupted = errors.New("后台通信中断")
+)
+
+// A write may have reached the Agent even if the acknowledgement was lost.
+type uncertainRequest struct{ error }
+
+func (e uncertainRequest) Unwrap() error { return e.error }
+
 func (c Client) Request(ctx context.Context, req control.Request) (control.Response, error) {
 	if err := ctx.Err(); err != nil {
 		return control.Response{}, err
@@ -39,17 +49,17 @@ func (c Client) Request(ctx context.Context, req control.Request) (control.Respo
 		return control.Response{}, err
 	}
 	if err := control.WriteMessage(conn, req); err != nil {
-		return control.Response{}, err
+		return control.Response{}, uncertainRequest{fmt.Errorf("%w：%w", ErrInterrupted, err)}
 	}
 	var resp control.Response
 	if err := control.ReadMessage(conn, &resp); err != nil {
 		if ctx.Err() != nil {
-			return control.Response{}, ctx.Err()
+			return control.Response{}, uncertainRequest{ctx.Err()}
 		}
-		return control.Response{}, fmt.Errorf("后台响应中断，操作结果待确认：%w", err)
+		return control.Response{}, uncertainRequest{fmt.Errorf("%w：%w", ErrInterrupted, err)}
 	}
 	if resp.ID != req.ID || resp.AgentID == "" || len(resp.AgentID) > 96 {
-		return control.Response{}, errors.New("后台响应与请求不匹配")
+		return control.Response{}, uncertainRequest{errors.New("后台响应与请求不匹配")}
 	}
 	if resp.Version != control.Version {
 		return control.Response{}, control.VersionError()
