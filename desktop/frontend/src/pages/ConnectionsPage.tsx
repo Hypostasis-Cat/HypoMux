@@ -283,7 +283,12 @@ export function ConnectionsPage({
     [adapterRuntime, filtered, groupedByAdapter],
   );
 
-  const processGroups = useMemo(() => groupConnectionsByProcess(filtered, sort), [filtered, sort]);
+  // An exact adapter filter already limits the list to one adapter. Reuse
+  // these groups when only the adapter's live throughput changes.
+  const processGroups = useMemo(
+    () => groupProcesses ? groupConnectionsByProcess(filtered, sort) : [],
+    [filtered, groupProcesses, sort],
+  );
   const toggleProcess = (key: string) => setExpandedProcesses((previous) => {
     const next = new Set(previous);
     if (next.has(key)) next.delete(key);
@@ -599,7 +604,7 @@ export function ConnectionsPage({
       </span>
       <span className="connection-adapter-speed"><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(Math.round(group.downloadBPS))}/s</span><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(Math.round(group.uploadBPS))}/s</span></span>
     </div>,
-  }, ...groupProcesses ? processRows(groupConnectionsByProcess(group.connections, sort), group.adapter) : connectionRows(group.connections, group.adapter)])
+  }, ...groupProcesses ? processRows(processGroups, group.adapter) : connectionRows(group.connections, group.adapter)])
     : groupProcesses ? processRows(processGroups) : connectionRows(filtered);
 
   return (

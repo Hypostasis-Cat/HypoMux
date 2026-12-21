@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import type { ConnectionView } from "../platform/services";
 import { sortConnections, type ConnectionSortKey } from "./connectionSort";
 
@@ -70,5 +70,27 @@ describe("sortConnections", () => {
   it("does not mutate the source list", () => {
     sortConnections(connections, { key: "traffic", direction: "descending" });
     expect(connections.map(({ id }) => id)).toEqual([1, 2, 3]);
+  });
+
+  it("preserves numeric ordering and stable case-insensitive ties across process fallbacks", () => {
+    const flows = [
+      { ...connections[0], process: "node10" },
+      { ...connections[1], process: undefined, domain: "Node2" },
+      { ...connections[2], process: "node2" },
+    ];
+    expect(sortConnections(flows, { key: "process", direction: "ascending" })).toEqual([flows[1], flows[2], flows[0]]);
+    expect(sortConnections(flows, { key: "process", direction: "descending" })).toEqual(flows);
+  });
+
+  it("parses duration keys once per row and retains the existing invalid-time order", () => {
+    const flows = [...connections, { ...connections[0], id: 4, started_at: "unknown" }];
+    const parse = vi.spyOn(Date, "parse");
+    try {
+      const sorted = sortConnections(flows, { key: "duration", direction: "descending" });
+      expect(parse).toHaveBeenCalledTimes(flows.length);
+      expect(sorted.map(({ id }) => id)).toEqual([4, 1, 3, 2]);
+    } finally {
+      parse.mockRestore();
+    }
   });
 });

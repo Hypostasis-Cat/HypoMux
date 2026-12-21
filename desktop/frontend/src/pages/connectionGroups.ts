@@ -1,5 +1,5 @@
 import type { ConnectionView } from "../platform/services";
-import { sortConnections, type ConnectionSort } from "./connectionSort";
+import { sortByConnection, type ConnectionSort } from "./connectionSort";
 
 export const groupConnectionsByProcess = (connections: readonly ConnectionView[], sort: ConnectionSort) => {
   const groups = new Map<string, { key: string; summary: ConnectionView; connections: ConnectionView[] }>();
@@ -19,8 +19,7 @@ export const groupConnectionsByProcess = (connections: readonly ConnectionView[]
       groups.set(key, { key, summary: { ...connection, process }, connections: [connection] });
     }
   }
-  const bySummary = new Map([...groups.values()].map((group) => [group.summary, group]));
-  return sortConnections([...bySummary.keys()], sort).map((summary) => bySummary.get(summary)!);
+  return sortByConnection([...groups.values()], sort, group => group.summary);
 };
 
 type AdapterConnection = {

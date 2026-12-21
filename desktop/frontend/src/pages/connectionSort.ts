@@ -7,11 +7,14 @@ export type ConnectionSort = {
   direction: "ascending" | "descending";
 };
 
-export const sortConnections = (
-  connections: readonly ConnectionView[],
-  sort: ConnectionSort | null,
-): readonly ConnectionView[] => {
-  if (!sort) return connections;
+const compareLabels = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" }).compare;
+
+export const sortByConnection = <T>(
+  items: readonly T[],
+  sort: ConnectionSort,
+  connectionOf: (item: T) => ConnectionView,
+): T[] => {
+  const direction = sort.direction === "ascending" ? 1 : -1;
 
   const value = (connection: ConnectionView): string | number => {
     switch (sort.key) {
@@ -30,13 +33,17 @@ export const sortConnections = (
     }
   };
 
-  const direction = sort.direction === "ascending" ? 1 : -1;
-  return [...connections].sort((left, right) => {
-    const leftValue = value(left);
-    const rightValue = value(right);
-    const comparison = typeof leftValue === "number" && typeof rightValue === "number"
-      ? leftValue - rightValue
-      : String(leftValue).localeCompare(String(rightValue), undefined, { numeric: true, sensitivity: "base" });
-    return comparison * direction;
-  });
+  // Parse timestamps and assemble policy labels once per row on each snapshot.
+  const keyed = items.map(item => ({ item, key: value(connectionOf(item)) }));
+  keyed.sort(({ key: left }, { key: right }) => direction * (
+    typeof left === "number" && typeof right === "number"
+      ? left - right
+      : compareLabels(String(left), String(right))
+  ));
+  return keyed.map(({ item }) => item);
 };
+
+export const sortConnections = (
+  connections: readonly ConnectionView[],
+  sort: ConnectionSort | null,
+): readonly ConnectionView[] => sort ? sortByConnection(connections, sort, item => item) : connections;
