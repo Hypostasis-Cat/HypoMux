@@ -54,7 +54,7 @@ tasks:
       - sh: '{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} --version'
         msg: "pnpm not found"
     cmds:
-      - '{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} install'
+      - '{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} install --frozen-lockfile'
 
   install:frontend:deps:yarn:
     dir: frontend
@@ -72,11 +72,7 @@ tasks:
   build:frontend:
     label: build:frontend (DEV={{.DEV}} RUNNER={{.PACKAGE_MANAGER}})
     summary: Build the frontend project
-    # darwin:build:universal runs its per-arch builds as parallel deps, each of
-    # which depends on this task. Without run:once the two executions race:
-    # one regenerates frontend/bindings (-clean deletes it first) while the
-    # other's bundler is reading it, failing intermittently with
-    # 'Could not resolve "./bindings/<pkg>"' (#4637).
+    # All clients use the versioned platform bridge. Vite consumes checked-in contracts.
     run: once
     dir: frontend
     sources:
@@ -86,12 +82,6 @@ tasks:
       - dist/**/*
     deps:
       - task: install:frontend:deps
-      - task: generate:bindings
-        vars:
-          BUILD_FLAGS:
-            ref: .BUILD_FLAGS
-          OBFUSCATED:
-            ref: .OBFUSCATED
     cmds:
       - task: frontend:run
         vars:
@@ -173,33 +163,22 @@ tasks:
 
 
 
-  generate:bindings:
-    summary: Generates bindings for the frontend
-    run: once
-    deps:
-      - task: go:mod:tidy
-    sources:
-      - "**/*.[jt]s"
-      - exclude: frontend/**/*
-      - frontend/bindings/**/*  # Rerun when switching between dev/production mode causes changes in output
-      - "**/*.go"
-      - go.mod
-      - go.sum
-    generates:
-      - frontend/bindings/**/*
-    cmds:
-      - '"{{.WAILS3}}" generate bindings -f ''{{.BUILD_FLAGS}}'' -clean=true{{if eq .OBFUSCATED "true"}} -obfuscated{{end}} -ts -i'
-
   generate:icons:
-    summary: Generates the Windows icon from the source image
+    summary: Generates Windows, frontend and README icons from the application PNG
     run: once
     dir: build
     sources:
       - "appicon.png"
     generates:
       - "windows/icon.ico"
+      - "../frontend/static/support/icon.ico"
+      - "../../support/icon.ico"
     cmds:
-      - '"{{.WAILS3}}" generate icons -input appicon.png -windowsfilename windows/icon.ico'
+      - '"{{.WAILS3}}" generate icons -input appicon.png -windowsfilename windows/icon.ico -macfilename= -sizes 256,128,96,80,64,48,40,32,24,20,16'
+      - cmd: powershell -NoProfile -Command "Copy-Item -LiteralPath 'windows/icon.ico' -Destination '../frontend/static/support/icon.ico' -ErrorAction Stop; Copy-Item -LiteralPath 'windows/icon.ico' -Destination '../../support/icon.ico' -ErrorAction Stop"
+        platforms: [windows]
+      - cmd: cp windows/icon.ico ../frontend/static/support/icon.ico && cp windows/icon.ico ../../support/icon.ico
+        platforms: [linux, darwin]
 
   dev:frontend:
     summary: Runs the frontend in development mode
@@ -284,8 +263,6 @@ tasks:
     deps:
       # Build the production frontend so frontend/dist (embedded by the Go build
       # inside the image) is present and current in the Docker build context.
-      # Pass the server,production tags so binding generation analyses the same
-      # build the Docker image compiles, not the default-tag build.
       - task: build:frontend
         vars:
           BUILD_FLAGS: "-tags server,production"

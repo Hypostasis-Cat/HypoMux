@@ -18,13 +18,13 @@ describe("HotspotPanel", () => {
     mocks.adapters.mockResolvedValue([{ id, name: "Spare Wi-Fi", description: "USB radio", status: "Disconnected", upstream: false }]);
     render(<HotspotPanel />);
     await screen.findByText("Hotspot is off");
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Hotspot adapter" }).hasAttribute("disabled")).toBe(false));
-    fireEvent.click(screen.getByRole("combobox", { name: "Hotspot adapter" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Hotspot adapter$/ }).hasAttribute("disabled")).toBe(false));
+    fireEvent.click(screen.getByRole("button", { name: /Hotspot adapter$/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Spare Wi-Fi" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ adapter_id: id })));
     await waitFor(() => expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(false));
-    fireEvent.click(screen.getByRole("combobox", { name: "Hotspot adapter" }));
+    fireEvent.click(screen.getByRole("button", { name: /Hotspot adapter$/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Windows automatic selection" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledTimes(2));
@@ -42,7 +42,7 @@ describe("HotspotPanel", () => {
     fireEvent.click(screen.getByRole("switch", { name: "Aggregation hotspot" }));
     await screen.findByText("Hotspot is on");
     expect(mocks.start).toHaveBeenCalledWith(config);
-    expect(screen.getByRole("combobox", { name: "Hotspot adapter" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: /Hotspot adapter$/ }).hasAttribute("disabled")).toBe(true);
     expect(screen.getByRole("button", { name: "Refresh adapters" }).hasAttribute("disabled")).toBe(true);
   });
   it("preserves an unavailable saved radio until the user changes it", async () => {
@@ -50,7 +50,7 @@ describe("HotspotPanel", () => {
     mocks.preferences.mockResolvedValue({ ssid: "HypoMux", password: "saved-pass", band: "auto", adapter_id: id });
     render(<HotspotPanel />);
     await screen.findByText("Hotspot is off");
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Hotspot adapter" }).textContent).toContain("Saved adapter unavailable"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Hotspot adapter$/ }).textContent).toContain("Saved adapter unavailable"));
     fireEvent.click(screen.getByRole("switch", { name: "Aggregation hotspot" }));
     await waitFor(() => expect(mocks.start).toHaveBeenCalledWith(expect.objectContaining({ adapter_id: id })));
   });
@@ -137,6 +137,7 @@ describe("HotspotPanel", () => {
     mocks.status.mockResolvedValue({ ...running, devices_available: true, devices: [{mac:"AA:BB", hosts:["QR test phone"]}] });
     render(<HotspotPanel />);
     const show = await screen.findByRole("button", { name: "Scan to connect" });
+    await waitFor(() => expect(show).toHaveProperty("disabled", false));
     expect(screen.queryByTitle("Wi-Fi connection QR code")).toBeNull();
     fireEvent.click(show);
     expect(screen.getByTitle("Wi-Fi connection QR code")).toBeTruthy();
@@ -162,11 +163,20 @@ describe("HotspotPanel", () => {
     expect(mocks.start).not.toHaveBeenCalled();
   });
   it("renders Windows device details without claiming per-device throughput", async () => {
+    // Device data comes from status. Saving needs the independent credential
+    // request to finish, so control its completion instead of racing React.
+    let finishCredentials!: () => void;
+    mocks.sessionConfig.mockImplementationOnce(() => new Promise(resolve => {
+      finishCredentials = () => resolve({ ssid: running.ssid, password: "saved-pass", band: "auto" });
+    }));
     mocks.status.mockResolvedValue({ ...running, devices_available: true, devices: [{ mac: "AA:BB:CC:DD:EE:FF", hosts: ["test-phone"] }] });
     render(<HotspotPanel />);
     expect(await screen.findByText("test-phone")).toBeTruthy();
     expect(screen.getByText("AA:BB:CC:DD:EE:FF")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(false);
+    await waitFor(() => expect(mocks.sessionConfig).toHaveBeenCalledWith(running.session_id));
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveProperty("disabled", true);
+    await act(async () => { finishCredentials(); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save settings" })).toHaveProperty("disabled", false));
   });
   it("saves while running without restarting the hotspot or hiding its QR", async () => {
     const config = { ssid: "My hotspot", password: "saved-pass", band: "auto" };
@@ -176,6 +186,7 @@ describe("HotspotPanel", () => {
     mocks.save.mockImplementation(() => new Promise<void>(resolve => { finishSave = resolve; }));
     render(<HotspotPanel />);
     await screen.findByText("Hotspot is on");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan to connect" })).toHaveProperty("disabled", false));
     fireEvent.click(screen.getByRole("button", { name: "Scan to connect" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(mocks.save).toHaveBeenCalledWith(config);
@@ -191,7 +202,7 @@ describe("HotspotPanel", () => {
     mocks.status.mockResolvedValue({ ...running, sharing_verified: false, message: "Egress verification unavailable" });
     const view = render(<HotspotPanel />);
     await screen.findByText("Hotspot is on · egress unverified");
-    expect(screen.getByText("Egress verification unavailable").closest("details")).toBeTruthy();
+    expect(screen.getByText("Egress verification unavailable").closest('[data-slot="disclosure"]')).toBeTruthy();
     expect(view.container.querySelector(".hotspot-feedback .hotspot-error")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
@@ -210,6 +221,7 @@ describe("HotspotPanel", () => {
       expect(screen.getByLabelText("Network name")).toBe(input);
       expect(animated.some(element => element.classList.contains("hotspot-settings-content"))).toBe(true);
       expect(animated.some(element => element.classList.contains("hotspot-connect-body"))).toBe(true);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Scan to connect" })).toHaveProperty("disabled", false));
       animated.length = 0;
       fireEvent.click(screen.getByRole("button", { name: "Scan to connect" }));
       expect(animated.map(element => element.className)).toEqual(["hotspot-connect-body"]);
@@ -221,8 +233,8 @@ describe("HotspotPanel", () => {
     mocks.preferences.mockResolvedValue({ ssid: "Saved network", password: "saved-pass", band: "5" });
     const view = render(<HotspotPanel />);
     await waitFor(() => expect((screen.getByLabelText("Network password") as HTMLInputElement).value).toBe("saved-pass"));
-    expect(screen.getByRole("combobox", { name: "Wi-Fi band" }).textContent).toContain("5 GHz");
-    fireEvent.click(screen.getByRole("combobox", { name: "Wi-Fi band" }));
+    expect(screen.getByRole("button", { name: /Wi-Fi band$/ }).textContent).toContain("5 GHz");
+    fireEvent.click(screen.getByRole("button", { name: /Wi-Fi band$/ }));
     fireEvent.click(await screen.findByRole("option", { name: "2.4 GHz" }));
     fireEvent.change(screen.getByLabelText("Network password"), { target: { value: "edited-pass" } });
     view.unmount();
@@ -230,7 +242,7 @@ describe("HotspotPanel", () => {
     await screen.findByText("Hotspot is off");
     expect((screen.getByLabelText("Network password") as HTMLInputElement).value).toBe("edited-pass");
     expect((screen.getByLabelText("Network name") as HTMLInputElement).value).toBe("Saved network");
-    expect(screen.getByRole("combobox", { name: "Wi-Fi band" }).textContent).toContain("2.4 GHz");
+    expect(screen.getByRole("button", { name: /Wi-Fi band$/ }).textContent).toContain("2.4 GHz");
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     await waitFor(() => expect(mocks.save).toHaveBeenCalledWith({ ssid: "Saved network", password: "edited-pass", band: "2.4" }));
     expect(mocks.preferences).toHaveBeenCalledOnce();

@@ -91,6 +91,21 @@ const engineState = () => ({
 });
 
 describe("HomePage adapter interactions", () => {
+  it("keeps small, nonzero scheduling shares visible and announces an applied rescan", () => {
+    const links = Array.from({ length: 12 }, (_, i) => ({
+      ...adapter, id: String(i), name: "Adapter " + i, weight: i === 0 ? 1 : 100,
+    }));
+    mocks.useEngineState.mockReturnValue({
+      ...engineState(), weighted: true, adapters: links, visibleAdapters: links, selected: links, totalWeight: 1101,
+      refreshed: true,
+    });
+    renderPage(<HomePage />);
+    expect(screen.getByText("Weight · <0.1%")).toBeTruthy();
+    expect(screen.getAllByText("Weight · 9.1%")).toHaveLength(11);
+    expect(screen.getByText("Rescan complete. 12 adapters shown.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Refresh" }).closest("[title]")?.getAttribute("title")).toContain("12 adapters");
+  });
+
   it("keeps feedback inside the card without inserting a banner or membership row", () => {
     const state = { ...engineState(), phase: "running", totalDownload: 0 };
     const changes = [{ id: adapter.id, name: adapter.name, selected: true }];
@@ -99,15 +114,20 @@ describe("HomePage adapter interactions", () => {
     expect(screen.getByRole("article").getAttribute("aria-busy")).toBe("true");
     expect(screen.getByRole("article").classList.contains("has-pending")).toBe(true);
     expect(screen.queryByText(/Changes while running apply to new connections/)).toBeNull();
-    expect((screen.getByRole("checkbox", { name: "Disable Ethernet" }) as HTMLInputElement).disabled).toBe(true);
+    const control = screen.getByRole("switch", { name: "Disable Ethernet" });
+    control.focus();
+    fireEvent.click(control);
+    expect(state.toggleAdapter).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(control);
     mocks.useEngineState.mockReturnValue({ ...state, adapterFeedback: { status: "success", changes } });
     rerender(<HomePage />);
     expect(screen.getByRole("article").classList.contains("has-success")).toBe(true);
+    expect(document.activeElement).toBe(control);
     expect(screen.getByRole("article").getAttribute("aria-busy")).toBe("false");
     expect(screen.queryByText("Aggregation adapters updated")).toBeNull();
     expect(screen.queryByText("Added to aggregation")).toBeNull();
     expect(screen.queryByText(/Changes while running apply to new connections/)).toBeNull();
-    expect((screen.getByRole("checkbox", { name: "Disable Ethernet" }) as HTMLInputElement).disabled).toBe(false);
+    expect((screen.getByRole("switch", { name: "Disable Ethernet" }) as HTMLInputElement).disabled).toBe(false);
   });
 
   beforeEach(() => {
@@ -120,11 +140,63 @@ describe("HomePage adapter interactions", () => {
     vi.clearAllMocks();
   });
 
+  it("leaves the other nine switches active while one of ten links is being saved", () => {
+    const adapters = Array.from({ length: 10 }, (_, i) => ({
+      ...adapter, id: String(i), name: "Ethernet " + i, selected: i < 3,
+    }));
+    const state = { ...engineState(), phase: "running", adapters, visibleAdapters: adapters, selected: adapters.slice(0, 3) };
+    const changes = [{ id: "2", name: "Ethernet 2", selected: true }];
+    mocks.useEngineState.mockReturnValue({ ...state, adapterFeedback: { status: "pending", changes } });
+    renderPage(<HomePage />);
+    const switches = screen.getAllByRole("switch") as HTMLInputElement[];
+    expect(switches).toHaveLength(10);
+    expect(switches.every(control => !control.disabled)).toBe(true);
+    fireEvent.click(switches[2]);
+    expect(state.toggleAdapter).not.toHaveBeenCalled();
+    fireEvent.click(switches[9]);
+    expect(state.toggleAdapter).toHaveBeenCalledWith("9", true);
+    expect(screen.getByRole("button", { name: "Select all" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("opens a single link or all links without changing membership or leaving the page", () => {
+    const state = engineState();
+    const next = { ...adapter, id: "wifi", name: "Wi-Fi", description: "Wireless adapter" };
+    const navigate = vi.fn();
+    mocks.useEngineState.mockReturnValue({ ...state, visibleAdapters: [adapter, next] });
+    renderPage(<HomePage onNavigate={navigate} />);
+    const toggle = screen.getByRole("button", { name: "Show details for Wi-Fi" });
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(document.getElementById(toggle.getAttribute("aria-controls")!)?.textContent).toContain(next.description);
+    expect(screen.queryByRole("button", { name: "Collapse details for Ethernet" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Expand all" }));
+    expect(screen.getAllByRole("button", { name: /Collapse details for/ })).toHaveLength(2);
+    fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
+    expect(screen.getAllByRole("button", { name: /Show details for/ })).toHaveLength(2);
+    expect(state.toggleAdapter).not.toHaveBeenCalled();
+    expect(navigate).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: /Active connections 2/ }));
+    expect(navigate).toHaveBeenCalledWith("connections");
+  });
+
+  it("prevents emptying the live pool, but still permits a hidden link to carry traffic", () => {
+    const state = { ...engineState(), phase: "running" };
+    mocks.useEngineState.mockReturnValue(state);
+    const { rerender } = renderPage(<HomePage />);
+    const deselect = screen.getByRole("button", { name: "Deselect all" }) as HTMLButtonElement;
+    expect(deselect.disabled).toBe(true);
+    mocks.useEngineState.mockReturnValue({ ...state, hiddenAdapterCount: 1, hiddenSelectedCount: 1 });
+    rerender(<HomePage />);
+    expect(deselect.disabled).toBe(false);
+    fireEvent.click(deselect);
+    expect(state.selectAll).toHaveBeenCalledWith(false);
+  });
+
   it("switches strategies and only exposes weights for weighted scheduling", () => {
     const state = engineState();
     mocks.useEngineState.mockReturnValue(state);
     const { rerender } = renderPage(<HomePage />);
-    const selector = screen.getByRole("combobox", { name: "Scheduling strategy" });
+    const selector = screen.getByRole("button", { name: /Scheduling strategy$/ });
     expect(selector.textContent).toContain("Maximum speed first");
     expect(screen.queryByRole("textbox", { name: "Ethernet Weight" })).toBeNull();
     fireEvent.click(selector);
@@ -145,13 +217,13 @@ describe("HomePage adapter interactions", () => {
     const state = { ...engineState(), strategy: "round-robin", setStrategy };
     mocks.useEngineState.mockReturnValue(state);
     const { rerender } = renderPage(<HomePage />);
-    fireEvent.click(screen.getByRole("combobox", { name: "Scheduling strategy" }));
+    fireEvent.click(screen.getByRole("button", { name: /Scheduling strategy$/ }));
     fireEvent.click(screen.getByRole("option", { name: "Adaptive speed" }));
     expect(setStrategy).toHaveBeenCalledWith("adaptive-throughput");
     expect(state.setWeighted).not.toHaveBeenCalled();
     mocks.useEngineState.mockReturnValue({ ...state, strategy: "adaptive-throughput" });
     rerender(<HomePage />);
-    expect(screen.getByRole("combobox", { name: "Scheduling strategy" }).textContent).toContain("Adaptive speed");
+    expect(screen.getByRole("button", { name: /Scheduling strategy$/ }).textContent).toContain("Adaptive speed");
     expect(screen.queryByRole("textbox", { name: "Ethernet Weight" })).toBeNull();
   });
 
@@ -160,12 +232,12 @@ describe("HomePage adapter interactions", () => {
     const state = { ...engineState(), strategy: "round-robin", setStrategy };
     mocks.useEngineState.mockReturnValue(state);
     const { rerender } = renderPage(<HomePage />);
-    fireEvent.click(screen.getByRole("combobox", { name: "Scheduling strategy" }));
+    fireEvent.click(screen.getByRole("button", { name: /Scheduling strategy$/ }));
     fireEvent.click(screen.getByRole("option", { name: "Low latency first" }));
     expect(setStrategy).toHaveBeenCalledWith("latency-first");
     mocks.useEngineState.mockReturnValue({ ...state, strategy: "latency-first", phase: "running" });
     rerender(<HomePage />);
-    expect(screen.getByRole("combobox", { name: "Scheduling strategy" }).textContent).toContain("Low latency first");
+    expect(screen.getByRole("button", { name: /Scheduling strategy$/ }).textContent).toContain("Low latency first");
     expect(screen.getByText(/Game sessions may reconnect/, { selector: "p" })).toBeTruthy();
     expect(screen.queryByText(/Changes apply to new connections/)).toBeNull();
   });
@@ -173,21 +245,21 @@ describe("HomePage adapter interactions", () => {
   it.each(["starting", "stopping"])("locks the strategy while %s", (phase) => {
     mocks.useEngineState.mockReturnValue({ ...engineState(), phase, transitioning: phase === "starting" || phase === "stopping" });
     renderPage(<HomePage />);
-    expect((screen.getByRole("combobox", { name: "Scheduling strategy" }) as HTMLSelectElement).disabled).toBe(true);
+    expect((screen.getByRole("button", { name: /Scheduling strategy$/ }) as HTMLSelectElement).disabled).toBe(true);
   });
 
   it.each(["running", "degraded"])("allows live scheduling edits while %s", (phase) => {
     const state = { ...engineState(), phase, weighted: true };
     mocks.useEngineState.mockReturnValue(state);
     renderPage(<HomePage />);
-    const selector = screen.getByRole("combobox", { name: "Scheduling strategy" }) as HTMLButtonElement;
+    const selector = screen.getByRole("button", { name: /Scheduling strategy$/ }) as HTMLButtonElement;
     expect(selector.disabled).toBe(false);
     fireEvent.click(selector);
     fireEvent.click(screen.getByRole("option", { name: "Maximum speed first" }));
     expect(state.setWeighted).toHaveBeenCalledWith(false);
     fireEvent.click(screen.getByRole("button", { name: "Increase Ethernet Weight" }));
     expect(state.updateWeight).toHaveBeenCalledWith("Ethernet", 4);
-    fireEvent.click(screen.getByRole("checkbox", { name: "Disable Ethernet" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Disable Ethernet" }));
     expect(state.toggleAdapter).toHaveBeenCalledWith("Ethernet", false);
     expect(state.toggleEngine).not.toHaveBeenCalled();
   });
@@ -234,12 +306,27 @@ describe("HomePage adapter interactions", () => {
     expect(inactiveEngine.toggleAdapter).toHaveBeenCalledWith("Ethernet", true);
   });
 
+  it("keeps weight and membership editable during a weight-only save", () => {
+    const state = { ...engineState(), weighted: true };
+    const changes = [{ id: adapter.id, name: adapter.name, weight: 3 }];
+    mocks.useEngineState.mockReturnValue({ ...state, adapterFeedback: { status: "pending", changes } });
+    renderPage(<HomePage />);
+    expect(screen.getByRole("article").getAttribute("aria-busy")).toBe("true");
+    const input = screen.getByRole("textbox", { name: "Ethernet Weight" });
+    input.focus();
+    fireEvent.keyDown(input, { key: "ArrowUp" });
+    expect(state.updateWeight).toHaveBeenCalledWith(adapter.id, 4);
+    expect(document.activeElement).toBe(input);
+    fireEvent.click(screen.getByRole("switch", { name: "Disable Ethernet" }));
+    expect(state.toggleAdapter).toHaveBeenCalledWith(adapter.id, false);
+  });
+
   it("keeps adapter controls from triggering connection navigation", () => {
     mocks.useEngineState.mockReturnValue({ ...engineState(), weighted: true });
     const onNavigate = vi.fn();
     renderPage(<HomePage onNavigate={onNavigate} />);
 
-    fireEvent.click(screen.getByRole("checkbox", { name: "Disable Ethernet" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Disable Ethernet" }));
     fireEvent.click(screen.getByRole("button", { name: "Increase Ethernet Weight" }));
 
     expect(onNavigate).not.toHaveBeenCalled();
@@ -250,6 +337,16 @@ describe("HomePage adapter interactions", () => {
     renderPage(<HomePage />);
 
     expect(screen.getByText(/Local proxy ports only; Windows system proxy is unchanged/)).not.toBeNull();
+  });
+
+  it("offers cancellation of login startup even before a selected adapter is online", () => {
+    const state = { ...engineState(), phase: "waiting_network", transitioning: true, selected: [], visibleAdapters: [] };
+    mocks.useEngineState.mockReturnValue(state);
+    renderPage(<HomePage />);
+    expect(screen.getByText("Waiting for network")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start network service" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel wait" }));
+    expect(state.toggleEngine).toHaveBeenCalledOnce();
   });
 
   it("shows unavailable telemetry and retries instead of presenting zero traffic", () => {

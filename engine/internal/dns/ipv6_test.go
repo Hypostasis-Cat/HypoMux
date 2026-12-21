@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -161,6 +162,8 @@ func TestIPv6DNSLastWaiterCancellationClosesLookupSocket(t *testing.T) {
 func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 	for _, tcpFallback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tcp=%t", tcpFallback), func(t *testing.T) {
+			var servers sync.WaitGroup
+			defer servers.Wait()
 			listener, err := net.Listen("tcp6", "[::1]:0")
 			if err != nil {
 				t.Fatal(err)
@@ -171,7 +174,8 @@ func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer udp.Close()
-			go func() {
+			var sentTruncated atomic.Bool
+			servers.Go(func() {
 				packet := make([]byte, 4096)
 				count, peer, err := udp.ReadFromUDP(packet)
 				if err != nil {
@@ -181,7 +185,12 @@ func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 					t.Error("UDP lost IPv6 source")
 				}
 				if tcpFallback {
-					packet[2] |= 2
+					if count < 12 {
+						t.Error("invalid DNS query")
+						return
+					}
+					packet[2] |= 0x82 // A response with QR and TC, not a malformed query.
+					sentTruncated.Store(true)
 					udp.WriteToUDP(packet[:count], peer)
 					return
 				}
@@ -191,8 +200,8 @@ func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 					return
 				}
 				udp.WriteToUDP(answer, peer)
-			}()
-			go func() {
+			})
+			servers.Go(func() {
 				conn, err := listener.Accept()
 				if err != nil {
 					return
@@ -217,10 +226,13 @@ func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 				}
 				binary.Write(conn, binary.BigEndian, uint16(len(answer)))
 				conn.Write(answer)
-			}()
+			})
 			root, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			resolver, err := New(root, Config{Policy: PolicyOff, QueryTimeout: 2 * time.Second}, func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
+				if address != "[::1]:53" {
+					return nil, fmt.Errorf("no local fixture for %s", address)
+				}
 				if binding.SourceIP != "" || binding.SourceIPv6 != "::1" || (network != "tcp6" && network != "udp6") {
 					return nil, fmt.Errorf("lost IPv6 binding: %s %+v", network, binding)
 				}
@@ -242,7 +254,7 @@ func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 			if tcpFallback {
 				want = "tcp"
 			}
-			if err != nil || result.Address != "2001:db8::44" || result.Transport != want {
+			if err != nil || result.Address != "2001:db8::44" || result.Transport != want || sentTruncated.Load() != tcpFallback {
 				t.Fatalf("result=%+v error=%v", result, err)
 			}
 		})
@@ -250,14 +262,13 @@ func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
 }
 
 func TestIPv6DoHRealTLSAndCacheIsolation(t *testing.T) {
+	checkIPv6DoHTLSAndCache(t, false)
+}
+
+func checkIPv6DoHTLSAndCache(t *testing.T, inMemory bool) {
+	t.Helper()
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { serveDoHAnswer(t, w, r) }))
-	server.Listener.Close()
-	listener, err := net.Listen("tcp6", "[::1]:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	server.Listener = listener
-	server.StartTLS()
+	dial := startTestTLS(t, server, "tcp6", inMemory)
 	defer server.Close()
 	root, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -267,7 +278,7 @@ func TestIPv6DoHRealTLSAndCacheIsolation(t *testing.T) {
 			return nil, fmt.Errorf("incorrect DoH source %+v %s", binding, network)
 		}
 		dials.Add(1)
-		return (&net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv6loopback}}).DialContext(ctx, network, listener.Addr().String())
+		return dial(ctx, network)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -296,35 +307,20 @@ func TestIPv6DoHRealTLSAndCacheIsolation(t *testing.T) {
 }
 
 func TestDNSPodDualStackIPv6BootstrapAndIPv4WinnerCancellation(t *testing.T) {
+	checkDNSPodDualStack(t, false)
+}
+
+func checkDNSPodDualStack(t *testing.T, inMemory bool) {
+	t.Helper()
 	for _, v4Wins := range []bool{false, true} {
 		t.Run(fmt.Sprintf("ipv4Wins=%t", v4Wins), func(t *testing.T) {
-			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-			if err != nil {
-				t.Fatal(err)
-			}
-			template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "doh.pub"}, DNSNames: []string{"doh.pub"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
-			der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
-			if err != nil {
-				t.Fatal(err)
-			}
-			server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
-				if request.Host != "doh.pub" || request.TLS.ServerName != "doh.pub" {
-					t.Error("DoH lost hostname or SNI")
-				}
-				serveDoHAnswer(t, w, request)
-			}))
-			server.Listener.Close()
-			network, address := "tcp6", "[::1]:0"
+			server := testProviderTLS(t, "doh.pub")
+			network := "tcp6"
 			if v4Wins {
-				network, address = "tcp4", "127.0.0.1:0"
+				network = "tcp4"
 			}
-			listener, err := net.Listen(network, address)
-			if err != nil {
-				t.Fatal(err)
-			}
-			server.Listener = listener
-			server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
-			server.StartTLS()
+			dial := startTestTLS(t, server, network, inMemory)
+			dialFailures := make(chan error, 1)
 			defer server.Close()
 			root, cancel := context.WithCancel(context.Background())
 			defer cancel()
@@ -359,11 +355,14 @@ func TestDNSPodDualStackIPv6BootstrapAndIPv4WinnerCancellation(t *testing.T) {
 					}()
 					return client, nil
 				}
-				source := net.IPv6loopback
-				if network == "tcp4" {
-					source = net.IPv4(127, 0, 0, 1)
+				conn, err := dial(ctx, network)
+				if err != nil {
+					select {
+					case dialFailures <- err:
+					default:
+					}
 				}
-				return (&net.Dialer{LocalAddr: &net.TCPAddr{IP: source}}).DialContext(ctx, network, listener.Addr().String())
+				return conn, err
 			})
 			if err != nil {
 				t.Fatal(err)
@@ -383,16 +382,107 @@ func TestDNSPodDualStackIPv6BootstrapAndIPv4WinnerCancellation(t *testing.T) {
 			start := time.Now()
 			result, err := resolver.Resolve(root, Query{Domain: "dual.example", RecordType: RecordA, Binding: binding})
 			if err != nil || result.Transport != "doh" {
-				t.Fatalf("DNSPod dual-stack=%+v error=%v", result, err)
+				select {
+				case cause := <-dialFailures:
+					t.Fatalf("DNSPod %s local TLS dial failed: %v (lookup: %v)", network, cause, err)
+				default:
+					t.Fatalf("DNSPod dual-stack=%+v error=%v", result, err)
+				}
 			}
 			if time.Since(start) > time.Second {
 				t.Fatal("healthy family waited for blocked bootstrap or provider")
 			}
 			select {
 			case <-loserCanceled:
-			case <-time.After(resolver.config.QueryTimeout + time.Second):
-				t.Fatal("losing DNS family was not canceled")
+			case <-time.After(time.Second):
+				t.Fatal("losing DNS family was left dialing until its query timeout")
 			}
 		})
+	}
+}
+
+func testProviderTLS(t *testing.T, hostname string) *httptest.Server {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: hostname}, DNSNames: []string{hostname}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageDigitalSignature | x509.KeyUsageCertSign, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+	der, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		if request.Host != hostname || request.TLS.ServerName != hostname {
+			t.Error("DoH lost hostname or SNI")
+		}
+		serveDoHAnswer(t, w, request)
+	}))
+	server.TLS = &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}, MinVersion: tls.VersionTLS12}
+	return server
+}
+
+// Both official IPv6 addresses must be tried on the selected interface,
+// without an IPv4 retry, plaintext DNS query, or change of TLS identity.
+func TestAliDNSIPv6SecondaryCancelsStalledPrimary(t *testing.T) {
+	server := testProviderTLS(t, "dns.alidns.com")
+	dial := startTestTLS(t, server, "tcp6", true)
+	defer server.Close()
+	root, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	binding := Binding{Name: "v6", SourceIPv6: "2001:db8::1", IPv6IfIndex: 10}
+	started, stopped := make(chan struct{}), make(chan struct{})
+	resolver, err := New(root, Config{Policy: PolicyAliDNS, QueryTimeout: 2 * time.Second}, func(ctx context.Context, network, address string, b Binding) (net.Conn, error) {
+		if network != "tcp6" || b.SourceIP != "" || b.SourceIPv6 != binding.SourceIPv6 || b.IPv6IfIndex != binding.IPv6IfIndex {
+			return nil, fmt.Errorf("unexpected binding %s %+v", network, b)
+		}
+		switch address {
+		case "[2400:3200::1]:443":
+			close(started)
+			<-ctx.Done()
+			close(stopped)
+			return nil, ctx.Err()
+		case "[2400:3200:baba::1]:443":
+			select {
+			case <-started:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+			return dial(ctx, network)
+		}
+		return nil, fmt.Errorf("unexpected provider %s", address)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints := boundEndpoints(PolicyAliDNS, binding)
+	if len(endpoints) != 2 {
+		t.Fatalf("expected both IPv6 addresses, got %+v", endpoints)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(server.Certificate())
+	for _, ep := range endpoints {
+		tr, err := resolver.doHTransport(binding, ep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tr.TLSClientConfig.ServerName != "dns.alidns.com" || tr.TLSClientConfig.InsecureSkipVerify {
+			t.Fatal("unexpected provider identity")
+		}
+		tr.TLSClientConfig.RootCAs = roots
+	}
+	query := Query{Domain: "fallback.example", RecordType: RecordA, Binding: binding}
+	got, err := resolver.Resolve(root, query)
+	if err != nil || got.Transport != "doh" || got.Address != "192.0.2.44" || got.Server != "dns.alidns.com@[2400:3200:baba::1]:443" {
+		t.Fatal(got, err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("failed to release losing DNS socket")
+	}
+	cached, err := resolver.Resolve(root, query)
+	if err != nil || !cached.Cached || cached.Server != got.Server {
+		t.Fatal(cached, err)
 	}
 }

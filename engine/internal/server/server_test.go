@@ -90,11 +90,11 @@ func TestServerHandshakeStatusAndShutdown(t *testing.T) {
 		t.Fatalf("hello mode_features = %#v", helloResult["mode_features"])
 	}
 	tunFeatures, ok := features["tun_tcp_pool"].([]any)
-	if !ok || len(tunFeatures) != 6 ||
+	if !ok || len(tunFeatures) != 7 ||
 		tunFeatures[2] != "ipv6_egress" ||
 		tunFeatures[3] != "adaptive_health" ||
 		tunFeatures[4] != "managed_tun_lifecycle" ||
-		tunFeatures[5] != "dynamic_nic_channels" {
+		tunFeatures[5] != "dynamic_nic_channels" || tunFeatures[6] != "sparse_nic_channels" {
 		t.Fatalf("TUN mode features = %#v", features["tun_tcp_pool"])
 	}
 
@@ -134,26 +134,6 @@ func TestServerHandshakeStatusAndShutdown(t *testing.T) {
 	}
 	if messages[6]["sequence"] != float64(1) {
 		t.Fatalf("shutdown event sequence = %#v", messages[6]["sequence"])
-	}
-}
-
-func TestIPv6AddressSetupErrorClassifierDoesNotTreatTimeoutAsWFP(t *testing.T) {
-	for _, message := range []string{
-		"set ipv6 address: Element not found",
-		"sing-box: ipv6 interface address element not found",
-	} {
-		if !isIPv6AddressSetupError(errors.New(message)) {
-			t.Fatalf("expected IPv6 setup error: %q", message)
-		}
-	}
-	for _, message := range []string{
-		"ordinary upstream timeout",
-		"set ipv4 address: Element not found",
-		"WFP strict route filter rejected",
-	} {
-		if isIPv6AddressSetupError(errors.New(message)) {
-			t.Fatalf("unexpected IPv6 setup classification: %q", message)
-		}
 	}
 }
 
@@ -257,11 +237,12 @@ func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 	controller := &fakeTunController{
 		status: tun.Status{State: tun.StateStopped},
 	}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 
+	pool := engineServer.core.Proxy()
 	controller.onStop = func() {
-		if engineServer.proxy == nil || !engineServer.proxy.Running() {
+		if pool == nil || !pool.Running() {
 			t.Error("TUN sidecar was not stopped before the outbound pool")
 		}
 	}
@@ -294,13 +275,13 @@ func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 		t.Fatalf("engine.stop failed: %#v", stopResponse.Error)
 	}
 	if controller.stopCalls != 1 ||
-		engineServer.runtime.Snapshot().State != engineRuntime.StateStopped ||
-		engineServer.proxy != nil {
+		engineServer.core.Snapshot().State != engineRuntime.StateStopped ||
+		engineServer.core.Proxy() != nil {
 		t.Fatalf(
 			"stop result: calls=%d state=%s proxy=%v",
 			controller.stopCalls,
-			engineServer.runtime.Snapshot().State,
-			engineServer.proxy,
+			engineServer.core.Snapshot().State,
+			engineServer.core.Proxy(),
 		)
 	}
 }
@@ -315,7 +296,7 @@ func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
 		status:      tun.Status{State: tun.StateStopped},
 		activateErr: errors.New("synthetic activation failure"),
 	}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 
 	response, _ := engineServer.handle(
@@ -330,13 +311,13 @@ func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
 	if response.Error == nil || response.Error.Code != "tun_failed" {
 		t.Fatalf("activation response = %#v", response)
 	}
-	if engineServer.proxy != nil ||
-		engineServer.runtime.Snapshot().State != engineRuntime.StateFailed ||
+	if engineServer.core.Proxy() != nil ||
+		engineServer.core.Snapshot().State != engineRuntime.StateFailed ||
 		controller.stopCalls != 1 {
 		t.Fatalf(
 			"rollback: proxy=%v state=%s stopCalls=%d",
-			engineServer.proxy,
-			engineServer.runtime.Snapshot().State,
+			engineServer.core.Proxy(),
+			engineServer.core.Snapshot().State,
 			controller.stopCalls,
 		)
 	}
@@ -350,7 +331,7 @@ func TestTunActivateRejectsExecutableOutsideCorePolicy(t *testing.T) {
 		testTunMetadata(),
 	)
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 
 	response, _ := engineServer.handle(
@@ -371,9 +352,9 @@ func TestTunActivateRejectsExecutableOutsideCorePolicy(t *testing.T) {
 	if len(controller.activateConfigs) != 0 {
 		t.Fatalf("untrusted executable reached the privileged supervisor: %#v", controller.activateConfigs)
 	}
-	if engineServer.proxy == nil || !engineServer.proxy.Running() ||
-		engineServer.runtime.Snapshot().State != engineRuntime.StateRunning {
-		t.Fatalf("policy rejection mutated the prepared engine state: %#v", engineServer.runtime.Snapshot())
+	if engineServer.core.Proxy() == nil || !engineServer.core.Proxy().Running() ||
+		engineServer.core.Snapshot().State != engineRuntime.StateRunning {
+		t.Fatalf("policy rejection mutated the prepared engine state: %#v", engineServer.core.Snapshot())
 	}
 	_ = engineServer.stopProxy("clear-policy-rejection")
 }
@@ -385,7 +366,7 @@ func TestTunActivateRequiresConfigDigestForInstalledServicePolicy(t *testing.T) 
 		testPinnedTunMetadata(),
 	)
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 	response, _ := engineServer.handle(
 		context.Background(),
@@ -415,7 +396,7 @@ func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
 		testPinnedTunMetadata(),
 	)
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 	digest := strings.Repeat("b", 64)
 	request := fmt.Sprintf(`{
@@ -446,7 +427,7 @@ func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *te
 	metadata.TunExecutable = `C:\ProgramData\HypoMux\Core\bin\sing-box.exe`
 	engineServer := New(strings.NewReader(""), &bytes.Buffer{}, metadata)
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 	digest := strings.Repeat("b", 64)
 	request := fmt.Sprintf(`{
@@ -481,7 +462,7 @@ func TestTunActivateRetriesWithIPv4OnlyConfigAfterIPv6SetupFailure(t *testing.T)
 		status:       tun.Status{State: tun.StateStopped},
 		activateErrs: []error{errors.New("set ipv6 address: Element not found"), nil},
 	}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 
 	response, _ := engineServer.handle(
@@ -529,7 +510,7 @@ func TestTunActivateRecoversStaleWintunAdapterOnce(t *testing.T) {
 			nil,
 		},
 	}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
 
 	response, _ := engineServer.handle(
@@ -561,27 +542,6 @@ func TestTunActivateRecoversStaleWintunAdapterOnce(t *testing.T) {
 	_ = engineServer.stopProxy("clear-stale-wintun")
 }
 
-func TestStaleTunAdapterErrorClassificationIsNarrow(t *testing.T) {
-	for _, message := range []string{
-		"create adapter: Cannot create a file when that file already exists.",
-		"create adapter failed | open existing adapter: Element not found.",
-		"stale HypoMux-Tun device still exists: SWD\\WINTUN\\123",
-	} {
-		if !isStaleTunAdapterError(errors.New(message)) {
-			t.Fatalf("stale adapter error was not recognized: %q", message)
-		}
-	}
-	for _, message := range []string{
-		"ordinary upstream timeout",
-		"set ipv6 address: Element not found",
-		"WFP strict route filter rejected",
-	} {
-		if isStaleTunAdapterError(errors.New(message)) {
-			t.Fatalf("unrelated error was classified as stale adapter: %q", message)
-		}
-	}
-}
-
 func TestUnexpectedManagedTunExitStopsPoolAndFailsEngine(t *testing.T) {
 	engineServer := New(
 		strings.NewReader(""),
@@ -591,21 +551,22 @@ func TestUnexpectedManagedTunExitStopsPoolAndFailsEngine(t *testing.T) {
 	controller := &fakeTunController{
 		status: tun.Status{State: tun.StateRunning, Generation: 7, PID: 1234},
 	}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
-	engineServer.activeTunGeneration = 7
+	controller.nextGeneration = 6
+	activateTestTun(t, engineServer)
 
-	engineServer.handleTunUnexpectedExit(tun.Status{
+	controller.onUnexpected(tun.Status{
 		State:      tun.StateFailed,
 		Generation: 7,
 		LastError:  "synthetic crash",
 	})
-	if engineServer.proxy != nil ||
-		engineServer.runtime.Snapshot().State != engineRuntime.StateFailed {
+	if engineServer.core.Proxy() != nil ||
+		engineServer.core.Snapshot().State != engineRuntime.StateFailed {
 		t.Fatalf(
 			"unexpected-exit rollback: proxy=%v state=%s",
-			engineServer.proxy,
-			engineServer.runtime.Snapshot().State,
+			engineServer.core.Proxy(),
+			engineServer.core.Snapshot().State,
 		)
 	}
 	_ = engineServer.stopProxy("clear-failed")
@@ -618,20 +579,21 @@ func TestStaleTunExitCannotStopNewProxyGeneration(t *testing.T) {
 		Metadata{Name: "test"},
 	)
 	controller := &fakeTunController{}
-	engineServer.tun = controller
+	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
-	engineServer.activeTunGeneration = 12
+	controller.nextGeneration = 11
+	activateTestTun(t, engineServer)
 
-	engineServer.handleTunUnexpectedExit(tun.Status{
+	controller.onUnexpected(tun.Status{
 		State:      tun.StateFailed,
 		Generation: 11,
 		LastError:  "stale generation crash",
 	})
-	if engineServer.proxy == nil || !engineServer.proxy.Running() ||
-		engineServer.runtime.Snapshot().State != engineRuntime.StateRunning {
+	if engineServer.core.Proxy() == nil || !engineServer.core.Proxy().Running() ||
+		engineServer.core.Snapshot().State != engineRuntime.StateRunning {
 		t.Fatalf(
 			"stale TUN callback stopped the new pool: proxy=%v state=%s",
-			engineServer.proxy, engineServer.runtime.Snapshot().State,
+			engineServer.core.Proxy(), engineServer.core.Snapshot().State,
 		)
 	}
 	_ = engineServer.stopProxy("clear-stale-generation")
@@ -654,6 +616,13 @@ func TestTunActivateRejectsUnpreparedAndOrdinaryProxyModes(t *testing.T) {
 	)
 	if response.Error == nil || response.Error.Code != "invalid_state" {
 		t.Fatalf("unprepared activation = %#v", response)
+	}
+}
+
+func activateTestTun(t *testing.T, s *Server) {
+	t.Helper()
+	if _, err := s.core.Activate(context.Background(), tun.Config{Executable: testTunExecutable, ConfigPath: "test"}, tun.Config{}, false); err != nil {
+		t.Fatalf("activate test TUN: %v", err)
 	}
 }
 
@@ -760,6 +729,9 @@ func TestServerStartsStopsAndReportsProxyTelemetry(t *testing.T) {
 		t.Fatalf("start event = %#v", messages[1])
 	}
 	telemetry := resultObject(t, messages[2])
+	if at, ok := start["started_at"].(string); !ok || at == "" || at != telemetry["started_at"] {
+		t.Fatalf("start time differs from telemetry: %v, %v", start["started_at"], telemetry["started_at"])
+	}
 	if _, ok := telemetry["adapters"].([]any); !ok {
 		t.Fatalf("telemetry adapters = %#v", telemetry["adapters"])
 	}

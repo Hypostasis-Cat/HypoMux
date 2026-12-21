@@ -5,14 +5,10 @@ package services
 import (
 	"context"
 	"encoding/binary"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
-	"os/exec"
-	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"syscall"
 	"unsafe"
@@ -21,11 +17,33 @@ import (
 )
 
 func readMTU(ctx context.Context, id string) (MTUInfo, error) {
-	iface, err := net.InterfaceByName(id)
+	if err := ctx.Err(); err != nil {
+		return MTUInfo{}, err
+	}
+	var iface *net.Interface
+	var err error
+	stable, guidErr := windows.GUIDFromString(id)
+	if guidErr == nil {
+		for index, details := range adapterPlatformMetadata() {
+			if details.StableID != stable.String() {
+				continue
+			}
+			candidate, e := net.InterfaceByName(details.Alias)
+			if e == nil && candidate.Index == index {
+				iface = candidate
+				break
+			}
+		}
+		if iface == nil {
+			return MTUInfo{}, errors.New("网卡已断开或接口标识已更改，请刷新后重试")
+		}
+	} else {
+		iface, err = net.InterfaceByName(id)
+	}
 	if err != nil {
 		return MTUInfo{}, err
 	}
-	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(id) {
+	if iface.Flags&net.FlagUp == 0 || iface.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(iface.Name) {
 		return MTUInfo{}, errors.New("请选择已连接的外部网卡")
 	}
 	info := MTUInfo{AdapterID: id, IfIndex: iface.Index}
@@ -43,25 +61,31 @@ func readMTU(ctx context.Context, id string) (MTUInfo, error) {
 	if info.Address == "" {
 		return info, errors.New("所选网卡没有可用的 IPv4 地址")
 	}
-	system, err := windows.GetSystemDirectory()
-	if err != nil {
+	// Query the IPv4 interface (not the physical link MTU) using the same
+	// Windows IP Helper tables as route inspection. Resolve the LUID first
+	// so a reused interface index cannot silently switch devices mid-read.
+	if err := ctx.Err(); err != nil {
 		return info, err
 	}
-	// Only a resolved integer is interpolated, never user-supplied shell text.
-	script := `$ErrorActionPreference='Stop'; Set-StrictMode -Version Latest; [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); $i=` + strconv.Itoa(iface.Index) + `; $a=Get-NetAdapter -InterfaceIndex $i; $n=Get-NetIPInterface -InterfaceIndex $i -AddressFamily IPv4 -PolicyStore ActiveStore; @{guid=([guid]$a.InterfaceGuid).ToString(); current=[int]$n.NlMtu} | ConvertTo-Json -Compress`
-	cmd := exec.CommandContext(ctx, filepath.Join(system, "WindowsPowerShell", "v1.0", "powershell.exe"), "-NoProfile", "-NonInteractive", "-Command", script)
-	configureBackgroundCommand(cmd)
-	data, err := cmd.Output()
-	if err != nil {
+	link := windows.MibIfRow2{InterfaceIndex: uint32(iface.Index)}
+	if err := windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &link); err != nil {
+		return info, fmt.Errorf("读取网卡标识失败：%w", err)
+	}
+	if link.InterfaceGuid == (windows.GUID{}) || (guidErr == nil && link.InterfaceGuid != stable) ||
+		!strings.EqualFold(windows.UTF16ToString(link.Alias[:]), iface.Name) {
+		return MTUInfo{}, errors.New("读取 MTU 期间网卡已更换")
+	}
+	row := windows.MibIpInterfaceRow{Family: windows.AF_INET, InterfaceLuid: link.InterfaceLuid, InterfaceIndex: link.InterfaceIndex}
+	if err := windows.GetIpInterfaceEntry(&row); err != nil {
 		return info, fmt.Errorf("读取网卡 MTU 失败：%w", err)
 	}
-	if err = json.Unmarshal(data, &info); err != nil {
-		return info, err
-	}
-	if strings.TrimSpace(info.GUID) == "" || info.Current < 576 || info.Current > 65535 {
+	if row.InterfaceIndex != uint32(iface.Index) || row.InterfaceLuid != link.InterfaceLuid || row.NlMtu < 576 || row.NlMtu > 65535 {
 		return info, errors.New("网卡未返回有效的 IPv4 MTU 或标识")
 	}
-	return info, nil
+	// Match the original recovery file keys produced by Guid.ToString().
+	info.GUID = strings.ToLower(strings.Trim(link.InterfaceGuid.String(), "{}"))
+	info.Current = int(row.NlMtu)
+	return info, ctx.Err()
 }
 
 func probeMTU(ctx context.Context, source, target string, size int) (bool, error) {

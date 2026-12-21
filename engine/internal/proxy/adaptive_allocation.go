@@ -5,29 +5,34 @@ import (
 	"time"
 )
 
-// Bounded feedback changes allocation shares, never ranks a new connection by
-// instantaneous rate/load. Half of the allocation budget remains uniform, so
-// every eligible link has at least 1/(2*N) of new connections in steady state.
+// Each link retains at least half its uniform share. For sustained concurrent
+// TCP downloads this is a target for active transfers, otherwise new arrivals.
 // All state is protected by performanceTable.mu.
 type adaptiveAllocation struct {
 	keys          []bindingKey
 	shares        []float64
 	credit        []float64
+	slots         []tcpOccupancy
+	slotSamples   int
 	started       time.Time
 	cooldownUntil time.Time
 	state         string
 	allocations   int
+	priorArrivals int
 	windowSamples int
 	windowTotal   float64
 	reference     float64
 }
 
 func (a *adaptiveAllocation) reset(candidates []Adapter, now time.Time) {
-	*a = adaptiveAllocation{started: now, state: "warming-up"}
-	for _, candidate := range candidates {
-		a.keys = append(a.keys, performanceKey(candidate))
-		a.shares = append(a.shares, 1/float64(len(candidates)))
-		a.credit = append(a.credit, 0)
+	n := len(candidates)
+	*a = adaptiveAllocation{
+		started: now, state: "warming-up", keys: make([]bindingKey, n),
+		shares: make([]float64, n), credit: make([]float64, n), slots: make([]tcpOccupancy, n),
+	}
+	for i, candidate := range candidates {
+		a.keys[i] = performanceKey(candidate)
+		a.shares[i] = 1 / float64(n)
 	}
 }
 func (a *adaptiveAllocation) matches(candidates []Adapter) bool {
@@ -46,13 +51,69 @@ func (a *adaptiveAllocation) uniform(state string) {
 		a.shares[i] = 1 / float64(len(a.shares))
 		a.credit[i] = 0
 	}
+	a.priorArrivals = 0
 	a.state = state
 }
-func (a *adaptiveAllocation) choose(candidates []Adapter, fallback Adapter, now time.Time) Adapter {
-	if !a.matches(candidates) {
-		a.reset(candidates, now)
+
+type tcpOccupancy struct {
+	open      int
+	completed int
+	bytes     uint64
+}
+
+func (a *adaptiveAllocation) slotFor(name string) *tcpOccupancy {
+	for i, key := range a.keys {
+		if key.name == name {
+			return &a.slots[i]
+		}
 	}
+	return nil
+}
+
+func (a *adaptiveAllocation) balancingTCP() bool {
+	return a.slotSamples > 0
+}
+
+// Even before learning rates, avoid piling new chunks onto an already busy
+// slow link. Several small transfers can together provide enough evidence
+// for equal replenishment without qualifying for a share increase.
+func (a *adaptiveAllocation) sampleOccupancy(links map[bindingKey]*linkPerformance) {
+	busy := true
+	for i, key := range a.keys {
+		slot := &a.slots[i]
+		l := links[key]
+		if l == nil || l.windowBlocked || slot.open+slot.completed < 2 || slot.bytes < 128*1024 {
+			busy = false
+		}
+		slot.bytes, slot.completed = 0, 0
+	}
+	if busy {
+		a.slotSamples = min(5, a.slotSamples+1)
+	} else {
+		a.slotSamples = 0
+		a.priorArrivals = 0
+	}
+}
+
+// Called only for the validated, unfiltered pool.
+func (a *adaptiveAllocation) choose(candidates []Adapter, fallback Adapter) Adapter {
 	a.allocations++
+	if a.balancingTCP() {
+		// Count open chunks instead of arrivals: slow transfers occupy slots
+		// for longer. Replenish the largest deficit, never move a live flow.
+		total := 1
+		for _, slot := range a.slots {
+			total += slot.open
+		}
+		best, deficit := 0, math.Inf(-1)
+		for i, share := range a.shares {
+			missing := share*float64(total) - float64(a.slots[i].open)
+			if missing > deficit || (missing == deficit && candidates[i].Name == fallback.Name) {
+				best, deficit = i, missing
+			}
+		}
+		return candidates[best]
+	}
 	if a.state != "adapting" {
 		return fallback
 	}
@@ -69,14 +130,16 @@ func (a *adaptiveAllocation) choose(candidates []Adapter, fallback Adapter, now 
 	return candidates[best]
 }
 
-func (a *adaptiveAllocation) observe(links map[bindingKey]*linkPerformance, now time.Time, minimum ...int) {
+func (a *adaptiveAllocation) observe(links map[bindingKey]*linkPerformance, now time.Time, udp bool) {
 	if len(a.keys) < 2 {
 		return
 	}
 	var total float64
 	minimumTransfers := 2
-	if len(minimum) > 0 {
-		minimumTransfers = max(1, minimum[0])
+	if udp {
+		minimumTransfers = 1
+	} else {
+		a.sampleOccupancy(links)
 	}
 	for _, key := range a.keys {
 		l := links[key]
@@ -112,9 +175,20 @@ func (a *adaptiveAllocation) observe(links map[bindingKey]*linkPerformance, now 
 		a.reference = mean
 		return
 	}
-	// An unchanged set of long-lived flows cannot test a new allocation.
-	if arrivals < max(4, len(a.keys)) {
+	// Large chunks may turn over across two windows. Count those arrivals
+	// once, only under continuous demand and with fresh arrivals this window.
+	if arrivals == 0 || arrivals+a.priorArrivals < max(4, len(a.keys)) {
+		if a.slotSamples >= 5 {
+			a.priorArrivals = arrivals
+		}
 		return
+	}
+	a.priorArrivals = 0
+	// During TCP warm-up fast chunks can finish ahead of slow ones. A drop
+	// under round-robin is not evidence against a change we haven't made.
+	// Use the last unadjusted window as the baseline for the first trial.
+	if !udp && a.state != "adapting" {
+		a.reference = mean
 	}
 	if a.reference > 0 && mean < a.reference*0.9 {
 		a.uniform("throughput-guard")
@@ -128,18 +202,29 @@ func (a *adaptiveAllocation) observe(links map[bindingKey]*linkPerformance, now 
 		a.reference += 0.2 * (mean - a.reference)
 	}
 	var observed float64
+	slowest := math.Inf(1)
 	for _, key := range a.keys {
-		observed += links[key].rate
+		rate := links[key].rate
+		observed += rate
+		slowest = min(slowest, rate)
 	}
 	if observed <= 0 {
 		return
 	}
-	// Mix uniform allocation with sustained observed service. This is an
-	// allocation heuristic, not a capacity estimate or proof of causal gain.
+	// With sustained slots we can follow measured service more closely.
+	// Shrink every deviation from uniform by the same factor until even
+	// the slowest link has at least half of its equal share.
+	equal, weight := 1/float64(len(a.keys)), 0.5
+	if a.slotSamples >= 5 {
+		weight = 1
+		if lowest := slowest / observed; lowest < equal/2 {
+			weight = (equal / 2) / (equal - lowest)
+		}
+	}
 	target := make([]float64, len(a.keys))
 	maxChange := 0.0
 	for i, key := range a.keys {
-		target[i] = 0.5/float64(len(a.keys)) + 0.5*links[key].rate/observed
+		target[i] = (1-weight)*equal + weight*links[key].rate/observed
 		maxChange = math.Max(maxChange, math.Abs(target[i]-a.shares[i]))
 	}
 	if maxChange < 0.02 {

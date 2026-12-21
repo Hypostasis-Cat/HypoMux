@@ -1,26 +1,26 @@
 {
 	"fixed": {
-		"file_version": "2.9.0.1",
-		"product_version": "2.9.0.1"
+		"file_version": "3.0.0.1",
+		"product_version": "3.0.0.1"
 	},
 	"info": {
 		"0000": {
-			"FileVersion": "2.9.0-beta.1",
-			"ProductVersion": "2.9.0-beta.1",
+			"FileVersion": "3.0.0-beta.1",
+			"ProductVersion": "3.0.0-beta.1",
 			"CompanyName": "HypoMux",
 			"FileDescription": "HypoMux",
 			"LegalCopyright": "Copyright 2026 HypoMux contributors",
 			"ProductName": "HypoMux",
-			"Comments": "HypoMux Wails v3 desktop client"
+			"Comments": "HypoMux for Windows"
 		},
 		"0409": {
-			"FileVersion": "2.9.0-beta.1",
-			"ProductVersion": "2.9.0-beta.1",
+			"FileVersion": "3.0.0-beta.1",
+			"ProductVersion": "3.0.0-beta.1",
 			"CompanyName": "HypoMux",
 			"FileDescription": "HypoMux",
 			"LegalCopyright": "Copyright 2026 HypoMux contributors",
 			"ProductName": "HypoMux",
-			"Comments": "HypoMux Wails v3 desktop client"
+			"Comments": "HypoMux for Windows"
 		}
 	}
 }

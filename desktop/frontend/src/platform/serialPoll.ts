@@ -9,7 +9,7 @@ const pageIsVisible = () => typeof document === "undefined" || document.visibili
  * after the previous task settles, and hidden pages pause remote work. */
 export const startSerialPoll = (
   task: () => Promise<void>,
-  intervalMs: number,
+  intervalMs: number | (() => number),
   options: SerialPollOptions = {},
 ) => {
   let stopped = false;
@@ -17,7 +17,7 @@ export const startSerialPoll = (
 
   const schedule = () => {
     if (stopped) return;
-    timer = globalThis.setTimeout(() => void run(), intervalMs);
+    timer = globalThis.setTimeout(() => void run(), typeof intervalMs === "function" ? intervalMs() : intervalMs);
   };
   const run = async () => {
     if (stopped) return;

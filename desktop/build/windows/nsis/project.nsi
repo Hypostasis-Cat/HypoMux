@@ -152,6 +152,10 @@ LangString LegacyNetworkRecoverFailed ${LANG_ENGLISH} "Could not safely recover 
 LangString LegacyNetworkRecoverFailed ${LANG_SIMPCHINESE} "无法安全恢复 HypoMux v2.2.0 的网络状态，安装已停止。"
 LangString WailsNetworkRecoverFailed ${LANG_ENGLISH} "Could not safely recover the network state left by the previous HypoMux release."
 LangString WailsNetworkRecoverFailed ${LANG_SIMPCHINESE} "无法安全恢复上一版 HypoMux 的网络状态，安装已停止。"
+LangString UninstallNetworkFailed ${LANG_ENGLISH} "Could not restore network settings. Uninstall stopped. Close all HypoMux sessions and retry."
+LangString UninstallNetworkFailed ${LANG_SIMPCHINESE} "未能恢复网络设置，卸载已停止。请关闭所有用户会话中的 HypoMux 后重试。"
+LangString UninstallFilesFailed ${LANG_ENGLISH} "Some files are still in use. Close HypoMux in all Windows sessions and retry uninstall."
+LangString UninstallFilesFailed ${LANG_SIMPCHINESE} "部分文件仍被占用。请关闭所有用户会话中的 HypoMux 后重试卸载。"
 
 !define WAILS_WIN10_REQUIRED "$(WailsWin10Required)"
 !define WAILS_ARCHITECTURE_NOT_SUPPORTED "$(WailsArchitectureNotSupported)"
@@ -176,7 +180,6 @@ Var HypoMuxSetupHelper
 
 Var HypoMuxPreviousInstallDir
 Var HypoMuxInstallPathChanged
-Var HypoMuxAutostartEnabled
 Var HypoMuxCoreCheckTarget
 Var HypoMuxCoreCheckLog
 
@@ -256,7 +259,7 @@ FunctionEnd
 
 !include "install-directory.nsh"
 
-; Payload integrity: compute the SHA-256 of every staged Core binary while
+; Payload integrity: compute the SHA-256 of every staged client and Core binary while
 ; compiling and embed the digests into the (signed) installer. The elevated
 ; setup helper re-hashes the staged files against these digests before it
 ; mutates anything, so bytes swapped inside the user-writable staging
@@ -281,11 +284,6 @@ Function .onInit
    Call RecoverInterruptedSetup
    StrCpy $HypoMuxPreviousInstallDir ""
    StrCpy $HypoMuxInstallPathChanged "0"
-   StrCpy $HypoMuxAutostartEnabled "0"
-   ReadRegStr $0 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HypoMux"
-   ${If} $0 != ""
-       StrCpy $HypoMuxAutostartEnabled "1"
-   ${EndIf}
    SetRegView 64
    !if "${WAILS_INSTALL_SCOPE}" == "user"
        ReadRegStr $HypoMuxPreviousInstallDir HKCU "${UNINST_KEY}" "InstallLocation"
@@ -335,15 +333,6 @@ Function un.RemoveLegacyAutostartTask
     Pop $1
 FunctionEnd
 
-Function RestoreAutostart
-    ${If} $HypoMuxAutostartEnabled == "1"
-        ; A legacy uninstaller may have removed this value, and a changed
-        ; install directory makes the previous command invalid. Preserve the
-        ; preference while always committing the newly installed executable.
-        WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "HypoMux" '$\"$INSTDIR\${PRODUCT_EXECUTABLE}$\" --silent'
-    ${EndIf}
-FunctionEnd
-
 Function CloseRunningHypoMux
     ; Do not make a fresh install depend on a script for closing an old UI.
     ; A stale registry entry alone does not establish that an old app exists.
@@ -358,21 +347,15 @@ closeRetry:
     SetDetailsPrint textonly
     DetailPrint "$(RunningAppClosing)"
     SetDetailsPrint both
-    ; taskkill is native and exits with 128 once no matching process remains.
-    ; A cold PowerShell start could outlast its timeout after the app had
-    ; already been killed, so a retry then appeared to "close it by itself".
-    StrCpy $2 0
-closePoll:
-    nsExec::ExecToStack /TIMEOUT=10000 '"$SYSDIR\taskkill.exe" /F /IM "${PRODUCT_EXECUTABLE}"'
+    ; Ask only this installation's windows to close. The Agent restores
+    ; network state before exiting. The next transaction preflight verifies
+    ; that every executable can actually be replaced.
+    StrCpy $HypoMuxSetupOperation "close"
+    nsExec::ExecToStack /TIMEOUT=55000 '"$HypoMuxSetupHelper" --setup-transaction close --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\." --previous-dir "$HypoMuxPreviousInstallDir\."'
     Pop $0
     Pop $1
-    ${If} $0 == 128
+    ${If} $0 == 0
         Return
-    ${EndIf}
-    IntOp $2 $2 + 1
-    ${If} $2 < 20
-        Sleep 250
-        Goto closePoll
     ${EndIf}
     DetailPrint "Result: $0; $1"
     IfSilent closeAbort 0
@@ -742,11 +725,12 @@ FunctionEnd
 !insertmacro HypoMuxStagePayload "un."
 
 Function StageSetupPayload
-    ; The uninstaller only needs the headless recovery entrypoint, not a
-    ; duplicate archive of Core and its DLLs. Extracting Core (sing-box alone
-    ; is ~80 MB) is deferred to the install section so the wizard opens at once.
+    ; Defer the complete payload (sing-box alone is ~80 MB) to installation.
+    ; Uninstall can recover with only the headless helper and Core executable.
     Call StageSetupHelper
     SetOutPath "$PLUGINSDIR\payload"
+    File /oname=hypomux-ui.exe "..\..\..\bin\hypomux-ui.exe"
+    File /oname=hypomux-cli.exe "..\..\..\bin\hypomux-cli.exe"
     File /oname=hypomux-engine.exe "..\..\..\bin\hypomux-engine.exe"
     File /oname=sing-box.exe "..\..\..\bin\sing-box.exe"
     File /oname=wintun.dll "..\..\..\bin\wintun.dll"
@@ -758,8 +742,10 @@ Function RecoverInterruptedSetup
     ; InstallLocation is read from the registry it may restore. Anything that
     ; cannot be read as completed falls back to the helper.
     !if "${WAILS_INSTALL_SCOPE}" == "user"
+        IfFileExists "$LOCALAPPDATA\HypoMux\setup.pending" recoverInterrupted
         StrCpy $0 "$LOCALAPPDATA\HypoMux\SetupTransaction\journal.json"
     !else
+        IfFileExists "$APPDATA\HypoMux\setup.pending" recoverInterrupted
         StrCpy $0 "$APPDATA\HypoMux\SetupTransaction\journal.json"
     !endif
     IfFileExists "$0.new" recoverInterrupted
@@ -807,7 +793,13 @@ Function RollbackSetupTransaction
     Call LogSetupFailure
     ; Clear before invoking recovery to avoid recursive error callbacks.
     StrCpy $HypoMuxSetupActive "0"
-    nsExec::ExecToStack /TIMEOUT=120000 '"$HypoMuxSetupHelper" --setup-transaction rollback --scope ${WAILS_INSTALL_SCOPE}'
+    ${If} $HypoMuxSetupOperation == "close"
+        ; A different Windows session may own the service. The close gate
+        ; failed before any installer mutation, so leave that service alone.
+        nsExec::ExecToStack /TIMEOUT=120000 '"$HypoMuxSetupHelper" --setup-transaction cancel-prepared --scope ${WAILS_INSTALL_SCOPE}'
+    ${Else}
+        nsExec::ExecToStack /TIMEOUT=120000 '"$HypoMuxSetupHelper" --setup-transaction rollback --scope ${WAILS_INSTALL_SCOPE}'
+    ${EndIf}
     Pop $0
     Pop $1
     DetailPrint "$1"
@@ -905,6 +897,9 @@ Section
     Call RunSetupTransaction
     StrCpy $HypoMuxSetupActive "1"
     Call CloseRunningHypoMux
+    StrCpy $HypoMuxSetupOperation "network-recovery"
+    ; Verify that rollback is possible before stopping the previous service.
+    Call RunSetupTransaction
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         Call StopCoreServiceForUpgrade
     !endif
@@ -956,13 +951,13 @@ Section
         WriteRegStr HKLM "${UNINST_KEY}" "InstallLocation" "$INSTDIR"
     !endif
     IfErrors registrationFailed
+    ; The helper journals, updates and checks the login command before commit.
     StrCpy $HypoMuxSetupOperation "commit"
     Call RunSetupTransaction
     StrCpy $HypoMuxSetupActive "0"
     Call RemoveLegacyInstallations
     Call RemovePreviousWailsInstallation
     Call RemoveLegacyAutostartTask
-    Call RestoreAutostart
     Goto installationDone
     registrationFailed:
     Call RollbackSetupTransaction
@@ -972,15 +967,67 @@ Section
     SetErrorLevel 0
 SectionEnd
 
+Function un.RecoverNetwork
+    ; Recover before removing the service, registration or any executable.
+    ; When the installed Agent is missing the staged copy can restore HKCU.
+    !if "${WAILS_INSTALL_SCOPE}" == "user"
+        StrCpy $2 "$INSTDIR\bin\hypomux-engine.exe"
+    !else
+        StrCpy $2 "${HYPOMUX_PROTECTED_CORE_BIN}\hypomux-engine.exe"
+    !endif
+    ; If the installed copy is missing, recover from the uninstaller's
+    ; private payload. Never infer a clean network from an absent binary.
+    IfFileExists "$2" unCheckCore
+    StrCpy $2 "$PLUGINSDIR\payload\hypomux-engine.exe"
+    StrCpy $0 "extract"
+    StrCpy $1 ""
+    ClearErrors
+    SetOutPath "$PLUGINSDIR\payload"
+    File /oname=hypomux-engine.exe "..\..\..\bin\hypomux-engine.exe"
+    IfErrors unRecoverFailed
+    unCheckCore:
+    nsExec::ExecToStack /TIMEOUT=60000 '"$2" recover'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+        Goto unRecoverFailed
+    ${EndIf}
+    StrCpy $2 "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    IfFileExists "$2" unRecoverProxy
+    StrCpy $2 "$HypoMuxSetupHelper"
+    unRecoverProxy:
+    nsExec::ExecToStack /TIMEOUT=60000 '"$2" --recover-network'
+    Pop $0
+    Pop $1
+    ${If} $0 == 0
+        Return
+    ${EndIf}
+    unRecoverFailed:
+    DetailPrint "$(UninstallNetworkFailed) $2 ($0) $1"
+    IfSilent unRecoverAbort
+    MessageBox MB_OK|MB_ICONSTOP "$(UninstallNetworkFailed)$\r$\n$2 ($0)$\r$\n$1"
+    unRecoverAbort:
+    SetErrorLevel 76
+    Abort "$(UninstallNetworkFailed)"
+FunctionEnd
+
 Section "uninstall"
     !insertmacro wails.setShellContext
 
+    unCloseRetry:
+    nsExec::ExecToStack /TIMEOUT=55000 '"$HypoMuxSetupHelper" --setup-transaction close --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\."'
+    Pop $0
+    Pop $1
+    ${If} $0 != 0
+        IfSilent unCloseAbort 0
+        MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "$(RunningAppCloseFailed)$\r$\n$1" IDRETRY unCloseRetry
+        unCloseAbort:
+        SetErrorLevel 68
+        Abort "$(RunningAppCloseFailed)"
+    ${EndIf}
+    Call un.RecoverNetwork
     Call un.RemoveLegacyAutostartTask
 
-    ; Stop the ordinary-permission UI first, then recover the current user's
-    ; proxy snapshot and the machine-owned TUN state before files disappear.
-    nsExec::Exec /TIMEOUT=15000 '"$SYSDIR\taskkill.exe" /IM "${PRODUCT_EXECUTABLE}" /T /F'
-    Pop $0
     !if "${WAILS_INSTALL_SCOPE}" != "user"
         SetRegView 64
         DetailPrint "$(CoreServiceRemoving)"
@@ -1018,24 +1065,18 @@ Section "uninstall"
             DeleteRegKey HKLM "${HYPOMUX_CORE_POLICY_KEY}"
         serviceRemoved:
         DetailPrint "$(CoreServiceRemoved)"
+        ClearErrors
         Delete "${HYPOMUX_PROTECTED_CORE_BIN}\libcronet.dll"
         Delete "${HYPOMUX_PROTECTED_CORE_BIN}\wintun.dll"
         Delete "${HYPOMUX_PROTECTED_CORE_BIN}\sing-box.exe"
         Delete "${HYPOMUX_PROTECTED_CORE_BIN}\hypomux-engine.exe"
+        IfErrors unFilesFailed
         RMDir "${HYPOMUX_PROTECTED_CORE_BIN}"
         RMDir "${HYPOMUX_PROTECTED_CORE_ROOT}"
         RMDir "$APPDATA\HypoMux"
         Delete "$APPDATA\HypoMuxCoreRuntime\tun-config-*.json"
         RMDir "$APPDATA\HypoMuxCoreRuntime"
     !endif
-    ; Plug-in calls expand to several instructions, so use labels rather than
-    ; relative jumps around them.
-    IfFileExists "$INSTDIR\bin\hypomux-engine.exe" 0 unCoreRecoverDone
-        nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\bin\hypomux-engine.exe" recover'
-    unCoreRecoverDone:
-    IfFileExists "$INSTDIR\${PRODUCT_EXECUTABLE}" 0 unNetworkRecoverDone
-        nsExec::ExecToLog /TIMEOUT=60000 '"$INSTDIR\${PRODUCT_EXECUTABLE}" --recover-network'
-    unNetworkRecoverDone:
 
     ; Device-local settings under %USERPROFILE%\.hypomux are deliberately retained
     ; for reinstall/rollback. Autostart, WebView data and installed files are
@@ -1057,13 +1098,22 @@ Section "uninstall"
     !insertmacro wails.unassociateFiles
     !insertmacro wails.unassociateCustomProtocols
 
-    !insertmacro wails.deleteUninstaller
-
+    ClearErrors
     Delete "$INSTDIR\bin\libcronet.dll"
     Delete "$INSTDIR\bin\wintun.dll"
     Delete "$INSTDIR\bin\sing-box.exe"
     Delete "$INSTDIR\bin\hypomux-engine.exe"
-    RMDir "$INSTDIR\bin"
+    Delete "$INSTDIR\hypomux-cli.exe"
+    Delete "$INSTDIR\hypomux-ui.exe"
     Delete "$INSTDIR\${PRODUCT_EXECUTABLE}"
+    IfErrors unFilesFailed
+    ; Keep the uninstall entry and a working retry path on deletion failure.
+    !insertmacro wails.deleteUninstaller
+    RMDir "$INSTDIR\bin"
     RMDir "$INSTDIR"
+    Goto unFilesDone
+    unFilesFailed:
+    SetErrorLevel 77
+    Abort "$(UninstallFilesFailed)"
+    unFilesDone:
 SectionEnd

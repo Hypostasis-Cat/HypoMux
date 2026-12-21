@@ -1,11 +1,13 @@
 package services
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net"
 	"net/http"
 	"path"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -83,86 +85,155 @@ func fetchClashConnectionDetails(
 	return matchClashConnections(connections, snapshot.Connections)
 }
 
+type clashMatch struct {
+	coreIndex, clashIndex int
+	score                 int
+	distance              time.Duration
+	byteDelta             uint64
+}
+
+func compareClashMatch(a, b clashMatch) int {
+	if a.score != b.score {
+		return cmp.Compare(b.score, a.score)
+	}
+	if a.distance != b.distance {
+		return cmp.Compare(a.distance, b.distance)
+	}
+	// Input indices preserve the original core-first, Clash-second order on ties,
+	// even when the time index visits candidates in a different order.
+	return cmp.Or(cmp.Compare(a.byteDelta, b.byteDelta),
+		cmp.Compare(a.coreIndex, b.coreIndex), cmp.Compare(a.clashIndex, b.clashIndex))
+}
+
+type clashCandidate struct {
+	host, ip, network string
+	details           clashConnectionDetails
+	flow              *clashConnection
+}
+
+type clashIndex struct {
+	candidates []clashCandidate
+	byPort     map[string][]int
+}
+
+func indexClashConnections(clash []clashConnection) clashIndex {
+	candidates := make([]clashCandidate, len(clash))
+	byPort := make(map[string][]int)
+	for j := range clash {
+		m := clash[j].Metadata
+		port := string(m.DestinationPort)
+		if port == "" {
+			continue
+		}
+		host := normalizeConnectionHost(m.Host)
+		details := clashConnectionDetails{Process: clashProcessName(m), Domain: clashDomain(host)}
+		if details == (clashConnectionDetails{}) {
+			continue
+		}
+		candidates[j] = clashCandidate{
+			host: host, ip: normalizeConnectionHost(m.DestinationIP),
+			network: strings.ToLower(strings.TrimSpace(m.Network)), details: details, flow: &clash[j],
+		}
+		byPort[port] = append(byPort[port], j)
+	}
+	for _, ids := range byPort {
+		slices.SortFunc(ids, func(a, b int) int { return clash[a].Start.Compare(clash[b].Start) })
+	}
+	return clashIndex{candidates, byPort}
+}
+
+func (index clashIndex) visit(i int, item *connectionTelemetry, yield func(clashMatch)) {
+	const window = 8 * time.Second
+	host, port := splitConnectionEndpoint(item.Target)
+	ids := index.byPort[port]
+	if len(ids) == 0 {
+		return
+	}
+	host = normalizeConnectionHost(host)
+	udp := strings.Contains(strings.ToLower(item.Protocol), "udp")
+	earliest := item.StartedAt.Add(-window)
+	first := sort.Search(len(ids), func(n int) bool { return !index.candidates[ids[n]].flow.Start.Before(earliest) })
+	for _, j := range ids[first:] {
+		c := &index.candidates[j]
+		distance := c.flow.Start.Sub(item.StartedAt)
+		if distance > window {
+			break
+		}
+		if c.network != "" && (c.network == "udp") != udp {
+			continue
+		}
+		distance = distance.Abs()
+		score := 1
+		switch {
+		case host != "" && host == c.host:
+			score = 3
+		case host != "" && host == c.ip:
+			score = 2
+		case distance > 2*time.Second:
+			// FakeIP and pre-resolved addresses allow a narrower time-only fallback.
+			continue
+		}
+		yield(clashMatch{i, j, score, distance, connectionByteDelta(item, c.flow)})
+	}
+}
+
 func matchClashConnections(core []connectionTelemetry, clash []clashConnection) map[uint64]clashConnectionDetails {
 	result := make(map[uint64]clashConnectionDetails)
-	type candidateMatch struct {
-		coreIndex  int
-		clashIndex int
-		score      int
-		distance   time.Duration
-		byteDelta  uint64
+	if len(core) == 0 || len(clash) == 0 {
+		return result
 	}
-	matches := make([]candidateMatch, 0, len(core))
-	for coreIndex, item := range core {
-		targetHost, targetPort := splitConnectionEndpoint(item.Target)
-		for clashIndex, candidate := range clash {
-			if clashProcessName(candidate.Metadata) == "" && clashDomain(candidate.Metadata) == "" {
-				continue
+	index := indexClashConnections(clash)
+	if len(index.byPort) == 0 {
+		return result
+	}
+
+	// A pair ranked first by both endpoints always wins the global greedy
+	// assignment. Keep only those winners and the edges still in contention.
+	bestCore := make([]clashMatch, len(core))
+	bestClash := make([]clashMatch, len(clash))
+	for i := range core {
+		index.visit(i, &core[i], func(m clashMatch) {
+			if compareClashMatch(m, bestCore[i]) < 0 {
+				bestCore[i] = m
 			}
-			if !connectionNetworkMatches(item.Protocol, candidate.Metadata.Network) {
-				continue
+			if compareClashMatch(m, bestClash[m.clashIndex]) < 0 {
+				bestClash[m.clashIndex] = m
 			}
-			candidatePort := string(candidate.Metadata.DestinationPort)
-			if targetPort == "" || candidatePort == "" || targetPort != candidatePort {
-				continue
-			}
-			score := connectionTargetScore(targetHost, candidate.Metadata)
-			distance := item.StartedAt.Sub(candidate.Start)
-			if distance < 0 {
-				distance = -distance
-			}
-			maxDistance := 8 * time.Second
-			if score == 0 {
-				// FakeIP and pre-resolved destinations intentionally differ from the
-				// literal IP received by the aggregation core. Start time and port
-				// provide a narrow fallback for restoring Clash metadata.
-				score = 1
-				maxDistance = 2 * time.Second
-			}
-			if distance > maxDistance {
-				continue
-			}
-			matches = append(matches, candidateMatch{
-				coreIndex: coreIndex, clashIndex: clashIndex, score: score,
-				distance: distance, byteDelta: connectionByteDelta(item, candidate),
+		})
+	}
+	usedCore := make([]bool, len(core))
+	usedClash := make([]bool, len(clash))
+	matches := make([]clashMatch, 0, len(core))
+	for i, m := range bestCore {
+		if m.score > 0 && bestClash[m.clashIndex].coreIndex == i {
+			usedCore[i], usedClash[m.clashIndex] = true, true
+			matches = append(matches, m)
+		}
+	}
+	for i, m := range bestCore {
+		if m.score > 0 && !usedCore[i] {
+			index.visit(i, &core[i], func(m clashMatch) {
+				if !usedClash[m.clashIndex] {
+					matches = append(matches, m)
+				}
 			})
 		}
 	}
-	sort.SliceStable(matches, func(left, right int) bool {
-		if matches[left].score != matches[right].score {
-			return matches[left].score > matches[right].score
-		}
-		if matches[left].distance != matches[right].distance {
-			return matches[left].distance < matches[right].distance
-		}
-		return matches[left].byteDelta < matches[right].byteDelta
-	})
-	usedCore := make([]bool, len(core))
-	usedClash := make([]bool, len(clash))
+	clear(usedCore)
+	clear(usedClash)
+	slices.SortFunc(matches, compareClashMatch)
 	for _, match := range matches {
 		if usedCore[match.coreIndex] || usedClash[match.clashIndex] {
 			continue
 		}
 		usedCore[match.coreIndex] = true
 		usedClash[match.clashIndex] = true
-		metadata := clash[match.clashIndex].Metadata
-		result[core[match.coreIndex].ID] = clashConnectionDetails{
-			Process: clashProcessName(metadata),
-			Domain:  clashDomain(metadata),
-		}
+		result[core[match.coreIndex].ID] = index.candidates[match.clashIndex].details
 	}
 	return result
 }
 
-func connectionNetworkMatches(protocol string, network string) bool {
-	network = strings.ToLower(strings.TrimSpace(network))
-	if network == "" {
-		return true
-	}
-	return strings.Contains(strings.ToLower(protocol), "udp") == (network == "udp")
-}
-
-func connectionByteDelta(core connectionTelemetry, clash clashConnection) uint64 {
+func connectionByteDelta(core *connectionTelemetry, clash *clashConnection) uint64 {
 	return absoluteInt64Delta(core.BytesUp, clash.Upload) + absoluteInt64Delta(core.BytesDown, clash.Download)
 }
 
@@ -173,26 +244,12 @@ func absoluteInt64Delta(left int64, right int64) uint64 {
 	return uint64(right - left)
 }
 
-func connectionTargetScore(host string, metadata clashConnectionMetadata) int {
-	host = normalizeConnectionHost(host)
-	if host == "" {
-		return 0
-	}
-	if host == normalizeConnectionHost(metadata.Host) {
-		return 3
-	}
-	if host == normalizeConnectionHost(metadata.DestinationIP) {
-		return 2
-	}
-	return 0
-}
-
 func normalizeConnectionHost(value string) string {
 	return strings.ToLower(strings.Trim(strings.TrimSpace(value), "[]"))
 }
 
-func clashDomain(metadata clashConnectionMetadata) string {
-	value := strings.TrimSuffix(normalizeConnectionHost(metadata.Host), ".")
+func clashDomain(normalizedHost string) string {
+	value := strings.TrimSuffix(normalizedHost, ".")
 	if value == "" || net.ParseIP(value) != nil {
 		return ""
 	}

@@ -9,6 +9,7 @@ require (
 	github.com/pion/stun/v3 v3.1.6
 	github.com/tc-hib/winres v0.3.1
 	github.com/wailsapp/wails/v3 v3.0.0
+	golang.org/x/image v0.45.0
 	golang.org/x/net v0.64.0
 	golang.org/x/sys v0.50.0
 )
@@ -26,6 +27,5 @@ require (
 	github.com/pion/transport/v4 v4.0.2 // indirect
 	github.com/wlynxg/anet v0.0.5 // indirect
 	golang.org/x/crypto v0.60.0 // indirect
-	golang.org/x/image v0.45.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )

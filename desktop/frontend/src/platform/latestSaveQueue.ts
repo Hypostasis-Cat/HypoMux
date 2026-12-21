@@ -49,13 +49,28 @@ export class LatestSaveQueue<TInput, TOutput> {
     return revision === this.revision;
   }
 
+  get currentRevision() {
+    return this.revision;
+  }
+
+  // Only a successful authoritative reload started after the latest failed
+  // write can clear its error. Never release a newer in-flight operation.
+  acknowledgeReload(revision: number) {
+    if (this.isCurrent(revision) && !this.isPending()) this.tail = Promise.resolve({ ok: true });
+  }
+
   isPending() {
     return this.running || this.pending !== undefined;
   }
 
   async flush(): Promise<void> {
-    const outcome = await this.tail;
-    if (!outcome.ok) throw outcome.error;
+    for (;;) {
+      const current = this.tail;
+      const outcome = await current;
+      if (current !== this.tail) continue;
+      if (!outcome.ok) throw outcome.error;
+      return;
+    }
   }
 
   private async pump() {

@@ -38,6 +38,11 @@ it("blocks testing while the network service is running", async () => {
   expect((screen.getByRole("button", { name: "检测推荐 MTU" }) as HTMLButtonElement).disabled).toBe(true);
   expect(api.detect).not.toHaveBeenCalled();
 });
+it("explains how to cancel a pending login start before testing", async () => {
+  render(<MTUDetectionPage {...props} enginePhase="waiting_network" />);
+  await screen.findByText(/请先在首页取消自动启动等待/);
+  expect(screen.getByRole("button", { name: "检测推荐 MTU" })).toHaveProperty("disabled", true);
+});
 it("invalidates the recommendation when the target changes", async () => {
   render(<MTUDetectionPage {...props} />);
   await waitFor(() => expect((screen.getByRole("button", { name: "检测推荐 MTU" }) as HTMLButtonElement).disabled).toBe(false));
@@ -57,9 +62,28 @@ it("keeps cancellation available during a probe without enabling changes", async
   expect(screen.getByText("正在探测并复测，最长约 50 秒…")).toBeTruthy();
   expect((screen.getByRole("button", { name: "应用推荐值" }) as HTMLButtonElement).disabled).toBe(true);
   fireEvent.click(screen.getByRole("button", { name: "取消检测" }));
-  await screen.findByRole("alert");
+  await screen.findByText("检测已取消，MTU 未修改。");
+  expect(screen.queryByRole("alert")).toBeNull();
   expect(api.cancel).toHaveBeenCalledOnce();
   expect(screen.queryByRole("button", { name: "取消检测" })).toBeNull();
+});
+it("drops an in-flight measurement if its last IPv4 adapter goes away", async () => {
+  let finish!: (value: unknown) => void;
+  api.detect.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const view = render(<MTUDetectionPage {...props} />);
+  const start = screen.getByRole("button", { name: "检测推荐 MTU" }) as HTMLButtonElement;
+  await waitFor(() => expect(start.disabled).toBe(false));
+  fireEvent.click(start);
+  view.rerender(<MTUDetectionPage {...props} adapters={[{ ...adapters[0], address: "", source_ipv6: "2001:db8::1" }]} />);
+  expect(api.cancel).toHaveBeenCalledOnce();
+  finish({ ...info, recommended: 1492 });
+  await waitFor(() => expect(screen.queryByRole("button", { name: "取消检测" })).toBeNull());
+  expect(screen.queryByText("1492")).toBeNull();
+  expect(start.disabled).toBe(true);
+  expect(api.current).toHaveBeenCalledOnce();
+  view.rerender(<MTUDetectionPage {...props} />);
+  await waitFor(() => expect(start.disabled).toBe(false));
+  expect(api.current).toHaveBeenCalledTimes(2);
 });
 it("explains the tested upper limit and prevents applying an unchanged MTU", async () => {
   api.detect.mockResolvedValue({ ...info, recommended: 1500, target: "223.5.5.5", at_limit: true });

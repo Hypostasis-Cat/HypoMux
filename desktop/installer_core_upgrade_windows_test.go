@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -466,6 +467,7 @@ OutFile "%s"
 RequestExecutionLevel user
 SilentInstall silent
 Var HypoMuxPreviousInstallDir
+Var HypoMuxSetupOperation
 LangString RunningAppClosing 1033 "Checking old UI"
 LangString RunningAppCloseFailed 1033 "UI check failed"
 %s
@@ -587,7 +589,7 @@ func TestInstallerNativeHelperEntrypoints(t *testing.T) {
 		t.Fatal(err)
 	}
 	token := "0123456789abcdef0123456789abcdef"
-	out, err = exec.CommandContext(ctx, helper, "--run-update", installer, fmt.Sprint(os.Getpid()), token).CombinedOutput()
+	out, err = exec.CommandContext(ctx, helper, "--run-update", installer, fmt.Sprint(os.Getpid()), token, fmt.Sprintf("%x", sha256.Sum256([]byte("unsigned harmless fixture"))), fmt.Sprint(os.Getpid())).CombinedOutput()
 	exit, ok = err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 1 {
 		t.Fatalf("update entry did not reject unsigned fixture headlessly: %v %s", err, out)

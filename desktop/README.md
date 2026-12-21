@@ -1,43 +1,97 @@
 # HypoMux Desktop
 
-HypoMux 的 Windows 桌面客户端，使用 Wails v3、React、TypeScript、Vite 与 Fluent UI React v9 构建。
+HypoMux 的 Windows 桌面客户端使用 Wails v3、React、TypeScript、Vite 和 HeroUI 3.2.9 构建，图标来自 Lucide，交互动效使用 Motion。
 
-桌面 WebView2 进程始终以普通用户权限运行。TUN、WFP、路由、DNS 与网络恢复操作由独立的 Go Core 承担；正式安装时 Core 注册为 `HypoMuxCore` Windows Service，开发环境可回退到原生 UAC 按需启动。
+主程序 `hypomux.exe` 运行用户后台 Agent，负责托盘、配置、网络会话和 Core 连接。独立的 `hypomux-ui.exe` 使用普通用户权限运行 WebView2。默认关窗后 Agent 继续运行，重新打开界面会读取当前会话和最近的速率历史。选择“关闭时停止并退出”时，关窗会请求后台清理网络并退出。
+
+`hypomux-engine.exe` 负责实际转发、TUN、WFP、路由和 DNS。安装版可通过 `HypoMuxCore` Windows 服务执行需要权限的操作。便携版在满足启动条件时可通过 UAC 按需提权。自动化客户端使用[本地 Agent 控制协议](../protocol/control/README.md)。
+
+## 启动与恢复
+
+- 登录时若还在等待网卡，首页和托盘均显示“等待网络”。可以直接取消，即使之后网卡恢复也不会再自动启动。本地代理仅开放端口，系统代理模式会接管 Windows 代理。运行中以本次会话实际使用的模式为准。
+- 旧安装保留原关窗设置。升级后的界面会说明关闭窗口是否同时停止聚合，可以从提示进入设置修改。
+- 配置读取失败时，后台保留原文件并进入只读模式。打开托盘中的“查看修复说明”，按窗口中的路径先备份，再修正配置或恢复已知可用的副本。重新读取成功后进入正常界面，本次重试不会触发登录自动聚合。修复窗口无需 WebView2。
+- 如果提示上次安装中断，请重新运行相同安装范围的安装程序完成恢复。请勿手动删除维护标记或事务备份。卸载提示网络恢复失败时，先关闭各用户会话中该目录的程序，解决错误后重试卸载。
+
+## 托盘菜单
+
+左键点击通知区域的 HypoMux 图标可打开主界面。右键打开[原生菜单](../docs/validation/refactor-audit-2026-12-21.md#托盘菜单)，查看运行状态、代理范围和调度方式。聚合运行时会显示下载和上传速率、最近 30 秒内的趋势，数据来自后台已有的采样。菜单打开期间如果会话或操作发生变化，会收起菜单，避免操作旧会话。
+
+菜单随主界面使用浅色、深色或系统主题，每次打开时读取已保存的强调色、上传色、圆角和密度。用方向键、Tab 或 Shift+Tab 移动焦点，Enter 或空格执行操作，Esc 关闭。系统开启高对比度、报告读屏模式或屏幕空间不足时使用 Windows 标准菜单。菜单和配置修复入口均可在没有 WebView2 时使用。
+
+## 版本与更新
+
+在「关于」页打开「更新日志」可离线查看当前版本的说明。构建时从仓库的 `.github/release-notes/v<版本>.md` 和对应的 `.en.md` 读取中英文内容。检查到新版本后，窗口会显示该版本随更新清单提供的说明。缺少说明时可转到对应发布页。检查失败不会影响查看本机日志。
+
+默认界面的拉丁字符使用 Inter，中文使用 Noto Sans SC。字体子集随客户端分发，无需在 Windows 中安装。可在「关于」页查看字体许可。常规构建直接使用已提交的文件，重新生成子集的步骤见 [subset_ui_fonts.py](scripts/subset_ui_fonts.py)。
 
 ## 目录结构
 
 ```text
-HypoMux/
-├─ frontend/          React/TypeScript 前端、Wails bindings 与静态资源
+desktop/
+├─ main.go            Agent 启动、单实例、托盘和退出
+├─ cmd/
+│  ├─ hypomux-ui/     Wails 窗口和前端资源入口
+│  ├─ hypomux-cli/    本地 CLI，写操作需要确认
+│  └─ hypomux-mcp/    独立可选的只读 stdio 工具
+├─ frontend/          React/TypeScript 前端和静态资源
 ├─ internal/
+│  ├─ agent/          用例装配、可用命令和来源权限
+│  ├─ control/        本机控制协议、操作回执与分帧
+│  ├─ agentclient/    客户端握手、实例绑定与回执查询
+│  ├─ controlapi/     Agent 监听、连接限流和请求处理
+│  ├─ agentpeer/      Windows 用户、会话与进程身份核对
+│  ├─ session/        操作记录、取消和重复请求处理
+│  ├─ observe/        会话快照、速率与历史订阅
+│  ├─ adapters/       网卡快照、选卡偏好、源地址冲突和绑定变化
+│  ├─ networkplan/    身份核对、出口依赖和通道规划
+│  ├─ hotspot/        热点配置及启动、停止状态
 │  ├─ engineclient/   Core IPC 客户端与权限边界
-│  ├─ platform/       Window、Tray、Dialog、Lifecycle 等平台适配
-│  └─ services/       设置、聚合、TUN、分流、体检、更新等桌面服务
+│  ├─ systemproxy/    系统代理接管、恢复记录和普通用户恢复助手
+│  ├─ ui/             窗口与本地控制接口的桥接
+│  ├─ appearance/     外观偏好和本地背景资源
+│  ├─ tray/           原生托盘
+│  ├─ platform/       Windows 与 WebView2 适配
+│  ├─ config/         共享设置、兼容读取、分域版本和迁移回滚
+│  ├─ app/            手动分流与规则集的编辑、提交和刷新
+│  ├─ routing/        规则校验、备份解析、排序和编译
+│  ├─ rulepublish/    规则文件发布、补偿和迁移缓存
+│  ├─ subscription/   订阅下载和本地源文件校验
+│  ├─ update/         版本检查、安装包验证、下载和安装交接
+│  ├─ maintenance/    维护标记与退出协调
+│  ├─ storage/        临时文件、回读和原子替换
+│  └─ services/       启动事务、网络恢复、TUN、热点和诊断
 ├─ build/             Wails 平台构建配置与 Windows NSIS 脚本
-├─ qa/                必要的视觉与功能验证证据
 ├─ bin/               本地构建产物和运行依赖（不提交）
-├─ main.go            Wails 桌面入口
 └─ Taskfile.yml       开发、构建和打包任务
 ```
 
-迁移与架构总文档位于仓库根目录：
-
-- `FEATURE_INVENTORY.md`
-- `UI_MIGRATION_MATRIX.md`
-- `WAILS_ARCHITECTURE.md`
-- `MIGRATION_PLAN.md`
+窗口行为与检查项见[桌面交互与验证](../docs/architecture/frontend-redesign.md)。[早期 Wails 迁移记录](../docs/migration/)保留了当时的功能清单、界面对照和验证结果。
 
 ## 开发
 
-前端依赖使用 pnpm：
+从 `desktop` 目录安装前端依赖并构建。
 
 ```powershell
-cd frontend
+Set-Location frontend
 pnpm install
 pnpm run build
 ```
 
-在项目目录启动 Wails 开发模式：
+运行 `pnpm run dev` 后，在终端显示的开发地址后加上以下参数，即可在浏览器中检查界面。
+
+| 地址参数 | 预览内容 |
+| --- | --- |
+| `/?fixture=design` | 首页、网卡与实时流量示例 |
+| `/?fixture=design&adapters=10&engine=running` | 10 张模拟网卡，可连续切换、全选和展开详情。网卡数量支持 0–32 |
+| `/?fixture=design&adapters=0&engine=failed&cleanup=pending` | 恢复未完成。无可用网卡时仍能重试，成功后回到未启动 |
+| `/?fixture=design&page=settings&settingsCategory=appearance` | 主题、材质、背景、布局与动效 |
+| `/?fixture=design&page=about&update=available` | 检查更新、阅读长日志、下载进度和校验。可将 `available` 换成 `current`、`empty`、`error`、`download-error` 或 `install-error`。仅模拟流程，不访问更新服务器或执行安装 |
+| `/?fixture=design&notification=toast` | HeroUI Toast 的顶部堆叠、悬停展开和状态更新 |
+
+这些预览使用模拟网络数据。浏览器单独保存外观偏好，本地图片仅在当前页面有效。桌面版通过 Wails 保存外观和本地图片。
+
+在 `desktop` 目录启动 Wails 开发模式。
 
 ```powershell
 wails3 dev
@@ -45,15 +99,23 @@ wails3 dev
 
 不要使用 `cmd start /b` 托管 Vite。需要独立启动时，应由 PowerShell `Start-Process` 直接运行 `node.exe` 与 Vite 脚本，并重定向标准输出和错误输出。
 
+开发预览支持 `/?fixture=design&engine=reconnecting&cause=ipv6&adapters=10`。将 `cause` 换为 `dns`、`waiting` 或 `retry` 可检查重连状态和取消按钮。使用 `/?fixture=design&page=health&diagnostic=mixed` 查看 IPv4 成功、IPv6 回环受限时的分项证据。
+
 ## 快速验证
 
 ```powershell
-go test ./...
-cd frontend
+go test -mod=readonly . ./cmd/... ./frontend ./build ./build/windows/syso ./internal/...
+Set-Location frontend
+pnpm run lint:css
+pnpm run test
 pnpm run build
 ```
 
-Engine 测试与构建在仓库根目录的 `engine/` 模块执行。
+上述命令从 `desktop` 目录执行，覆盖正式 Go 包并排除本机临时构建目录。Engine 测试与构建在仓库根目录的 `engine/` 模块执行。多网卡联调使用回环地址，不会为测试自动切换系统代理。测试条件和覆盖范围见[首轮验证](../docs/validation/agent-desktop-2026-12-21.md)、[配置、分流、更新与恢复复测](../docs/validation/backend-completion-2026-12-21.md)和[重构复查](../docs/validation/refactor-audit-2026-12-21.md)。
+
+在装有 Edge 和 `playwright-core` 的 Windows 开发机上，可从 `desktop/frontend` 执行 `node qa/desktop-interactions.mjs`。脚本使用临时浏览器配置和模拟数据，验证网卡位置、搜索焦点、工具箱点击、文本选区及日志滚动。如依赖位于项目外，可将 `PLAYWRIGHT_CORE` 指向该包的绝对目录。设置 `HYPOMUX_QA_DIR` 可保存浏览器截图。运行 Go 托盘测试前将 `HYPOMUX_TRAY_RENDER_DIR` 指向已有目录，可保存各主题和缩放比例的原生菜单渲染结果。
+
+本地联调请同时重建 Agent、UI 和 Core。桌面 TUN 启动依赖同一后台发出的预检编号，混用旧界面时需要更新界面并重新预检。修改 `settings.json` 前请退出后台，避免与正在进行的保存冲突。详见[本机控制协议](../protocol/control/README.md)。
 
 ## TUN 协议栈与持久化缓存
 
@@ -74,7 +136,7 @@ sing-box 默认启用 `experimental.cache_file`；使用 FakeIP 时同时启用
 `store_fakeip`。缓存固定保存在 HypoMux 数据目录下的 `cache/sing-box.db`
 （默认 `%USERPROFILE%\.hypomux\cache\sing-box.db`，支持 `HYPOMUX_DATA_DIR`），
 不会因运行配置重新生成、IPv4 回退或 TUN 重启而清除。该文件包含域名映射，属于本地隐私数据。
-远程规则集接入后可使用同一缓存机制；当前本地规则集仍使用原有文件更新流程，未增加远程下载或自动更新。
+外部规则集由 Agent 下载并校验，源文件与 sing-box 监听的编译文件分别管理。订阅地址改变后不会沿用旧地址的内容。手动规则和订阅带各自的编辑版本，写入监听文件后仍需要运行实例的采用证据才能确认生效。
 
 Windows 测试覆盖三种栈的内置 sing-box 配置检查，以及仅绑定本机 UDP、无 TUN/系统 DNS
 改动的 FakeIP 缓存恢复测试。sing-box 缓存写入是异步的，刚分配但尚未落盘的映射在强制终止时仍可能丢失。
@@ -83,6 +145,8 @@ Windows 测试覆盖三种栈的内置 sing-box 配置检查，以及仅绑定�
 与 [TUN 文档](https://sing-box.sagernet.org/configuration/inbound/tun/)。
 
 ## Windows 生产构建
+
+更换品牌图标时，更新 `frontend/static/brand.svg`，将同一图形导出为透明正方形 PNG 存入 `build/appicon.png`。在 `desktop` 目录执行 `wails3 task common:generate:icons -f`，同步 Windows、前端和仓库说明页使用的三份 ICO。用 `go test ./build` 检查图标尺寸与副本。原生 Windows 打包直接使用提交的 `build/windows/icon.ico`，托盘从 Agent 的可执行文件读取小图标。
 
 ```powershell
 wails3 task windows:build

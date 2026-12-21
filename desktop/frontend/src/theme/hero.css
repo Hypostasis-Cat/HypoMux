@@ -1,0 +1,146 @@
+@import "tailwindcss" source(none);
+@import "@heroui/styles";
+
+@font-face {
+  font-family: Inter;
+  src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: "HypoMux SC";
+  src: url("/noto-sans-sc-ui.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+  unicode-range: U+3000-303F, U+3400-9FFF, U+FF01-FFEF;
+}
+
+/* Keep these tokens at document level. HeroUI renders overlays in body. */
+:root {
+  --ui-font: Inter, "HypoMux SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
+  --display-font: var(--ui-font);
+  --font-sans: var(--ui-font);
+  --chrome-height: 48px;
+  --window-gutter: clamp(24px, 3.6vw, 48px);
+  --radius: calc(var(--hm-radius, 14px) * .57);
+  --ink: #191c23;
+  --ink-secondary: #505968;
+  --ink-muted: #606b7d;
+  --rim: rgb(255 255 255 / 80%);
+  --focus-blue: color-mix(in srgb, var(--hm-accent), #003daa 12%);
+  --down: var(--hm-accent);
+  --up: #9055ed;
+  --teal: #009e96;
+  --accent: var(--hm-accent);
+  --focus: var(--focus-blue);
+  --foreground: var(--ink);
+  --muted: var(--ink-muted);
+  --surface: var(--paper);
+  --default-foreground: var(--ink);
+  --field-background: var(--wash);
+  --background: var(--chrome);
+  --field-foreground: var(--ink);
+  --field-placeholder: var(--ink-muted);
+  --border: var(--hairline);
+  --separator: var(--hairline);
+  --overlay: var(--paper);
+  --overlay-foreground: var(--ink);
+}
+
+:root[data-appearance="dark"] {
+  --ink: #edf0f5;
+  --ink-secondary: #c2c9d5;
+  --ink-muted: #a1aaba;
+  --rim: rgb(255 255 255 / 11%);
+  --focus-blue: color-mix(in srgb, var(--hm-accent), white 43%);
+  --down: color-mix(in srgb, var(--hm-accent), white 32%);
+  --up: #bb90ff;
+  --teal: #2dc4b3;
+}
+
+/* Theme Builder's base slider tints the neutral surfaces, leaving status colors alone. */
+:root {
+  --hm-base-chroma: 0;
+  --frost: color-mix(in srgb, var(--overlay) 94%, transparent);
+  --palette-paper: #fff;
+  --palette-wash: #f4f6f9;
+  --palette-chrome: #f6f8fb;
+  --palette-fill: #eff2f6;
+  --palette-border: #e6eaf0;
+}
+:root[data-appearance="dark"] {
+  --palette-paper: #202228;
+  --palette-wash: #2b2f38;
+  --palette-chrome: #181a1f;
+  --palette-fill: #343943;
+  --palette-border: #363b45;
+}
+:root {
+  --paper: color-mix(in srgb, var(--palette-paper), var(--hm-accent) calc(8% * var(--hm-base-chroma)));
+  --wash: color-mix(in srgb, var(--palette-wash), var(--hm-accent) calc(13% * var(--hm-base-chroma)));
+  --chrome: color-mix(in srgb, var(--palette-chrome), var(--hm-accent) calc(15% * var(--hm-base-chroma)));
+  --default: color-mix(in srgb, var(--palette-fill), var(--hm-accent) calc(17% * var(--hm-base-chroma)));
+  --hairline: color-mix(in srgb, var(--palette-border), var(--hm-accent) calc(18% * var(--hm-base-chroma)));
+  --radius-3xl: var(--hm-radius, 14px);
+  --surface-secondary: color-mix(in srgb, var(--paper), var(--foreground) 5%);
+  --surface-tertiary: color-mix(in srgb, var(--paper), var(--foreground) 10%);
+}
+:root[data-typeface="system"] { --ui-font: system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
+:root[data-typeface="deng"] { --ui-font: DengXian, "等线", "Microsoft YaHei UI", sans-serif; }
+:root[data-typeface="serif"] { --ui-font: Georgia, "Songti SC", SimSun, serif; }
+:root[data-numbers="mono"] :is(.reading-value strong, .link-speed, .plot-readout, .connection-traffic, .demo-speed strong) {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+body {
+  font: 14px/1.5 var(--ui-font);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+/* Keep form controls and portalled pickers on the same bilingual face. */
+:where(button, input, select, textarea) { font-family: inherit; }
+
+button { cursor: pointer; }
+button:disabled { cursor: default; }
+button svg { flex-shrink: 0; }
+.button svg.lucide { margin: 0; }
+.button.plain { width: 100%; }
+[hidden] { display: none !important; }
+
+@media (width < 890px), (height < 600px) {
+  :root { --chrome-height: 40px; --window-gutter: clamp(15px, 2.8vw, 28px); }
+}
+
+/* Room for an indicator even when a selection has a long localized name. */
+.hm-choice [data-slot="select-trigger"] { cursor: pointer; min-height: 34px; height: 34px; font-size: 13px; }
+.hm-choice [data-slot="select-trigger"]:disabled { cursor: default; }
+.hm-choice [data-slot="select-indicator"] { width: 14px; height: 14px; min-width: 14px; opacity: .8; }
+.hm-choice [data-slot="select-value"] { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+.hm-choice-popover { width: max-content; min-width: max(160px, var(--trigger-width)); max-width: min(420px, 90vw); }
+.hm-choice-popover [data-slot="list-box-item"] { font-size: 13px; gap: 12px; justify-content: space-between; }
+.hm-choice-popover [data-slot="list-box-item"] small { display: block; max-width: 35ch; color: var(--ink-muted); line-height: 1.5; }
+
+:where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) .lucide { stroke-width: 1.8; }
+
+.hm-choice .select__trigger { align-items: center; }
+.hm-choice .select__indicator { position: static; margin-left: 4px; flex-shrink: 0; align-self: center; translate: none; }
+.hm-choice .select__trigger .select__value { padding-right: 0; }
+
+:where(.button.plain) {
+  background: transparent;
+  box-shadow: none;
+  height: auto;
+  min-width: 0;
+  overflow: visible;
+  white-space: normal;
+  border-radius: 0;
+  padding: 0;
+  font: inherit;
+}
+
+.button[aria-disabled="true"] { cursor: default; opacity: .5; }
+.link-weight .input { background: none; box-shadow: none; border: 0; outline: none; height: 26px; padding: 0; }
+.link-weight .button { min-width: 0; padding: 0; }
+.egress-permission .checkbox__content { font-size: 12px; }

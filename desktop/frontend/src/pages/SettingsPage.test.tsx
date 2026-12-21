@@ -6,10 +6,12 @@ import { defaultAppearance } from "../theme/appearance.presets";
 import { ToolsPage } from "./ToolsPage";
 import { SettingsPage } from "./SettingsPage";
 import { PageActivity } from "../components/shell/PageActivity";
-import { AI_AVAILABILITY_EVENT } from "../state/aiAvailability";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  migrationStatus: vi.fn(),
+  migrateLegacy: vi.fn(),
+  rollbackLegacy: vi.fn(),
   update: vi.fn(),
   notify: vi.fn(),
   locale: "en",
@@ -29,7 +31,9 @@ vi.mock("../platform/services", () => ({
       get: mocks.get,
       update: mocks.update,
       configPath: async () => "C:\\HypoMux\\settings.json",
-      migrationStatus: async () => ({ legacy_found: false, applied: false, message: "" }),
+      migrationStatus: mocks.migrationStatus,
+      migrateLegacy: mocks.migrateLegacy,
+      rollbackLegacy: mocks.rollbackLegacy,
     },
   },
 }));
@@ -47,7 +51,7 @@ vi.mock("../i18n/i18n", () => ({
 const initial = {
   mode: "tun", language: "en", tun_stack: "system", socks_port: 10800, http_port: 10801,
   system_proxy_takeover: true, strict_route: true, dns_server: "223.5.5.5", dns_policy: "auto",
-  dns_egress_mode: "auto", selected_adapter_ids: [], adapter_weights: {}, routing_rules: [],
+  dns_egress_mode: "auto", selected_adapter_ids: [], adapter_weights: {},
 };
 
 beforeEach(() => {
@@ -55,6 +59,7 @@ beforeEach(() => {
   mocks.locale = "en";
   window.history.replaceState(null, "", "/");
   mocks.get.mockResolvedValue(initial);
+  mocks.migrationStatus.mockResolvedValue({ legacy_found: false, applied: false, message: "" });
   mocks.setSteamCDNEnabled.mockImplementation(async (enabled) => {
     const saved = { ...initial, steam_cdn_enabled: enabled };
     mocks.get.mockResolvedValue(saved);
@@ -93,9 +98,51 @@ it("shows common preferences first and exposes one category at a time", async ()
   expect(screen.queryByRole("switch", { name: "Enable AI features" })).toBeNull();
   await openCategory("Appearance");
   expect(screen.getByRole("tabpanel", { name: "Appearance" })).toBeTruthy();
-  expect(screen.getByRole("button", { name: /^Default background/ })).toBeTruthy();
+  expect(screen.getByRole("tab", { name: "Theme" }).getAttribute("aria-selected")).toBe("true");
+  fireEvent.click(screen.getByRole("tab", { name: "Background" }));
+  expect(await screen.findByRole("button", { name: /^Default background/ })).toBeTruthy();
   expect(screen.queryByRole("switch", { name: "Connect Wi-Fi at startup" })).toBeNull();
   expect(new URLSearchParams(window.location.search).get("settingsCategory")).toBe("appearance");
+});
+
+it("keeps unsaved port edits out of migration and rollback", async () => {
+  mocks.migrationStatus.mockResolvedValue({ legacy_found: true, applied: true });
+  render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+  await screen.findByText("Settings synced");
+  await openCategory("Network & DNS");
+  fireEvent.change(screen.getByRole("spinbutton", { name: "SOCKS5" }), { target: { value: "12346" } });
+  await openCategory("Configuration");
+  expect(screen.getByText("Save port and DNS changes before migrating or rolling back.")).toBeTruthy();
+  for (const name of ["Migrate legacy settings", "Rollback"]) {
+    expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
+  }
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect((await screen.findByRole("spinbutton", { name: "SOCKS5" }) as HTMLInputElement).value).toBe("12346");
+});
+
+it.each(["migrate", "rollback"])("publishes committed %s before any follow-up read", async action => {
+  const rollingBack = action === "rollback";
+  mocks.migrationStatus.mockResolvedValueOnce({ legacy_found: true, applied: rollingBack })
+    .mockRejectedValueOnce(new Error("status unavailable"));
+  const next = { ...initial, socks_port: 23542 };
+  const commit = rollingBack ? mocks.rollbackLegacy : mocks.migrateLegacy;
+  commit.mockResolvedValue(next);
+  const changed = vi.fn();
+  window.addEventListener("hypomux:config-changed", changed, { once: true });
+  render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+  await screen.findByText("Settings synced");
+  await openCategory("Configuration");
+  fireEvent.click(screen.getByRole("button", { name: rollingBack ? "Rollback" : "Migrate legacy settings" }));
+  fireEvent.click(await screen.findByRole("button", { name: rollingBack ? "Confirm rollback" : "Confirm migration" }));
+  await waitFor(() => expect(changed).toHaveBeenCalledTimes(1));
+  expect(commit).toHaveBeenCalledTimes(1);
+  expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({
+    title: rollingBack ? "Migration rolled back" : "Legacy settings migrated", intent: "success",
+  }));
+  await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Failed to load settings" })));
+  expect(mocks.notify).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Configuration migration failed" }));
+  await openCategory("Network & DNS");
+  expect((screen.getByRole("spinbutton", { name: "SOCKS5" }) as HTMLInputElement).value).toBe("23542");
 });
 
 it("opens a linked category and restores category navigation with browser back", async () => {
@@ -112,67 +159,12 @@ it("opens a linked category and restores category navigation with browser back",
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
-it("persists the global AI switch and removes AI settings and companion controls", async () => {
-  const changed = vi.fn();
-  window.addEventListener(AI_AVAILABILITY_EVENT, changed);
-  try {
-    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
-    await openCategory("AI Assistant");
-    await screen.findByText("Settings synced");
-    expect(screen.getByRole("button", { name: "AI assistant settings" })).toBeTruthy();
-    const toggle = screen.getByRole("switch", { name: "Enable AI features" }) as HTMLInputElement;
-    expect(toggle.checked).toBe(true);
-    fireEvent.click(toggle);
-    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ ai_enabled: false }), ["ai_enabled"]));
-    await waitFor(() => expect(changed.mock.calls.some(([event]) => event.detail === false)).toBe(true));
-    expect(toggle.checked).toBe(false);
-    expect(screen.queryByRole("button", { name: "AI assistant settings" })).toBeNull();
-    expect(screen.queryByRole("switch", { name: "Show AI companion" })).toBeNull();
-    fireEvent.click(toggle);
-    await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith(expect.objectContaining({ ai_enabled: true }), ["ai_enabled"]));
-    expect(await screen.findByRole("button", { name: "AI assistant settings" })).toBeTruthy();
-  } finally { window.removeEventListener(AI_AVAILABILITY_EVENT, changed); }
-});
-
-it("publishes AI changes only after save succeeds and restores failed saves", async () => {
-  let reject!: (error: Error) => void;
-  mocks.update.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
-  const changed = vi.fn();
-  window.addEventListener(AI_AVAILABILITY_EVENT, changed);
-  try {
-    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
-    await openCategory("AI Assistant");
-    await screen.findByText("Settings synced");
-    changed.mockClear();
-    const toggle = screen.getByRole("switch", { name: "Enable AI features" }) as HTMLInputElement;
-    fireEvent.click(toggle);
-    await waitFor(() => expect(mocks.update).toHaveBeenCalled());
-    expect(toggle.disabled).toBe(true);
-    expect(changed).not.toHaveBeenCalled();
-    await act(async () => reject(new Error("disk full")));
-    await waitFor(() => expect(toggle.checked).toBe(true));
-    expect(changed.mock.calls.every(([event]) => event.detail === true)).toBe(true);
-    expect(screen.getByRole("button", { name: "AI assistant settings" })).toBeTruthy();
-  } finally { window.removeEventListener(AI_AVAILABILITY_EVENT, changed); }
-});
-
-it("loads persisted AI opt-out and exposes the switch in Chinese", async () => {
-  mocks.locale = "zh";
-  mocks.get.mockResolvedValue({ ...initial, ai_enabled: false });
-  render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
-    await openCategory("AI 助手");
-  await screen.findByText("配置已同步");
-  expect((screen.getByRole("switch", { name: "启用 AI 功能" }) as HTMLInputElement).checked).toBe(false);
-  expect(screen.queryByRole("button", { name: "AI 助手设置" })).toBeNull();
-  expect(screen.queryByRole("switch", { name: "显示 AI 小精灵" })).toBeNull();
-});
-
 describe("TUN settings", () => {
   it("defaults global routing to aggregation and auto-saves only the chosen exit", async () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    const control = screen.getByRole("combobox", { name: "Global default rule" });
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
     expect(control.textContent).toContain("Multi-adapter aggregation (default)");
     expect(screen.getByText(/Traffic that matches no manual rule/).textContent).toContain("next time TUN starts");
     for (const [label, value] of [["Direct", "direct"], ["Reject connections", "reject"], ["Multi-adapter aggregation (default)", "aggregation"]]) {
@@ -198,7 +190,7 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={adapters} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    const control = screen.getByRole("combobox", { name: "Global default rule" });
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
     expect(control.textContent).toContain("Unavailable adapter · old");
     expect(screen.getByText(/The saved adapter is disabled or unavailable/)).toBeTruthy();
     expect(mocks.update).not.toHaveBeenCalled();
@@ -217,7 +209,7 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    const control = screen.getByRole("combobox", { name: "Global default rule" });
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
     fireEvent.click(control);
     fireEvent.click(await screen.findByRole("option", { name: "Reject connections" }));
     await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Save failed", message: "Error: disk full", intent: "error" })));
@@ -230,13 +222,13 @@ describe("TUN settings", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("配置已同步");
     await openCategory("高级网络");
-    expect(screen.getByRole("combobox", { name: "全局默认规则" }).textContent).toContain("拒绝连接");
+    expect(screen.getByRole("button", { name: /全局默认规则$/ }).textContent).toContain("拒绝连接");
   });
 
   it("defaults to stable and persists the chosen update channel separately", async () => {
     const view = render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
-    const channel = screen.getByRole("combobox", { name: "Update channel" });
+    const channel = screen.getByRole("button", { name: /Update channel$/ });
     expect(channel.textContent).toContain("Stable");
     fireEvent.click(channel);
     fireEvent.click(await screen.findByRole("option", { name: "Preview (Beta / RC)" }));
@@ -246,7 +238,7 @@ describe("TUN settings", () => {
     mocks.get.mockResolvedValue({ ...initial, update_channel: "preview" });
     view.unmount();
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "Update channel" }).textContent).toContain("Preview"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /Update channel$/ }).textContent).toContain("Preview"));
   });
   it("shows a recoverable read failure instead of claiming settings are synced", async () => {
     mocks.get.mockRejectedValueOnce(new Error("Temporarily unavailable"));
@@ -327,7 +319,7 @@ describe("TUN settings", () => {
   ])("persists %s and explains that it applies on the next start", async (label, stack) => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Advanced Network");
-    const dropdown = await screen.findByRole("combobox", { name: "TUN stack" });
+    const dropdown = await screen.findByRole("button", { name: /TUN stack$/ });
     await waitFor(() => expect(dropdown.hasAttribute("disabled")).toBe(false));
     expect(dropdown.textContent).toContain("System (default)");
     fireEvent.click(dropdown);
@@ -346,7 +338,7 @@ describe("TUN settings", () => {
     mocks.get.mockResolvedValue({ ...initial, language: "zh", tun_stack: "gvisor" });
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("高级网络");
-    await waitFor(() => expect(screen.getByRole("combobox", { name: "TUN 协议栈" }).textContent).toContain("gVisor（用户态）"));
+    await waitFor(() => expect(screen.getByRole("button", { name: /TUN 协议栈$/ }).textContent).toContain("gVisor（用户态）"));
     expect(screen.getByText("FakeIP 与规则集缓存")).toBeTruthy();
   });
 });
@@ -415,7 +407,7 @@ describe("manual network drafts", () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Network & DNS");
     await screen.findByText("Settings synced");
-    fireEvent.click(screen.getByRole("combobox", { name: "DNS resolution policy" }));
+    fireEvent.click(screen.getByRole("button", { name: /DNS resolution policy$/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Custom DoT only" }));
     fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
     expect(await screen.findByText("Add a DoT URL or change the policy.")).toBeTruthy();
@@ -518,7 +510,7 @@ describe("manual network drafts", () => {
   });
 });
 
-it("preserves an AI rule saved after loading the settings page", async () => {
+it("preserves a rule saved after loading the settings page", async () => {
   let persisted: any = { ...initial, routing_rules: [] };
   mocks.get.mockImplementation(async () => persisted);
   mocks.update.mockImplementation(async (next, fields: string[]) => {
@@ -536,13 +528,13 @@ it("preserves an AI rule saved after loading the settings page", async () => {
   expect(persisted.routing_rules).toEqual([rule]);
 });
 
-it("refreshes AI changes without discarding the manual network draft", async () => {
+it("refreshes external changes without discarding the manual network draft", async () => {
   render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Network & DNS");
   await screen.findByText("Settings synced");
   fireEvent.change(screen.getByRole("spinbutton", { name: "HTTP" }), { target: { value: "12345" } });
   mocks.get.mockResolvedValue({ ...initial, hide_virtual_adapters: false });
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("hypomux:config-changed")); });
   await openCategory("General");
   await waitFor(() => expect((screen.getByRole("switch", { name: "Hide virtual adapters on Home" }) as HTMLInputElement).checked).toBe(false));
   await openCategory("Network & DNS");
@@ -550,7 +542,7 @@ it("refreshes AI changes without discarding the manual network draft", async () 
   expect(screen.getByText("Unsaved port and DNS changes")).toBeTruthy();
 });
 
-it("refreshes Steam preferences when returning from AI and while already visible", async () => {
+it("refreshes Steam preferences when returning from another page and while already visible", async () => {
   const show = (active: boolean) => <PageActivity.Provider value={active}><ToolsPage /></PageActivity.Provider>;
   const view = render(show(true));
   const toggle = await screen.findByRole("switch", { name: "Steam download optimization" });
@@ -560,20 +552,20 @@ it("refreshes Steam preferences when returning from AI and while already visible
   view.rerender(show(true));
   await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true));
   mocks.get.mockResolvedValue({ ...initial, steam_cdn_enabled: false });
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("hypomux:config-changed")); });
   await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(false));
 });
 
-it("ignores an old Steam preference response after a newer AI change", async () => {
+it("ignores an old Steam preference response after a newer external change", async () => {
   render(<ToolsPage />);
   const toggle = await screen.findByRole("switch", { name: "Steam download optimization" });
   await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
   let finish!: (value: unknown) => void;
   mocks.get.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("hypomux:config-changed")); });
   await waitFor(() => expect(finish).toBeTypeOf("function"));
   mocks.get.mockResolvedValue({ ...initial, steam_cdn_enabled: true });
-  act(() => { window.dispatchEvent(new CustomEvent("hypomux:ai-changed")); });
+  act(() => { window.dispatchEvent(new CustomEvent("hypomux:config-changed")); });
   await waitFor(() => expect((toggle as HTMLInputElement).checked).toBe(true));
   await act(async () => { finish({ ...initial, steam_cdn_enabled: false }); });
   expect((toggle as HTMLInputElement).checked).toBe(true);

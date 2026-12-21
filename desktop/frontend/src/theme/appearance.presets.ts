@@ -1,22 +1,33 @@
-import type { AccentPreset, AppearancePreset, AppearanceSettings } from "./appearance.types";
+import type { AccentPreset, AppearanceSettings } from "./appearance.types";
 
 export const accentColours: Record<Exclude<AccentPreset, "custom">, string> = {
   system: "#0F6CBD",
-  hypomux: "#1677D2",
+  hypomux: "#1674f5",
   cyan: "#087E8B",
   purple: "#7455C3",
   orange: "#B95C18",
   green: "#2E7D59",
+  rose: "#d63675",
 };
 
-const baseSettings: AppearanceSettings = {
+export const defaultAppearance: AppearanceSettings = {
   schemaVersion: 3,
-  presetId: "windows-mica",
-  mode: "system",
+  presetId: "aqua",
+  mode: "light",
   material: "mica",
-  panelMaterial: "blur",
   accentPreset: "hypomux",
   customAccent: "#1677D2",
+  uploadColor: "#9055ed",
+  baseChroma: 0,
+  fontFamily: "inter",
+  formRadius: 12,
+  cardGlow: true,
+  workspaceSurface: "default",
+  cardSurface: "default",
+  dialogBackdrop: "blur",
+  fieldOutline: false,
+  monospaceNumbers: false,
+  chartFill: 100,
   backgroundSource: "system",
   builtinBackground: "soft-dots",
   solidBackground: "#DCE4EA",
@@ -30,52 +41,15 @@ const baseSettings: AppearanceSettings = {
   backgroundAlignment: "center",
   panelOpacity: 50,
   panelBlur: 20,
-  panelSaturation: 118,
-  borderBrightness: 52,
-  shadowStrength: 24,
   density: "standard",
-  radius: 8,
+  radius: 14,
   motion: "standard",
 };
 
-const make = (values: Partial<AppearanceSettings>): AppearanceSettings => ({ ...baseSettings, ...values });
+export const validHex = (value: unknown): value is string =>
+  typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 
-export const appearancePresets: AppearancePreset[] = [
-  {
-    id: "windows-mica",
-    name: "Windows Mica",
-    description: "安静、低透明度，优先使用 Windows 11 原生材质。",
-    settings: make({ presetId: "windows-mica", material: "mica", backgroundSource: "system" }),
-  },
-  {
-    id: "fluent-solid",
-    name: "Fluent Solid",
-    description: "Stable theme background for the default light and dark appearances.",
-    settings: make({ presetId: "fluent-solid", material: "solid", backgroundSource: "system" }),
-  },
-  {
-    id: "pure-performance",
-    name: "Pure Performance",
-    description: "无模糊、低动效，适合远程桌面和低性能设备。",
-    settings: make({
-      presetId: "pure-performance",
-      material: "solid",
-      panelMaterial: "solid",
-      backgroundSource: "solid",
-      backgroundOverlay: 0,
-      panelOpacity: 94,
-      panelBlur: 0,
-      panelSaturation: 100,
-      shadowStrength: 10,
-      motion: "reduced",
-    }),
-  },
-];
-
-export const defaultAppearance = appearancePresets[0].settings;
-
-export const getAppearancePreset = (id: AppearanceSettings["presetId"]) =>
-  appearancePresets.find((preset) => preset.id === id) ?? appearancePresets[0];
-
-export const resolveAccent = (settings: AppearanceSettings) =>
-  settings.accentPreset === "custom" ? settings.customAccent : accentColours[settings.accentPreset];
+export const resolveAccent = (settings: AppearanceSettings) => {
+  const color = settings.accentPreset === "custom" ? settings.customAccent : accentColours[settings.accentPreset];
+  return validHex(color) ? color : accentColours.hypomux;
+};

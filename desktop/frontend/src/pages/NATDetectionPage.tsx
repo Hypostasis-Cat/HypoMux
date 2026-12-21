@@ -1,25 +1,9 @@
-import {
-  Badge,
-  Button,
-  Dropdown,
-  Input,
-  Option,
-  Spinner,
-} from "@fluentui/react-components";
-import {
-  ArrowSync20Regular,
-  Add20Regular,
-  Checkmark20Regular,
-  CheckmarkCircle20Regular,
-  Delete20Regular,
-  Dismiss20Regular,
-  Globe20Regular,
-  Play20Regular,
-  Stop20Regular,
-  Warning20Regular,
-} from "@fluentui/react-icons";
+import { Panel } from "../components/ui/Surfaces";
+import { usePageActive } from "../components/shell/PageActivity";
+import { Button, Chip, Input, Spinner } from "@heroui/react";
+import { Choice } from "../components/ui/Choice";
+import { Check, CircleCheck, Globe, Play, Plus, RefreshCw, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GlassSurface } from "../components/material/GlassSurface";
 import {
   appServices,
   type AdapterView,
@@ -116,11 +100,19 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
   const [serverAddress, setServerAddress] = useState("");
   const [serverBusy, setServerBusy] = useState(false);
   const [firewallBusy, setFirewallBusy] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const active = usePageActive();
   const mounted = useRef(true);
+  const epoch = useRef(0);
+  const localRun = useRef(false);
+  const previewTimer = useRef<number | undefined>(undefined);
 
   useEffect(() => {
     mounted.current = true;
-    return () => { mounted.current = false; };
+    return () => {
+      mounted.current = false;
+      window.clearTimeout(previewTimer.current);
+    };
   }, []);
 
   useEffect(() => {
@@ -132,18 +124,29 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
   }, [adapterID, eligible, result.adapter_id]);
 
   useEffect(() => {
-    if (preview) {
-      const preferred = eligible.find((adapter) => adapter.selected) ?? eligible[0];
-      const fixture = new URLSearchParams(window.location.search).get("nat");
-      setResult(preferred
-        ? fixture === "failed" ? previewFailure(preferred) : fixture === "firewall" ? previewFirewallLimited(preferred) : previewResult(preferred)
-        : emptyResult());
-      return;
-    }
-    void appServices.diagnostics.natLatest()
-      .then((latest) => { if (mounted.current) setResult(latest ?? emptyResult()); })
-      .catch(() => { /* A missing persisted result is equivalent to idle. */ });
+    if (!preview || epoch.current > 0) return;
+    const preferred = eligible.find((adapter) => adapter.selected) ?? eligible[0];
+    const fixture = new URLSearchParams(window.location.search).get("nat");
+    setResult(preferred
+      ? fixture === "failed" ? previewFailure(preferred) : fixture === "firewall" ? previewFirewallLimited(preferred) : previewResult(preferred)
+      : emptyResult());
   }, [eligible, preview]);
+
+  // Attach to an existing Agent run when this page opens. Never let a slow
+  // initial read or a background poll replace a newer local operation.
+  useEffect(() => {
+    if (preview || !active || localRun.current) return;
+    let attached = true;
+    const version = epoch.current;
+    void appServices.diagnostics.natLatest()
+      .then((latest) => {
+        if (!attached || version !== epoch.current) return;
+        setResult(latest ?? emptyResult());
+        if (latest?.state === "running" && latest.adapter_id) setAdapterID(latest.adapter_id);
+      })
+      .catch(() => { /* A missing persisted result is equivalent to idle. */ });
+    return () => { attached = false; };
+  }, [active, preview]);
 
   useEffect(() => {
     if (preview) {
@@ -159,20 +162,29 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
       ));
   }, [notify, preview, text]);
 
-  useEffect(() => {
-    if (preview || result.state !== "running") return;
-    return startSerialPoll(async () => {
-      const latest = await appServices.diagnostics.natLatest();
-      if (mounted.current) setResult(latest);
-    }, 400);
-  }, [preview, result.state]);
-
   const running = result.state === "running";
+  useEffect(() => {
+    if (!running) {
+      setCancelling(false);
+      return;
+    }
+    if (preview || !active) return;
+    let attached = true;
+    const version = epoch.current;
+    const stop = startSerialPoll(async () => {
+      if (localRun.current) return;
+      const latest = await appServices.diagnostics.natLatest();
+      if (attached && version === epoch.current) setResult(latest);
+    }, 400);
+    return () => { attached = false; stop(); };
+  }, [active, preview, running]);
+
   const engineBlocked = isNATDetectionBlocked(enginePhase);
   const selected = eligible.find((adapter) => adapter.id === adapterID);
   const selectedServer = serverSnapshot.servers.find((server) => server.id === serverSnapshot.selected_id);
 
   const run = useCallback(async () => {
+    if (localRun.current || running || serverBusy || !mounted.current) return;
     if (engineBlocked) {
       notify(
         text("请先停止聚合", "Stop aggregation first"),
@@ -192,6 +204,8 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
       );
       return;
     }
+    const version = ++epoch.current;
+    localRun.current = true;
     setResult({
       state: "running",
       adapter_id: selected.id,
@@ -200,15 +214,18 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
       started_at: new Date().toISOString(),
     });
     if (preview) {
-      window.setTimeout(() => {
-        if (mounted.current) setResult(previewResult(selected));
+      previewTimer.current = window.setTimeout(() => {
+        if (!mounted.current || epoch.current !== version) return;
+        localRun.current = false;
+        setResult(previewResult(selected));
       }, 850);
       return;
     }
     try {
       const final = await appServices.diagnostics.runNAT(selected.id, serverSnapshot.selected_id);
-      if (!mounted.current) return;
+      if (!mounted.current || epoch.current !== version) return;
       setResult(final);
+      if (final.state === "cancelled") return;
       notify(
         final.state === "completed" ? text("NAT 检测完成", "NAT detection complete") : text("NAT 类型未能判定", "NAT type inconclusive"),
         final.state === "completed"
@@ -217,24 +234,35 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
         final.state === "completed" ? "success" : "warning",
       );
     } catch (error) {
-      if (!mounted.current) return;
+      if (!mounted.current || epoch.current !== version) return;
       const latest = await appServices.diagnostics.natLatest().catch(() => undefined);
-      if (latest) setResult(latest);
+      if (!mounted.current || epoch.current !== version) return;
+      setResult(latest ?? emptyResult());
       notify(text("NAT 检测失败", "NAT detection failed"), error instanceof Error ? error.message : String(error));
+    } finally {
+      if (epoch.current === version) localRun.current = false;
     }
-  }, [engineBlocked, notify, preview, selected, serverSnapshot.selected_id, text]);
+  }, [engineBlocked, notify, preview, running, selected, serverBusy, serverSnapshot.selected_id, text]);
 
   const cancel = useCallback(async () => {
+    if (!running || cancelling) return;
     if (preview) {
+      ++epoch.current;
+      localRun.current = false;
+      window.clearTimeout(previewTimer.current);
       setResult((current) => ({ ...current, state: "cancelled", completed_at: new Date().toISOString() }));
       return;
     }
+    const version = epoch.current;
+    setCancelling(true);
     try {
       await appServices.diagnostics.cancelNAT();
     } catch (error) {
+      if (!mounted.current || version !== epoch.current) return;
+      setCancelling(false);
       notify(text("取消失败", "Cancel failed"), error instanceof Error ? error.message : String(error));
     }
-  }, [notify, preview, text]);
+  }, [cancelling, notify, preview, running, text]);
 
   const chooseServer = useCallback(async (id: string) => {
     if (preview) {
@@ -342,7 +370,7 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
       summary: text("映射和过滤均为端点无关，对打洞与点对点连接最友好。", "Mapping and filtering are endpoint-independent, the most P2P-friendly behavior."),
     },
     restricted_cone: {
-      label: text("受限锥型 NAT", "Restricted-cone NAT"), tone: "informative" as const,
+      label: text("受限锥型 NAT", "Restricted-cone NAT"), tone: "default" as const,
       summary: text("映射保持稳定，但入站响应需要来自曾访问过的远端地址。", "The mapping stays stable, while inbound traffic is limited to previously contacted addresses."),
     },
     port_restricted_cone: {
@@ -392,9 +420,9 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
 
   return (
     <section className="nat-page health-view-enter" aria-live="polite">
-      <GlassSurface className={`nat-control${engineBlocked ? " is-engine-blocked" : ""}`} tone="secondary">
+      <Panel className={`nat-control${engineBlocked ? " is-engine-blocked" : ""}`}>
         <div className="nat-control-copy">
-          <span className="nat-icon"><Globe20Regular /></span>
+          <span className="nat-icon"><Globe size={17} /></span>
           <div>
             <strong>{text("选择检测出口", "Choose an egress adapter")}</strong>
             <span>{text("按出口检测，每次选择一张网卡。", "Test one adapter egress at a time.")}</span>
@@ -402,131 +430,127 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
         </div>
         {engineBlocked && !running && (
           <div className="nat-engine-warning" role="status">
-            <Warning20Regular />
-            <span>
+            <TriangleAlert size={17} />
+            {enginePhase === "waiting_network" ? <span>
+              <strong>{text("请先在首页取消等待", "Cancel the wait on Home first")}</strong>
+              <small>{text("网卡就绪后会自动启动聚合，可能影响 NAT 检测结果。", "Automatic startup when adapters are ready could affect NAT results.")}</small>
+            </span> : <span>
               <strong>{text("请先停止聚合再检测", "Stop aggregation before testing")}</strong>
               <small>{text(
                 "聚合会改变当前网络路径，无法保证结果属于所选物理网卡。停止后即可检测，现有配置不会被修改。",
                 "Aggregation changes the active network path, so the result cannot be attributed reliably to the selected physical adapter. Stop it to test; your configuration will not be changed.",
               )}</small>
-            </span>
+            </span>}
           </div>
         )}
         <div className="nat-control-fields">
-          <label>
-            <span>{text("出口网卡", "Egress adapter")}</span>
-            <Dropdown
-              className="nat-adapter-dropdown"
-              value={selected ? `${selected.name} · ${selected.address}` : ""}
-              selectedOptions={adapterID ? [adapterID] : []}
-              disabled={loading || running || eligible.length === 0}
-              aria-label={text("检测出口网卡", "Egress adapter to test")}
-              placeholder={text("请选择活动网卡", "Select an active adapter")}
-              onOptionSelect={(_, data) => data.optionValue && setAdapterID(data.optionValue)}
-            >
-              {eligible.map((adapter) => (
-                <Option key={adapter.id} value={adapter.id} text={`${adapter.name} · ${adapter.address}`}>
-                  <span className="nat-adapter-option"><strong>{adapter.name}</strong><small>{adapter.address}</small></span>
-                </Option>
-              ))}
-            </Dropdown>
-          </label>
-          <label className="nat-stun-field">
+          <Choice className="nat-adapter-dropdown" caption={text("出口网卡", "Egress adapter")}
+            label={text("检测出口网卡", "Egress adapter to test")} value={adapterID}
+            placeholder={text("请选择活动网卡", "Select an active adapter")}
+            disabled={loading || running || eligible.length === 0} onChange={setAdapterID}
+            selectedText={selected && `${selected.name} · ${selected.address}`}
+            items={eligible.map(item => ({ id: item.id, label: item.name, description: item.address }))} />
+          <div className="nat-stun-field">
             <span>STUN</span>
             <div className="nat-stun-editor">
               {addingServer ? (
                 <div className="nat-stun-mode nat-stun-mode-add">
-                  <Input autoFocus value={serverAddress} disabled={running || serverBusy}
-                    placeholder="stun.example.com:3478" aria-label={text("新 STUN 服务器地址", "New STUN server address")}
-                    onChange={(_, data) => setServerAddress(data.value)}
+                  <Input
+                    autoFocus
+                    value={serverAddress}
+                    disabled={running || serverBusy}
+                    placeholder="stun.example.com:3478"
+                    aria-label={text("新 STUN 服务器地址", "New STUN server address")}
+                    onChange={event => setServerAddress(event.target.value)}
                     onKeyDown={(event) => { if (event.key === "Enter") void addServer(); if (event.key === "Escape") setAddingServer(false); }} />
-                  <Button appearance="primary" icon={<Checkmark20Regular />} disabled={serverBusy || !serverAddress.trim()}
-                    aria-label={text("保存 STUN 服务器", "Save STUN server")} title={text("保存", "Save")} onClick={addServer} />
-                  <Button appearance="subtle" icon={<Dismiss20Regular />} disabled={serverBusy}
-                    aria-label={text("取消添加", "Cancel adding")} title={text("取消", "Cancel")}
-                    onClick={() => { setAddingServer(false); setServerAddress(""); }} />
+                  <Button
+                    isDisabled={serverBusy || !serverAddress.trim()}
+                    aria-label={text("保存 STUN 服务器", "Save STUN server")}
+                    onPress={addServer}
+                    size="sm"
+                    isIconOnly><Check size={17} /></Button>
+                  <Button
+                    isDisabled={serverBusy}
+                    aria-label={text("取消添加", "Cancel adding")}
+                    onPress={() => { setAddingServer(false); setServerAddress(""); }}
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly><X size={17} /></Button>
                 </div>
               ) : (
                 <div className="nat-stun-mode nat-stun-mode-select">
-                  <Dropdown
-                    className="nat-adapter-dropdown nat-stun-dropdown"
-                    positioning={{ position: "below", align: "end", offset: 6 }}
-                    listbox={{ className: "nat-stun-listbox" }}
-                    value={serverSnapshot.selected_id === "auto"
+                  <Choice className="nat-stun-dropdown" label={text("STUN 服务器", "STUN server")}
+                    value={serverSnapshot.selected_id} disabled={running || serverBusy}
+                    selectedText={serverSnapshot.selected_id === "auto"
                       ? text(`自动选择 · ${serverSnapshot.servers.length} 台`, `Automatic · ${serverSnapshot.servers.length} servers`)
-                      : selectedServer?.address ?? ""}
-                    selectedOptions={[serverSnapshot.selected_id]}
-                    disabled={running || serverBusy}
-                    aria-label={text("STUN 服务器", "STUN server")}
-                    onOptionSelect={(_, data) => {
-                      if (data.optionValue === "restore-builtins") void resetServers();
-                      else if (data.optionValue) void chooseServer(data.optionValue);
-                    }}
-                  >
-                    <Option value="auto" text={text("自动选择", "Automatic selection")}>
-                      <span className="nat-adapter-option">
-                        <strong>{text("自动选择", "Automatic selection")}</strong>
-                        <small>{text(`按顺序尝试 ${serverSnapshot.servers.length} 台服务器`, `Try ${serverSnapshot.servers.length} servers in order`)}</small>
-                      </span>
-                    </Option>
-                    {serverSnapshot.servers.map((server) => (
-                      <Option key={server.id} value={server.id} text={`${server.name} · ${server.address}`}>
-                        <span className="nat-adapter-option"><strong>{server.name}</strong><small>{server.address}</small></span>
-                      </Option>
-                    ))}
-                    <Option className="nat-stun-restore-option" value="restore-builtins" text={text("恢复内置服务器", "Restore built-in servers")}>
-                      <ArrowSync20Regular />
-                      <span>{text("恢复内置服务器", "Restore built-in servers")}</span>
-                    </Option>
-                  </Dropdown>
-                  <Button appearance="subtle" icon={<Add20Regular />} disabled={running || serverBusy}
-                    aria-label={text("添加 STUN 服务器", "Add STUN server")} title={text("添加服务器", "Add server")}
-                    onClick={() => setAddingServer(true)} />
-                  <Button appearance="subtle" icon={<Delete20Regular />}
-                    disabled={running || serverBusy || serverSnapshot.selected_id === "auto" || !selectedServer}
+                      : selectedServer?.address}
+                    items={[
+                      { id: "auto", label: text("自动选择", "Automatic selection"),
+                        description: text(`按顺序尝试 ${serverSnapshot.servers.length} 台服务器`, `Try ${serverSnapshot.servers.length} servers in order`) },
+                      ...serverSnapshot.servers.map(server => ({ id: server.id, label: server.name, description: server.address })),
+                      { id: "restore-builtins", label: text("恢复内置服务器", "Restore built-in servers") },
+                    ]}
+                    onChange={id => { if (id === "restore-builtins") void resetServers(); else void chooseServer(id); }} />
+                  <Button
+                    isDisabled={running || serverBusy}
+                    aria-label={text("添加 STUN 服务器", "Add STUN server")}
+                    onPress={() => setAddingServer(true)}
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly><Plus size={17} /></Button>
+                  <Button
+                    isDisabled={running || serverBusy || serverSnapshot.selected_id === "auto" || !selectedServer}
                     aria-label={text("删除当前 STUN 服务器", "Delete selected STUN server")}
-                    title={text("删除当前服务器", "Delete selected server")}
-                    onClick={() => selectedServer && void removeServer(selectedServer.id)} />
+                    onPress={() => selectedServer && void removeServer(selectedServer.id)}
+                    variant="ghost"
+                    size="sm"
+                    isIconOnly><Trash2 size={17} /></Button>
                 </div>
               )}
             </div>
-          </label>
+          </div>
         </div>
         <div className="nat-control-actions">
           {running ? (
-            <Button appearance="secondary" icon={<Stop20Regular />} onClick={cancel}>{text("取消检测", "Cancel")}</Button>
+            <Button onPress={cancel} isPending={cancelling} variant="secondary" size="sm">
+              {cancelling ? <Spinner size="sm" /> : <Square size={17} />}
+              {cancelling ? text("正在取消", "Cancelling") : text("取消检测", "Cancel")}
+            </Button>
           ) : (
-            <Button appearance="primary" icon={result.state === "idle" ? <Play20Regular /> : <ArrowSync20Regular />}
-              disabled={engineBlocked || loading || !selected || serverSnapshot.servers.length === 0} onClick={run}>
+            <Button
+              isDisabled={engineBlocked || loading || serverBusy || firewallBusy || !selected || serverSnapshot.servers.length === 0}
+              onPress={run}
+              size="sm">{result.state === "idle" ? <Play size={17} /> : <RefreshCw size={17} />}
               {result.state === "idle" ? text("开始检测", "Start detection") : text("重新检测", "Test again")}
             </Button>
           )}
         </div>
-      </GlassSurface>
+      </Panel>
 
       <div className="nat-content">
         {running ? (
-          <GlassSurface className="nat-status-card nat-running nat-state-enter" tone="secondary">
-            <Spinner size="medium" />
-            <div><strong>{text("正在分析 NAT 行为", "Analyzing NAT behavior")}</strong><span>{selected?.name} · {selected?.address}</span></div>
+          <Panel className="nat-status-card nat-running nat-state-enter">
+            <Spinner size="md" />
+            <div role="status"><strong>{cancelling ? text("正在取消检测", "Cancelling detection") : text("正在分析 NAT 行为", "Analyzing NAT behavior")}</strong>
+              <span>{result.name ?? selected?.name} · {result.address ?? selected?.address}</span></div>
             <ol><li>{text("建立 STUN 基准映射", "Establishing baseline STUN mapping")}</li><li>{text("比较不同目标的公网映射", "Comparing mappings across destinations")}</li><li>{text("验证入站过滤条件", "Testing inbound filtering conditions")}</li></ol>
-          </GlassSurface>
+          </Panel>
         ) : result.state === "idle" ? (
-          <GlassSurface className="nat-status-card nat-idle nat-state-enter" tone="secondary">
-            <Globe20Regular />
+          <Panel className="nat-status-card nat-idle nat-state-enter">
+            <Globe size={17} />
             <div><strong>{text("尚未进行 NAT 类型检测", "No NAT detection yet")}</strong><span>{text("选择出口后，将发送少量 UDP STUN 探针，不会改变代理、路由或网卡配置。", "A few UDP STUN probes will be sent after selecting an egress. Proxy, routing, and adapter settings are not changed.")}</span></div>
-          </GlassSurface>
+          </Panel>
         ) : result.state === "cancelled" ? (
-          <GlassSurface className="nat-status-card nat-idle nat-state-enter" tone="secondary">
-            <Warning20Regular />
-            <div><strong>{text("检测已取消", "Detection cancelled")}</strong><span>{detail}</span></div>
-          </GlassSurface>
+          <Panel className="nat-status-card nat-idle nat-state-enter">
+            <TriangleAlert size={17} />
+            <div role="status"><strong>{text("检测已取消", "Detection cancelled")}</strong><span>{detail}</span></div>
+          </Panel>
         ) : (
-          <GlassSurface className={`nat-result-card nat-result-${typeMeta.tone} nat-state-enter`} tone="secondary">
+          <Panel className={`nat-result-card nat-result-${typeMeta.tone} nat-state-enter`}>
             <div className="nat-result-hero">
-              <span className="nat-result-icon">{result.state === "completed" ? <CheckmarkCircle20Regular /> : <Warning20Regular />}</span>
+              <span className="nat-result-icon">{result.state === "completed" ? <CircleCheck size={17} /> : <TriangleAlert size={17} />}</span>
               <div><span>{text("检测结果", "Detection result")}</span><strong>{typeMeta.label}</strong><p>{typeMeta.summary}</p></div>
-              <Badge appearance="tint" color={typeMeta.tone}>{result.state === "completed" ? text("判定完成", "Completed") : text("证据不足", "Inconclusive")}</Badge>
+              <Chip color={typeMeta.tone} variant="soft" size="sm">{result.state === "completed" ? text("判定完成", "Completed") : text("证据不足", "Inconclusive")}</Chip>
             </div>
             <div className="nat-evidence-grid">
               <div><span>{text("映射行为", "Mapping behavior")}</span><strong>{behaviorLabel(result.mapping_behavior)}</strong></div>
@@ -538,29 +562,33 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
             </div>
             {result.host_firewall_limited ? (
               <div className="nat-firewall-warning">
-                <Warning20Regular />
+                <TriangleAlert size={17} />
                 <span><strong>{text("本机防火墙影响了过滤测试", "Host firewall affected the filtering test")}</strong><small>{detail}</small></span>
-                <Button appearance="secondary" size="small" disabled={engineBlocked || firewallBusy} onClick={allowFirewallAndRetry}>
+                <Button
+                  size="sm"
+                  isDisabled={engineBlocked || firewallBusy}
+                  onPress={allowFirewallAndRetry}
+                  variant="secondary">
                   {firewallBusy ? text("正在处理…", "Working…") : text("允许并重测", "Allow and retest")}
                 </Button>
               </div>
-            ) : (result.state === "inconclusive" || result.nat_type === "unknown") && <div className="nat-detail"><Warning20Regular /><span>{detail}</span></div>}
+            ) : (result.state === "inconclusive" || result.nat_type === "unknown") && <div className="nat-detail"><TriangleAlert size={17} /><span>{detail}</span></div>}
             {(result.attempts?.length ?? 0) > 0 && result.state === "inconclusive" && (
               <div className="nat-attempts">
                 <strong>{text("服务器尝试记录", "Server attempt history")}</strong>
                 {result.attempts?.map((attempt) => (
                   <div key={`${attempt.server}-${attempt.duration_ms}`}>
                     <span><strong>{attempt.server}</strong><small>{attempt.resolved || text("未解析", "Unresolved")}</small></span>
-                    <Badge appearance="tint" color={attempt.code === "unsupported" ? "warning" : "danger"}>{attemptLabel(attempt.code)}</Badge>
+                    <Chip color={attempt.code === "unsupported" ? "warning" : "danger"} variant="soft" size="sm">{attemptLabel(attempt.code)}</Chip>
                     <small>{(attempt.duration_ms / 1000).toFixed(2)} s</small>
                   </div>
                 ))}
               </div>
             )}
-          </GlassSurface>
+          </Panel>
         )}
 
-        <GlassSurface as="aside" className="nat-method-card" tone="secondary">
+        <Panel as="aside" className="nat-method-card">
           <div><strong>{text("如何理解结果", "How to read the result")}</strong><span>{text("基于 RFC 5780 的 UDP 映射与过滤行为快照", "A snapshot of UDP mapping and filtering behavior based on RFC 5780")}</span></div>
           <ul>
             <li><i className="nat-dot nat-dot-good" /><span><strong>{text("全锥型", "Full cone")}</strong>{text("端点无关映射与过滤", "Endpoint-independent mapping and filtering")}</span></li>
@@ -568,7 +596,7 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
             <li><i className="nat-dot nat-dot-warn" /><span><strong>{text("对称型", "Symmetric")}</strong>{text("映射随目标变化，穿透更困难", "Mapping changes by destination; traversal is harder")}</span></li>
           </ul>
           <p>{text("检测仅描述当前网卡、当前网络下的 UDP 行为，不代表防火墙整体安全等级，也不会影响现有代理分流。", "This describes current UDP behavior for the selected adapter and network. It is not a firewall security grade and does not affect proxy routing.")}</p>
-        </GlassSurface>
+        </Panel>
       </div>
     </section>
   );

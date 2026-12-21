@@ -3,11 +3,53 @@ package proxy
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"io"
 	"net"
+	"strings"
 	"testing"
 	"time"
 )
+
+// Use in-memory peers to measure per-connection work independently of DNS,
+// dialing and socket I/O. Run a single sub-benchmark with -benchtime=1x for
+// cold buffer allocations, or let the benchmark loop reuse the relay pool.
+type relayBenchmarkConn struct {
+	net.Conn
+	input *strings.Reader
+}
+
+func (c relayBenchmarkConn) Read(p []byte) (int, error)     { return c.input.Read(p) }
+func (relayBenchmarkConn) Write(p []byte) (int, error)      { return len(p), nil }
+func (relayBenchmarkConn) Close() error                     { return nil }
+func (relayBenchmarkConn) RemoteAddr() net.Addr             { return nil }
+func (relayBenchmarkConn) SetReadDeadline(time.Time) error  { return nil }
+func (relayBenchmarkConn) SetWriteDeadline(time.Time) error { return nil }
+
+func BenchmarkClientRelay(b *testing.B) {
+	for _, tc := range []struct{ name, protocol, request, reply string }{
+		{"HTTP", "http", "GET http://example.test/ HTTP/1.1\r\nHost: example.test\r\n\r\n", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"},
+		{"CONNECT", "http", "CONNECT example.test:443 HTTP/1.1\r\nHost: example.test\r\n\r\ndata", "ok"},
+		{"SOCKS", "socks5", "\x05\x01\x00\x05\x01\x00\x01\x7f\x00\x00\x01\x00\x50data", "ok"},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			s := &Server{ctx: b.Context(), config: Config{ConnectTimeout: time.Second}, registry: newRegistry(nil)}
+			s.dialTCP = func(context.Context, *net.Dialer, string) (net.Conn, error) {
+				return relayBenchmarkConn{input: strings.NewReader(tc.reply)}, nil
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				client := relayBenchmarkConn{input: strings.NewReader(tc.request)}
+				session := s.registry.BeginAddress(tc.protocol, ChannelDirect, "", client)
+				s.wg.Add(1)
+				s.handleClient(tc.protocol, client, session)
+				if session.bytesUp.Load() == 0 || session.bytesDown.Load() == 0 {
+					b.Fatal("relay did not transfer data in both directions")
+				}
+			}
+		})
+	}
+}
 
 func TestTCPTuningPolicy(t *testing.T) {
 	tests := []struct {
@@ -85,9 +127,8 @@ func TestTCPTuningPolicy(t *testing.T) {
 
 func TestReaderOnlyKeepsCopyBufferInControl(t *testing.T) {
 	source := &writerToReader{Reader: bytes.NewBufferString("payload")}
-	buffer := make([]byte, 3)
 	var destination bytes.Buffer
-	if _, err := io.CopyBuffer(&destination, readerOnly{Reader: source}, buffer); err != nil {
+	if err := copyTCPRelay(struct{ io.Writer }{&destination}, source); err != nil {
 		t.Fatal(err)
 	}
 	if source.writeToCalled {

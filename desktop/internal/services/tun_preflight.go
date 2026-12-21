@@ -1,6 +1,8 @@
 package services
 
 import (
+	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"net"
@@ -9,6 +11,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
 
@@ -20,6 +24,7 @@ type TunPreflightIssue struct {
 }
 
 type TunPreflightSnapshot struct {
+	ConfirmationID           string              `json:"confirmation_id,omitempty"`
 	Ready                    bool                `json:"ready"`
 	CheckedAt                time.Time           `json:"checked_at"`
 	SelectedAdapterIDs       []string            `json:"selected_adapter_ids"`
@@ -50,17 +55,17 @@ type tunPlatformSnapshot struct {
 const startupPreflightReuseWindow = 8 * time.Second
 
 type startupPreflightCache struct {
-	key       string
-	checkedAt time.Time
-	snapshot  TunPreflightSnapshot
+	key      string
+	revision config.Revisions
+	tunStartInspection
 }
 
 type TunService struct {
 	mu              sync.Mutex
-	settings        *SettingsService
+	settings        *config.Store
 	adapters        *AdapterService
 	listAdapters    func() ([]AdapterView, error)
-	inspectPlatform func(bool) tunPlatformSnapshot
+	inspectPlatform func(context.Context, bool) tunPlatformSnapshot
 	resolveEngine   func() (string, error)
 	resolveSingBox  func() (string, error)
 	now             func() time.Time
@@ -68,7 +73,7 @@ type TunService struct {
 	startupCache    startupPreflightCache
 }
 
-func NewTunService(settings *SettingsService, adapters *AdapterService) *TunService {
+func NewTunService(settings *config.Store, adapters *AdapterService) *TunService {
 	return &TunService{
 		settings:        settings,
 		adapters:        adapters,
@@ -92,6 +97,14 @@ func (s *TunService) Latest() TunPreflightSnapshot {
 // Preflight is deliberately read-only. It does not start the engine, create a
 // Wintun adapter, add WFP filters, change routes, or request elevation.
 func (s *TunService) Preflight(adapterIDs []string) (TunPreflightSnapshot, error) {
+	return s.PreflightContext(context.Background(), adapterIDs)
+}
+
+func (s *TunService) PreflightContext(ctx context.Context, adapterIDs []string) (TunPreflightSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return TunPreflightSnapshot{}, err
+	}
+	settings, revision := s.settings.Read()
 	available, err := s.listAdapters()
 	if err != nil {
 		return TunPreflightSnapshot{}, fmt.Errorf("扫描 TUN 网卡失败：%w", err)
@@ -102,25 +115,36 @@ func (s *TunService) Preflight(adapterIDs []string) (TunPreflightSnapshot, error
 			wanted[value] = struct{}{}
 		}
 	}
-	selected := make([]AdapterView, 0, len(available))
-	for _, adapter := range available {
-		_, explicitlySelected := wanted[adapter.ID]
-		if (len(wanted) == 0 && adapter.Selected) || explicitlySelected {
-			adapter.Selected = true
-			selected = append(selected, adapter)
+	inventory := append([]AdapterView(nil), available...)
+	if len(wanted) != 0 {
+		for i, a := range inventory {
+			_, inventory[i].Selected = wanted[a.ID]
 		}
 	}
-	return s.evaluateSelected(selected, true), nil
+	plan, planErr := planForStart(settings, inventory, true)
+	bindings := plan.bindings
+	if planErr != nil {
+		// Keep the original requested rows for diagnostics even when an
+		// invalid address or readiness prevents building a runnable plan.
+		for _, a := range inventory {
+			if a.Selected {
+				bindings = append(bindings, a)
+			}
+		}
+	}
+	check := &startupPreflightCache{revision: revision, tunStartInspection: inspectionForPlan(plan)}
+	return s.evaluateSelected(ctx, settings, bindings, check, planErr)
 }
 
-func (s *TunService) checkSelected(selected []AdapterView) TunPreflightSnapshot {
-	return s.evaluateSelected(selected, false)
-}
-
-func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup bool) TunPreflightSnapshot {
-	settings := s.settings.Get()
-	rememberedWFPFailure, rememberedWFPDetail := s.settings.rememberedWFPCompatibilityFailure()
-	platform := s.inspectPlatform(settings.StrictRoute && !rememberedWFPFailure)
+func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profile, selected []AdapterView, check *startupPreflightCache, planErr error) (TunPreflightSnapshot, error) {
+	if err := ctx.Err(); err != nil {
+		return TunPreflightSnapshot{}, err
+	}
+	rememberedWFPFailure, rememberedWFPDetail := s.settings.RememberedWFPCompatibilityFailure()
+	platform := s.inspectPlatform(ctx, settings.StrictRoute && !rememberedWFPFailure)
+	if err := ctx.Err(); err != nil {
+		return TunPreflightSnapshot{}, err
+	}
 	if settings.StrictRoute && rememberedWFPFailure {
 		platform.WFPReady = false
 		platform.WFPDetail = "此设备已有匹配当前 Windows 与 HypoMux 版本的 WFP 失败记录"
@@ -145,10 +169,12 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 		Issues:                   []TunPreflightIssue{},
 	}
 	for _, adapter := range selected {
-		snapshot.SelectedAdapterIDs = append(snapshot.SelectedAdapterIDs, adapter.ID)
+		if adapter.Selected {
+			snapshot.SelectedAdapterIDs = append(snapshot.SelectedAdapterIDs, adapter.ID)
+		}
 	}
 	sort.Strings(snapshot.SelectedAdapterIDs)
-	if err := validateAdapterSources(selected); err != nil {
+	if err := adapters.ValidateSources(selected); err != nil {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("duplicate_source_ip", "所选网卡源 IP 重复", err.Error()))
 	}
 	if len(selected) == 0 {
@@ -156,8 +182,11 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 			"no_adapter", "未选择活动网卡", "请至少选择一张具有有效 IPv4 或 IPv6 地址的活动网卡。",
 		))
 	}
-	if err := validateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
+	if err := config.ValidateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
+	}
+	if planErr != nil && len(snapshot.Issues) == 0 {
+		snapshot.Issues = append(snapshot.Issues, tunBlocker("network_plan_invalid", "检查分流与 DNS 出口", planErr.Error()))
 	}
 	if !snapshot.EngineAvailable {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker(
@@ -253,20 +282,45 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 		}
 	}
 	s.mu.Lock()
-	s.latest = cloneTunPreflight(snapshot)
-	if reusableForStartup {
-		s.startupCache = startupPreflightCache{
-			key: tunPreflightCacheKey(
-				selected, settings.StrictRoute, settings.ForceTUNBypass, rememberedWFPFailure, rememberedWFPDetail,
-			) + "\ndefault=" + settings.DefaultOutbound,
-			checkedAt: snapshot.CheckedAt,
-			snapshot:  cloneTunPreflight(snapshot),
-		}
-	} else {
-		s.startupCache = startupPreflightCache{}
+	defer s.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return TunPreflightSnapshot{}, err
 	}
+	if check != nil {
+		s.startupCache = startupPreflightCache{}
+		if !check.revision.SamePlan(s.settings.Revisions(), "tun") {
+			return TunPreflightSnapshot{}, config.ErrPlanChanged
+		}
+		if planErr == nil {
+			if snapshot.Ready {
+				snapshot.ConfirmationID = rand.Text()
+			}
+			check.key = preflightKey(settings, selected, rememberedWFPFailure, rememberedWFPDetail)
+			check.snapshot = cloneTunPreflight(snapshot)
+			s.startupCache = *check
+		}
+	}
+	s.latest = cloneTunPreflight(snapshot)
+	return snapshot, nil
+}
+
+// ConfirmedPlan binds the user's response to this Agent's exact inspection.
+// Expired platform evidence is checked again at startup, never silently
+// substituted for a different configuration or new warnings.
+func (s *TunService) ConfirmedPlan(id string) (*ApprovedPlan, error) {
+	s.mu.Lock()
+	check := s.startupCache
 	s.mu.Unlock()
-	return snapshot
+	if id == "" || id != check.snapshot.ConfirmationID || !check.snapshot.Ready ||
+		!check.revision.SamePlan(s.settings.Revisions(), "tun") {
+		return nil, config.ErrPlanChanged
+	}
+	return &ApprovedPlan{Revisions: check.revision, preflight: &check.tunStartInspection}, nil
+}
+
+func preflightKey(settings config.Profile, selected []AdapterView, failed bool, detail string) string {
+	return tunPreflightCacheKey(selected, settings.StrictRoute, settings.ForceTUNBypass, failed, detail) +
+		fmt.Sprintf("\ndefault=%q|dns=%q:%q|refs=%q", settings.DefaultOutbound, settings.DNSEgressMode, settings.DNSAdapterID, config.ExitReferences(settings))
 }
 
 // consumeRecentPreflight reuses only the immediately preceding UI preflight,
@@ -274,17 +328,15 @@ func (s *TunService) evaluateSelected(selected []AdapterView, reusableForStartup
 // identical. The short window removes duplicate PowerShell inspection without
 // turning a diagnostic snapshot into long-lived authorization for takeover.
 func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPreflightSnapshot, bool) {
-	settings := s.settings.Get()
-	rememberedWFPFailure, rememberedWFPDetail := s.settings.rememberedWFPCompatibilityFailure()
-	key := tunPreflightCacheKey(
-		selected, settings.StrictRoute, settings.ForceTUNBypass, rememberedWFPFailure, rememberedWFPDetail,
-	) + "\ndefault=" + settings.DefaultOutbound
+	settings := s.settings.Cached()
+	rememberedWFPFailure, rememberedWFPDetail := s.settings.RememberedWFPCompatibilityFailure()
+	key := preflightKey(settings, selected, rememberedWFPFailure, rememberedWFPDetail)
 	now := s.now().UTC()
 	s.mu.Lock()
 	cached := s.startupCache
 	s.startupCache = startupPreflightCache{}
 	s.mu.Unlock()
-	age := now.Sub(cached.checkedAt)
+	age := now.Sub(cached.snapshot.CheckedAt)
 	if cached.key == "" || cached.key != key || age < 0 || age > startupPreflightReuseWindow {
 		return TunPreflightSnapshot{}, false
 	}
@@ -307,9 +359,10 @@ func tunPreflightCacheKey(
 	))
 	for _, adapter := range adapters {
 		parts = append(parts, fmt.Sprintf(
-			"%s|%s|%d|%d|%s|%d|%s|%t",
+			"%q|%s|%d|%d|%s|%d|%s|%t|%q|%t|%s|%q",
 			adapter.ID, adapter.Address, adapter.PrefixLength, adapter.IfIndex,
-			adapter.SourceIPv6, adapter.IPv6IfIndex, adapter.Gateway, adapter.Operational,
+			adapter.SourceIPv6, adapter.IPv6IfIndex, adapter.Gateway, adapter.Operational, adapter.Name, adapter.Selected, adapter.Kind,
+			adapter.DNSServers,
 		))
 	}
 	return strings.Join(parts, "\n")

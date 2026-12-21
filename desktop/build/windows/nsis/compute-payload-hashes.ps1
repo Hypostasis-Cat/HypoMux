@@ -1,4 +1,4 @@
-# Computes the SHA-256 of the Core binaries staged by the installer while
+# Computes the SHA-256 of the client and Core binaries staged by the installer while
 # makensis compiles. project.nsi embeds the resulting digests into the signed
 # installer and passes them to the elevated setup helper, which refuses to
 # apply a payload whose bytes no longer match (desktop/internal/setup/
@@ -32,7 +32,7 @@ function Get-Sha256Hex {
     return ($hashBytes | ForEach-Object { $_.ToString("x2") }) -join ""
 }
 
-$names = @("hypomux-engine.exe", "sing-box.exe", "wintun.dll")
+$names = @("hypomux-ui.exe", "hypomux-cli.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll")
 $digests = @()
 foreach ($name in $names) {
     $path = Join-Path $BinDir $name

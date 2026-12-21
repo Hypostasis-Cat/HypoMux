@@ -1,30 +1,13 @@
-import {
-  Accordion,
-  AccordionHeader,
-  AccordionItem,
-  AccordionPanel,
-  Badge,
-  Button,
-  Checkbox,
-  ProgressBar,
-  Spinner,
-  Tab,
-  TabList,
-  Tooltip,
-} from "@fluentui/react-components";
-import {
-  ArrowSync20Regular,
-  CheckmarkCircle20Regular,
-  Dismiss20Regular,
-  HeartPulse20Regular,
-  Stop20Regular,
-} from "@fluentui/react-icons";
+import { Panel } from "../components/ui/Surfaces";
+import { Accordion, Button, Checkbox, Chip, ProgressBar, Spinner, Tabs, Tooltip } from "@heroui/react";
+import { CircleAlert, CircleCheck, CircleMinus, CircleX, Activity, RefreshCw, Square, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { GlassSurface } from "../components/material/GlassSurface";
 import { PageHeader } from "../components/shell/PageHeader";
+import { usePageActive } from "../components/shell/PageActivity";
 import {
   appServices,
   type AdapterView,
+  type DiagnosticCheck,
   type DiagnosticResult,
   type DiagnosticSnapshot,
   withServiceTimeout,
@@ -34,8 +17,8 @@ import { isDesktopRuntime } from "../platform/runtime";
 import { adapterSaveQueue } from "../platform/adapterSaveQueue";
 import { startSerialPoll } from "../platform/serialPoll";
 import type { EnginePhase } from "../state/useEngineState";
-import { adapterListKey } from "../state/adapterRuntime";
-import { currentDiagnostic } from "../state/diagnosticEvidence";
+import { adapterListKey, type HealthUpdate } from "../state/adapterRuntime";
+import { currentDiagnostic, diagnosticStatus, isFamilyCheck, useDiagnosticIndex } from "../state/diagnosticEvidence";
 import { MTUDetectionPage } from "./MTUDetectionPage";
 import { NATDetectionPage } from "./NATDetectionPage";
 import { isNATDetectionBlocked } from "./natDetectionPolicy";
@@ -71,6 +54,7 @@ const previewResult = (adapter: AdapterView, index: number): DiagnosticResult =>
   adapter_id: adapter.id,
   name: adapter.name,
   address: adapter.address,
+  source_ipv6: adapter.source_ipv6,
   status: index === 0 ? "available" : "unstable",
   loss_rate: index === 0 ? 0 : 10,
   avg_latency_ms: index === 0 ? 18 : 64,
@@ -89,20 +73,49 @@ const previewResult = (adapter: AdapterView, index: number): DiagnosticResult =>
   completed_at: new Date().toISOString(),
 });
 
+function pathSummary(check: DiagnosticCheck, text: (zh: string, en: string) => string) {
+  if (check.level === "pass") return text("TLS 已验证", "TLS verified");
+  switch (check.reason) {
+    case "local_ipv6_denied": return text("本机回环也被拒绝 (10013)", "Local loopback also denied (10013)");
+    case "access_denied": return text("连接被拒绝 (10013)", "Access denied (10013)");
+    case "address_unavailable": return text("源地址已失效，请重新扫描", "Source address unavailable. Rescan adapters.");
+    case "no_route": return text("没有可用路由", "No route available");
+    case "tls_timeout": return text("TLS 握手超时", "TLS handshake timed out");
+    case "tls_certificate": return text("证书验证失败", "Certificate verification failed");
+    case "timeout": return text("连接超时", "Connection timed out");
+    default: return text("TLS 未验证", "TLS not verified");
+  }
+}
+
 export function HealthPage({
   adapterRuntime,
   enginePhase,
+  navigation,
+  onHealthUpdate,
 }: {
   adapterRuntime?: readonly AdapterView[];
   enginePhase?: EnginePhase;
+  navigation?: { view: "link" | "nat" | "mtu" };
+  onHealthUpdate?: (update: HealthUpdate) => void;
 }) {
   const { locale } = useI18n();
+  const active = usePageActive();
   const text = useCallback((zh: string, en: string) => locale === "en" ? en : zh, [locale]);
   const statusMeta = useMemo(() => ({
     available: {
       label: text("探测通过", "Probe passed"),
       color: "success" as const,
       description: text("至少一个绑定出口 TLS 探测通过；不代表所有网站、DNS 或聚合通道均正常。", "At least one bound TLS probe passed; this does not verify every site, DNS, or aggregation."),
+    },
+    mixed: {
+      label: text("部分通过", "Mixed results"),
+      color: "warning" as const,
+      description: text("仅部分出口通过 TLS 验证。", "Only some paths passed TLS verification."),
+    },
+    changed: {
+      label: text("请重测", "Retest"),
+      color: "warning" as const,
+      description: text("网卡信息已变化或无法复查，请重新体检。", "Adapter details changed or could not be checked. Run diagnostics again."),
     },
     unstable: {
       label: text("不稳定", "Unstable"),
@@ -125,9 +138,11 @@ export function HealthPage({
       description: text("本次未能确认出口可用；目标受限、网络变化或 TUN/VPN 干扰均可能影响结果，不能据此断定网卡断网。", "Egress could not be verified. Target restrictions, network changes, or TUN/VPN interference may affect the result; this does not prove an outage."),
     },
   }), [text]);
+  const statusFor = (result: DiagnosticResult) =>
+    statusMeta[diagnosticStatus(result) as keyof typeof statusMeta] ?? statusMeta.unverified;
   const checkLabels = useMemo<Record<string, string>>(() => ({
     source_binding: text("源地址与接口绑定", "Source address and interface binding"),
-	 ipv6_tcp: text("IPv6 出口连通性", "IPv6 egress connectivity"),
+    ipv6_tcp: text("IPv6 出口连通性", "IPv6 egress connectivity"),
     gateway: text("默认网关", "Default gateway"),
     ipv4_connectivity: text("IPv4 TCP / TLS", "IPv4 TCP / TLS"),
     ipv6_connectivity: text("IPv6 TCP / TLS", "IPv6 TCP / TLS"),
@@ -140,15 +155,19 @@ export function HealthPage({
   const [snapshot, setSnapshot] = useState<DiagnosticSnapshot>(emptySnapshot);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [syncing, setSyncing] = useState(false);
+  const [preparing, setPreparing] = useState(false);
+  const [canceling, setCanceling] = useState(false);
   const [preview, setPreview] = useState(false);
   const [engineRunning, setEngineRunning] = useState(false);
-  const [healthView, setHealthView] = useState<"link" | "nat" | "mtu">("link");
+  const [healthView, setHealthView] = useState<"link" | "nat" | "mtu">(navigation?.view ?? "link");
+  useEffect(() => { if (navigation) setHealthView(navigation.view); }, [navigation]);
   const adaptersRef = useRef<AdapterView[]>([]);
   const adapterRuntimeRef = useRef(adapterRuntime);
-  const adapterRuntimeKeyRef = useRef<string>();
+  const adapterRuntimeKeyRef = useRef<string>(undefined);
   const enginePhaseRef = useRef(enginePhase);
-  const stopPoller = useRef<(() => void)>();
   const diagnosticEpoch = useRef(0);
+  const inventoryRead = useRef(0);
   const mounted = useRef(true);
   adapterRuntimeRef.current = adapterRuntime;
   enginePhaseRef.current = enginePhase;
@@ -164,15 +183,17 @@ export function HealthPage({
   }, [pushNotification]);
 
   const load = useCallback(async () => {
+    const epoch = diagnosticEpoch.current;
+    const inventory = ++inventoryRead.current;
     const runtimeTask = enginePhaseRef.current === undefined
       ? withServiceTimeout(
         appServices.engine.snapshot(),
         10_000,
         text("读取 Core 状态", "Loading Core status"),
       ).then((engine) => {
-        setEngineRunning(isNATDetectionBlocked(engine.phase as EnginePhase));
+        if (mounted.current && enginePhaseRef.current === undefined) setEngineRunning(isNATDetectionBlocked(engine.phase as EnginePhase));
       }).catch((error) => {
-        if (!isBrowserPreview()) {
+        if (mounted.current && !isBrowserPreview()) {
           notify(
             text("Core 状态暂不可用", "Core status is temporarily unavailable"),
             error instanceof Error ? error.message : String(error),
@@ -188,14 +209,18 @@ export function HealthPage({
           : appServices.adapters.list(),
         appServices.diagnostics.latest(),
       ]), 10_000, text("读取网络体检数据", "Loading network diagnostics"));
+      if (!mounted.current || epoch !== diagnosticEpoch.current) return;
       const authoritativeAdapters = adapterRuntimeRef.current !== undefined
         ? [...adapterRuntimeRef.current]
         : nextAdapters ?? [];
-      setAdapters(authoritativeAdapters);
-      adaptersRef.current = authoritativeAdapters;
+      if (inventoryRead.current === inventory && !adapterSaveQueue.isPending()) {
+        setAdapters(authoritativeAdapters);
+        adaptersRef.current = authoritativeAdapters;
+      }
       setSnapshot(latest);
       setPreview(false);
     } catch (error) {
+      if (!mounted.current || epoch !== diagnosticEpoch.current) return;
       if (isBrowserPreview()) {
         const fixtures = previewAdapters();
         adaptersRef.current = fixtures;
@@ -216,7 +241,7 @@ export function HealthPage({
         notify(text("无法读取网络体检", "Unable to load network diagnostics"), error instanceof Error ? error.message : String(error));
       }
     } finally {
-      setLoading(false);
+      if (mounted.current && epoch === diagnosticEpoch.current) setLoading(false);
     }
     void runtimeTask;
   }, [notify, text]);
@@ -229,7 +254,6 @@ export function HealthPage({
     const next = [...adapterRuntime];
     adaptersRef.current = next;
     setAdapters(next);
-    setLoading(false);
   }, [adapterRuntime]);
 
   useEffect(() => {
@@ -247,15 +271,39 @@ export function HealthPage({
     return () => {
       mounted.current = false;
       diagnosticEpoch.current += 1;
-      stopPoller.current?.();
     };
   }, []);
 
+  // A run may have started in a previous UI process. Follow the Agent's
+  // snapshot regardless of whether this page initiated the operation.
+  useEffect(() => {
+    if (preview || !active || snapshot.state !== "running") return;
+    const epoch = diagnosticEpoch.current;
+    let attached = true;
+    const stop = startSerialPoll(async () => {
+      const latest = await appServices.diagnostics.latest();
+      if (!attached || !mounted.current || diagnosticEpoch.current !== epoch) return;
+      setSnapshot(latest);
+    }, 400);
+    return () => { attached = false; stop(); };
+  }, [active, preview, snapshot.state]);
+
+  useEffect(() => {
+    if (snapshot.state === "running") return;
+    setCanceling(false);
+    if (!preview && snapshot.state === "completed") {
+      onHealthUpdate?.({ kind: "diagnostics", results: snapshot.results ?? [] });
+    }
+  }, [onHealthUpdate, preview, snapshot]);
+
   const persistAdapters = useCallback((next: AdapterView[]) => {
+    const read = ++inventoryRead.current;
     adaptersRef.current = next;
     setAdapters(next);
     if (preview) return Promise.resolve(next);
     const handle = adapterSaveQueue.enqueue({ selectedIDs: next.filter(adapter => adapter.selected).map(adapter => adapter.id) });
+    setSyncing(true);
+    onHealthUpdate?.({ kind: "selection", adapters: next, handle });
     void handle.done.then((saved) => {
       if (!mounted.current || !adapterSaveQueue.isCurrent(handle.revision)) return;
       const authoritative = saved ?? next;
@@ -264,16 +312,20 @@ export function HealthPage({
     }).catch((error) => {
       if (!mounted.current || !adapterSaveQueue.isCurrent(handle.revision)) return;
       notify(text("未能同步网卡选择", "Unable to sync adapter selection"), error instanceof Error ? error.message : String(error));
-      void load();
+      if (!onHealthUpdate) void load();
+    }).finally(() => {
+      if (mounted.current && read === inventoryRead.current) setSyncing(false);
     });
     return handle.done;
-  }, [load, notify, preview, text]);
+  }, [load, notify, onHealthUpdate, preview, text]);
 
   const setAll = useCallback((checked: boolean) => {
     void persistAdapters(adaptersRef.current.map((adapter) => ({ ...adapter, selected: checked })));
   }, [persistAdapters]);
 
   const refresh = useCallback(async () => {
+    const read = ++inventoryRead.current;
+    const revision = adapterSaveQueue.currentRevision;
     setRefreshing(true);
     try {
       if (preview) {
@@ -282,15 +334,17 @@ export function HealthPage({
         setAdapters(next);
       } else {
         const next = await appServices.adapters.refresh() ?? [];
+        if (!mounted.current || read !== inventoryRead.current || !adapterSaveQueue.isCurrent(revision)) return;
         adaptersRef.current = next;
         setAdapters(next);
+        onHealthUpdate?.({ kind: "rescan", adapters: next });
       }
     } catch (error) {
       notify(text("重新扫描失败", "Rescan failed"), error instanceof Error ? error.message : String(error));
     } finally {
       setRefreshing(false);
     }
-  }, [notify, preview, text]);
+  }, [notify, onHealthUpdate, preview, text]);
 
   const start = useCallback(async () => {
     const selected = adaptersRef.current.filter((adapter) => adapter.selected);
@@ -303,12 +357,13 @@ export function HealthPage({
       return;
     }
     if (preview) {
+      const epoch = ++diagnosticEpoch.current;
       setSnapshot({
         state: "running", run_id: "browser-fixture", target_ip: "223.5.5.5",
         total: selected.length, completed: 0, results: [], started_at: new Date().toISOString(),
       });
       window.setTimeout(() => {
-        if (!mounted.current) return;
+        if (!mounted.current || epoch !== diagnosticEpoch.current) return;
         const final = {
           state: "completed", run_id: "browser-fixture", target_ip: "223.5.5.5",
           total: selected.length, completed: selected.length,
@@ -327,6 +382,7 @@ export function HealthPage({
       }, 850);
       return;
     }
+    setPreparing(true);
     try {
       await adapterSaveQueue.flush();
     } catch (error) {
@@ -335,23 +391,21 @@ export function HealthPage({
         error instanceof Error ? error.message : String(error),
       );
       return;
+    } finally {
+      if (mounted.current) setPreparing(false);
     }
+    if (!mounted.current) return;
+    const confirmed = adaptersRef.current.filter(adapter => adapter.selected);
+    if (!confirmed.length) return;
     setSnapshot({
-      state: "running", target_ip: "223.5.5.5", total: selected.length,
+      state: "running", target_ip: "223.5.5.5", total: confirmed.length,
       completed: 0, results: [], started_at: new Date().toISOString(),
     });
     const runEpoch = ++diagnosticEpoch.current;
-    stopPoller.current?.();
-    stopPoller.current = startSerialPoll(async () => {
-      const latest = await appServices.diagnostics.latest();
-      if (mounted.current && diagnosticEpoch.current === runEpoch) setSnapshot(latest);
-    }, 400);
     try {
-      const final = await appServices.diagnostics.run(selected.map((adapter) => adapter.id));
+      const final = await appServices.diagnostics.run(confirmed.map((adapter) => adapter.id));
       if (!mounted.current || diagnosticEpoch.current !== runEpoch) return;
-      diagnosticEpoch.current += 1;
-      stopPoller.current?.();
-      stopPoller.current = undefined;
+      if (final.state !== "running") diagnosticEpoch.current += 1;
       setSnapshot(final);
       if (final.state === "completed") {
         notify(
@@ -367,24 +421,30 @@ export function HealthPage({
       if (!mounted.current || diagnosticEpoch.current !== runEpoch) return;
       notify(text("网络体检失败", "Network diagnostics failed"), error instanceof Error ? error.message : String(error));
       const latest = await appServices.diagnostics.latest().catch(() => undefined);
-      if (latest && mounted.current && diagnosticEpoch.current === runEpoch) setSnapshot(latest);
-    } finally {
-      if (diagnosticEpoch.current === runEpoch) {
-        diagnosticEpoch.current += 1;
-        stopPoller.current?.();
-        stopPoller.current = undefined;
+      if (latest && mounted.current && diagnosticEpoch.current === runEpoch) {
+        if (latest.state !== "running") diagnosticEpoch.current += 1;
+        setSnapshot(latest);
       }
     }
   }, [notify, preview, text]);
 
   const cancel = useCallback(async () => {
     if (preview) {
+      ++diagnosticEpoch.current;
       setSnapshot((current) => ({ ...current, state: "cancelled", completed_at: new Date().toISOString() }));
       return;
     }
+    setCanceling(true);
+    const epoch = diagnosticEpoch.current;
     try {
-      await appServices.diagnostics.cancel();
+      const next = await appServices.diagnostics.cancel();
+      if (mounted.current && epoch === diagnosticEpoch.current && next.state !== "running") {
+        ++diagnosticEpoch.current;
+        setSnapshot(next);
+      }
     } catch (error) {
+      if (!mounted.current || epoch !== diagnosticEpoch.current) return;
+      setCanceling(false);
       notify(text("取消失败", "Cancel failed"), error instanceof Error ? error.message : String(error));
     }
   }, [notify, preview, text]);
@@ -393,16 +453,30 @@ export function HealthPage({
   const selectedCount = adapters.filter((adapter) => adapter.selected).length;
   const running = snapshot.state === "running";
   const progress = snapshot.total > 0 ? snapshot.completed / snapshot.total : 0;
-  const resultByID = useMemo(() => new Map(results.map((result) => [result.adapter_id, result])), [results]);
+  const resultByID = useDiagnosticIndex(snapshot.results);
+  const startButton = (
+    <Button isDisabled={loading || refreshing || preparing || selectedCount === 0} onPress={start} size="sm">
+      {preparing ? <Spinner size="sm" /> : <Activity size={17} />}
+      {text("开始体检", "Start diagnostics")}
+    </Button>
+  );
 
   return (
     <main className="health-page">
       <PageHeader
         copyKey={healthView}
         copyClassName="health-heading-copy"
-        kicker={healthView === "link"
-          ? text("逐接口真实出口验证", "Per-interface exit verification")
-          : healthView === "mtu" ? text("IPv4 路径探测", "IPv4 path probing") : text("UDP 映射与过滤行为", "UDP mapping and filtering behavior")}
+        segments={<nav className="health-subnav page-tabs" aria-label={text("网络体检页面", "Network diagnostic pages")}>
+        <Tabs selectedKey={healthView} onSelectionChange={key => setHealthView(key as "link" | "nat" | "mtu")}>
+          <Tabs.ListContainer>
+            <Tabs.List aria-label={text("诊断项目", "Diagnostic view")}>
+              <Tabs.Tab id="link">{text("链路体检", "Link diagnostics")}<Tabs.Indicator /></Tabs.Tab>
+              <Tabs.Tab id="nat">{text("NAT 类型检测", "NAT type detection")}<Tabs.Indicator /></Tabs.Tab>
+              <Tabs.Tab id="mtu">{text("MTU 检测", "MTU detection")}<Tabs.Indicator /></Tabs.Tab>
+            </Tabs.List>
+          </Tabs.ListContainer>
+        </Tabs>
+      </nav>}
         title={healthView === "link" ? text("网络体检", "Network diagnostics") : healthView === "mtu" ? text("MTU 检测", "MTU detection") : text("NAT 类型检测", "NAT type detection")}
         description={healthView === "link" ? text(
           "分网卡验证 TCP 与 TLS；ICMP 未回应率仅针对探测目标，不等于实际业务丢包。",
@@ -414,138 +488,126 @@ export function HealthPage({
         actions={<div key={`actions-${healthView}`} className="health-heading-actions health-heading-actions-enter">
           {healthView === "mtu" ? <span>IPv4 · ICMP DF</span> : healthView === "nat" ? <span>RFC 5780 · UDP</span> : <span>{text("目标", "Target")} {snapshot.target_ip || "223.5.5.5"}</span>}
           {healthView === "link" && (running ? (
-            <Button appearance="secondary" icon={<Stop20Regular />} onClick={cancel}>{text("取消体检", "Cancel")}</Button>
-          ) : (
-            <Button
-              appearance="primary"
-              icon={<HeartPulse20Regular />}
-              disabled={loading || selectedCount === 0}
-              onClick={start}
-            >
-              {text("开始体检", "Start diagnostics")}
+            <Button onPress={cancel} variant="secondary" size="sm" isDisabled={canceling}>
+              {canceling ? <Spinner size="sm" /> : <Square size={17} />}{canceling ? text("正在取消…", "Canceling…") : text("取消体检", "Cancel")}
             </Button>
-          ))}
+          ) : startButton)}
         </div>}
       />
 
-      <nav className="health-subnav page-tabs" aria-label={text("网络体检页面", "Network diagnostic pages")}>
-        <TabList
-          selectedValue={healthView}
-          onTabSelect={(_, data) => setHealthView(data.value as "link" | "nat" | "mtu")}
-        >
-          <Tab value="link">{text("链路体检", "Link diagnostics")}</Tab>
-          <Tab value="nat">{text("NAT 类型检测", "NAT type detection")}</Tab>
-          <Tab value="mtu">{text("MTU 检测", "MTU detection")}</Tab>
-        </TabList>
-      </nav>
 
       {healthView === "link" ? (
         <div className="health-link-page health-view-enter">
-          <GlassSurface className="health-adapter-surface" tone="secondary">
+          <Panel className="health-adapter-surface">
         <div className="health-adapter-toolbar">
           <div>
             <strong>{text("参与体检的网卡", "Adapters to diagnose")}</strong>
-            <span>{text(
+            <span role="status">{syncing ? text("正在同步网卡选择…", "Syncing selection…") : text(
               `${selectedCount} / ${adapters.length} 已选择，与首页保持同步`,
               `${selectedCount} / ${adapters.length} selected, synced with Home`,
             )}</span>
           </div>
-          <Button size="small" appearance="subtle" icon={<CheckmarkCircle20Regular />}
-            disabled={running || engineRunning || adapters.length === 0} onClick={() => setAll(true)}>
+          <Button
+            size="sm"
+            isDisabled={loading || running || refreshing || preparing || engineRunning || adapters.length === 0}
+            onPress={() => setAll(true)}
+            variant="ghost"><CircleCheck size={17} />
             {text("全选", "Select all")}
           </Button>
-          <Button size="small" appearance="subtle" icon={<Dismiss20Regular />}
-            disabled={running || engineRunning || selectedCount === 0} onClick={() => setAll(false)}>
+          <Button
+            size="sm"
+            isDisabled={loading || running || refreshing || preparing || engineRunning || selectedCount === 0}
+            onPress={() => setAll(false)}
+            variant="ghost"><X size={17} />
             {text("取消全选", "Clear selection")}
           </Button>
-          <Button size="small" appearance="subtle"
-            icon={refreshing ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
-            disabled={running || engineRunning || refreshing} onClick={refresh}>
+          <Button size="sm" isDisabled={loading || running || engineRunning || refreshing || syncing || preparing} onPress={refresh} variant="ghost">{refreshing ? <Spinner size="sm" /> : <RefreshCw size={17} />}
             {text("重新扫描", "Rescan")}
           </Button>
         </div>
         <div className="health-adapter-list">
-          {loading ? <Spinner label={text("正在读取活动网卡", "Loading active adapters")} /> : adapters.length === 0 ? (
+          {loading ? <span className="hm-loading" role="status"><Spinner size="sm" />{text("正在读取活动网卡", "Loading active adapters")}</span> : adapters.length === 0 ? (
             <div className="health-empty-inline">{text("未发现拥有有效 IPv4 或 IPv6 的活动网卡。", "No active adapter with a valid IPv4 or IPv6 address was found.")}</div>
           ) : adapters.map((adapter) => {
             const result = currentDiagnostic(adapter, resultByID.get(adapter.id));
+            const badge = result && statusFor(result);
             return (
-              <label className={`health-adapter-choice hm-card${adapter.selected ? " is-selected" : ""}`} key={adapter.id}>
-                <Checkbox
-                  checked={adapter.selected}
-                  disabled={running || engineRunning}
-                  onChange={(_, data) => void persistAdapters(adaptersRef.current.map((item) =>
-                    item.id === adapter.id ? { ...item, selected: data.checked === true } : item))}
+              <Checkbox key={adapter.id}
+                  isSelected={adapter.selected}
+                  isDisabled={running || engineRunning || refreshing || preparing}
+                  onChange={checked => void persistAdapters(adaptersRef.current.map((item) =>
+                    item.id === adapter.id ? { ...item, selected: checked } : item))}
                   aria-label={text(
                     `${adapter.selected ? "取消" : "选择"} ${adapter.name}`,
                     `${adapter.selected ? "Deselect" : "Select"} ${adapter.name}`,
-                  )}
-                />
+                  )}>
+                <Checkbox.Content className={`health-adapter-choice hm-card${adapter.selected ? " is-selected" : ""}`}>
+                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
                 <span>
                   <strong>{adapter.name}</strong>
                   <small>{adapter.address || adapter.source_ipv6} · IF {adapter.address ? adapter.if_index : adapter.ipv6_if_index}</small>
                 </span>
-                {result && (
-                  <Badge appearance="tint" color={statusMeta[result.status as keyof typeof statusMeta]?.color ?? "informative"}>
-                    {statusMeta[result.status as keyof typeof statusMeta]?.label ?? result.status}
-                  </Badge>
+                {badge && (
+                  <Chip color={badge.color} variant="soft" size="sm">{badge.label}</Chip>
                 )}
-              </label>
+                </Checkbox.Content>
+              </Checkbox>
             );
           })}
         </div>
         {engineRunning && (
-          <div className="health-lock-note">{text(
-            "聚合引擎运行期间保持网卡选择不变；仍可对当前选择执行体检。",
-            "Adapter selection is locked while aggregation is running; diagnostics can still run against the current selection.",
-          )}</div>
+          <div className="health-lock-note">{enginePhase === "waiting_network"
+            ? text("正在等待网卡就绪。要更改选择，请先在首页取消等待。", "Waiting for adapters. Cancel the wait on Home to change the selection.")
+            : text(
+              "聚合运行期间网卡选择已锁定，仍可对当前选择执行体检。",
+              "Adapter selection is locked while aggregation is running. You can still test the selected adapters.",
+            )}</div>
         )}
-          </GlassSurface>
+          </Panel>
 
           <section className={`health-results${results.length === 0 ? " is-empty" : ""}`} aria-live="polite">
         <div className="health-results-heading">
           <div>
             <strong>{text("链路体检报告", "Link diagnostic report")}</strong>
             <span key={`${snapshot.state}-${snapshot.completed}-${results.length}`} className="motion-inline-swap">{running
-              ? text(`正在检查 ${snapshot.completed + 1} / ${snapshot.total}`, `Checking ${snapshot.completed + 1} / ${snapshot.total}`)
+              ? text(`正在检查 ${Math.min(snapshot.completed + 1, snapshot.total)} / ${snapshot.total}`, `Checking ${Math.min(snapshot.completed + 1, snapshot.total)} / ${snapshot.total}`)
               : text(`${results.length} 项结果`, `${results.length} results`)}</span>
           </div>
-          {running && <ProgressBar value={progress} />}
-          {snapshot.state === "cancelled" && <Badge appearance="tint" color="warning">{text("体检已取消", "Diagnostics cancelled")}</Badge>}
+          {running && <ProgressBar value={progress} maxValue={1} aria-label={text("体检进度", "Diagnostic progress")}>
+            <ProgressBar.Track><ProgressBar.Fill /></ProgressBar.Track>
+          </ProgressBar>}
+          {snapshot.state === "cancelled" && <Chip color="warning" variant="soft" size="sm">{text("体检已取消", "Diagnostics cancelled")}</Chip>}
         </div>
         <div className="health-result-list">
           {running && results.length === 0 ? (
-            <GlassSurface key="health-running-empty" className="health-empty-result motion-state-content" tone="secondary">
-              <Spinner size="medium" />
+            <Panel key="health-running-empty" className="health-empty-result motion-state-content">
+              <Spinner size="md" />
               <strong>{text("正在建立第一条绑定探测", "Starting the first bound probe")}</strong>
               <span>{text(
                 "并行检测 ICMP 和多个绑定 TLS 目标；未通过时重试一次，IPv4 与 IPv6 分别验证。",
                 "ICMP and multiple bound TLS targets are probed concurrently. Failed verification is retried once, with IPv4 and IPv6 checked separately.",
               )}</span>
-            </GlassSurface>
+            </Panel>
           ) : results.length === 0 ? (
-            <GlassSurface key="health-idle-empty" className="health-empty-result motion-state-content" tone="secondary">
-              <HeartPulse20Regular />
+            <Panel key="health-idle-empty" className="health-empty-result motion-state-content">
+              <Activity size={17} />
               <strong>{text("尚无体检结果", "No diagnostic results")}</strong>
               <span>{text(
                 "选择网卡后开始体检；报告保留本次探测证据，首页实时状态由运行中的核心提供。",
                 "Select adapters and start diagnostics. This report preserves probe evidence; live Home status comes from the running Core.",
               )}</span>
-              <Button
-                appearance="primary"
-                icon={<HeartPulse20Regular />}
-                disabled={loading || selectedCount === 0}
-                onClick={start}
-              >
-                {text("开始体检", "Start diagnostics")}
-              </Button>
-            </GlassSurface>
+              {startButton}
+            </Panel>
           ) : results.map((result) => {
-            const meta = statusMeta[result.status as keyof typeof statusMeta] ?? statusMeta.unverified;
+            const meta = statusFor(result);
+            const paths = result.checks?.filter(isFamilyCheck) ?? [];
+            const missingFamily = paths.length === 1 && result.source_ipv6 !== undefined
+              ? (paths[0].key === "ipv4_connectivity" ? "IPv6" : "IPv4")
+              : undefined;
             return (
-              <GlassSurface as="article" className="health-result-row" tone="secondary" key={result.adapter_id}>
+              <Panel as="article" className="health-result-row" key={result.adapter_id}>
                 <div className="health-result-identity">
-                  <Badge appearance="tint" color={meta.color}>{meta.label}</Badge>
+                  <Chip color={meta.color} variant="soft" size="sm">{meta.label}</Chip>
                   <div><strong>{result.name}</strong><span>{result.address} → {result.target_ip}</span></div>
                 </div>
                 <div className="health-metrics">
@@ -554,17 +616,34 @@ export function HealthPage({
                   <span><small>{text("抖动", "Jitter")}</small><strong>{result.received > 1 ? `${result.jitter_ms} ms` : "—"}</strong></span>
                 </div>
                 <div className="health-result-summary">
-                  <strong>{meta.description}</strong>
-                  <span>{text("检测时间", "Checked at")}: {result.completed_at ? new Date(String(result.completed_at)).toLocaleString(locale) : "—"}</span>
-                  <span>{result.bound_tcp_detail}</span>
+                  {paths.length === 0 || meta === statusMeta.changed ? <strong>{meta.description}</strong> : (
+                    <div className="health-paths">
+                      {paths.map(path => (
+                        <span key={path.key} className={path.level === "pass" ? "is-verified" : ""}>
+                          {path.level === "pass" ? <CircleCheck size={15} aria-hidden /> : <CircleAlert size={15} aria-hidden />}
+                          <strong>{path.key === "ipv4_connectivity" ? "IPv4" : "IPv6"}</strong>
+                          {pathSummary(path, text)}
+                        </span>
+                      ))}
+                      {missingFamily && (
+                        <span className="is-untested">
+                          <CircleMinus size={15} aria-hidden />
+                          <strong>{missingFamily}</strong>
+                          {text("无可用源地址，未探测", "No source address. Not tested.")}
+                        </span>
+                      )}
+                    </div>
+                  )}
+                  <span>{text("检测时间", "Checked at")} · {result.completed_at ? new Date(String(result.completed_at)).toLocaleString(locale) : "—"}</span>
+                  {paths.length === 0 && <span>{result.bound_tcp_detail}</span>}
                 </div>
-                <Accordion collapsible className="health-checks">
-                  <AccordionItem value={result.adapter_id}>
-                    <AccordionHeader size="small">{text("配置检查与探测证据", "Configuration checks and probe evidence")}</AccordionHeader>
-                    <AccordionPanel>
+                <Accordion className="health-checks">
+                  <Accordion.Item id={result.adapter_id}>
+                    <Accordion.Heading><Accordion.Trigger>{text("配置检查与探测证据", "Configuration checks and probe evidence")}<Accordion.Indicator /></Accordion.Trigger></Accordion.Heading>
+                    <Accordion.Panel><Accordion.Body>
                       {(result.checks ?? []).map((check) => (
                         <div className={`health-check health-check-${check.level}`} key={check.key}>
-                          <span>{check.level === "pass" ? "✓" : check.level === "fail" ? "✕" : "!"}</span>
+                          {check.level === "pass" ? <CircleCheck size={16} /> : check.level === "fail" ? <CircleX size={16} /> : <CircleAlert size={16} />}
                           <strong>{checkLabels[check.key] ?? check.key}</strong>
                           <span>
                             {check.detail || text("未配置或未读取到", "Not configured or unavailable")}
@@ -575,10 +654,10 @@ export function HealthPage({
                         </div>
                       ))}
                       {result.note && <div className="health-probe-note">ICMP: {result.note}</div>}
-                    </AccordionPanel>
-                  </AccordionItem>
+                    </Accordion.Body></Accordion.Panel>
+                  </Accordion.Item>
                 </Accordion>
-              </GlassSurface>
+              </Panel>
             );
           })}
         </div>
@@ -597,8 +676,9 @@ export function HealthPage({
         />
       )}
       {preview && (
-        <Tooltip content={text("浏览器预览不会发送真实网络探针", "Browser preview does not send real network probes")} relationship="description">
-          <span className="health-preview-label">{text("视觉容量夹具", "Visual capacity fixture")}</span>
+        <Tooltip>
+          <Tooltip.Trigger className="health-preview-label">{text("模拟数据", "Demo data")}</Tooltip.Trigger>
+          <Tooltip.Content>{text("浏览器预览不会发送真实网络探针", "Browser preview does not send real network probes")}</Tooltip.Content>
         </Tooltip>
       )}
     </main>

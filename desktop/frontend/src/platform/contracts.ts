@@ -1,0 +1,446 @@
+// JSON payloads shared with the Agent. This file deliberately has no dependency
+// on Wails bindings or Go service instances. Times are encoded as RFC 3339.
+export interface AdapterRuntime {
+  id: string;
+  download_bps: number;
+  upload_bps: number;
+  connections: number;
+  bytes_down: number;
+  bytes_up: number;
+  health_state: string;
+  ipv4_health?: FamilyRuntimeHealth;
+  ipv6_health?: FamilyRuntimeHealth;
+}
+
+export interface AdapterView {
+  id: string;
+  name: string;
+  description: string;
+  address: string;
+  prefix_length: number;
+  source_ipv6?: string;
+  if_index: number;
+  ipv6_if_index?: number;
+  gateway?: string;
+  ipv6_gateway?: string;
+  ipv6_metric?: number;
+  ipv6_automatic_metric?: boolean;
+  dns_servers: string[] | null;
+  metric: number;
+  automatic_metric: boolean;
+  selected: boolean;
+  allowed?: boolean;
+  weight: number;
+  kind: string;
+  operational: boolean;
+  is_virtual?: boolean;
+}
+
+export interface CompleteAppSettings {
+  default_outbound?: string;
+  steam_cdn_enabled?: boolean;
+  mode: string;
+  language: "zh" | "en";
+  update_channel?: "stable" | "preview";
+  socks_port: number;
+  http_port: number;
+  system_proxy_takeover: boolean;
+  strategy?: string;
+  weighted: boolean;
+  strict_route: boolean;
+  tun_stack: string;
+  wfp_compatibility_state?: WFPCompatibilityState;
+  force_tun_connectivity_bypass: boolean;
+  blocked_domain_bypass: boolean;
+  blocked_domain_expiry: boolean;
+  close_to_tray: boolean;
+  disable_external_control?: boolean;
+  hide_virtual_adapters?: boolean;
+  autostart: boolean;
+  auto_start_engine: boolean;
+  auto_connect_wifi?: boolean;
+  dns_server: string;
+  dns_servers?: string[];
+  doh_servers?: string[];
+  dot_servers?: string[];
+  dns_policy: string;
+  dns_egress_mode: string;
+  dns_adapter_id?: string;
+  allowed_adapter_ids?: string[];
+  selected_adapter_ids: string[] | null;
+  adapter_weights: { [_ in string]?: number } | null;
+}
+
+export interface DiagnosticCheck {
+  key: string;
+  level: string;
+  detail: string;
+  mode?: string;
+  reason?: string;
+}
+
+export interface DiagnosticResult {
+  adapter_id: string;
+  name: string;
+  address: string;
+  source_ipv6?: string;
+  if_index?: number;
+  ipv6_if_index?: number;
+  status: string;
+  /** -1 means no valid ICMP loss measurement. */
+  loss_rate: number;
+  avg_latency_ms: number;
+  jitter_ms: number;
+  sent: number;
+  received: number;
+  target_ip: string;
+  note?: string;
+  bound_tcp_ok: boolean;
+  bound_tcp_detail: string;
+  checks: DiagnosticCheck[] | null;
+  completed_at: string;
+}
+
+export interface DiagnosticSnapshot {
+  state: string;
+  run_id?: string;
+  target_ip: string;
+  started_at?: string;
+  completed_at?: string;
+  total: number;
+  completed: number;
+  results: DiagnosticResult[] | null;
+  error?: string;
+}
+
+export type ProxySettings = Pick<CompleteAppSettings, "http_port" | "socks_port" | "system_proxy_takeover">;
+
+export type BindingRefresh = "ipv4" | "ipv6" | "dns" | "selection" | "adapter" | "waiting" | "retry";
+export interface EngineSnapshot {
+  binding_refresh?: BindingRefresh;
+  cleanup_pending?: boolean;
+  active_proxy?: ProxySettings;
+  started_at?: string;
+  stale?: boolean;
+  phase: string;
+  mode: string;
+  strategy?: string;
+  weighted: boolean;
+  reason?: string;
+  core_connected: boolean;
+  core_version?: string;
+  core_elevated: boolean;
+  download_bps: number;
+  upload_bps: number;
+  connections: number;
+  session_bytes: number;
+  tcp_profile?: string;
+  ipv4_only_fallback?: boolean;
+  adapters: AdapterRuntime[] | null;
+  sampled_at: string;
+}
+
+export interface FamilyRuntimeHealth {
+  state: string;
+  successes: number;
+  failures: number;
+  consecutive_failures: number;
+}
+
+export interface Outbound {
+  id: string;
+  label: string;
+}
+
+export interface RoutingBatchItem {
+  input: string;
+  status: string;
+  rule: RoutingRule;
+  message?: string;
+  existing_outbound?: string;
+}
+
+export interface RoutingBatchPreview {
+  items: RoutingBatchItem[] | null;
+  add_count: number;
+  duplicate_count: number;
+  conflict_count: number;
+  invalid_count: number;
+}
+
+export interface RoutingRule {
+  disabled?: boolean;
+  priority?: number;
+  match_type: string;
+  value: string;
+  outbound: string;
+}
+
+export interface RoutingDraft {
+  match_order?: string[] | null;
+  rules: RoutingRule[] | null;
+  outbounds: Outbound[] | null;
+}
+
+export interface RoutingSnapshot extends RoutingDraft {
+  revision: string;
+  published?: boolean;
+  restart_required: boolean;
+  restart_reason?: string;
+}
+
+export interface RoutingValidation {
+  valid: boolean;
+  rule: RoutingRule;
+  message?: string;
+  duplicate: boolean;
+}
+
+export interface RunningProcess {
+  name: string;
+  icon?: string;
+}
+
+export interface SupportLogSession {
+  id: string;
+  started_at: string;
+  ended_at?: string;
+  mode: string;
+  adapters: string[] | null;
+  reason?: string;
+  bytes: number;
+  text: string;
+}
+
+export interface SupportLogSnapshot {
+  path: string;
+  max_sessions: number;
+  max_bytes: number;
+  sessions: SupportLogSession[] | null;
+}
+
+export interface TunPreflightIssue {
+  code: string;
+  level: string;
+  title: string;
+  detail: string;
+}
+
+export interface TunPreflightSnapshot {
+  confirmation_id?: string;
+  ready: boolean;
+  checked_at: string;
+  selected_adapter_ids: string[] | null;
+  host_elevated: boolean;
+  privilege_broker_available: boolean;
+  engine_available: boolean;
+  sing_box_available: boolean;
+  wfp_ready: boolean;
+  wfp_detail?: string;
+  strict_route_requested: boolean;
+  effective_strict_route: boolean;
+  foreign_tun?: string;
+  shared_gateway_risks: string[] | null;
+  network_risks: string[] | null;
+  issues: TunPreflightIssue[] | null;
+}
+
+export interface WFPCompatibilityState {
+  status?: string;
+  fingerprint?: string;
+  detail?: string;
+}
+
+export interface TrafficPoint {
+  at: string;
+  download_bps: number;
+  upload_bps: number;
+  links: Record<string, number>;
+}
+
+export interface AgentView {
+  agent_id?: string;
+  sequence: number;
+  snapshot: EngineSnapshot;
+  history?: TrafficPoint[];
+}
+
+export type MTUInfo = { adapter_id: string; guid: string; if_index: number; address: string; current: number; original?: number };
+export type MTUResult = MTUInfo & { target: string; recommended: number; at_limit: boolean; tested_at: string };
+
+// One subscribed domain-category list (issue #62): a whole category routed to a
+// single outbound instead of typing its domains one by one.
+export type RuleSetSnapshot = { revision: string; sets: RuleSet[] };
+
+export type RuleSetEntries = { entries: { kind: string; value: string }[]; total: number; downloaded: boolean };
+
+export type RuleSet = {
+  id: string;
+  name: string;
+  url: string;
+  outbound: string;
+  priority?: number;
+  disabled?: boolean;
+  pending_download?: boolean;
+  updated_at?: number;
+  etag?: string;
+  last_modified?: string;
+  content_sha256?: string;
+  format?: string;
+  entry_count?: number;
+  ignored_count?: number;
+  last_error?: string;
+};
+
+export type SteamCDNStatus = {
+ runtime_state?: "offline" | "unsupported" | "stopped" | "disabled" | "running";
+ speed_probe_bytes?: number; speed_probe_limit?: number;
+ core_version?: string; core_commit?: string; configured_mode?: string;
+ accounting_version?: number; started_at?: string; sampled_at?: string; switched_bytes?: number; original_bytes?: number; transfer_failures?: number;
+ stage_counts?: Record<string,number>; effective_replacements?: number;
+ recognized?: number;
+ diagnostics?: Array<{domain: string; adapter: string; ip: string; stage: string; at: string}>;
+ available: boolean; enabled: boolean; probing: number; replacements: number; fallbacks: number;
+ entries: Array<{probe_bps?: number; probed_at?: string; admission_reason?: string; source?: string; evaluated_at?: string; switched_bytes?: number; original_bytes?: number; switched_bps?: number; switched_active?: number; transfer_failures?: number; decision_reason?: string; validated?: boolean; preferred?: boolean; total_bps?: number; active_connections?: number; successful_connections?: number; effective_bytes?: number; adapter: string; domain: string; port: string; ip: string; download_bps: number; samples: number; selections: number; cooldown_until: string; expires_at: string}>;
+};
+
+export type HotspotConfig = { ssid: string; password: string; band: "auto" | "2.4" | "5"; adapter_id?: string };
+export type HotspotAdapter = { id: string; name: string; description: string; status: string; upstream: boolean };
+export type HotspotStatus = {
+  session_id?: string;
+  hotspot_adapter?: string;
+  hotspot_adapter_id?: string;
+  configured_band?: string; band_fallback?: string;
+  transmit_link_mbps?: number; receive_link_mbps?: number;
+  devices?: Array<{ mac: string; hosts: string[] }>;
+  devices_available?: boolean; updated_at?: string;
+  idle_timeout?: string; stop_reason?: string;
+  state: "stopped" | "starting" | "running" | "stopping" | "failed";
+  ssid: string; band: string; clients: number; shared_adapter: string;
+  sharing_verified: boolean; cleanup_complete?: boolean; hotspot_off_confirmed?: boolean; configuration_restored?: boolean; cleanup_error?: string; ready: boolean; message?: string; diagnostics?: string; gateway_address?: string;
+};
+
+export type BlockedDomainEntry = {
+  adapter: string;
+  domain: string;
+  expires_at: string;
+  remaining_seconds: number;
+  permanent: boolean;
+};
+
+export type BlockedDomainSnapshot = {
+  enabled: boolean;
+  use_expiry: boolean;
+  entries: BlockedDomainEntry[];
+};
+
+export type ReleaseInfo = {
+  tag_name: string;
+  name: string;
+  notes: string;
+  page_url: string;
+  installer_urls: string[];
+  installer_name: string;
+  installer_size: number;
+  installer_digest: string;
+};
+
+export type UpdateCheckResult = {
+  current_version: string;
+  available: boolean;
+  release: ReleaseInfo;
+};
+
+export type UpdateProgress = {
+  state: "idle" | "starting" | "downloading" | "verifying" | "ready" | "installing" | "failed";
+  downloaded: number;
+  total: number;
+  message?: string;
+};
+
+export type WFPRepairResult = {
+  elevated: boolean;
+  bfe_running: boolean;
+  engine_ready: boolean;
+  repair_attempted: boolean;
+  repaired: boolean;
+  detail?: string;
+};
+
+export type ConnectionView = {
+  id: number;
+  process?: string;
+  protocol: string;
+  client?: string;
+  target?: string;
+  domain?: string;
+  remote_ip?: string;
+  remote_port?: string;
+  adapter?: string;
+  outbound: string;
+  outbound_detail?: string;
+  started_at: string;
+  bytes_up: number;
+  bytes_down: number;
+};
+
+export type ConnectionListSnapshot = {
+  phase: string;
+  mode: string;
+  sampled_at: string;
+  connections: ConnectionView[];
+};
+
+export type ConfigMigrationStatus = {
+  legacy_found: boolean;
+  applied: boolean;
+  close_behavior_migrated?: boolean;
+  legacy_path: string;
+  backup_path?: string;
+  message: string;
+};
+
+export type NATDetectionResult = {
+  state: "idle" | "running" | "completed" | "inconclusive" | "cancelled";
+  adapter_id?: string;
+  name?: string;
+  address?: string;
+  nat_type?: "direct" | "full_cone" | "restricted_cone" | "port_restricted_cone" | "symmetric" | "unknown" | "inconclusive";
+  mapping_behavior?: "direct" | "endpoint_independent" | "address_dependent" | "address_port_dependent" | "inconclusive";
+  filtering_behavior?: "direct" | "endpoint_independent" | "address_dependent" | "address_port_dependent" | "inconclusive";
+  public_endpoint?: string;
+  server?: string;
+  detail?: string;
+  host_firewall_limited?: boolean;
+  attempts?: NATProbeAttempt[];
+  duration_ms?: number;
+  started_at?: string;
+  completed_at?: string;
+};
+
+export type NATFirewallState = {
+  supported: boolean;
+  enabled: boolean;
+  allowed: boolean;
+  detail?: string;
+};
+
+export type NATProbeAttempt = {
+  server: string;
+  resolved?: string;
+  code: "success" | "timeout" | "unsupported" | "fake_ip" | "resolve_failed" | "invalid_response" | "network_error" | "host_firewall";
+  detail: string;
+  duration_ms: number;
+};
+
+export type NATServer = {
+  id: string;
+  name: string;
+  address: string;
+  built_in: boolean;
+};
+
+export type NATServerSnapshot = {
+  selected_id: string;
+  servers: NATServer[];
+};

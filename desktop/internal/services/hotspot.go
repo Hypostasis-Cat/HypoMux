@@ -9,73 +9,17 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"regexp"
 	"slices"
-	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/hotspot"
 )
 
-// Credentials are passed on stdin and stored only in user-encrypted preferences,
-// never on the command line, in telemetry, or in general HypoMux settings.
-type HotspotConfig struct {
-	AdapterID string `json:"adapter_id,omitempty"`
-	SSID      string `json:"ssid"`
-	Password  string `json:"password"`
-	Band      string `json:"band"`
-}
-
-type HotspotStatus struct {
-	HotspotAdapterID      string          `json:"hotspot_adapter_id,omitempty"`
-	HotspotAdapter        string          `json:"hotspot_adapter,omitempty"`
-	SessionID             string          `json:"session_id,omitempty"`
-	ConfiguredBand        string          `json:"configured_band,omitempty"`
-	BandFallback          string          `json:"band_fallback,omitempty"`
-	TransmitLinkMbps      float64         `json:"transmit_link_mbps,omitempty"`
-	ReceiveLinkMbps       float64         `json:"receive_link_mbps,omitempty"`
-	Devices               []HotspotDevice `json:"devices,omitempty"`
-	DevicesAvailable      bool            `json:"devices_available"`
-	UpdatedAt             string          `json:"updated_at,omitempty"`
-	State                 string          `json:"state"`
-	SSID                  string          `json:"ssid"`
-	Band                  string          `json:"band"`
-	Clients               int             `json:"clients"`
-	SharedAdapter         string          `json:"shared_adapter"`
-	SharingVerified       bool            `json:"sharing_verified"`
-	CleanupComplete       bool            `json:"cleanup_complete"`
-	HotspotOffConfirmed   *bool           `json:"hotspot_off_confirmed,omitempty"`
-	ConfigurationRestored *bool           `json:"configuration_restored,omitempty"`
-	CleanupError          string          `json:"cleanup_error,omitempty"`
-	Ready                 bool            `json:"ready"`
-	Message               string          `json:"message,omitempty"`
-	Diagnostics           string          `json:"diagnostics,omitempty"`
-	GatewayAddress        string          `json:"gateway_address,omitempty"`
-	// IdleTimeout reports Windows' no-client power saving handling;
-	// StopReason "windows_off" marks a hotspot Windows turned off by itself.
-	IdleTimeout string `json:"idle_timeout,omitempty"`
-	StopReason  string `json:"stop_reason,omitempty"`
-}
-
-var errHotspotStartCanceled = errors.New("已取消开启热点")
-
-// hotspotStart lets a stop request cancel a startup that holds lifecycleGate.
-type hotspotStart struct{ cancel context.CancelFunc }
-
-type HotspotDevice struct {
-	MAC   string   `json:"mac"`
-	Hosts []string `json:"hosts"`
-}
-
-type HotspotAdapter struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	Status      string `json:"status"`
-	Upstream    bool   `json:"upstream"`
-}
-
-var hotspotAdapterGUID = regexp.MustCompile(`^(?:\{[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\}|[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$`)
+type HotspotConfig = hotspot.Config
+type HotspotStatus = hotspot.Status
+type HotspotAdapter = hotspot.Adapter
+type HotspotDevice = hotspot.Device
 
 // This list includes disconnected physical radios, allowing a dedicated AP
 // without first connecting it as an upstream. No network scan is performed.
@@ -87,10 +31,10 @@ func (s *EngineService) HotspotAdapters() ([]HotspotAdapter, error) {
 		return nil, err
 	}
 	if s.settings != nil {
-		selected := s.settings.Get().SelectedAdapterIDs
+		selected := s.settings.Cached().SelectedAdapterIDs
 		for i := range adapters {
-			for _, name := range selected {
-				if strings.EqualFold(name, adapters[i].Name) {
+			for _, id := range selected {
+				if adapters[i].Matches(id) {
 					adapters[i].Upstream = true
 					break
 				}
@@ -98,27 +42,6 @@ func (s *EngineService) HotspotAdapters() ([]HotspotAdapter, error) {
 		}
 	}
 	return adapters, nil
-}
-
-func validateHotspotConfig(config HotspotConfig) error {
-	if config.AdapterID != "" && !hotspotAdapterGUID.MatchString(config.AdapterID) {
-		return errors.New("热点发射网卡标识无效，请重新选择网卡")
-	}
-	if !utf8.ValidString(config.SSID) || strings.TrimSpace(config.SSID) == "" || len(config.SSID) > 32 || strings.ContainsAny(config.SSID, "\x00\r\n") {
-		return errors.New("热点名称不能为空，且不能超过 32 个 UTF-8 字节或包含换行")
-	}
-	if len(config.Password) < 8 || len(config.Password) > 63 {
-		return errors.New("热点密码需要 8–63 个 ASCII 字符")
-	}
-	for _, c := range config.Password {
-		if c < 32 || c > 126 {
-			return errors.New("热点密码仅支持可打印 ASCII 字符")
-		}
-	}
-	if config.Band != "auto" && config.Band != "2.4" && config.Band != "5" {
-		return errors.New("不支持的热点频段")
-	}
-	return nil
 }
 
 // The worker owns a single Windows tethering session, including its original
@@ -206,6 +129,9 @@ func launchHotspot(ctx context.Context, command *exec.Cmd, config HotspotConfig,
 }
 
 func launchHotspotObserved(ctx context.Context, command *exec.Cmd, config HotspotConfig, onCreated func(*hotspotSession), inspectors ...hotspotSharingInspector) (*hotspotSession, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	input, err := command.StdinPipe()
 	if err != nil {
 		return nil, err
@@ -324,7 +250,7 @@ func launchHotspotObserved(ctx context.Context, command *exec.Cmd, config Hotspo
 		if errors.Is(ctx.Err(), context.Canceled) {
 			// A user stop: the worker rolls back and later statuses read stopping.
 			h.requestStop()
-			return h, errHotspotStartCanceled
+			return h, hotspot.ErrCanceled
 		}
 		_ = input.Close()
 		return h, errors.New("启动热点超时，正在撤销共享；请稍后检查状态")
@@ -334,7 +260,7 @@ func launchHotspotObserved(ctx context.Context, command *exec.Cmd, config Hotspo
 func (s *EngineService) HotspotStatus() HotspotStatus {
 	s.mu.Lock()
 	h := s.hotspot
-	ready := !s.closing && s.tunAggregationEndpoint != "" && s.transitionPhase == ""
+	ready := !s.closing && s.activeTUN.endpoint != "" && s.transitionPhase == ""
 	s.mu.Unlock()
 	status := HotspotStatus{State: "stopped"}
 	if h != nil {
@@ -348,53 +274,35 @@ func (s *EngineService) HotspotStatus() HotspotStatus {
 }
 
 func (s *EngineService) StartHotspot(config HotspotConfig) (HotspotStatus, error) {
-	if err := validateHotspotConfig(config); err != nil {
+	if err := config.Validate(); err != nil {
 		return s.HotspotStatus(), err
 	}
 	// Allow profile discovery, configuration, startup, private-network readiness
 	// and bounded broker inspection retries to finish within their deadlines.
 	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
 	defer cancel()
-	start := &hotspotStart{cancel: cancel}
-	s.mu.Lock()
-	s.hotspotStart = start
-	s.mu.Unlock()
-	defer func() {
-		s.mu.Lock()
-		if s.hotspotStart == start {
-			s.hotspotStart = nil
+	var status HotspotStatus
+	err := s.hotspotLifecycle.Start(ctx, s.hotspotLifecycle.Revision(), func(ctx context.Context) error {
+		if err := s.acquireLifecycle(ctx); err != nil {
+			return err
 		}
-		s.mu.Unlock()
-	}()
-	status, err := s.startWithLifecycle(ctx, config)
-	if err != nil && errors.Is(ctx.Err(), context.Canceled) {
-		err = errHotspotStartCanceled
-	}
-	return status, err
-}
-
-func (s *EngineService) startWithLifecycle(ctx context.Context, config HotspotConfig) (HotspotStatus, error) {
-	if err := s.acquireLifecycle(ctx); err != nil {
+		defer s.releaseLifecycle()
+		var err error
+		status, err = s.startHotspotLocked(ctx, config)
+		return err
+	})
+	if err != nil {
 		return s.HotspotStatus(), err
 	}
-	defer s.releaseLifecycle()
-	return s.startHotspotLocked(ctx, config)
-}
-
-// cancelHotspotStart must run before waiting for lifecycleGate: an in-flight
-// StartHotspot holds that gate for up to its full startup budget.
-func (s *EngineService) cancelHotspotStart() {
-	s.mu.Lock()
-	start := s.hotspotStart
-	s.mu.Unlock()
-	if start != nil {
-		start.cancel()
-	}
+	return status, nil
 }
 
 func (s *EngineService) startHotspotLocked(ctx context.Context, config HotspotConfig) (HotspotStatus, error) {
+	if err := ctx.Err(); err != nil {
+		return s.HotspotStatus(), err
+	}
 	s.mu.Lock()
-	closing, endpoint, previous := s.closing, s.tunAggregationEndpoint, s.hotspot
+	closing, endpoint, previous := s.closing, s.activeTUN.endpoint, s.hotspot
 	s.mu.Unlock()
 	if closing {
 		return s.HotspotStatus(), errors.New("HypoMux 正在退出")
@@ -488,7 +396,8 @@ func (s *EngineService) stopHotspot(ctx context.Context) error {
 }
 
 func (s *EngineService) StopHotspot() (HotspotStatus, error) {
-	s.cancelHotspotStart()
+	finish := s.hotspotLifecycle.BeginStop()
+	defer finish()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	if err := s.acquireLifecycle(ctx); err != nil {

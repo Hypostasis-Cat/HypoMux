@@ -1,6 +1,9 @@
 package proxy
 
-import "fmt"
+import (
+	"fmt"
+	"reflect"
+)
 
 // SchedulingConfig changes only the aggregation pool. Explicit NIC channels
 // and established TCP flows retain their bindings. UDP flows stay bound except
@@ -37,10 +40,21 @@ func (s *scheduler) snapshot() SchedulingConfig {
 	return SchedulingConfig{Strategy: s.strategy, Weighted: s.weighted, Adapters: append([]Adapter(nil), s.adapters...)}
 }
 
+// The pool is replaced as a unit on configuration changes. Internal dialers
+// may keep a read-only view while connecting, without copying every adapter.
+func (s *scheduler) adapterPool() []Adapter {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.adapters
+}
+
 func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	previous := SchedulingConfig{Strategy: s.strategy, Weighted: s.weighted, Adapters: s.adapters}
+	previous := SchedulingConfig{Strategy: s.strategy, Weighted: s.weighted, Adapters: append([]Adapter(nil), s.adapters...)}
+	if reflect.DeepEqual(previous, config) {
+		return previous
+	}
 	for _, table := range []*performanceTable{s.performance, s.udpPerformance} {
 		if table == nil {
 			continue
@@ -58,7 +72,8 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 		}
 	}
 	s.health.mu.Unlock()
-	s.adapters = config.Adapters
+	s.adapters = append([]Adapter(nil), config.Adapters...)
+	s.scratch = make([]Adapter, 0, len(s.adapters))
 	s.weighted = config.Weighted
 	s.setStrategy(config.Strategy)
 	s.next = 0

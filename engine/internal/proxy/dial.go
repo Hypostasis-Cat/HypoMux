@@ -25,7 +25,16 @@ func (s *Server) dialUpstream(
 		return nil, Adapter{}, errors.New("TUN TCP pool requires a literal IP target")
 	}
 
-	adapters := channelScheduler.snapshot().Adapters
+	adapters := channelScheduler.adapterPool()
+	// Bound the entire attempt using the same live channel snapshot as
+	// address-family selection. Startup links can be retired or lack a
+	// newly selected IPv6-only link's NAT64 discovery requirements.
+	budget := s.config.ConnectTimeout
+	for _, adapter := range adapters {
+		budget = max(budget, adapterConnectionBudget(s.config, adapter, targetIP))
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	excluded := make(map[string]struct{}, len(adapters))
 	if targetIP != nil {
 		network := networkForIP("tcp", targetIP)
@@ -55,6 +64,10 @@ func (s *Server) dialUpstream(
 		}
 	}()
 	for range attempts {
+		if err := ctx.Err(); err != nil {
+			failures = append(failures, err)
+			break
+		}
 		if pending != nil {
 			pending.finish()
 			pending = nil
@@ -116,24 +129,31 @@ func adapterSupportsNetwork(adapter Adapter, network string) bool {
 // Prefer a working family on another selected NIC, but retain recovery attempts
 // when every matching NIC is cooling down. IPv4 targets may use NAT64 on v6-only.
 func excludeCoolingFamilies(adapters []Adapter, excluded map[string]struct{}, health *healthTable, network string) {
-	actualNetwork := func(a Adapter) string {
-		if (network == "tcp4" || network == "udp4") && a.SourceIP == "" && a.SourceIPv6 != "" {
-			return network[:len(network)-1] + "6"
-		}
-		return network
+	health.mu.Lock()
+	defer health.mu.Unlock()
+	if len(health.families) == 0 {
+		return
 	}
+	now := health.now()
+	var cooling []string
 	ready := false
 	for _, a := range adapters {
-		if _, skip := excluded[a.Name]; !skip && health.familyAvailable(a, actualNetwork(a)) {
+		if _, skip := excluded[a.Name]; skip {
+			continue
+		}
+		family := networkFamily(network)
+		if a.SourceIP == "" && a.SourceIPv6 != "" {
+			family = "ipv6" // Includes IPv4 destinations reached through NAT64.
+		}
+		if health.families[familyHealthKey{performanceKey(a), family}].CooldownUntil.After(now) {
+			cooling = append(cooling, a.Name)
+		} else {
 			ready = true
-			break
 		}
 	}
 	if ready {
-		for _, a := range adapters {
-			if !health.familyAvailable(a, actualNetwork(a)) {
-				excluded[a.Name] = struct{}{}
-			}
+		for _, name := range cooling {
+			excluded[name] = struct{}{}
 		}
 	}
 }

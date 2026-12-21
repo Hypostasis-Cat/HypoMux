@@ -8,6 +8,7 @@ import (
 type scheduler struct {
 	mu             sync.Mutex
 	adapters       []Adapter
+	scratch        []Adapter // Candidate storage, only valid while mu is held.
 	strategy       string
 	performance    *performanceTable
 	udpPerformance *performanceTable
@@ -60,6 +61,7 @@ func newScheduler(
 	}
 	return &scheduler{
 		adapters:      append([]Adapter(nil), adapters...),
+		scratch:       make([]Adapter, 0, len(adapters)),
 		weighted:      weighted,
 		currentWeight: make(map[string]int, len(adapters)),
 		health:        health,
@@ -77,13 +79,19 @@ func (s *scheduler) SelectForDomain(
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	return s.selectLocked(excluded, domain)
+	return s.selectLocked(s.candidatesLocked(excluded, domain))
 }
 
-func (s *scheduler) selectLocked(excluded map[string]struct{}, domain string) (Adapter, bool) {
-	candidates := s.health.candidates(s.adapters, excluded, domain)
+func (s *scheduler) candidatesLocked(excluded map[string]struct{}, domain string) []Adapter {
+	return s.health.candidates(s.scratch, s.adapters, excluded, domain)
+}
+
+func (s *scheduler) selectLocked(candidates []Adapter, target ...string) (Adapter, bool) {
 	if len(candidates) == 0 {
 		return Adapter{}, false
+	}
+	if s.strategy == StrategyLatency && s.latency != nil && len(target) > 0 {
+		return s.latency.selectAdapter(candidates, target[0]), true
 	}
 	// A constrained flow (address family, retry or health filtering) has no
 	// scheduling choice. Do not reset the rotation for subsequent pool flows.
@@ -115,48 +123,24 @@ func (s *scheduler) MarkSuccess(name string, domain ...string) {
 
 func (s *scheduler) selectWeighted(candidates []Adapter) Adapter {
 	total := 0
-	selected := candidates[0]
-	for _, adapter := range candidates {
-		weight := adapter.Weight
-		if weight <= 0 {
-			weight = 1
-		}
+	best, bestWeight := 0, 0
+	for i, adapter := range candidates {
+		weight := max(1, adapter.Weight)
 		total += weight
-		s.currentWeight[adapter.Name] += weight
-		if s.currentWeight[adapter.Name] > s.currentWeight[selected.Name] {
-			selected = adapter
+		current := s.currentWeight[adapter.Name] + weight
+		s.currentWeight[adapter.Name] = current
+		if i == 0 || current > bestWeight {
+			best, bestWeight = i, current
 		}
 	}
-	s.currentWeight[selected.Name] -= total
-	return selected
+	s.currentWeight[candidates[best].Name] = bestWeight - total
+	return candidates[best]
 }
 
 func (s *scheduler) acquireTCP(excluded map[string]struct{}, domain string, target ...string) (Adapter, *performanceLease, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.strategy == StrategyLatency && s.latency != nil && len(target) > 0 {
-		candidates := s.health.candidates(s.adapters, excluded, domain)
-		if len(candidates) == 0 {
-			return Adapter{}, nil, false
-		}
-		chosen := s.latency.selectAdapter(candidates, target[0])
-		if s.performance == nil {
-			return chosen, nil, true
-		}
-		chosen, lease := s.performance.acquire(candidates, false, chosen)
-		return chosen, lease, true
-	}
-	fallback, ok := s.selectLocked(excluded, domain)
-	if !ok || s.performance == nil {
-		return fallback, nil, ok
-	}
-	candidates := s.health.candidates(s.adapters, excluded, domain)
-	// Health state can expire between reads, but no explicit exclusion may be bypassed.
-	if len(candidates) == 0 {
-		return Adapter{}, nil, false
-	}
-	adapter, lease := s.performance.acquire(candidates, s.strategy == StrategyAdaptive, fallback, s.adapters)
-	return adapter, lease, true
+	return s.acquireLocked(s.performance, s.candidatesLocked(excluded, domain), target...)
 }
 
 // Only new UDP flows follow changed shares. Established sockets stay bound
@@ -164,23 +148,15 @@ func (s *scheduler) acquireTCP(excluded map[string]struct{}, domain string, targ
 func (s *scheduler) acquireUDP(excluded map[string]struct{}, target string) (Adapter, *performanceLease, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	candidates := s.health.candidates(s.adapters, excluded, "")
-	if len(candidates) == 0 {
-		return Adapter{}, nil, false
+	return s.acquireLocked(s.udpPerformance, s.candidatesLocked(excluded, ""), target)
+}
+
+// Rotation and reservation must see the same health and exclusion snapshot.
+func (s *scheduler) acquireLocked(table *performanceTable, candidates []Adapter, target ...string) (Adapter, *performanceLease, bool) {
+	fallback, ok := s.selectLocked(candidates, target...)
+	if !ok || table == nil {
+		return fallback, nil, ok
 	}
-	var fallback Adapter
-	if s.strategy == StrategyLatency && s.latency != nil {
-		fallback = s.latency.selectAdapter(candidates, target)
-	} else {
-		var ok bool
-		fallback, ok = s.selectLocked(excluded, "")
-		if !ok {
-			return Adapter{}, nil, false
-		}
-	}
-	if s.udpPerformance == nil {
-		return fallback, nil, true
-	}
-	adapter, lease := s.udpPerformance.acquire(candidates, s.strategy == StrategyAdaptive, fallback, s.adapters)
+	adapter, lease := table.acquire(candidates, s.strategy == StrategyAdaptive, fallback, s.adapters)
 	return adapter, lease, true
 }

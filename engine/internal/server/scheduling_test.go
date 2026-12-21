@@ -20,13 +20,13 @@ func TestSchedulingRPCPreservesLifecycle(t *testing.T) {
 		t.Fatal(response.Error)
 	}
 	defer s.stopProxy("stop")
-	state := s.runtime.Snapshot()
-	proxy := s.proxy
+	state := s.core.Snapshot()
+	proxy := s.core.Proxy()
 	response, _ = s.handle(ctx, request)
 	if response.Error != nil {
 		t.Fatal(response.Error)
 	}
-	if s.proxy != proxy || s.runtime.Snapshot() != state {
+	if s.core.Proxy() != proxy || s.core.Snapshot() != state {
 		t.Fatal("live update restarted the engine")
 	}
 	response, _ = s.handle(ctx, []byte(`{"protocol":1,"id":"invalid","method":"engine.scheduling","params":{"adapters":[]}}`))

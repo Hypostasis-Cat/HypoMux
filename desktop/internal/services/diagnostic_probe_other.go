@@ -23,3 +23,5 @@ func (unsupportedDiagnosticProbe) ICMP(_ context.Context, _, _ string) icmpProbe
 func (unsupportedDiagnosticProbe) BoundEgress(_ context.Context, adapter AdapterView) diagnosticEgressResult {
 	return diagnosticEgressResult{Detail: fmt.Sprintf("%s：绑定出口诊断需要 Windows", adapter.Name)}
 }
+
+func diagnosticDialFailure(error) string { return "" }

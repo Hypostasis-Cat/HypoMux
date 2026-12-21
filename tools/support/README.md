@@ -19,6 +19,30 @@
   - `-Repair` 需 UAC 提权：仅停止可执行路径核实属于本安装目录的进程与 Core 服务，调用已验证 Authenticode 签名（SignPath Foundation）的恢复程序，并清除 Core 文件的只读属性后探测可写性。**不会**删除配置、重置网络或修改杀软设置。
   - 完整边界见脚本头部注释；中文使用说明见 [使用说明.txt](使用说明.txt) 与 [安装诊断说明.txt](安装诊断说明.txt)。
 
+## 独立回环检查
+
+在源码目录运行 `./tools/support/Test-HypoMuxIPv6Loopback.ps1` 可以对比 IPv4 和 IPv6 回环。脚本只访问本机 `127.0.0.1` 和 `::1`，不需要启动 HypoMux。它分别检查 ICMP、系统选源与绑定源地址的 TCP、UDP。加 `-AsJson` 输出结构化结果。任何探测失败时退出码为 1。
+
+若 `listen` 成功、`connect` 返回 10013，请检查系统网络策略和当前虚拟网卡软件对 IPv6 回环的限制。单个错误码不能识别具体拦截方。请保留原有联网和防护设置，先在独立的测试环境中对照。
+
+## 有线与 Wi-Fi 并行
+
+若接上网线后 Wi-Fi 反复断开，先按时间核对 WLAN-AutoConfig 与 WCM 的事件，再从源码根目录运行 [Set-HypoMuxParallelConnections.ps1](Set-HypoMuxParallelConnections.ps1)。默认 `Status` 只读。驱动断开、无线认证超时和系统连接偏好需要分别排查。
+
+```powershell
+.\tools\support\Set-HypoMuxParallelConnections.ps1
+.\tools\support\Set-HypoMuxParallelConnections.ps1 -Mode Allow -WhatIf
+```
+
+[Windows 并行连接策略](https://learn.microsoft.com/en-us/windows/client-management/mdm/policy-csp-admx-wcm#wcm_minimizeconnections)影响整台设备。允许并行连接可能让计费网络也保持在线。只有在确认本机需要这一行为时，才在管理员 PowerShell 中执行 `-Mode Allow`。脚本要求本机未加入域、使用未受管的默认设置且没有对应注册表值。它只新增 `fMinimizeConnections` 的 DWORD 0，不更改驱动或 Wi-Fi 配置文件。
+
+恢复前确认此值由上面的操作创建，此后没有其他管理程序接管。先预览，再在管理员 PowerShell 中删除该值以恢复未配置状态。若策略已变化，请先核实来源。
+
+```powershell
+.\tools\support\Set-HypoMuxParallelConnections.ps1 -Mode Restore -WhatIf
+.\tools\support\Set-HypoMuxParallelConnections.ps1 -Mode Restore
+```
+
 ## 反馈
 
 提交问题（GitHub Issues 或 CNB）时，请附上诊断脚本输出的报告目录/压缩包。报告已自动脱敏，但仍请自行确认其中不含你手动输入的敏感信息。

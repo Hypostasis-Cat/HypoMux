@@ -2,7 +2,7 @@ version: '3'
 
 vars:
   APP_NAME: "hypomux"
-  APP_VERSION: "2.9.0-beta.1"
+  APP_VERSION: "3.0.0-beta.1"
   BIN_DIR: "bin"
   PACKAGE_MANAGER: '{{.PACKAGE_MANAGER | default "pnpm"}}'
   WAILS3: '{{.WAILS3 | default "wails3"}}'
@@ -21,6 +21,15 @@ tasks:
     summary: Builds the Windows application
     cmds:
       - task: windows:build
+
+  mcp:
+    summary: Build only the optional read-only stdio client next to the local Agent
+    cmds:
+      - go build -trimpath -buildvcs=false -ldflags="-s -w" -o "{{.BIN_DIR}}/hypomux-mcp.exe" ./cmd/hypomux-mcp
+    env:
+      CGO_ENABLED: '0'
+      GOOS: windows
+      GOARCH: '{{.ARCH | default ARCH}}'
 
   package:
     summary: Packages a production Windows build

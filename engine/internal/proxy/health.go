@@ -140,6 +140,7 @@ func newHealthTableConfigured(
 }
 
 func (h *healthTable) candidates(
+	dst []Adapter,
 	adapters []Adapter,
 	excluded map[string]struct{},
 	domain string,
@@ -148,20 +149,24 @@ func (h *healthTable) candidates(
 	defer h.mu.Unlock()
 
 	now := h.now()
-	domain = normalizeDomain(domain)
-	if !h.domainIsolation {
+	if h.domainIsolation {
+		domain = normalizeDomain(domain)
+	} else {
 		domain = ""
 	}
-	// One backing array for the four candidate partitions instead of four
-	// separate allocations. This runs on every adapter selection, so the
-	// allocation count matters. Each segment keeps cap == len(adapters) so the
-	// appends below never reallocate.
-	total := len(adapters)
-	storage := make([]Adapter, 4*total)
-	healthy := storage[0:0:total]
-	domainFallback := storage[total : total : 2*total]
-	recovery := storage[2*total : 2*total : 3*total]
-	all := storage[3*total : 3*total : 4*total]
+	// Keep only the best available tier. Within a live tier preserve pool
+	// order. If all links are cooling, return just the earliest recovery,
+	// preferring one that is not quarantined for this domain.
+	const (
+		healthy = iota
+		quarantined
+		cooling
+		coolingQuarantined
+		none
+	)
+	best := none
+	var earliest time.Time
+	dst = dst[:0]
 	for _, adapter := range adapters {
 		if _, skip := excluded[adapter.Name]; skip {
 			continue
@@ -171,31 +176,32 @@ func (h *healthTable) candidates(
 			continue
 		}
 		h.pruneExpiredDomains(state, now)
-		all = append(all, adapter)
-		cooling := state.cooldownUntil.After(now)
-		quarantined := h.domainQuarantined(state, domain, now)
-		if !cooling {
-			domainFallback = append(domainFallback, adapter)
-			if !quarantined {
-				healthy = append(healthy, adapter)
+		tier := healthy
+		blocked := h.domainQuarantined(state, domain, now)
+		if state.cooldownUntil.After(now) {
+			tier = cooling
+			if blocked {
+				tier = coolingQuarantined
 			}
+		} else if blocked {
+			tier = quarantined
 		}
-		if !quarantined {
-			recovery = append(recovery, adapter)
+		if tier > best {
+			continue
 		}
+		if tier >= cooling {
+			if tier == best && !state.cooldownUntil.Before(earliest) {
+				continue
+			}
+			earliest = state.cooldownUntil
+		}
+		if tier < best || tier >= cooling {
+			dst = dst[:0]
+			best = tier
+		}
+		dst = append(dst, adapter)
 	}
-	if len(healthy) > 0 {
-		return healthy
-	}
-	// Domain isolation must not turn a destination into a total outage.
-	if len(domainFallback) > 0 {
-		return domainFallback
-	}
-	// If every link is cooling down, keep one recovery path available.
-	if len(recovery) > 0 {
-		return earliestCooldown(recovery, h.adapters)
-	}
-	return earliestCooldown(all, h.adapters)
+	return dst
 }
 
 func (h *healthTable) recordLocalFailure(name string) {
@@ -441,24 +447,6 @@ func (h *healthTable) pruneExpiredDomains(
 		}
 		delete(state.domains, domain)
 	}
-}
-
-func earliestCooldown(
-	adapters []Adapter,
-	states map[string]*adapterHealth,
-) []Adapter {
-	if len(adapters) < 2 {
-		return adapters
-	}
-	selected := adapters[0]
-	for _, adapter := range adapters[1:] {
-		if states[adapter.Name].cooldownUntil.Before(
-			states[selected.Name].cooldownUntil,
-		) {
-			selected = adapter
-		}
-	}
-	return []Adapter{selected}
 }
 
 func normalizeDomain(domain string) string {

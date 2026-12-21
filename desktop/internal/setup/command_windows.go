@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/maintenance"
 	"golang.org/x/sys/windows"
 )
 
@@ -46,6 +47,13 @@ func Run(args []string, out io.Writer) int {
 	if machine && !windows.GetCurrentProcessToken().IsElevated() {
 		fmt.Fprintln(out, "administrator privileges required")
 		return 2
+	}
+	if args[0] == "close" {
+		if err := closeInstalledWindows(*install, *previous); err != nil {
+			fmt.Fprintln(out, err)
+			return 1
+		}
+		return 0
 	}
 	folder := windows.FOLDERID_LocalAppData
 	if machine {
@@ -86,7 +94,7 @@ func Run(args []string, out io.Writer) int {
 	}
 	defer windows.ReleaseMutex(mutex)
 	platform := windowsPlatform{machine: machine, coreBin: filepath.Join(appRoot, "Core", "bin")}
-	t := Transaction{Root: root, Platform: platform}
+	t := Transaction{Root: root, MarkerPath: filepath.Join(appRoot, maintenance.SetupMarker), Platform: platform}
 	switch args[0] {
 	case "recover":
 		e = t.Recover()
@@ -98,10 +106,15 @@ func Run(args []string, out io.Writer) int {
 		if e == nil {
 			e = t.Begin(items)
 		}
+	case "network-recovery":
+		e = t.armRecovery()
 	case "apply":
 		e = t.Apply()
 	case "commit":
+		t.BeforeCommit = t.migrateAutostart
 		e = t.Commit()
+	case "cancel-prepared":
+		e = t.cancelPrepared()
 	case "rollback":
 		e = t.Rollback()
 	case "cleanup-previous":
@@ -160,7 +173,7 @@ func cleanupPrevious(previous, current string, p windowsPlatform) error {
 	} else if err != nil {
 		return err
 	}
-	names := []string{"hypomux.exe", "uninstall.exe", filepath.Join("bin", "hypomux-engine.exe"), filepath.Join("bin", "sing-box.exe"), filepath.Join("bin", "wintun.dll"), filepath.Join("bin", "libcronet.dll")}
+	names := []string{"hypomux.exe", "hypomux-ui.exe", "hypomux-cli.exe", "uninstall.exe", filepath.Join("bin", "hypomux-engine.exe"), filepath.Join("bin", "sing-box.exe"), filepath.Join("bin", "wintun.dll"), filepath.Join("bin", "libcronet.dll")}
 	for _, name := range names {
 		path := filepath.Join(previous, name)
 		if err = p.ValidateTarget(path); err != nil {
@@ -205,10 +218,19 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 	if info, e := os.Stat(items[0].Source); e != nil || info.Size() == 0 {
 		return nil, errors.New("desktop payload missing or empty")
 	}
+	// Clients belong beside the Agent. Only Core runtime assets may also
+	// be copied into the protected service directory.
+	for _, name := range clientPayload {
+		source := filepath.Join(payload, name)
+		if info, e := os.Stat(source); e != nil || info.Size() == 0 || !info.Mode().IsRegular() {
+			return nil, fmt.Errorf("required client missing or empty: %s", name)
+		}
+		items = append(items, Item{filepath.Join(install, name), source})
+	}
 	// libcronet.dll is no longer shipped: only sing-box's naive outbound loads it,
 	// and HypoMux never configures one. Uninstall and old-layout cleanup still
 	// remove copies left by earlier versions.
-	for _, name := range []string{"hypomux-engine.exe", "sing-box.exe", "wintun.dll"} {
+	for _, name := range corePayload {
 		source := filepath.Join(payload, name)
 		if info, e := os.Stat(source); e != nil || info.Size() == 0 {
 			return nil, fmt.Errorf("required payload missing or empty: %s", name)

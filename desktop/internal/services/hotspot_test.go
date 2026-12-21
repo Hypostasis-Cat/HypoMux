@@ -1,6 +1,8 @@
 package services
 
 import (
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/hotspot"
+
 	"bufio"
 	"context"
 	"encoding/json"
@@ -38,39 +40,6 @@ func TestHotspotStatusLoggingIsDeduplicatedAndPrivate(t *testing.T) {
 	}
 	if strings.Contains(text, "private-") {
 		t.Fatal("hotspot identity leaked into support log")
-	}
-}
-
-func TestHotspotConfigValidation(t *testing.T) {
-	valid := HotspotConfig{SSID: "HypoMux 手机", Password: "safe-'$`password", Band: "auto"}
-	if err := validateHotspotConfig(valid); err != nil {
-		t.Fatal(err)
-	}
-	for _, test := range []struct {
-		name   string
-		config HotspotConfig
-	}{
-		{"blank", HotspotConfig{SSID: "  ", Password: valid.Password, Band: "auto"}},
-		{"ssid_bytes", HotspotConfig{SSID: strings.Repeat("网", 11), Password: valid.Password, Band: "auto"}},
-		{"ssid_newline", HotspotConfig{SSID: "a\nb", Password: valid.Password, Band: "auto"}},
-		{"short_password", HotspotConfig{SSID: "a", Password: "1234567", Band: "auto"}},
-		{"unicode_password", HotspotConfig{SSID: "a", Password: "密码12345678", Band: "auto"}},
-		{"band", HotspotConfig{SSID: "a", Password: valid.Password, Band: "6"}},
-		{"adapter_name", HotspotConfig{SSID: "a", Password: valid.Password, Band: "auto", AdapterID: "Wi-Fi"}},
-		{"adapter_script", HotspotConfig{SSID: "a", Password: valid.Password, Band: "auto", AdapterID: "'; throw 'bad"}},
-	} {
-		t.Run(test.name, func(t *testing.T) {
-			if validateHotspotConfig(test.config) == nil {
-				t.Fatal("invalid configuration accepted")
-			}
-		})
-	}
-	for _, id := range []string{"00000000-0000-0000-0000-000000000001", "{00000000-0000-0000-0000-000000000001}"} {
-		config := valid
-		config.AdapterID = id
-		if err := validateHotspotConfig(config); err != nil {
-			t.Fatal("valid hotspot adapter rejected", err)
-		}
 	}
 }
 
@@ -190,7 +159,7 @@ func TestHotspotSessionConfigIsBoundToActiveSession(t *testing.T) {
 	if err != nil || got != config {
 		t.Fatal("wrong active credentials", got, err)
 	}
-	for _, value := range []any{s.HotspotStatus(), aiHotspotSummary(s.HotspotStatus())} {
+	for _, value := range []any{s.HotspotStatus(), hotspotPerformanceFields(s.HotspotStatus())} {
 		data, err := json.Marshal(value)
 		if err != nil || strings.Contains(string(data), config.Password) || strings.Contains(string(data), "password") {
 			t.Fatal("session credentials leaked into status")
@@ -345,7 +314,7 @@ func TestHotspotStartCancelRollsBackPendingWorker(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	time.AfterFunc(300*time.Millisecond, cancel)
 	h, err := launchHotspot(ctx, command, HotspotConfig{SSID: "test", Password: "safe-'$`password", Band: "auto"})
-	if !errors.Is(err, errHotspotStartCanceled) {
+	if !errors.Is(err, hotspot.ErrCanceled) {
 		t.Fatalf("cancel reported as %v", err)
 	}
 	select {
@@ -368,10 +337,7 @@ func TestHotspotStopCancelsStartWaitingForLifecycle(t *testing.T) {
 	}()
 	deadline := time.Now().Add(5 * time.Second)
 	for {
-		s.mu.Lock()
-		registered := s.hotspotStart != nil
-		s.mu.Unlock()
-		if registered {
+		if s.hotspotLifecycle.Starting() {
 			break
 		}
 		if time.Now().After(deadline) {
@@ -379,18 +345,30 @@ func TestHotspotStopCancelsStartWaitingForLifecycle(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	s.cancelHotspotStart()
+	duplicate := make(chan error, 1)
+	go func() {
+		_, err := s.StartHotspot(HotspotConfig{SSID: "Second", Password: "password123", Band: "auto"})
+		duplicate <- err
+	}()
+	select {
+	case err := <-duplicate:
+		if !errors.Is(err, hotspot.ErrBusy) {
+			t.Fatalf("duplicate start reported %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("duplicate start replaced the original cancellation handle")
+	}
+	finish := s.hotspotLifecycle.BeginStop()
+	defer finish()
 	select {
 	case err := <-result:
-		if !errors.Is(err, errHotspotStartCanceled) {
+		if !errors.Is(err, hotspot.ErrCanceled) {
 			t.Fatalf("cancel reported as %v", err)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("stop did not cancel a start blocked on the lifecycle gate")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.hotspotStart != nil {
+	if s.hotspotLifecycle.Starting() {
 		t.Fatal("finished start remained cancelable")
 	}
 }

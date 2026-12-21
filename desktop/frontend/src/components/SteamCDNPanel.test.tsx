@@ -70,13 +70,15 @@ describe("Steam operation flows", () => {
     mocks.status.mockResolvedValue({ ...emptyStatus, entries: [original, { ...original, ip: "5.6.7.8", adapter: "Wi-Fi", validated: true, preferred: true }] });
     render(<SteamCDNPanel enabled saving={false} />);
     await screen.findByText("1.2.3.4");
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter adapter" }), { target: { value: "Wi-Fi" } });
+    fireEvent.click(screen.getByRole("button", { name: /Filter adapter$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Wi-Fi" }));
     expect(screen.queryByText("1.2.3.4")).toBeNull();
     fireEvent.change(screen.getByRole("textbox", { name: "Search nodes" }), { target: { value: "missing" } });
     expect(screen.getByText("No matching nodes")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByText("1.2.3.4")).toBeTruthy();
-    fireEvent.change(screen.getByRole("combobox", { name: "Filter node state" }), { target: { value: "preferred" } });
+    fireEvent.click(screen.getByRole("button", { name: /Filter node state$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Preferred" }));
     expect(screen.queryByText("1.2.3.4")).toBeNull();
     expect(screen.getByText("5.6.7.8")).toBeTruthy();
   });

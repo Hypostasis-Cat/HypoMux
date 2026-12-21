@@ -1,211 +1,185 @@
-import { useId, useLayoutEffect, useRef, useState } from "react";
-import * as m from "motion/react-m";
-import { getSchedulingStrategy, schedulingStrategies } from "./schedulingStrategies";
-import { Badge, Button, Spinner, Dropdown, Option, Tab, TabList, Tooltip } from "@fluentui/react-components";
-import {
-  Navigation20Regular,
-  Play20Filled,
-  PlugConnected20Regular,
-  Stop20Filled,
-} from "@fluentui/react-icons";
-import type { EngineMode, EnginePhase } from "../../state/useEngineState";
-import { GlassSurface } from "../material/GlassSurface";
-import { ThroughputDisplay } from "./ThroughputDisplay";
+import { IconAction } from "../ui/IconAction";
+import { useEffect, useId, useState, type ReactNode } from "react";
+import { Button, Chip, Spinner, Tabs } from "@heroui/react";
+import { ChartSpline, Clock3, Network, Power, RotateCcw, ShieldAlert, X } from "lucide-react";
+import { m } from "motion/react";
 import { useI18n } from "../../i18n/i18n";
-import { springs } from "../../theme/motion";
+import type { BindingRefresh, TrafficPoint } from "../../platform/contracts";
+import type { EnginePhase } from "../../state/useEngineState";
+import { Rate } from "./ThroughputDisplay";
+import { TrafficGraph } from "./TrafficGraph";
+import type { Interface } from "./InterfaceGlyph";
+import { NetworkStack } from "./NetworkStack";
+import { Panel } from "../ui/Surfaces";
+import { usePageActive } from "../shell/PageActivity";
 
-const modes: EngineMode[] = ["proxy", "tun"];
-
-export function EngineHero({
-  phase,
-  mode,
-  selectedCount,
-  download,
-  upload,
-  connections,
-  history,
-  transitioning,
-  weighted,
-  selectedStrategy,
-  onStrategyChange,
-  socksPort,
-  httpPort,
-  systemProxyTakeover,
-  telemetryUnavailable = false,
-  onModeChange,
-  onWeightedChange,
-  onToggle,
-}: {
+type Controls = {
   phase: EnginePhase;
-  mode: EngineMode;
-  selectedCount: number;
+  links: readonly Interface[];
   download: number;
   upload: number;
-  connections: number;
-  history: number[];
+  startedAt?: string;
+  history?: TrafficPoint[];
   transitioning: boolean;
-  weighted: boolean;
-  selectedStrategy?: string;
-  onStrategyChange?: (value: string) => void;
-  socksPort: number;
-  httpPort: number;
-  systemProxyTakeover: boolean;
   telemetryUnavailable?: boolean;
-  onModeChange: (mode: EngineMode) => void;
-  onWeightedChange: (value: boolean) => void;
+  cleanupPending?: boolean;
+  bindingRefresh?: BindingRefresh;
   onToggle: () => void;
-}) {
-  const { locale, t } = useI18n();
-  const text = (zh: string, en: string) => locale === "en" ? en : zh;
-  const strategyId = useId();
-  const strategyHintId = useId();
-  const strategy = getSchedulingStrategy(weighted, selectedStrategy);
-  const language = locale === "en" ? "en" : "zh";
-  const modeTabsRef = useRef<HTMLDivElement>(null);
-  const [modeThumb, setModeThumb] = useState<{ x: number; width: number } | null>(null);
-  // The segmented thumb travels to the selected option instead of each option
-  // swapping its own background; it is re-measured when labels change width.
-  useLayoutEffect(() => {
-    const list = modeTabsRef.current;
-    if (!list) return;
-    const measure = () => {
-      const tab = list.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-      if (!tab?.offsetWidth) return;
-      setModeThumb(previous => previous?.x === tab.offsetLeft && previous.width === tab.offsetWidth ? previous : { x: tab.offsetLeft, width: tab.offsetWidth });
-    };
-    measure();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(measure);
-    observer.observe(list);
-    return () => observer.disconnect();
-  }, [mode, locale]);
-  const modeNotes: Record<EngineMode, string> = {
-    proxy: systemProxyTakeover
-      ? text(
-        `接管遵循 Windows 系统代理的应用流量 · HTTP ${httpPort} · SOCKS5 ${socksPort}`,
-        `Manages apps that follow the Windows system proxy · HTTP ${httpPort} · SOCKS5 ${socksPort}`,
-      )
-      : text(
-        `仅开放本地代理端口，不修改 Windows 系统代理 · HTTP ${httpPort} · SOCKS5 ${socksPort}`,
-        `Local proxy ports only; Windows system proxy is unchanged · HTTP ${httpPort} · SOCKS5 ${socksPort}`,
-      ),
-    tun: text(
-      "启动前执行只读路由、WFP 与权限检查；系统级资源由独立 Go Core 管理",
-      "Performs read-only route, WFP, and permission checks before start; system resources are managed by the independent Go Core.",
-    ),
-  };
-  const active = phase === "running" || phase === "degraded" || phase === "starting";
-  const actionLabel = phase === "starting"
-    ? text("正在启动", "Starting")
-    : phase === "stopping"
-      ? text("正在停止", "Stopping")
-      : phase === "running" || phase === "degraded"
-        ? text("停止网络服务", "Stop network service")
-        : text("启动网络服务", "Start network service");
-  const phaseLabel = phase === "running"
-    ? text("运行中", "Running")
-    : phase === "degraded"
-      ? text("降级运行", "Degraded")
-    : phase === "starting"
-      ? text("正在启动", "Starting")
-      : phase === "stopping"
-        ? text("正在停止", "Stopping")
-        : phase === "failed"
-          ? text("启动失败", "Failed")
-          : text("未运行", "Not running");
-  const phaseColor = phase === "running" ? "success"
-    : phase === "failed" ? "danger"
-      : phase === "degraded" || phase === "starting" ? "warning"
-        : "informative";
+  mode?: ReactNode;
+  strategy?: ReactNode;
+  summary?: ReactNode;
+};
+
+function Elapsed({ since }: { since?: string }) {
+  const active = usePageActive();
+  const start = Date.parse(since ?? "");
+  const [now, tick] = useState(Date.now);
+  useEffect(() => {
+    if (!active || !(start > 0)) return;
+    tick(Date.now());
+    const timer = window.setInterval(() => tick(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [active, start]);
+  if (!(start > 0)) return <span>—</span>;
+  const s = Math.max(0, Math.floor((now - start) / 1000));
+  return <time dateTime={`PT${s}S`}>{[Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":")}</time>;
+}
+
+const bindingMessages = {
+  ipv4: ["IPv4 地址已变，正在重连…", "Reconnecting after an IPv4 change…"],
+  ipv6: ["IPv6 地址已变，正在重连…", "Reconnecting after an IPv6 change…"],
+  dns: ["DNS 已变，正在重连…", "Reconnecting after a DNS change…"],
+  selection: ["网卡已恢复，正在重新接入…", "Reconnecting a returning adapter…"],
+  adapter: ["网卡已变，正在重连…", "Reconnecting after a link change…"],
+  waiting: ["等待所选网卡恢复连接…", "Waiting for a selected link…"],
+  retry: ["重连未完成，稍后自动重试", "Reconnection failed. Retrying soon…"],
+} as const;
+
+const stateNames = {
+  waiting_network: ["等待网络", "Waiting for network"],
+  stopped: ["未启动", "Stopped"], starting: ["正在连接", "Connecting"],
+  running: ["运行中", "Running"], degraded: ["部分链路异常", "Degraded"],
+  failed: ["连接失败", "Connection failed"], stopping: ["正在停止", "Stopping"],
+};
+
+export function EngineHero(props: Controls) {
+  const { locale } = useI18n();
+  const en = locale === "en";
+  const { links, phase, telemetryUnavailable: stale, transitioning, startedAt, download, upload, history = [] } = props;
+  const selectedCount = links.length;
+  const [period, setPeriod] = useState(60);
+  const [showHistory, setShowHistory] = useState(true);
+  const panel = useId();
+  const live = phase === "running" || phase === "degraded";
+  const waiting = phase === "waiting_network";
+  const starting = waiting || phase === "starting";
+  const retry = phase === "failed" && props.cleanupPending;
+  const recovery = starting && props.bindingRefresh && bindingMessages[props.bindingRefresh]?.[en ? 1 : 0];
+  const action = waiting ? (en ? "Cancel wait" : "取消等待")
+    : recovery ? (en ? "Cancel reconnection" : "取消重连") : starting ? (en ? "Cancel start" : "取消启动") : phase === "stopping" ? (en ? "Stopping" : "正在停止")
+    : retry ? (en ? "Retry network cleanup" : "重试恢复网络设置")
+    : live ? (en ? "Stop network service" : "停止网络服务") : (en ? "Start network service" : "启动网络服务");
+  const disabled = phase === "stopping" || (!live && !starting && !retry && (!selectedCount || stale || transitioning));
+  const ready = selectedCount ? (en ? `${selectedCount} link${selectedCount === 1 ? "" : "s"} ready` : `${selectedCount} 条链路就绪`)
+    : (en ? "Enable a link to start" : "请启用至少一条链路");
+  const state = retry ? (en ? "Recovery needed" : "网络待恢复") : stale ? (en ? "Status unknown" : "状态待确认") : recovery ? (en ? "Reconnecting" : "正在重连") : stateNames[phase][en ? 1 : 0];
+
+  const busy = starting || phase === "stopping";
+  const chart = showHistory && live && !stale;
+  const statusColor = stale || phase === "degraded" ? "warning" : phase === "failed" ? "danger"
+    : busy ? "accent" : live ? "success" : "default";
+  const buttonText = recovery && en ? "Cancel" : busy ? action : retry ? (en ? "Retry cleanup" : "重试恢复") : live ? (en ? "Stop" : "停止聚合") : (en ? "Start" : "启动聚合");
+  const switchView = showHistory ? (en ? "Hide history" : "收起趋势") : (en ? "Traffic history" : "查看速率趋势");
+  const metrics = (
+    <div className="speed-readings">
+      <Rate direction="down" rate={download} unavailable={!!stale} />
+      <Rate direction="up" rate={upload} unavailable={!!stale} />
+    </div>
+  );
   return (
-    <GlassSurface className={`engine-hero phase-${phase}`} aria-label={t("home_engine_control")}>
-      <div className="engine-copy">
-        <div className="engine-heading">
-          <div className="engine-state">
-            <span className="section-kicker">{t("home_engine_title")}</span>
-            <Badge key={phase} className="engine-state-badge motion-status-swap" appearance="tint" color={phaseColor}>
-              <i className="state-dot" />
-              {phaseLabel}
-            </Badge>
+    <section className="control-deck" aria-label={en ? "Network service" : "网络服务控制"} data-phase={phase}>
+      <header className="session-heading">
+        <div className="session-identity">
+          <h1>{en ? "Aggregation" : "网络聚合"}</h1>
+          <div className="session-state" role="status">
+            <Chip className="session-chip" key={state} size="sm" variant="soft" color={statusColor}>
+              {busy ? <Spinner size="sm" /> : <i aria-hidden="true" />}{state}
+            </Chip>
           </div>
-          <p className="engine-summary">
-            {text(`${selectedCount} 张网卡参与调度`, `${selectedCount} NIC(s) selected`)}
-          </p>
-        </div>
-        <TabList
-          ref={modeTabsRef}
-          className="mode-tabs"
-          selectedValue={mode}
-          onTabSelect={(_, data) => onModeChange(data.value as EngineMode)}
-          size="small"
-          disabled={transitioning || phase === "running" || phase === "degraded"}
-        >
-          {modeThumb && (
-            <m.span
-              className="mode-thumb"
-              aria-hidden="true"
-              initial={false}
-              animate={{ x: modeThumb.x, width: modeThumb.width }}
-              transition={springs.smooth}
-            />
-          )}
-          <Tab value="proxy" icon={<PlugConnected20Regular />}>{t("mode_proxy")}</Tab>
-          <Tab value="tun" icon={<Navigation20Regular />}>{text("TUN 模式", "TUN mode")}</Tab>
-        </TabList>
-        {/* Both notes share one grid cell so the card keeps the taller note's
-            height; switching modes would otherwise resize the whole card. */}
-        <div className="engine-mode-note">
-          {modes.map(value => (
-            <span
-              key={value === mode ? `${value}-shown` : value}
-              className={value === mode ? "engine-mode-note-text motion-inline-swap" : "engine-mode-note-text"}
-              aria-hidden={value === mode ? undefined : true}
-            >
-              {modeNotes[value]}
+          {live && !stale && startedAt && (
+            <span className="session-elapsed" title={en ? "Session duration" : "运行时长"}>
+              <Clock3 size={14} aria-hidden="true" /><Elapsed since={startedAt} />
             </span>
-          ))}
+          )}
         </div>
-        <div className="engine-control-row">
-          <Button
-            className="engine-action"
-            appearance="primary"
-            icon={transitioning ? <Spinner size="tiny" /> : active ? <Stop20Filled /> : <Play20Filled />}
-            disabled={transitioning || (!active && selectedCount === 0)}
-            onClick={onToggle}
-          >
-            <span key={phase} className="engine-action-label motion-inline-swap">{actionLabel}</span>
+        {props.summary}
+      </header>
+      <div className="session-layout">
+        <Panel className="traffic-card" aria-label={en ? "Network overview" : "网络概览"}>
+          {live || stale ? (
+            <Tabs className="traffic" selectedKey={String(period)} onSelectionChange={key => setPeriod(Number(key))}>
+              <div className="session-overview">
+                {metrics}
+                {live && !stale && (
+                  <div className="history-actions">
+                    {showHistory && (
+                      <Tabs.ListContainer className="history-range">
+                        <Tabs.List aria-label={en ? "Time span" : "图表时间范围"}>
+                          {[15, 30, 60].map(n => (
+                            <Tabs.Tab key={n} id={String(n)}>
+                              {n}{en ? "s" : " 秒"}<Tabs.Indicator />
+                            </Tabs.Tab>
+                          ))}
+                        </Tabs.List>
+                      </Tabs.ListContainer>
+                    )}
+                    <IconAction className="history-toggle" label={switchView}
+                      aria-expanded={chart} aria-controls={panel} onPress={() => setShowHistory(shown => !shown)}>
+                      {showHistory ? <Network size={16} /> : <ChartSpline size={17} />}
+                    </IconAction>
+                  </div>
+                )}
+              </div>
+              <div id={panel} className="traffic-content">
+                {chart && (
+                  <Tabs.Panel className="plot-panel" id={String(period)}>
+                    <TrafficGraph seconds={period} samples={history} />
+                  </Tabs.Panel>
+                )}
+                {!showHistory && !stale && <NetworkStack links={links} />}
+                {stale && (
+                  <p className="traffic-unavailable">
+                    <ChartSpline size={22} aria-hidden="true" />
+                    {en ? "Waiting for live statistics" : "等待实时统计恢复"}
+                  </p>
+                )}
+              </div>
+            </Tabs>
+          ) : (
+            <div className="session-idle" data-ready={selectedCount > 0}>
+              {retry ? <ShieldAlert className="recovery-symbol" size={32} aria-hidden="true" /> : <NetworkStack links={links} />}
+              <h2 key={retry ? "recovery" : ready} aria-live="polite">
+                {retry ? (en ? "Restore network settings before starting." : "请先恢复网络设置，再启动聚合") :
+                  waiting ? (en ? "Aggregation will start when the selected links are ready." : "所选网卡就绪后将自动启动聚合。") :
+                  recovery || (starting ? (en ? "Connecting selected links…" : "正在接入所选链路…") :
+                  phase === "stopping" ? (en ? "Stopping aggregation…" : "正在停止聚合…") : ready)}
+              </h2>
+            </div>
+          )}
+        </Panel>
+        <Panel className="session-controls" aria-label={en ? "Aggregation controls" : "聚合控制"}>
+          {props.mode}
+          {props.strategy}
+          <Button className="power-control" variant={live ? "danger-soft" : "primary"}
+            aria-label={action} aria-busy={busy} isDisabled={disabled} onPress={props.onToggle}>
+            <m.span key={phase} aria-hidden="true" className="power-glyph" initial={{ rotate: -25, scale: .88 }}
+              animate={{ rotate: 0, scale: 1 }}>
+              {starting ? <X size={18} /> : phase === "stopping" ? <Spinner size="sm" /> : retry ? <RotateCcw size={18} /> : <Power size={18} />}
+            </m.span>
+            {buttonText}
           </Button>
-          <div className="scheduling-selector">
-            <label htmlFor={strategyId}>{text("调度策略", "Scheduling strategy")}</label>
-            <Dropdown
-              className="scheduling-dropdown"
-              id={strategyId}
-              aria-describedby={strategyHintId}
-              value={strategy.label[language]}
-              selectedOptions={[strategy.id]}
-              disabled={transitioning}
-              onOptionSelect={(_, data) => {
-                const next = schedulingStrategies.find((item) => item.id === data.optionValue);
-                if (next) { if (onStrategyChange) onStrategyChange(next.strategy); else onWeightedChange(next.weighted); }
-              }}
-            >
-              {schedulingStrategies.map((item) => (
-                <Option key={item.id} value={item.id}>{item.label[language]}</Option>
-              ))}
-            </Dropdown>
-          </div>
-        </div>
-        <Tooltip
-          content={<>{strategy.description[language]}{active && !transitioning && strategy.strategy !== "latency-first" && <> {text("切换仅影响新连接。", "Changes apply to new connections.")}</>}</>}
-          relationship="label"
-        >
-          <p id={strategyHintId} className="scheduling-hint" tabIndex={0}>
-            {strategy.description[language]}
-            {active && !transitioning && strategy.strategy !== "latency-first" && <> {text("切换仅影响新连接。", "Changes apply to new connections.")}</>}
-          </p>
-        </Tooltip>
+        </Panel>
       </div>
-      <ThroughputDisplay download={download} upload={upload} connections={connections} history={history} active={active} unavailable={telemetryUnavailable} />
-    </GlassSurface>
+    </section>
   );
 }

@@ -1,16 +1,15 @@
 package services
 
 import (
-	"os"
-	"path/filepath"
 	"testing"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
 
 func TestSteamCDNPreferenceDefaultsOffAndPersistsWithoutStartingCore(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	if settings.Get().SteamCDNEnabled {
 		t.Fatal("must default off")
 	}
@@ -24,7 +23,7 @@ func TestSteamCDNPreferenceDefaultsOffAndPersistsWithoutStartingCore(t *testing.
 		if err != nil || value.SteamCDNEnabled != enabled {
 			t.Fatal(value, err)
 		}
-		if NewSettingsService().Get().SteamCDNEnabled != enabled {
+		if config.New().Get().SteamCDNEnabled != enabled {
 			t.Fatal("preference did not persist")
 		}
 		if service.client.Hello().ProtocolVersion != 0 {
@@ -36,12 +35,8 @@ func TestSteamCDNPreferenceDefaultsOffAndPersistsWithoutStartingCore(t *testing.
 func TestSteamCDNFailedPersistenceKeepsPreference(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HYPOMUX_DATA_DIR", dir)
-	settings := NewSettingsService()
-	blocker := filepath.Join(dir, "file")
-	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	settings.path = filepath.Join(blocker, "settings.json")
+	settings := config.New()
+	blockProfileWrite(t, settings)
 	service := &EngineService{settings: settings, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
 	if _, err := service.SetSteamCDNEnabled(true); err == nil {
 		t.Fatal("expected persistence failure")

@@ -11,6 +11,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 type MTUInfo struct {
@@ -21,6 +23,7 @@ type MTUInfo struct {
 	Current   int    `json:"current"`
 	Original  int    `json:"original,omitempty"`
 }
+
 type MTUResult struct {
 	MTUInfo
 	Target      string    `json:"target"`
@@ -28,17 +31,21 @@ type MTUResult struct {
 	AtLimit     bool      `json:"at_limit"`
 	TestedAt    time.Time `json:"tested_at"`
 }
+
 type MTUService struct {
-	mu     sync.Mutex
-	engine *EngineService
-	path   string
-	result *MTUResult
-	cancel context.CancelFunc
+	mu       sync.Mutex   // reservations and results only, never held during Windows calls
+	configMu sync.RWMutex // keep Current from reading a partially applied change
+	changing bool
+	engine   *EngineService
+	path     string
+	result   *MTUResult
+	cancel   context.CancelFunc
 }
 
-func NewMTUService(engine *EngineService, settings *SettingsService) *MTUService {
+func NewMTUService(engine *EngineService, settings *config.Store) *MTUService {
 	return &MTUService{engine: engine, path: filepath.Join(filepath.Dir(settings.ConfigPath()), "mtu-originals.json")}
 }
+
 func (s *MTUService) originals() (map[string]int, error) {
 	values := map[string]int{}
 	data, err := os.ReadFile(s.path)
@@ -52,10 +59,11 @@ func (s *MTUService) originals() (map[string]int, error) {
 		return nil, fmt.Errorf("读取 MTU 恢复记录失败：%w", err)
 	}
 	if values == nil {
-		values = map[string]int{}
+		return nil, errors.New("MTU 恢复记录为空，已保留原文件")
 	}
 	return values, nil
 }
+
 func (s *MTUService) saveOriginal(guid string, value int) error {
 	values, err := s.originals()
 	if err != nil {
@@ -67,6 +75,7 @@ func (s *MTUService) saveOriginal(guid string, value int) error {
 	values[guid] = value
 	return s.writeOriginals(values)
 }
+
 func (s *MTUService) clearOriginal(guid string) error {
 	values, err := s.originals()
 	if err != nil {
@@ -75,6 +84,7 @@ func (s *MTUService) clearOriginal(guid string) error {
 	delete(values, guid)
 	return s.writeOriginals(values)
 }
+
 func (s *MTUService) writeOriginals(values map[string]int) error {
 	data, err := json.Marshal(values)
 	if err != nil {
@@ -101,6 +111,7 @@ func (s *MTUService) writeOriginals(values map[string]int) error {
 	}
 	return os.Rename(file.Name(), s.path)
 }
+
 func (s *MTUService) read(ctx context.Context, id string) (MTUInfo, error) {
 	info, err := readMTU(ctx, id)
 	if err != nil {
@@ -113,63 +124,66 @@ func (s *MTUService) read(ctx context.Context, id string) (MTUInfo, error) {
 	info.Original = values[info.GUID]
 	return info, nil
 }
+
 func (s *MTUService) Current(id string) (MTUInfo, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.configMu.RLock()
+	defer s.configMu.RUnlock()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return s.read(ctx, id)
 }
 
-// Hold the same lifecycle gate as Start/Stop for the whole operation.
 func (s *MTUService) stopped(ctx context.Context) (func(), error) {
-	if err := s.engine.acquireLifecycle(ctx); err != nil {
-		return nil, err
-	}
-	release := s.engine.releaseLifecycle
-	s.engine.mu.Lock()
-	closing := s.engine.closing
-	s.engine.mu.Unlock()
-	if closing {
-		release()
-		return nil, errors.New("HypoMux 正在退出")
-	}
-	if s.engine.client.Hello().ProtocolVersion != 0 {
-		var status engineStatusResult
-		if err := s.engine.client.Request(ctx, "engine.status", nil, &status); err != nil {
-			release()
-			return nil, err
-		}
-		if status.Engine.State != "stopped" && status.Engine.State != "failed" {
-			release()
-			return nil, errors.New("请先停止网络服务，再检测或修改 MTU")
-		}
-	}
-	return release, nil
+	return s.engine.acquireIdle(ctx)
 }
+
 func (s *MTUService) Detect(id, target string) (MTUResult, error) {
 	ip := net.ParseIP(target)
 	if ip == nil || ip.To4() == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLoopback() || ip.Equal(net.IPv4bcast) {
 		return MTUResult{}, errors.New("请输入有效的单播 IPv4 目标地址")
 	}
+	return s.runDetection(func(ctx context.Context) (MTUResult, error) {
+		return s.measure(ctx, id, ip.String())
+	})
+}
+
+func (s *MTUService) runDetection(measure func(context.Context) (MTUResult, error)) (MTUResult, error) {
 	s.mu.Lock()
+	if s.changing {
+		s.mu.Unlock()
+		return MTUResult{}, errors.New("正在修改 MTU，请稍后重试")
+	}
 	if s.cancel != nil {
 		s.mu.Unlock()
 		return MTUResult{}, errors.New("MTU 检测已在运行")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Second)
+	defer cancel()
 	s.cancel = cancel
 	s.result = nil
 	s.mu.Unlock()
-	defer func() { cancel(); s.mu.Lock(); s.cancel = nil; s.mu.Unlock() }()
+
+	result, err := measure(ctx)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cancel = nil
+	if ctx.Err() != nil {
+		return MTUResult{}, ctx.Err()
+	}
+	if err != nil {
+		return MTUResult{}, err
+	}
+	s.result = &result
+	return result, nil
+}
+
+func (s *MTUService) measure(ctx context.Context, id, target string) (MTUResult, error) {
 	release, err := s.stopped(ctx)
 	if err != nil {
 		return MTUResult{}, err
 	}
 	defer release()
-	s.mu.Lock()
 	info, err := s.read(ctx, id)
-	s.mu.Unlock()
 	if err != nil {
 		return MTUResult{}, err
 	}
@@ -188,12 +202,9 @@ func (s *MTUService) Detect(id, target string) (MTUResult, error) {
 	if after.GUID != info.GUID || after.Address != info.Address || after.Current != info.Current || after.IfIndex != info.IfIndex {
 		return MTUResult{}, errors.New("检测期间网卡配置已变化，请重新检测")
 	}
-	result := MTUResult{MTUInfo: info, Target: target, Recommended: value, AtLimit: value == info.Current, TestedAt: time.Now()}
-	s.mu.Lock()
-	s.result = &result
-	s.mu.Unlock()
-	return result, nil
+	return MTUResult{MTUInfo: info, Target: target, Recommended: value, AtLimit: value == info.Current, TestedAt: time.Now()}, nil
 }
+
 func (s *MTUService) Cancel() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -245,14 +256,25 @@ func findMTU(ctx context.Context, ceiling int, probe func(context.Context, int) 
 	}
 	return low, nil
 }
-func (s *MTUService) Apply(id string) (MTUInfo, error)   { return s.change(id, false) }
+
+func (s *MTUService) Apply(id string) (MTUInfo, error) { return s.change(id, false) }
+
 func (s *MTUService) Restore(id string) (MTUInfo, error) { return s.change(id, true) }
+
 func (s *MTUService) change(id string, restore bool) (MTUInfo, error) {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.cancel != nil {
-		return MTUInfo{}, errors.New("请等待 MTU 检测完成")
+	if s.cancel != nil || s.changing {
+		s.mu.Unlock()
+		return MTUInfo{}, errors.New("请等待当前 MTU 操作完成")
 	}
+	s.changing = true
+	recommendation := s.result
+	s.mu.Unlock()
+	defer func() {
+		s.mu.Lock()
+		s.changing = false
+		s.mu.Unlock()
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	defer cancel()
 	release, err := s.stopped(ctx)
@@ -260,13 +282,15 @@ func (s *MTUService) change(id string, restore bool) (MTUInfo, error) {
 		return MTUInfo{}, err
 	}
 	defer release()
+	s.configMu.Lock()
+	defer s.configMu.Unlock()
 	info, err := s.read(ctx, id)
 	if err != nil {
 		return info, err
 	}
 	value := info.Original
 	if !restore {
-		r := s.result
+		r := recommendation
 		if r == nil || r.AdapterID != id || r.GUID != info.GUID || r.Address != info.Address || r.IfIndex != info.IfIndex || r.Current != info.Current || time.Since(r.TestedAt) > 5*time.Minute {
 			return info, errors.New("检测结果已失效，请重新检测")
 		}
@@ -298,7 +322,9 @@ func (s *MTUService) change(id string, restore bool) (MTUInfo, error) {
 	}
 	var ignored map[string]any
 	err = s.engine.client.Request(ctx, "mtu.set", map[string]any{"if_index": info.IfIndex, "guid": info.GUID, "expected": info.Current, "value": value}, &ignored)
+	s.mu.Lock()
 	s.result = nil
+	s.mu.Unlock()
 	if err != nil {
 		return info, fmt.Errorf("修改未确认，请刷新当前值；原值已保留，可重试恢复：%w", err)
 	}

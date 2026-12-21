@@ -3,6 +3,9 @@ package services
 import (
 	"errors"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 func dnsEgressAdapters() []AdapterView {
@@ -13,9 +16,9 @@ func dnsEgressAdapters() []AdapterView {
 }
 
 func TestAutomaticDNSEgressFollowsIPv4DefaultRule(t *testing.T) {
-	settings := DefaultSettings()
-	decision, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), []RoutingRule{
-		{MatchType: MatchIP, Value: "0.0.0.0/0", Outbound: "nic_Wi-Fi"},
+	settings := config.Defaults()
+	decision, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), []routing.Rule{
+		{MatchType: routing.MatchIP, Value: "0.0.0.0/0", Outbound: "nic_Wi-Fi"},
 	}, "Ethernet", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -26,10 +29,10 @@ func TestAutomaticDNSEgressFollowsIPv4DefaultRule(t *testing.T) {
 }
 
 func TestAutomaticDNSEgressPrefersIPv4WhenDefaultsConflict(t *testing.T) {
-	settings := DefaultSettings()
-	decision, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), []RoutingRule{
-		{MatchType: MatchIP, Value: "0.0.0.0/0", Outbound: "nic_Wi-Fi"},
-		{MatchType: MatchIP, Value: "::/0", Outbound: "nic_Ethernet"},
+	settings := config.Defaults()
+	decision, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), []routing.Rule{
+		{MatchType: routing.MatchIP, Value: "0.0.0.0/0", Outbound: "nic_Wi-Fi"},
+		{MatchType: routing.MatchIP, Value: "::/0", Outbound: "nic_Ethernet"},
 	}, "Ethernet", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -40,7 +43,7 @@ func TestAutomaticDNSEgressPrefersIPv4WhenDefaultsConflict(t *testing.T) {
 }
 
 func TestAutomaticDNSEgressUsesSystemDefaultBeforeMetric(t *testing.T) {
-	settings := DefaultSettings()
+	settings := config.Defaults()
 	decision, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), nil, "Wi-Fi", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +54,7 @@ func TestAutomaticDNSEgressUsesSystemDefaultBeforeMetric(t *testing.T) {
 }
 
 func TestAutomaticDNSEgressFallsBackToLowestMetric(t *testing.T) {
-	settings := DefaultSettings()
+	settings := config.Defaults()
 	decision, err := resolveTUNDNSEgress(
 		settings, dnsEgressAdapters(), nil, "", errors.New("route table unavailable"),
 	)
@@ -64,8 +67,8 @@ func TestAutomaticDNSEgressFallsBackToLowestMetric(t *testing.T) {
 }
 
 func TestExplicitDNSEgressRequiresEnabledAdapter(t *testing.T) {
-	settings := DefaultSettings()
-	settings.DNSEgressMode = DNSEgressAdapter
+	settings := config.Defaults()
+	settings.DNSEgressMode = config.DNSEgressAdapter
 	settings.DNSAdapterID = "Wi-Fi"
 	decision, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), nil, "Ethernet", nil)
 	if err != nil || decision.Adapter.ID != "Wi-Fi" || decision.Source != "explicit_adapter" {
@@ -79,8 +82,8 @@ func TestExplicitDNSEgressRequiresEnabledAdapter(t *testing.T) {
 }
 
 func TestSystemDNSEgressRequiresSelectedDefaultAdapter(t *testing.T) {
-	settings := DefaultSettings()
-	settings.DNSEgressMode = DNSEgressSystem
+	settings := config.Defaults()
+	settings.DNSEgressMode = config.DNSEgressSystem
 	if _, err := resolveTUNDNSEgress(settings, dnsEgressAdapters(), nil, "Cellular", nil); err == nil {
 		t.Fatal("expected an unselected system default adapter to fail")
 	}

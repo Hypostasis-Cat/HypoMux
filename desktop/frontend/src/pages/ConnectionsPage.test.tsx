@@ -2,7 +2,6 @@ import { PageActivity } from "../components/shell/PageActivity";
 // @vitest-environment jsdom
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { FluentProvider, webLightTheme } from "@fluentui/react-components";
 import type { PropsWithChildren, ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppNotificationCenter, AppNotificationProvider } from "../components/notifications/AppNotifications";
@@ -39,13 +38,10 @@ vi.mock("../i18n/i18n", () => ({
 }));
 
 const NotificationTestProvider = ({ children }: PropsWithChildren) => (
-  // Keep menu/dialog portals in the same Fluent context used by App.tsx.
-  <FluentProvider theme={webLightTheme}>
-    <AppNotificationProvider>
-      {children}
-      <AppNotificationCenter />
-    </AppNotificationProvider>
-  </FluentProvider>
+  <AppNotificationProvider>
+    {children}
+    <AppNotificationCenter />
+  </AppNotificationProvider>
 );
 
 const renderPage = (ui: ReactElement) => render(ui, { wrapper: NotificationTestProvider });
@@ -180,7 +176,7 @@ describe("ConnectionsPage interactions", () => {
       conflict_count: 0,
       invalid_count: 0,
     });
-    mocks.saveRules.mockResolvedValue({ rules: [], outbounds: [], restart_required: false });
+    mocks.saveRules.mockResolvedValue({ rules: [], outbounds: [], restart_required: false, published: true });
   });
 
   afterEach(() => {
@@ -279,10 +275,10 @@ describe("ConnectionsPage interactions", () => {
 
     expect(await screen.findByText("ethernet.example")).not.toBeNull();
     expect(screen.queryByText("wifi.example")).toBeNull();
-    expect(screen.getByText("1 connection(s)")).not.toBeNull();
+    expect(screen.getByText("1 connection")).not.toBeNull();
     expect(screen.getByText("400 B/s")).not.toBeNull();
     expect(screen.getByText("100 B/s")).not.toBeNull();
-    // The first FluentProvider render includes style/focus initialization.
+
     // Windows CI can exceed 5s under parallel jsdom load; keep all assertions.
   }, 15000);
 
@@ -300,22 +296,22 @@ describe("ConnectionsPage interactions", () => {
     expect(await screen.findByText("wifi.example")).not.toBeNull();
     expect((screen.getByRole("searchbox") as HTMLInputElement).value).toBe("wifi");
     expect(screen.queryByRole("group", { name: "Adapter filter" })).toBeNull();
-    expect(screen.queryByText("1 connection(s)")).toBeNull();
+    expect(screen.queryByText("1 connection")).toBeNull();
   });
 
   it("preserves the egress policy when the adapter filter is cleared", async () => {
     renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={adapterRuntime} />);
     await screen.findByText("ethernet.example");
 
-    const egressFilter = screen.getByRole("combobox", { name: "Filter by egress policy" }) as HTMLButtonElement;
+    const egressFilter = screen.getByRole("button", { name: /Filter by egress policy$/ }) as HTMLButtonElement;
     fireEvent.click(egressFilter);
     fireEvent.click(await screen.findByRole("option", { name: "Aggregated" }));
-    expect(egressFilter.value).toBe("Aggregated");
+    expect(egressFilter.textContent).toBe("Aggregated");
 
     const adapterFilter = screen.getByRole("group", { name: "Adapter filter" });
     fireEvent.click(within(adapterFilter).getByRole("button", { name: "Clear adapter filter Ethernet" }));
 
-    expect(egressFilter.value).toBe("Aggregated");
+    expect(egressFilter.textContent).toBe("Aggregated");
     expect(await screen.findByText("wifi.example")).not.toBeNull();
   });
 
@@ -393,7 +389,7 @@ describe("ConnectionsPage interactions", () => {
     renderPage(<ConnectionsPage adapterRuntime={adapterRuntime} />);
     await screen.findByText("ethernet.example");
 
-    fireEvent.click(screen.getByRole("combobox", { name: "Filter by egress policy" }));
+    fireEvent.click(screen.getByRole("button", { name: /Filter by egress policy$/ }));
     expect(screen.queryByRole("option", { name: "Single-NIC routing" })).toBeNull();
 
     cleanup();
@@ -412,7 +408,7 @@ describe("ConnectionsPage interactions", () => {
     renderPage(<ConnectionsPage adapterRuntime={adapterRuntime} />);
     await screen.findByText("Pinned.exe");
 
-    fireEvent.click(screen.getByRole("combobox", { name: "Filter by egress policy" }));
+    fireEvent.click(screen.getByRole("button", { name: /Filter by egress policy$/ }));
     expect(await screen.findByRole("option", { name: "Single-NIC routing" })).not.toBeNull();
   });
 
@@ -437,7 +433,7 @@ describe("ConnectionsPage interactions", () => {
       { match_type: "process", value: "Existing.exe", outbound: "direct" },
       { match_type: "domain", value: "ethernet.example", outbound: "aggregation" },
     ], ["ip", "domain", "process"], "saved-revision"));
-    await expectNotificationDetail(/new connections take effect immediately/i);
+    await expectNotificationDetail(/rule files published.*once TUN loads/i);
   });
 
   it("explains that a quick-added rule is inactive for current system-proxy traffic", async () => {
@@ -513,6 +509,20 @@ describe("ConnectionsPage interactions", () => {
       existingRules[2],
       { match_type: "domain", value: "ethernet.example", outbound: "aggregation" },
     ], ["ip", "domain", "process"], "saved-revision"));
+  });
+
+  it("keeps the proposed rule if the latest read has no edit version", async () => {
+    renderPage(<ConnectionsPage adapterRuntime={adapterRuntime} />);
+    const row = (await screen.findByText("Zulu.exe")).closest("article")!;
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Add by domain/ }));
+    const dialog = await screen.findByRole("dialog");
+    const button = await readyDialogAction(dialog, "Add rule");
+    mocks.routingSnapshot.mockResolvedValueOnce({ rules: [], outbounds: [] });
+    fireEvent.click(button);
+    expect(await within(dialog).findByText(/Unable to read the rule version/)).not.toBeNull();
+    expect(within(dialog).getByText("ethernet.example")).not.toBeNull();
+    expect(mocks.saveRules).not.toHaveBeenCalled();
   });
 
   it("keeps the draft open when a concurrent writer changes the revision", async () => {

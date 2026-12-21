@@ -1,5 +1,13 @@
 import type { AppearanceSettings } from "./appearance.types";
 
+export const isStoredPhoto = (url: string) => /^\/hypomux\/appearance\/background\?v=[a-f0-9]{64}$/.test(url);
+
+export function localPhotoURL(value: unknown) {
+  if (typeof value !== "string") return undefined;
+  return isStoredPhoto(value) || /^data:image\/(?:png|jpe?g|bmp|webp);base64,[a-z0-9+/]+=*$/i.test(value)
+    ? value : undefined;
+}
+
 export const builtinBackgrounds = {
   "soft-dots": "var(--hm-soft-dots)",
   "soft-bloom": "var(--hm-soft-bloom)",

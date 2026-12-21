@@ -5,10 +5,12 @@ package services
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"math/bits"
 	"net"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -150,7 +152,11 @@ func (windowsDiagnosticProbe) BoundEgress(ctx context.Context, adapter AdapterVi
 	network, source, ifIndex := "tcp4", adapter.Address, adapter.IfIndex
 	if source == "" && adapter.SourceIPv6 != "" {
 		network, source, ifIndex = "tcp6", adapter.SourceIPv6, adapter.IPv6IfIndex
-		targets = []diagnosticTLSTarget{{"[2400:3200::1]:443", "dns.alidns.com"}, {"[2001:4860:4860::8888]:443", "dns.google"}}
+		targets = []diagnosticTLSTarget{
+			{"[2400:3200::1]:443", "dns.alidns.com"},
+			{"[2400:3200:baba::1]:443", "dns.alidns.com"},
+			{"[2001:4860:4860::8888]:443", "dns.google"},
+		}
 	}
 	sourceIP := net.ParseIP(source)
 	if sourceIP == nil || ifIndex <= 0 {
@@ -188,6 +194,45 @@ func (windowsDiagnosticProbe) BoundEgress(ctx context.Context, adapter AdapterVi
 	result := probeDiagnosticTargets(ctx, targets, func(ctx context.Context, target diagnosticTLSTarget) diagnosticEgressResult {
 		return probeDiagnosticTLS(ctx, target, dial, nil)
 	})
+	if network == "tcp6" && result.Reason == "access_denied" && ctx.Err() == nil && ipv6LoopbackDenied(ctx) {
+		result.Reason = "local_ipv6_denied"
+		result.Detail += " | [::1] TCP: WSAEACCES (10013)"
+	}
 	result.Detail = fmt.Sprintf("ifIndex %d: %s", ifIndex, result.Detail)
 	return result
+}
+
+func diagnosticDialFailure(err error) string {
+	switch {
+	case errors.Is(err, windows.WSAEACCES):
+		return "access_denied"
+	case errors.Is(err, windows.WSAEADDRNOTAVAIL):
+		return "address_unavailable"
+	case errors.Is(err, windows.WSAENETUNREACH):
+		return "no_route"
+	case errors.Is(err, context.DeadlineExceeded), errors.Is(err, windows.WSAETIMEDOUT):
+		return "timeout"
+	}
+	return ""
+}
+
+// A successful bind/listen does not imply outbound IPv6 is allowed. Probe
+// ::1 only during an explicit diagnostic when every IPv6 dial was denied.
+// Timeouts and unrelated errors are not evidence of a local policy failure.
+func ipv6LoopbackDenied(parent context.Context) bool {
+	ctx, cancel := context.WithTimeout(parent, 500*time.Millisecond)
+	defer cancel()
+	lc := net.ListenConfig{}
+	listener, err := lc.Listen(ctx, "tcp6", "[::1]:0")
+	if err != nil {
+		return false
+	}
+	defer listener.Close()
+	dialer := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.IPv6loopback}}
+	conn, err := dialer.DialContext(ctx, "tcp6", listener.Addr().String())
+	if err != nil {
+		return errors.Is(err, windows.WSAEACCES)
+	}
+	_ = conn.Close()
+	return false
 }

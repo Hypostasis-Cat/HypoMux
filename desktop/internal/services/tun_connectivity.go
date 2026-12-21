@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	xproxy "golang.org/x/net/proxy"
 )
 
@@ -193,7 +194,7 @@ func probeTUNConnectivityThroughChannels(
 // policy working, not a broken tunnel, so it must not raise a connectivity
 // notice on every watchdog cycle. The aggregation and DNS checks still apply.
 func discountRejectedTUNDataPath(report tunConnectivityReport, err error, defaultOutbound string) (tunConnectivityReport, error) {
-	if err == nil || strings.TrimSpace(defaultOutbound) != OutboundReject {
+	if err == nil || strings.TrimSpace(defaultOutbound) != routing.OutboundReject {
 		return report, err
 	}
 	checks := append([]tunConnectivityCheck(nil), report.Checks...)

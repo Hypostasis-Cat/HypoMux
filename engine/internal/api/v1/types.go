@@ -125,6 +125,7 @@ func NewHelloResult(
 				"adaptive_health",
 				"managed_tun_lifecycle",
 				"dynamic_nic_channels",
+				"sparse_nic_channels",
 			},
 		},
 		OS:        runtime.GOOS,
@@ -142,10 +143,11 @@ type HealthResult struct {
 }
 
 type StatusResult struct {
-	Engine       engineRuntime.Snapshot `json:"engine"`
-	HostUptimeMS int64                  `json:"host_uptime_ms"`
-	Proxy        *ProxyStatus           `json:"proxy,omitempty"`
-	Tun          *tun.Status            `json:"tun,omitempty"`
+	CleanupPending bool                   `json:"cleanup_pending,omitempty"`
+	Engine         engineRuntime.Snapshot `json:"engine"`
+	HostUptimeMS   int64                  `json:"host_uptime_ms"`
+	Proxy          *ProxyStatus           `json:"proxy,omitempty"`
+	Tun            *tun.Status            `json:"tun,omitempty"`
 }
 
 type ProxyStatus struct {
@@ -178,6 +180,7 @@ func (p DiagnosticRunParams) Config() diagnostic.Config {
 }
 
 type EngineStartParams struct {
+	SparseNICChannels     bool                         `json:"sparse_nic_channels,omitempty"`
 	SteamCDNEnabled       bool                         `json:"steam_cdn_enabled,omitempty"`
 	Mode                  string                       `json:"mode"`
 	ListenHost            string                       `json:"listen_host"`
@@ -219,6 +222,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 	// them: proxy.normalizeConfig owns the nil -> true default, and duplicating
 	// it here is how the two would drift apart.
 	return proxy.Config{
+		SparseNICChannels:     p.SparseNICChannels,
 		SteamCDNEnabled:       p.SteamCDNEnabled,
 		ListenHost:            p.ListenHost,
 		SOCKSPort:             p.SOCKSPort,
@@ -237,6 +241,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 
 type EngineStartResult struct {
 	State     engineRuntime.Snapshot `json:"state"`
+	StartedAt time.Time              `json:"started_at"`
 	Mode      string                 `json:"mode"`
 	Endpoints proxy.Endpoints        `json:"endpoints"`
 }

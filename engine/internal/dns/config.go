@@ -259,7 +259,17 @@ func Endpoints(policy string) []Endpoint {
 		}
 		return result
 	}
-	return append([]Endpoint(nil), providerEndpoints[policy]...)
+	endpoints := append([]Endpoint(nil), providerEndpoints[policy]...)
+	// Preserve the provider mix and time budgets in auto mode. When AliDNS
+	// is explicitly selected, keep both addresses for each supported family
+	// (https://alidns.com/). They use the same verified hostname.
+	if policy == PolicyAliDNS {
+		endpoints = append(endpoints,
+			Endpoint{IP: "223.6.6.6", Host: "dns.alidns.com", Path: "/dns-query"},
+			Endpoint{IP: "2400:3200:baba::1", Host: "dns.alidns.com", Path: "/dns-query"},
+		)
+	}
+	return endpoints
 }
 
 func ConfigEndpoints(config Config) []Endpoint {

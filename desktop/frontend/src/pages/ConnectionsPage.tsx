@@ -1,42 +1,14 @@
-import {
-  Badge,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  Dropdown,
-  Menu,
-  MenuGroup,
-  MenuGroupHeader,
-  MenuItem,
-  MenuList,
-  MenuPopover,
-  MessageBar,
-  MessageBarBody,
-  Option,
-  SearchBox,
-  Spinner,
-  Switch,
-  useRestoreFocusTarget,
-} from "@fluentui/react-components";
-import {
-  AppsListDetail24Regular,
-  ChevronRight16Regular,
-  Add20Regular,
-  ArrowDownload20Regular,
-  ArrowSync20Regular,
-  ArrowUpload20Regular,
-  Dismiss16Regular,
-  Filter20Regular,
-  Globe20Regular,
-  PlugConnected20Regular,
-} from "@fluentui/react-icons";
+import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
+import { Button, Chip, Dropdown, Modal, SearchField, Spinner, Tooltip } from "@heroui/react";
+import { Toggle } from "../components/ui/Toggle";
+import { IconAction } from "../components/ui/IconAction";
+import { Notice } from "../components/ui/Notice";
+import { Choice } from "../components/ui/Choice";
+import { AppWindow, ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Cloud, Gamepad2, Globe, ListFilter, ListTree, MessagesSquare, Plug, Plus, RefreshCw, Terminal, X } from "lucide-react";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { GlassSurface } from "../components/material/GlassSurface";
 import { VirtualRows, type VirtualRow } from "../components/VirtualRows";
+import { EgressIcon } from "../components/EgressIcon";
+import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
@@ -47,7 +19,7 @@ import {
   type ConnectionView,
   type RoutingBatchPreview,
   type RoutingRule,
-  type RoutingSnapshot,
+  type RoutingDraft,
   withServiceTimeout,
 } from "../platform/services";
 import { startSerialPoll } from "../platform/serialPoll";
@@ -63,7 +35,7 @@ import {
   type ConnectionSortKey,
 } from "./connectionSort";
 import { routingRuleIdentity } from "./routingBatch";
-import { routingApplyState } from "./routingEffect";
+import { routingFeedback } from "./routingEffect";
 
 type QuickRuleMatchType = "process" | "domain" | "ip";
 
@@ -93,7 +65,7 @@ export const connectionRuleCandidates = (connection: ConnectionView): QuickRuleC
 
 export const preferredConnectionRuleOutbound = (
   connection: ConnectionView,
-  outbounds: RoutingSnapshot["outbounds"],
+  outbounds: RoutingDraft["outbounds"],
 ) => {
   const available = outbounds ?? [];
   if (available.some((outbound) => outbound.id === connection.outbound)) return connection.outbound;
@@ -160,11 +132,24 @@ function ConnectionDuration({ startedAt }: { startedAt: string }) {
   return <strong ref={ref}>{formatDuration(startedAt, now)}</strong>;
 }
 
+// Render bundled symbols without requesting any executable or file-system resource.
+function ProcessMark({ name }: { name?: string }) {
+  const stem = name?.trim().replace(/\.exe$/i, "").toLowerCase() ?? "";
+  const Icon = /^(msedge|chrome|firefox|brave|opera|vivaldi)$/.test(stem) ? Globe
+    : /^(cs2|steam|steamwebhelper|epicgameslauncher|xbox)$/.test(stem) ? Gamepad2
+    : /^(discord|slack|telegram|wechat|weixin|teams|ms-teams)$/.test(stem) ? MessagesSquare
+    : /^(onedrive|dropbox|googledrivefs)$/.test(stem) ? Cloud
+    : /^(powershell|cmd|pwsh|windowsterminal|ssh)$/.test(stem) ? Terminal : AppWindow;
+  return <span className="connection-process-icon" aria-hidden="true"><Icon size={18} /></span>;
+}
+
 export function ConnectionsPage({
+  onShowHome,
   initialAdapter = "",
   adapterRevision = 0,
   adapterRuntime = [],
 }: {
+  onShowHome?: () => void;
   initialAdapter?: string;
   adapterRevision?: number;
   adapterRuntime?: readonly HomeAdapter[];
@@ -186,23 +171,24 @@ export function ConnectionsPage({
   const [sort, setSort] = useState<ConnectionSort>({ key: "duration", direction: "descending" });
   const [contextMenu, setContextMenu] = useState<ConnectionContextMenu | null>(null);
   const [quickRule, setQuickRule] = useState<QuickRuleSelection | null>(null);
-  // Retain the content during Fluent's exit animation to avoid a collapsing dialog.
+  // Retain the content during the modal exit animation to avoid a collapsing dialog.
   const [quickRuleOpen, setQuickRuleOpen] = useState(false);
-  const [quickRuleSnapshot, setQuickRuleSnapshot] = useState<RoutingSnapshot>({
+  const [quickRuleSnapshot, setQuickRuleSnapshot] = useState<RoutingDraft>({
     rules: [],
     outbounds: [],
-    restart_required: false,
   });
   const [quickRuleOutbound, setQuickRuleOutbound] = useState("");
   const [quickRulePreview, setQuickRulePreview] = useState<RoutingBatchPreview | null>(null);
   const [quickRuleLoading, setQuickRuleLoading] = useState(false);
   const [quickRuleSaving, setQuickRuleSaving] = useState(false);
   const [quickRuleSaveError, setQuickRuleSaveError] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  useListShortcuts(pageActive, searchRef);
   const requestActive = useRef(false);
   const connectionListRef = useRef<HTMLDivElement>(null);
   const contextMenuTargetRef = useRef<HTMLSpanElement>(null);
   const contextMenuOriginRef = useRef<HTMLElement | null>(null);
-  const restoreFocusTarget = useRestoreFocusTarget();
+
   const sortStatusId = useId();
   const quickRuleRequest = useRef(0);
   const pendingScrollTop = useRef<number | null>(null);
@@ -297,7 +283,12 @@ export function ConnectionsPage({
     [adapterRuntime, filtered, groupedByAdapter],
   );
 
-  const processGroups = useMemo(() => groupConnectionsByProcess(filtered, sort), [filtered, sort]);
+  // An exact adapter filter already limits the list to one adapter. Reuse
+  // these groups when only the adapter's live throughput changes.
+  const processGroups = useMemo(
+    () => groupProcesses ? groupConnectionsByProcess(filtered, sort) : [],
+    [filtered, groupProcesses, sort],
+  );
   const toggleProcess = (key: string) => setExpandedProcesses((previous) => {
     const next = new Set(previous);
     if (next.has(key)) next.delete(key);
@@ -305,17 +296,14 @@ export function ConnectionsPage({
     return next;
   });
 
-  const policy = (connection: ConnectionView) => {
+  const policyName = (connection: ConnectionView) => {
     if (connection.outbound === "direct") {
-      return { label: text("直连", "Direct"), color: "success" as const };
+      return text("直连", "Direct");
     }
     if (connection.outbound === "adapter") {
-      return {
-        label: text(`单网卡分流 · ${connection.outbound_detail || connection.adapter || "—"}`, `Single-NIC route · ${connection.outbound_detail || connection.adapter || "—"}`),
-        color: "informative" as const,
-      };
+      return text(`单网卡分流 · ${connection.outbound_detail || connection.adapter || "—"}`, `Single-NIC route · ${connection.outbound_detail || connection.adapter || "—"}`);
     }
-    return { label: text("多网卡聚合", "Aggregated"), color: "brand" as const };
+    return text("多网卡聚合", "Aggregated");
   };
 
   const matchTypeLabel = useCallback((matchType: QuickRuleMatchType) => ({
@@ -418,9 +406,11 @@ export function ConnectionsPage({
     setQuickRuleSaveError("");
     setQuickRuleSaving(true);
     try {
-      // Preserve the order and compare the revision at commit time: AI/MCP or
-      // another editor can still write while the preview is being calculated.
+      // Preserve the order and revision across a concurrent editor's save.
       const latest = await appServices.routing.snapshot();
+      if (!latest.revision?.trim()) {
+        throw new Error(text("未能读取最新的规则版本，请重新打开分流设置。", "Unable to read the rule version. Reopen routing settings."));
+      }
       const latestRules = latest.rules ?? [];
       const preview = await appServices.routing.previewBatch(
         quickRule.matchType,
@@ -461,25 +451,16 @@ export function ConnectionsPage({
         ? latestRules.filter((rule) => routingRuleIdentity(rule.match_type, rule.value) !== identity)
         : [...latestRules];
       nextRules.push(item.rule);
-      const saved = await appServices.routing.save(nextRules, latest.match_order ?? undefined, latest.revision ?? "");
-      const applyState = routingApplyState(saved, snapshot.phase, snapshot.mode);
+      const saved = await appServices.routing.save(nextRules, latest.match_order ?? undefined, latest.revision);
+      const feedback = routingFeedback(saved, snapshot.phase, snapshot.mode, text);
       setQuickRuleOpen(false);
-      const savedRule = `${matchTypeLabel(quickRule.matchType)} ${item.rule.value} ${text("已指向", "now uses ")}${outboundLabel(quickRuleOutbound, latest.outbounds ?? [])}`;
-      const applyMessage = applyState === "hot_reloaded"
-        ? text(`${savedRule}；新连接立即生效。`, `${savedRule}; new connections take effect immediately.`)
-        : applyState === "restart_required"
-          ? saved.restart_reason === "enable_fakeip"
-            ? text(`${savedRule}；请重启聚合以启用域名分流所需的 DNS 配置。`, `${savedRule}; restart aggregation to enable the DNS configuration required for domain routing.`)
-            : text(`${savedRule}；请重启聚合以完整加载这项更改。`, `${savedRule}; restart aggregation to load this change completely.`)
-          : applyState === "inactive_mode"
-            ? text(`${savedRule}；分流规则仅由 TUN 模式加载，当前系统代理流量不会切换出口。`, `${savedRule}; routing rules are loaded only in TUN mode, so current system-proxy traffic will not switch egress.`)
-            : text(`${savedRule}；将在下次启动 TUN 模式时生效。`, `${savedRule}; it will take effect the next time TUN mode starts.`);
+      const savedRule = `${matchTypeLabel(quickRule.matchType)} ${item.rule.value} → ${outboundLabel(quickRuleOutbound, latest.outbounds ?? [])}`;
       notify({
         title: item.status === "conflict"
           ? text("分流规则已更新", "Routing rule updated")
           : text("分流规则已添加", "Routing rule added"),
-        message: applyMessage,
-        intent: applyState === "hot_reloaded" ? "success" : applyState === "restart_required" ? "warning" : "info",
+        message: `${savedRule} · ${feedback.message}`,
+        intent: feedback.intent,
         dedupeKey: `connections:quick-rule-saved:${identity}`,
       });
     } catch (error) {
@@ -515,7 +496,7 @@ export function ConnectionsPage({
   );
 
   const renderConnection = (connection: ConnectionView) => {
-    const outbound = policy(connection);
+    const outbound = policyName(connection);
     const identity = connection.process || connection.domain || connection.remote_ip || connection.target;
     const identitySource = connection.process
       ? `${connection.protocol.toUpperCase()} · ${connection.client || "—"}`
@@ -526,7 +507,6 @@ export function ConnectionsPage({
           : text("未识别连接", "Unidentified connection");
     return (
       <article
-        {...restoreFocusTarget}
         className={`connection-row${contextMenu?.connection.id === connection.id ? " is-context-active" : ""}`}
         key={connection.id}
         tabIndex={0}
@@ -547,7 +527,7 @@ export function ConnectionsPage({
         }}
       >
         <div className="connection-process">
-          <span className="connection-process-icon"><AppsListDetail24Regular /></span>
+          <ProcessMark name={connection.process} />
           <span>
             <strong>{identity || text("未识别连接", "Unidentified connection")}</strong>
             <small>{identitySource}</small>
@@ -558,14 +538,14 @@ export function ConnectionsPage({
           <small>{connection.remote_ip && connection.domain ? `${connection.remote_ip}:${connection.remote_port || ""}` : connection.target || "—"}</small>
         </div>
         <div className="connection-policy">
-          <Badge appearance="tint" color={outbound.color}>{outbound.label}</Badge>
+          <span className="connection-egress"><EgressIcon outbound={connection.outbound} /><strong title={outbound}>{outbound}</strong></span>
           <small>{connection.adapter
             ? text(`实际出口：${connection.adapter}`, `Actual egress: ${connection.adapter}`)
             : text("出口待建立", "Egress pending")}</small>
         </div>
         <div className="connection-traffic">
-          <span><ArrowUpload20Regular /> {formatBytes(connection.bytes_up)}</span>
-          <span><ArrowDownload20Regular /> {formatBytes(connection.bytes_down)}</span>
+          <span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(connection.bytes_up)}</span>
+          <span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(connection.bytes_down)}</span>
         </div>
         <div className="connection-duration">
           <ConnectionDuration startedAt={connection.started_at} />
@@ -585,25 +565,31 @@ export function ConnectionsPage({
     const key = `${scope}/${group.key}`;
     const expanded = expandedProcesses.has(key);
     const targets = new Set(group.connections.map((connection) => connection.domain || connection.remote_ip || connection.target));
-    const policies = new Set(group.connections.map((connection) => policy(connection).label));
+    const policies = new Set(group.connections.map(policyName));
     const adapters = [...new Set(group.connections.map((connection) => connection.adapter).filter(Boolean))];
-    const outbound = policy(group.summary);
+    const outbound = policyName(group.summary);
     return [{ key: `process:${key}`, estimate: 73, render: () => (
       <section className={`connection-process-group${expanded ? " is-expanded" : ""}`} key={group.key}>
-        <button type="button" className="connection-row connection-group-toggle"
+        <Button variant="ghost" className="plain connection-row connection-group-toggle"
           aria-expanded={expanded}
           aria-label={text(`${expanded ? "收起" : "展开"} ${group.summary.process} 的 ${group.connections.length} 条连接`, `${expanded ? "Collapse" : "Expand"} ${group.summary.process}, ${group.connections.length} connections`)}
-          onClick={() => toggleProcess(key)}>
+          onPress={() => toggleProcess(key)}>
           <span className="connection-process">
-            <ChevronRight16Regular className="connection-group-chevron" />
-            <span className="connection-process-icon"><AppsListDetail24Regular /></span>
+            <ChevronRight size={15} className="connection-group-chevron" />
+            <ProcessMark name={group.summary.process} />
             <span><strong title={group.summary.process}>{group.summary.process}</strong><small>{text(`${group.connections.length} 条连接 · ${expanded ? "点击收起" : "点击展开"}`, `${group.connections.length} connections · ${expanded ? "Collapse" : "Expand"}`)}</small></span>
           </span>
           <span className="connection-destination"><strong>{text(`${targets.size} 个目标`, `${targets.size} destinations`)}</strong><small>{[...new Set(group.connections.map((connection) => connection.protocol.toUpperCase()))].join(" / ")}</small></span>
-          <span className="connection-policy"><Badge appearance="tint" color={policies.size === 1 ? outbound.color : "informative"}>{policies.size === 1 ? outbound.label : text(`${policies.size} 种出口策略`, `${policies.size} egress policies`)}</Badge><small title={adapters.join(" / ")}>{adapters.join(" / ") || text("出口待建立", "Egress pending")}</small></span>
-          <span className="connection-traffic"><span><ArrowUpload20Regular /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDownload20Regular /> {formatBytes(group.summary.bytes_down)}</span></span>
+          <span className="connection-policy">
+            <span className="connection-egress">
+              <EgressIcon outbound={policies.size === 1 ? group.summary.outbound : "mixed"} />
+              <strong>{policies.size === 1 ? outbound : text(`${policies.size} 种出口策略`, `${policies.size} egress policies`)}</strong>
+            </span>
+            <small title={adapters.join(" / ")}>{adapters.join(" / ") || text("出口待建立", "Egress pending")}</small>
+          </span>
+          <span className="connection-traffic"><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
           <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} /><small>{text("最长连接", "Longest")}</small></span>
-        </button>
+        </Button>
       </section>
     ) }, ...expanded ? connectionRows(group.connections, key, true) : []];
   });
@@ -611,83 +597,79 @@ export function ConnectionsPage({
   const rows: VirtualRow[] = groupedByAdapter ? groups.flatMap(group => [{
     key: `adapter:${group.adapter}`, estimate: 38,
     render: () => <div className="connection-adapter-heading">
-      <span><PlugConnected20Regular /><strong>{group.adapter || text("出口待分配", "Egress pending")}</strong><small>{text(`${group.connections.length} 条连接`, `${group.connections.length} connection(s)`)}</small></span>
-      <span className="connection-adapter-speed"><span><ArrowDownload20Regular /> {formatBytes(Math.round(group.downloadBPS))}/s</span><span><ArrowUpload20Regular /> {formatBytes(Math.round(group.uploadBPS))}/s</span></span>
+      <span className="connection-adapter-name">
+        <Plug size={17} aria-hidden="true" />
+        <strong title={group.adapter}>{group.adapter || text("出口待分配", "Egress pending")}</strong>
+        <small>{text(`${group.connections.length} 条连接`, group.connections.length === 1 ? "1 connection" : `${group.connections.length} connections`)}</small>
+      </span>
+      <span className="connection-adapter-speed"><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(Math.round(group.downloadBPS))}/s</span><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(Math.round(group.uploadBPS))}/s</span></span>
     </div>,
-  }, ...groupProcesses ? processRows(groupConnectionsByProcess(group.connections, sort), group.adapter) : connectionRows(group.connections, group.adapter)])
+  }, ...groupProcesses ? processRows(processGroups, group.adapter) : connectionRows(group.connections, group.adapter)])
     : groupProcesses ? processRows(processGroups) : connectionRows(filtered);
 
   return (
     <main className="connections-page">
       <PageHeader
-        kicker={text("当前加速会话的实时网络流", "Live network flows in this acceleration session")}
         title={text("活动连接", "Active connections")}
         description={text(
           "按进程查看目标域名、远端 IP、实际出口网卡、分流策略与会话流量。",
           "Inspect destination domains, remote IPs, actual egress adapters, routing policy, and session traffic by process.",
         )}
         actions={<div className="connections-heading-actions">
-          <SearchBox
-            aria-label={text("搜索活动连接", "Search active connections")}
-            dismiss={{ "aria-label": text("清空搜索", "Clear search") }}
+          <SearchField className="hm-search" aria-label={text("搜索活动连接", "Search active connections")} value={query} onChange={input => setQuery(input)}>
+            <SearchField.Group>
+              <SearchField.SearchIcon />
+              <SearchField.Input
+            ref={searchRef}
+            aria-keyshortcuts="Control+f"
+            title={text("搜索进程、域名、IP 或网卡 (Ctrl+F)", "Search process, domain, IP, or adapter (Ctrl+F)")}
             autoComplete="off"
             spellCheck={false}
-            value={query}
-            placeholder={text("搜索进程、域名、IP 或网卡", "Search process, domain, IP, or adapter")}
-            onChange={(_, data) => setQuery(data.value)}
-          />
-          <Switch
-            checked={live}
-            label={text("实时刷新", "Live")}
-            onChange={(_, data) => setLive(data.checked)}
-          />
-          <Button
-            appearance="secondary"
-            icon={refreshing ? <Spinner size="tiny" /> : <ArrowSync20Regular />}
-            disabled={refreshing}
-            onClick={() => void load(true)}
-          >
-            {text("刷新", "Refresh")}
-          </Button>
+            placeholder={text("搜索进程、域名、IP 或网卡", "Search process, domain, IP, or adapter")} />
+              <SearchField.ClearButton aria-label={text("清空搜索", "Clear search")} />
+            </SearchField.Group>
+          </SearchField>
+          <Toggle checked={live} label={text("实时刷新", "Live")} onChange={checked => setLive(checked)}>{text("实时刷新", "Live")}</Toggle>
+          <IconAction isDisabled={refreshing} onPress={() => void load(true)} label={text("刷新", "Refresh")} variant="ghost">{refreshing ? <Spinner aria-hidden="true" size="sm" /> : <RefreshCw size={17} />}</IconAction>
         </div>}
       />
 
-      <GlassSurface className="connection-summary" tone="secondary">
-        {preview && <Badge appearance="tint" color="warning">{text("预览 · 示例数据", "Preview · Sample data")}</Badge>}
-        <span>
-          <Badge key={!hasSnapshot ? "unknown" : engineRunning ? "running" : "stopped"} className="motion-status-swap" appearance="tint" color={loadError ? "warning" : engineRunning ? "success" : "informative"}>
+      <Panel className="connection-summary">
+        {preview && <span className="preview-sample">{text("预览 · 示例数据", "Preview · Sample data")}</span>}
+        <span key={!hasSnapshot ? "unknown" : engineRunning ? "running" : "stopped"}
+          className="connection-engine-state motion-status-swap" data-state={loadError ? "warning" : engineRunning ? "running" : "idle"}>
             {!hasSnapshot ? text("引擎状态未知", "Engine status unknown") : engineRunning ? text("聚合运行中", "Engine running") : text("聚合未运行", "Engine stopped")}
-          </Badge>
         </span>
-        <span><PlugConnected20Regular /> <strong>{hasSnapshot ? snapshot.connections.length : "—"}</strong> {text("条活动连接", "active")}</span>
-        <span><ArrowUpload20Regular /> <strong>{hasSnapshot ? formatBytes(totals.up) : "—"}</strong> {text("上传", "uploaded")}</span>
-        <span><ArrowDownload20Regular /> <strong>{hasSnapshot ? formatBytes(totals.down) : "—"}</strong> {text("下载", "downloaded")}</span>
+        <span><Plug size={17} /> <strong>{hasSnapshot ? snapshot.connections.length : "—"}</strong> {text("条活动连接", "active")}</span>
+        <span><ArrowUp size={17} /> <strong>{hasSnapshot ? formatBytes(totals.up) : "—"}</strong> {text("上传", "uploaded")}</span>
+        <span><ArrowDown size={17} /> <strong>{hasSnapshot ? formatBytes(totals.down) : "—"}</strong> {text("下载", "downloaded")}</span>
         <small>{snapshot.sampled_at
           ? text(`采样于 ${new Date(snapshot.sampled_at).toLocaleTimeString("zh-CN", { hour12: false })}`, `Sampled ${new Date(snapshot.sampled_at).toLocaleTimeString("en-US")}`)
           : text("等待 Core 遥测", "Waiting for Core telemetry")}</small>
-      </GlassSurface>
+      </Panel>
 
-      {loadError && <MessageBar className="connections-load-error" intent="warning"><MessageBarBody>
+      {loadError && <Notice className="connections-load-error" intent="warning">
         {hasSnapshot
           ? text("无法刷新活动连接；下方保留最近一次成功采样，数据可能已过期。点击“刷新”重试。", "Unable to refresh connections; showing the last successful sample, which may be stale. Select Refresh to retry.")
           : text("无法读取活动连接，暂时无法确认引擎状态。点击“刷新”重试。", "Unable to load connections or confirm engine status. Select Refresh to retry.")}
-      </MessageBarBody></MessageBar>}
+      </Notice>}
 
-      <GlassSurface className={`connections-surface${loading || filtered.length === 0 ? " is-empty" : ""}`}>
+      <Panel className={`connections-surface${loading || filtered.length === 0 ? " is-empty" : ""}`}>
         <div className="connection-view-toolbar">
           <span className="connection-view-result">
-            <Filter20Regular />
+            <ListFilter size={17} />
             <span>{text(`显示 ${filtered.length} / ${snapshot.connections.length}`, `Showing ${filtered.length} of ${snapshot.connections.length}`)}</span>
             <span id={sortStatusId} className="connection-sort-summary" role="status" aria-live="polite">
               {sortSummary}
-              <span aria-hidden="true">{sort.direction === "ascending" ? "↑" : "↓"}</span>
+              {sort.direction === "ascending" ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
             </span>
           </span>
           <div className="connection-view-controls">
-            <Switch checked={groupProcesses} label={text("合并同名进程", "Group by process")}
-              onChange={(_, data) => setGroupProcesses(data.checked)} />
-            {groupProcesses && filtered.length > 0 && <Button size="small" appearance="subtle"
-              onClick={() => setExpandedProcesses(new Set())}>{text("全部收起", "Collapse all")}</Button>}
+            <Toggle
+              checked={groupProcesses}
+              label={text("合并同名进程", "Group by process")}
+              onChange={checked => setGroupProcesses(checked)}>{text("合并同名进程", "Group by process")}</Toggle>
+            {groupProcesses && expandedProcesses.size > 0 && filtered.length > 0 && <Button size="sm" onPress={() => setExpandedProcesses(new Set())} variant="ghost">{text("全部收起", "Collapse all")}</Button>}
             {groupedByAdapter && (
               <div
                 className="connection-adapter-filter"
@@ -695,41 +677,27 @@ export function ConnectionsPage({
                 aria-label={text("适配器筛选", "Adapter filter")}
               >
                 <span>{text("适配器", "Adapter")}</span>
-                <Badge appearance="tint" color="brand" title={adapterFilter}>{adapterFilter}</Badge>
+                <Chip color="accent" variant="soft" size="sm"><span title={adapterFilter}>{adapterFilter}</span></Chip>
                 <Button
-                  appearance="subtle"
-                  size="small"
-                  icon={<Dismiss16Regular />}
+                  size="sm"
                   aria-label={text(`清除适配器筛选 ${adapterFilter}`, `Clear adapter filter ${adapterFilter}`)}
-                  onClick={() => setAdapterFilter("")}
-                >
+                  onPress={() => setAdapterFilter("")}
+                  variant="ghost"><X size={15} />
                   {text("清除", "Clear")}
                 </Button>
               </div>
             )}
-            <label>
+            <div className="egress-filter">
               <span>{text("出口策略", "Egress")}</span>
-              <Dropdown
-                size="small"
-                positioning={{ position: "below", align: "end", pinned: true, strategy: "fixed", offset: 4 }}
-                aria-label={text("按出口策略筛选", "Filter by egress policy")}
-                value={{
-                  all: text("全部出口", "All egress"),
-                  aggregation: text("多网卡聚合", "Aggregated"),
-                  direct: text("直连", "Direct"),
-                  adapter: text("单网卡分流", "Single-NIC routing"),
-                }[outboundFilter]}
-                selectedOptions={[outboundFilter]}
-                onOptionSelect={(_, data) => data.optionValue && setOutboundFilter(data.optionValue as ConnectionOutboundFilter)}
-              >
-                <Option value="all">{text("全部出口", "All egress")}</Option>
-                <Option value="aggregation">{text("多网卡聚合", "Aggregated")}</Option>
-                <Option value="direct">{text("直连", "Direct")}</Option>
-                {hasSingleAdapterRouting && (
-                  <Option value="adapter">{text("单网卡分流", "Single-NIC routing")}</Option>
-                )}
-              </Dropdown>
-            </label>
+              <Choice label={text("按出口策略筛选", "Filter by egress policy")} value={outboundFilter}
+                onChange={filter => setOutboundFilter(filter as ConnectionOutboundFilter)}
+                items={[
+                  { id: "all", label: text("全部出口", "All egress") },
+                  { id: "aggregation", label: text("多网卡聚合", "Aggregated") },
+                  { id: "direct", label: text("直连", "Direct") },
+                  ...(hasSingleAdapterRouting ? [{ id: "adapter", label: text("单网卡分流", "Single-NIC routing") }] : []),
+                ]} />
+            </div>
           </div>
         </div>
         <div className="connection-table-head" role="group" aria-label={text("连接排序", "Sort connections")}>
@@ -744,45 +712,47 @@ export function ConnectionsPage({
             );
             return (
               <span key={column.key}>
-                <button
-                  type="button"
-                  className={`connection-sort-button${direction ? " is-active" : ""}`}
+                <Tooltip delay={400}>
+                <Button variant="ghost"
+                  className={`plain connection-sort-button${direction ? " is-active" : ""}`}
                   aria-label={text(`按${column.label}排序`, `Sort by ${column.label}`)}
                   aria-pressed={Boolean(direction)}
                   aria-describedby={direction ? sortStatusId : undefined}
-                  title={sortAction}
-                  onClick={() => setSort({ key: column.key, direction: nextDirection })}
+                  onPress={() => setSort({ key: column.key, direction: nextDirection })}
                 >
                   <span>{column.label}</span>
                   <span
                     className={`connection-sort-indicator${direction ? ` is-${direction}` : " is-idle"}`}
                     aria-hidden="true"
                   >
-                    {direction ? "↑" : "↕"}
+                    {direction ? <ArrowUp size={14} /> : <ArrowUpDown size={14} />}
                   </span>
-                </button>
+                </Button>
+                <Tooltip.Content>{sortAction}</Tooltip.Content>
+                </Tooltip>
               </span>
             );
           })}
         </div>
-        <div {...restoreFocusTarget} ref={connectionListRef} className="connection-list" role="region" aria-label={text("活动连接列表", "Active connections list")} tabIndex={0}>
+        <div ref={connectionListRef} className="connection-list" role="region" aria-label={text("活动连接列表", "Active connections list")} tabIndex={0}>
           {loading ? (
-            <div key="connections-loading" className="connections-empty motion-state-content"><Spinner label={text("正在读取实时连接", "Loading live connections")} /></div>
+            <div key="connections-loading" className="connections-empty motion-state-content"><span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在读取实时连接", "Loading live connections")}</span></div>
           ) : !hasSnapshot ? (
             <div key="connections-unavailable" className="connections-empty motion-state-content">
-              <AppsListDetail24Regular />
+              <ListTree size={22} />
               <strong>{text("活动连接暂不可用", "Active connections unavailable")}</strong>
               <span>{text("请刷新重试；读取失败不代表引擎已停止。", "Refresh to retry; a failed read does not mean the engine has stopped.")}</span>
             </div>
           ) : !engineRunning ? (
             <div key="connections-stopped" className="connections-empty motion-state-content">
-              <AppsListDetail24Regular />
+              <ListTree size={22} />
               <strong>{text("聚合引擎尚未运行", "The aggregation engine is not running")}</strong>
               <span>{text("启动聚合后，这里会实时显示本次会话正在处理的连接。", "Start aggregation to see the connections handled in this session.")}</span>
+              {onShowHome && <Button onPress={onShowHome} variant="secondary" size="sm">{text("前往聚合", "Go to Aggregate")}</Button>}
             </div>
           ) : filtered.length === 0 ? (
             <div key={hasViewFilter ? "connections-no-match" : "connections-idle"} className="connections-empty motion-state-content">
-              <Globe20Regular />
+              <Globe size={17} />
               <strong>{hasViewFilter ? text("没有符合当前筛选的连接", "No connections match the current filters") : text("当前没有活动连接", "No active connections")}</strong>
               <span>{hasViewFilter
                 ? text("可以更换出口策略或清空搜索内容。", "Choose another egress policy or clear the search query.")
@@ -790,7 +760,7 @@ export function ConnectionsPage({
             </div>
           ) : <VirtualRows rows={rows} scrollRef={connectionListRef} />}
         </div>
-      </GlassSurface>
+      </Panel>
 
       <span
         ref={contextMenuTargetRef}
@@ -798,120 +768,99 @@ export function ConnectionsPage({
         style={{ left: contextMenu?.x ?? 0, top: contextMenu?.y ?? 0 }}
         aria-hidden="true"
       />
-      <Menu
-        open={Boolean(contextMenu)}
-        onOpenChange={(_, data) => {
-          if (!data.open) {
-            setContextMenu(null);
-            if (data.keyboard && !contextMenuOriginRef.current?.isConnected) {
-              connectionListRef.current?.focus({ preventScroll: true });
-            }
-          }
-        }}
-        positioning={{ target: contextMenuTargetRef.current, position: "below", align: "start", strategy: "fixed", offset: 4 }}
-      >
-        <MenuPopover className="connection-rule-menu glass-surface" data-tone="primary">
-          <MenuList>
-            <MenuGroup>
-            <MenuGroupHeader className="connection-rule-menu-heading">
-              {text("快速添加分流规则", "Quick add routing rule")}
-            </MenuGroupHeader>
-            {(contextMenu ? connectionRuleCandidates(contextMenu.connection) : []).map((candidate) => (
-              <MenuItem
-                key={candidate.matchType}
-                icon={candidate.matchType === "process"
-                  ? <AppsListDetail24Regular />
-                  : candidate.matchType === "domain"
-                    ? <Globe20Regular />
-                    : <PlugConnected20Regular />}
-                onClick={() => contextMenu && void openQuickRule(candidate, contextMenu.connection)}
-              >
-                <span className="connection-rule-menu-item">
-                  <span>{text(`按${matchTypeLabel(candidate.matchType)}添加`, `Add by ${matchTypeLabel(candidate.matchType).toLocaleLowerCase()}`)}</span>
-                  <small title={candidate.value}>{candidate.value}</small>
-                </span>
-              </MenuItem>
-            ))}
-            </MenuGroup>
-          </MenuList>
-        </MenuPopover>
-      </Menu>
+      {contextMenu && <Dropdown.Popover isOpen triggerRef={contextMenuTargetRef} placement="bottom start" offset={4}
+        className="connection-rule-menu"
+        onOpenChange={open => {
+          if (open) return;
+          setContextMenu(null);
+          // The flow can disappear from the virtual list during a refresh.
+          const origin = contextMenuOriginRef.current;
+          if (!origin?.isConnected) connectionListRef.current?.focus({ preventScroll: true });
+        }}>
+        <div className="connection-rule-menu-heading">{text("快速添加分流规则", "Quick add routing rule")}</div>
+        <Dropdown.Menu autoFocus="first" aria-label={text("快速添加分流规则", "Quick add routing rule")}>
+          {connectionRuleCandidates(contextMenu.connection).map(candidate => (
+            <Dropdown.Item key={candidate.matchType} id={candidate.matchType} textValue={candidate.value}
+              onAction={() => void openQuickRule(candidate, contextMenu.connection)}>
+              {candidate.matchType === "process" ? <ListTree size={17} /> :
+                candidate.matchType === "domain" ? <Globe size={17} /> : <Plug size={17} />}
+              <span className="connection-rule-menu-item">
+                <span>{text(`按${matchTypeLabel(candidate.matchType)}添加`, `Add by ${matchTypeLabel(candidate.matchType).toLocaleLowerCase()}`)}</span>
+                <small title={candidate.value}>{candidate.value}</small>
+              </span>
+            </Dropdown.Item>
+          ))}
+        </Dropdown.Menu>
+      </Dropdown.Popover>}
 
-      <Dialog
-        open={quickRuleOpen}
-        onOpenChange={(_, data) => {
-          if (!data.open && !quickRuleSaving) {
+      <DialogBackdrop
+        isOpen={quickRuleOpen}
+        onOpenChange={open => {
+          if (!open && !quickRuleSaving) {
             quickRuleRequest.current += 1;
             setQuickRuleOpen(false);
           }
-        }}
-      >
-        <DialogSurface className="routing-batch-dialog quick-rule-dialog glass-surface" data-tone="primary">
-          <DialogBody>
-            <DialogTitle className="routing-batch-title">{text("添加分流规则", "Add routing rule")}</DialogTitle>
-            <DialogContent>
-              {quickRuleSaveError && <MessageBar intent="error"><MessageBarBody>{quickRuleSaveError}</MessageBarBody></MessageBar>}
+        }}>
+        <Modal.Container size="lg" placement="center">
+          <Modal.Dialog className="routing-batch-dialog quick-rule-dialog">
+
+            <Modal.Header><Modal.Heading className="routing-batch-title">{text("添加分流规则", "Add routing rule")}</Modal.Heading></Modal.Header>
+            <Modal.Body>
+              {quickRuleSaveError && <Notice intent="error">{quickRuleSaveError}</Notice>}
               {quickRule && (
                 <>
                   <div className="quick-rule-summary">
-                    <Badge appearance="tint" color="brand">{matchTypeLabel(quickRule.matchType)}</Badge>
+                    <Chip color="accent" variant="soft" size="sm">{matchTypeLabel(quickRule.matchType)}</Chip>
                     <strong title={quickRule.value}>{quickRule.value}</strong>
                     <small>{text("来自当前活动连接", "From the active connection")}</small>
                   </div>
-                  <label className="quick-rule-field">
-                    <span>{text("出口策略", "Egress policy")}</span>
-                    <Dropdown
-                      value={outboundLabel(quickRuleOutbound)}
-                      selectedOptions={quickRuleOutbound ? [quickRuleOutbound] : []}
-                      disabled={quickRuleLoading || quickRuleSaving}
-                      onOptionSelect={(_, data) => data.optionValue && changeQuickRuleOutbound(data.optionValue)}
-                    >
-                      {(quickRuleSnapshot.outbounds ?? []).map((outbound) => (
-                        <Option key={outbound.id} value={outbound.id}>{outboundLabel(outbound.id)}</Option>
-                      ))}
-                    </Dropdown>
-                  </label>
+                  <Choice className="quick-rule-field" label={text("出口策略", "Egress policy")} caption={text("出口策略", "Egress policy")}
+                    value={quickRuleOutbound} disabled={quickRuleLoading || quickRuleSaving}
+                    items={(quickRuleSnapshot.outbounds ?? []).map(({ id }) => ({ id, label: outboundLabel(id) }))}
+                    onChange={changeQuickRuleOutbound} />
                   {quickRuleLoading ? (
-                    <div className="quick-rule-status"><Spinner size="tiny" label={text("正在检查规则", "Checking rule")} /></div>
+                    <div className="quick-rule-status"><span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在检查规则", "Checking rule")}</span></div>
                   ) : quickRulePreview?.conflict_count ? (
-                    <MessageBar intent="warning">
-                      <MessageBarBody>{text(
+                    <Notice intent="warning">
+                      {text(
                         `已有相同${matchTypeLabel(quickRule.matchType)}规则指向${outboundLabel(quickRulePreview.items?.[0]?.existing_outbound ?? "")}；保存时只更新这一条。`,
                         `An identical ${matchTypeLabel(quickRule.matchType).toLocaleLowerCase()} rule currently uses ${outboundLabel(quickRulePreview.items?.[0]?.existing_outbound ?? "")}; only that rule will be updated.`,
-                      )}</MessageBarBody>
-                    </MessageBar>
+                      )}
+                    </Notice>
                   ) : quickRulePreview?.duplicate_count ? (
-                    <MessageBar intent="info">
-                      <MessageBarBody>{text("这条规则和出口已经存在，不会重复添加。", "This rule and egress already exist; no duplicate will be added.")}</MessageBarBody>
-                    </MessageBar>
+                    <Notice intent="info">
+                      {text("这条规则和出口已经存在，不会重复添加。", "This rule and egress already exist; no duplicate will be added.")}
+                    </Notice>
                   ) : quickRulePreview?.invalid_count ? (
-                    <MessageBar intent="error"><MessageBarBody>{quickRulePreview.items?.[0]?.message}</MessageBarBody></MessageBar>
+                    <Notice intent="error">{quickRulePreview.items?.[0]?.message}</Notice>
                   ) : (
                     <small className="routing-batch-helper">{text(
-                      "保存后自动热更新；已有连接保持当前路径，新连接使用新规则。",
-                      "Rules hot-reload after saving; existing connections keep their path and new connections use the new rule.",
+                      "TUN 加载更改后，新规则只影响新连接。",
+                      "Once loaded by TUN, the change applies to new connections.",
                     )}</small>
                   )}
                 </>
               )}
-            </DialogContent>
-            <DialogActions className="routing-batch-actions">
-              <Button disabled={quickRuleSaving} onClick={() => {
+            </Modal.Body>
+            <Modal.Footer className="routing-batch-actions">
+              <Button
+                isDisabled={quickRuleSaving}
+                onPress={() => {
                 quickRuleRequest.current += 1;
                 setQuickRuleOpen(false);
-              }}>{text("取消", "Cancel")}</Button>
+              }}
+                variant="secondary"
+                size="sm">{text("取消", "Cancel")}</Button>
               <Button
-                appearance="primary"
-                icon={quickRuleSaving ? <Spinner size="tiny" /> : <Add20Regular />}
-                disabled={quickRuleLoading || quickRuleSaving || !quickRuleOutbound || Boolean(quickRulePreview?.invalid_count || quickRulePreview?.duplicate_count)}
-                onClick={() => void saveQuickRule()}
-              >
+                isDisabled={quickRuleLoading || quickRuleSaving || !quickRuleOutbound || Boolean(quickRulePreview?.invalid_count || quickRulePreview?.duplicate_count)}
+                onPress={() => void saveQuickRule()}
+                size="sm">{quickRuleSaving ? <Spinner aria-hidden="true" size="sm" /> : <Plus size={17} />}
                 {quickRulePreview?.conflict_count ? text("更新规则", "Update rule") : text("添加规则", "Add rule")}
               </Button>
-            </DialogActions>
-          </DialogBody>
-        </DialogSurface>
-      </Dialog>
+            </Modal.Footer>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
     </main>
   );
 }

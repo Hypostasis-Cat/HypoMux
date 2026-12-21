@@ -3,10 +3,13 @@
 package setup
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/windows"
 )
 
 func payloadDigestList(t *testing.T, dir string, contents map[string]string) string {
@@ -31,6 +34,8 @@ func payloadDigestList(t *testing.T, dir string, contents map[string]string) str
 func TestVerifyPayloadIntegrityAcceptsMatchingDigests(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
+		"hypomux-ui.exe":     "desktop-bytes",
+		"hypomux-cli.exe":    "client-bytes",
 		"hypomux-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
@@ -43,6 +48,8 @@ func TestVerifyPayloadIntegrityAcceptsMatchingDigests(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsTamperedPayload(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
+		"hypomux-ui.exe":     "desktop-bytes",
+		"hypomux-cli.exe":    "client-bytes",
 		"hypomux-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
@@ -57,6 +64,8 @@ func TestVerifyPayloadIntegrityRejectsTamperedPayload(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsMissingDigest(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
+		"hypomux-ui.exe":     "desktop-bytes",
+		"hypomux-cli.exe":    "client-bytes",
 		"hypomux-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 	})
@@ -68,6 +77,8 @@ func TestVerifyPayloadIntegrityRejectsMissingDigest(t *testing.T) {
 func TestVerifyPayloadIntegrityRejectsUnknownAndMalformedEntries(t *testing.T) {
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
+		"hypomux-ui.exe":     "desktop-bytes",
+		"hypomux-cli.exe":    "client-bytes",
 		"hypomux-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
@@ -92,6 +103,8 @@ func TestVerifyPayloadIntegrityRejectsUntrustedMachineStaging(t *testing.T) {
 	// could still be replaced between verification and the copy.
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
+		"hypomux-ui.exe":     "desktop-bytes",
+		"hypomux-cli.exe":    "client-bytes",
 		"hypomux-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
@@ -103,26 +116,41 @@ func TestVerifyPayloadIntegrityRejectsUntrustedMachineStaging(t *testing.T) {
 }
 
 func TestVerifyPayloadIntegrityRejectsLinkedPayload(t *testing.T) {
+	verifyLinkedPayload(t, os.Symlink, "linked payload")
+}
+
+func TestVerifyPayloadIntegrityRejectsHardLinkedSource(t *testing.T) {
+	verifyLinkedPayload(t, os.Link, "hard-linked")
+}
+
+func verifyLinkedPayload(t *testing.T, link func(string, string) error, reason string) {
+	t.Helper()
 	dir := t.TempDir()
 	expected := payloadDigestList(t, dir, map[string]string{
+		"hypomux-ui.exe":     "desktop-bytes",
+		"hypomux-cli.exe":    "client-bytes",
 		"hypomux-engine.exe": "engine-bytes",
 		"sing-box.exe":       "sidecar-bytes",
 		"wintun.dll":         "driver-bytes",
 	})
-	outer := t.TempDir()
-	link := filepath.Join(outer, "wintun.dll")
-	if err := os.Symlink(filepath.Join(dir, "wintun.dll"), link); err != nil {
-		t.Skipf("symlink creation unavailable: %v", err)
-	}
-	// Replace the staged name with the reparse point.
-	if err := os.Remove(filepath.Join(dir, "wintun.dll")); err != nil {
+	// The replacement has the original bytes and the target must remain
+	// readable. A dangling or cyclic link could fail for the wrong reason.
+	staged := filepath.Join(dir, "wintun.dll")
+	original := filepath.Join(t.TempDir(), "original.dll")
+	if err := os.Rename(staged, original); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(link, filepath.Join(dir, "wintun.dll")); err != nil {
+	if err := link(original, staged); err != nil {
+		if errors.Is(err, windows.ERROR_PRIVILEGE_NOT_HELD) {
+			t.Skipf("symlink creation unavailable: %v", err)
+		}
 		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(staged); err != nil || string(data) != "driver-bytes" {
+		t.Fatal(string(data), err)
 	}
 	err := verifyPayloadIntegrity(dir, expected, false)
-	if err == nil || !strings.Contains(err.Error(), "wintun.dll") {
-		t.Fatalf("linked payload accepted: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "wintun.dll") || !strings.Contains(err.Error(), reason) {
+		t.Fatalf("linked payload not rejected for %q: %v", reason, err)
 	}
 }

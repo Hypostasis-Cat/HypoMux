@@ -1,151 +1,157 @@
-import { Tooltip } from "@fluentui/react-components";
-import {
-  Chat24Regular,
-  Beaker24Regular,
-  BranchFork24Regular,
-  HeartPulse24Regular,
-  Home24Filled,
-  Home24Regular,
-  Info24Regular,
-  PlugConnected24Regular,
-  Settings24Regular,
-  Toolbox24Regular,
-} from "@fluentui/react-icons";
-import { useLayoutEffect, useRef, useState } from "react";
+import { ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
+import { Activity, Gauge, Info, Layers, LayoutGrid, Monitor, Moon, Settings2, Sun, Waypoints, type LucideIcon } from "lucide-react";
+import { m } from "motion/react";
+import { memo, useEffect, useId } from "react";
 import { useI18n } from "../../i18n/i18n";
+import { useAppearance } from "../../theme/appearance.store";
+import { springs } from "../../theme/motion";
+import { ChromeButton } from "./ChromeButton";
 
-export type AppPage = "assistant" | "tools" | "home" | "routing" | "health" | "connections" | "settings" | "blocked-domains" | "about" | "appearance";
+export type AppPage = "home" | "tools" | "routing" | "health" | "connections" | "settings" | "blocked-domains" | "about" | "appearance";
 
-export function CompactNavigation({
-  page,
-  onPageChange,
-  aiEnabled = true,
-}: {
+type Destination = readonly [id: AppPage, zh: string, english: string, icon: LucideIcon, shortcut: string];
+const workspace: readonly Destination[] = [
+  ["home", "网络聚合", "Aggregate", Layers, "1"],
+  ["connections", "活动连接", "Connections", Activity, "2"],
+  ["routing", "分流规则", "Routing", Waypoints, "3"],
+];
+const utilities: readonly Destination[] = [
+  ["tools", "工具箱", "Tools", LayoutGrid, "4"],
+  ["health", "网络诊断", "Diagnostics", Gauge, "5"],
+];
+const application: readonly Destination[] = [
+  ["settings", "设置", "Settings", Settings2, ","],
+  ["about", "关于", "About", Info, "6"],
+];
+const destinations = [...workspace, ...utilities, ...application];
+
+function ThemeControl({ collapsed }: { collapsed: boolean }) {
+  const { settings, resolvedMode, update } = useAppearance();
+  const en = useI18n().locale === "en";
+  const id = useId();
+  const dark = resolvedMode === "dark";
+  const lightLabel = en ? "Switch to light mode" : "切换到浅色模式";
+  const darkLabel = en ? "Switch to dark mode" : "切换到深色模式";
+  const choices = [
+    ["light", lightLabel, Sun],
+    ["system", en ? "Use system theme" : "跟随系统主题", Monitor],
+    ["dark", darkLabel, Moon],
+  ] as const;
+  const selected = settings?.mode ?? resolvedMode;
+
+  const label = dark ? lightLabel : darkLabel;
+  return (
+    <div className="nav-theme-slot">
+      <div className="nav-theme-quick" inert={!collapsed}>
+        <ChromeButton className="nav-destination nav-theme-toggle" title={label} aria-label={label} placement="right"
+          onPress={() => update({ mode: dark ? "light" : "dark" })}>
+          {dark ? <Sun size={19} /> : <Moon size={19} />}
+        </ChromeButton>
+      </div>
+      <div className="nav-theme-options" inert={collapsed}>
+        <ToggleButtonGroup className="nav-themes" selectionMode="single" disallowEmptySelection
+          aria-label={en ? "Quick theme switch" : "快速切换主题"} selectedKeys={[selected]}
+          onSelectionChange={keys => {
+            const next = choices.find(([key]) => keys.has(key));
+            if (next) update({ mode: next[0] });
+          }}>
+          {choices.map(([key, label, Icon]) => (
+            <Tooltip key={key} delay={340} closeDelay={0}>
+              <ToggleButton id={key} isIconOnly aria-label={label} className="nav-theme">
+                {selected === key && <m.span className="nav-theme-indicator" layoutId={id}
+                  transition={springs.snappy} aria-hidden="true" />}
+                <Icon size={17} aria-hidden="true" />
+              </ToggleButton>
+              <Tooltip.Content>{label}</Tooltip.Content>
+            </Tooltip>
+          ))}
+        </ToggleButtonGroup>
+      </div>
+    </div>
+  );
+}
+
+type NavigationProps = {
   page: AppPage;
-  onPageChange: (page: AppPage) => void;
-  aiEnabled?: boolean;
+  collapsed?: boolean;
+  onPageChange: (id: AppPage) => void;
+};
+
+// Opening a label does not change a destination, its tooltip or key binding.
+const NavGroup = memo(function NavGroup({ items, caption, current, markerId, onPageChange }: {
+  items: readonly Destination[];
+  caption?: string;
+  current: AppPage;
+  markerId: string;
+  onPageChange: NavigationProps["onPageChange"];
 }) {
-  const { locale, t } = useI18n();
-  const navigationRef = useRef<HTMLElement>(null);
-  const activeButtonRef = useRef<HTMLButtonElement | null>(null);
-  const [indicatorTop, setIndicatorTop] = useState<number | null>(null);
-  const navigationPage = !aiEnabled && page === "assistant" ? "home" : page === "blocked-domains" ? "settings" : page;
-  const mainItems = [
-    { id: "home", label: t("nav_home"), icon: <Home24Regular />, activeIcon: <Home24Filled /> },
-    { id: "assistant", label: locale === "en" ? "AI assistant" : "AI 助手", icon: <Chat24Regular /> },
-    { id: "routing", label: t("nav_routing"), icon: <BranchFork24Regular /> },
-    { id: "health", label: t("nav_tools"), icon: <HeartPulse24Regular /> },
-    { id: "connections", label: locale === "en" ? "Connections" : "活动连接", icon: <PlugConnected24Regular /> },
-    { id: "tools", label: locale === "en" ? "Toolbox" : "工具箱", icon: <Toolbox24Regular /> },
-    { id: "settings", label: t("nav_settings"), icon: <Settings24Regular /> },
-  ];
+  const en = useI18n().locale === "en";
+  const marker = (
+    <m.span className="nav-lens" layout="position" layoutId={markerId} layoutDependency={current} aria-hidden="true" transition={springs.smooth} />
+  );
 
-  useLayoutEffect(() => {
-    const navigation = navigationRef.current;
-    const activeButton = activeButtonRef.current;
-    if (!navigation || !activeButton) {
-      setIndicatorTop(null);
-      return;
-    }
-
-    const updateIndicator = () => {
-      // Read layout coordinates, not the in-flight CSS transform. The highlight
-      // and the other entries must travel to the same destination together.
-      let top = 0;
-      let element: HTMLElement | null = activeButton;
-      while (element && element !== navigation) {
-        top += element.offsetTop;
-        element = element.offsetParent as HTMLElement | null;
-      }
-      if (!aiEnabled && activeButton.closest(".nav-item-after-ai")) {
-        top -= navigation.querySelector<HTMLElement>(".nav-item-ai")?.offsetHeight ?? 0;
-      }
-      setIndicatorTop(top);
-    };
-
-    updateIndicator();
-    const resizeObserver = new ResizeObserver(updateIndicator);
-    resizeObserver.observe(navigation);
-    window.addEventListener("resize", updateIndicator);
-    return () => {
-      resizeObserver.disconnect();
-      window.removeEventListener("resize", updateIndicator);
-    };
-  }, [navigationPage, aiEnabled]);
+  function destination([id, zh, english, Icon, shortcut]: Destination) {
+    const label = en ? english : zh;
+    return (
+      <ChromeButton key={id} className="nav-destination" placement="right" title={label + "   Ctrl+" + shortcut}
+        aria-label={label} aria-keyshortcuts={"Control+" + shortcut}
+        aria-current={current === id ? "page" : undefined} onPress={() => onPageChange(id)}>
+        {current === id && marker}
+        <Icon size={20} aria-hidden="true" />
+        <span className="nav-name">{label}</span>
+        <span className="nav-shortcut" aria-hidden="true">Ctrl {shortcut}</span>
+      </ChromeButton>
+    );
+  }
 
   return (
-    <nav ref={navigationRef} className="compact-navigation" data-ai-enabled={aiEnabled} aria-label={locale === "en" ? "Main navigation" : "主导航"}
-      onKeyDown={(event) => {
-        if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
-        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".nav-button:not(:disabled)"));
-        const current = buttons.indexOf(event.target as HTMLButtonElement);
-        if (current < 0) return;
+    <div className="nav-track">
+      {caption && <span className="nav-caption">{caption}</span>}
+      {items.map(destination)}
+    </div>
+  );
+});
+
+export function CompactNavigation({ page, onPageChange, collapsed = false }: NavigationProps) {
+  const en = useI18n().locale === "en";
+  const current = page === "blocked-domains" || page === "appearance" ? "settings" : page;
+  const markerId = useId();
+  const group = { current, markerId, onPageChange };
+
+  useEffect(() => {
+    const jump = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
+        !(event.ctrlKey || event.metaKey) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      const id = destinations.find(item => item[4] === event.key)?.[0];
+      if (id) {
         event.preventDefault();
-        const next = event.key === "Home" ? 0 : event.key === "End" ? buttons.length - 1
-          : (current + (event.key === "ArrowDown" ? 1 : -1) + buttons.length) % buttons.length;
-        buttons[next]?.focus();
+        onPageChange(id);
+      }
+    };
+    window.addEventListener("keydown", jump);
+    return () => window.removeEventListener("keydown", jump);
+  }, [onPageChange]);
+
+  return (
+    <nav id="sidebar" className="compact-navigation" lang={en ? "en" : "zh-CN"} aria-label={en ? "Main navigation" : "主导航"}
+      onKeyDown={event => {
+        if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+          !["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+        const items = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>(".nav-destination:not([inert] *)"));
+        const index = items.indexOf(event.target as HTMLButtonElement);
+        if (index < 0) return;
+        const step = ["ArrowDown", "ArrowRight"].includes(event.key) ? 1 : -1;
+        const target = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1 : (index + step + items.length) % items.length;
+        event.preventDefault();
+        items[target]?.focus();
       }}>
-      <span
-        className="nav-selection-window"
-        data-visible={indicatorTop !== null}
-        style={{ transform: `translate3d(0, ${indicatorTop ?? 0}px, 0)` }}
-        aria-hidden="true"
-      />
-      <div className="nav-items">
-        {mainItems.map((item, index) => {
-          const active = item.id === navigationPage;
-          const hidden = item.id === "assistant" && !aiEnabled;
-          return (
-            <div key={item.id} className={`nav-item${item.id === "assistant" ? " nav-item-ai" : index > 1 ? " nav-item-after-ai" : ""}`}
-              aria-hidden={hidden || undefined}>
-            <Tooltip
-              content={item.label}
-              relationship="label"
-              positioning="after"
-            >
-              <button
-                ref={active ? activeButtonRef : undefined}
-                className={`nav-button${active ? " is-active" : ""}`}
-                aria-label={item.label}
-                aria-current={active ? "page" : undefined}
-                disabled={hidden}
-                tabIndex={hidden ? -1 : undefined}
-                onClick={() => {
-                  onPageChange(item.id as AppPage);
-                }}
-              >
-                {active && item.activeIcon ? item.activeIcon : item.icon}
-              </button>
-            </Tooltip>
-            </div>
-          );
-        })}
-      </div>
-      <div className="nav-bottom">
-        {import.meta.env.DEV && (
-          <Tooltip content="Appearance Lab" relationship="label" positioning="after">
-            <button
-              ref={navigationPage === "appearance" ? activeButtonRef : undefined}
-              className={`nav-button${page === "appearance" ? " is-active" : ""}`}
-              aria-label="Appearance Lab"
-              aria-current={page === "appearance" ? "page" : undefined}
-              onClick={() => onPageChange("appearance")}
-            >
-              <Beaker24Regular />
-            </button>
-          </Tooltip>
-        )}
-        <Tooltip content={t("nav_about")} relationship="label" positioning="after">
-          <button
-            ref={navigationPage === "about" ? activeButtonRef : undefined}
-            className={`nav-button${page === "about" ? " is-active" : ""}`}
-            aria-label={t("nav_about")}
-            aria-current={page === "about" ? "page" : undefined}
-            onClick={() => onPageChange("about")}
-          >
-            <Info24Regular />
-          </button>
-        </Tooltip>
+      <NavGroup {...group} items={workspace} caption={en ? "Workspace" : "工作区"} />
+      <NavGroup {...group} items={utilities} caption={en ? "Utilities" : "工具与诊断"} />
+      <div className="nav-utilities">
+        {import.meta.env.DEV && new URLSearchParams(location.search).has("lab") &&
+          <ChromeButton className="nav-destination" title="Appearance Lab" onPress={() => onPageChange("appearance")}>Lab</ChromeButton>}
+        <NavGroup {...group} items={application} />
+        <ThemeControl collapsed={collapsed} />
       </div>
     </nav>
   );

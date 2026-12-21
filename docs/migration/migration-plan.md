@@ -1,93 +1,14 @@
-# HypoMux Wails v3 迁移计划
+# HypoMux 早期 Wails v3 迁移记录
 
-> 原则：功能与生命周期完整迁移，视觉全新设计；小步交付，每阶段有独立退出门禁。
+这份记录对应从 v2.2.0 迁移到 Wails 的阶段，保留当时的功能范围、测试和回滚方案。当前桌面行为见[桌面交互与验证](../architecture/frontend-redesign.md)。
 
-## 0. 不可突破的约束
+## 1. 阶段 P0：功能清点
 
-- v2.2.0 是功能、内容、配置和异常处理真值来源。
-- 不因 UI 重构删除、合并或弱化功能。
-- React 不承载网络业务。
-- Wails Host 不长期管理员运行。
-- 旧前端在完整验收前不删除。
-- 不一次性实现全部页面。
-- 每一阶段必须有构建、运行、视觉或真实 Windows 证据。
+[功能清单](feature-inventory.md)和[迁移矩阵](ui-migration-matrix.md)记录了旧页面、配置、托盘、权限与恢复行为。[架构记录](wails-architecture.md)说明了桌面进程和 Core 的职责。
 
-## 1. 阶段 P0：完整扫描与规划
+## 2. 阶段 P1：首页原型
 
-交付：
-
-- `feature-inventory.md`
-- `ui-migration-matrix.md`
-- `wails-architecture.md`
-- `migration-plan.md`
-
-退出条件：
-
-- 所有旧页面和功能入口已列出。
-- 配置、状态、提示、托盘、权限、更新和恢复语义已列出。
-- 每个 UI 功能有目标页面、组件、后端接口和验收方式。
-- Wails API 有集中适配边界。
-- 普通权限 Host 与高权限 Core 的边界明确。
-
-状态：本轮完成后进入 P1。
-
-## 2. 阶段 P1：首页静态原型
-
-允许范围：
-
-- Wails v3 工程壳。
-- React + TypeScript + Vite。
-- Fluent UI React v9 与 Fluent Icons。
-- 自定义标题栏。
-- 1120×800 窗口、紧凑导航。
-- 首页静态原型。
-- 浅色/深色。
-- 两张模拟网卡。
-- 模拟 starting/running/stopping。
-- 模拟速度、连接、权重、体检和底部核心状态。
-- Wails v3 系统托盘原型。
-
-禁止：
-
-- 真实 Core。
-- 真实网卡。
-- 系统代理、TUN、WFP、路由、DNS。
-- 其他页面实现。
-- 删除或替换 WPF/Python。
-
-实现顺序：
-
-1. 建立独立 `desktop/`，不触碰现有 WPF。
-2. 锁定 Wails v3 Alpha、React、Vite、Fluent UI 版本。
-3. 建立 `platform` 接口和 Wails 适配器，即使原型只有 Window/Tray。
-4. 建立 FluentProvider 和 HypoMux 主题。
-5. 实现标题栏与紧凑导航。
-6. 实现首页信息层级和两张模拟网卡。
-7. 实现模拟状态机和克制动效。
-8. 实现托盘显示、隐藏和退出。
-9. 构建并运行。
-10. 截图浅色和深色 1120×800。
-11. 根据截图至少修正一轮。
-12. 停止，等待产品确认。
-
-验收：
-
-- `frontend build` 成功。
-- Go 编译成功。
-- `wails3 dev` 实际运行。
-- `wails3 package` 或 Windows package 实际执行并记录。
-- 托盘显示和退出。
-- 关闭按钮隐藏到托盘。
-- 100%、125%、150% DPI。
-- 1120×800。
-- 深浅色。
-- WebView2 缺失行为已设计；若当前机器无法卸载验证，记录为阻塞的环境测试而不是伪造通过。
-- 浅/深色截图和一轮视觉修正记录。
-
-退出门禁：
-
-- 用户确认首页视觉、密度、导航和状态表现。
-- 未经确认不进入真实 Core 接入。
+原型使用模拟网卡和会话数据，验证了窗口、托盘和主题交互。构建环境、截图和测试范围见[原型验证记录](../validation/wails/visual-foundation.md)。
 
 ## 3. 阶段 P2：只读 Host 与 Core 契约
 
@@ -280,10 +201,10 @@
 - 任何网络控制阶段失败都回到旧前端和已验证 Core。
 - 不以“代码能编译”代替运行、截图、网络恢复或安装证据。
 
-## 14. 当前下一步
+## 14. 当时的进度与待验收项
 
 P0 文档、P1 技术原型、首页/聚合控制、分流规则和 P6 网络体检/支持日志已按独立批次推进。P7 第一小批已完成 TUN 只读启动预检与权限安全门，证据记录在 `../validation/wails/batch-d.md`。
 
 P7 第二小批已完成 `CoreLauncher`、按需 `runas`、受限命名管道、双向 PID 校验、一次性令牌和 UAC 取消错误映射，证据记录在 `../validation/wails/batch-e.md`。P7 第三小批删除了重复权限确认 Dialog，完成真实风险 Dialog、取消 Toast 和“Service 优先、未安装时 runas 回退”的客户端边界，证据记录在 `../validation/wails/batch-f.md`。Wails/WebView2 Host 始终保持普通权限。
 
-P7 的 `HypoMuxCore` Windows Service 宿主、服务端 Named Pipe ACL/身份校验、安装/升级/卸载注册、WFP/BFE 最小修复和动态 DNS 豁免已经接线；TUN 外部联网证据、单次兼容重启和看门狗已有真实服务路径但仍需异常设备矩阵。下一批集中执行签名安装包、服务升级/卸载、真实 UAC 和网络恢复验收。未完成恢复矩阵前不得把 TUN 标记为 Verified。
+P7 的 `HypoMuxCore` Windows Service 宿主、服务端 Named Pipe ACL/身份校验、安装/升级/卸载注册、WFP/BFE 最小修复和动态 DNS 豁免已经接线；TUN 外部联网证据、单次兼容重启和看门狗已有真实服务路径但仍需异常设备矩阵。当时仍待验收的项目包括签名安装包、服务升级与卸载、真实 UAC 和网络恢复。

@@ -35,6 +35,7 @@ type coreSession struct {
 	writer   io.WriteCloser
 	close    func() error
 	process  coreProcess
+	exited   chan struct{}
 	path     string
 	source   coreSessionSource
 	fallback string
@@ -68,6 +69,13 @@ type postHandshakeFallbackLauncher interface {
 
 type execCoreProcess struct {
 	command *exec.Cmd
+}
+
+// A session rejected before registration has no process watcher yet.
+func (s *coreSession) discard() {
+	_ = s.closeTransport()
+	_ = s.process.Kill()
+	go func() { _ = s.process.Wait() }()
 }
 
 func (launcher serviceFirstLauncher) Launch(ctx context.Context, path string) (*coreSession, error) {

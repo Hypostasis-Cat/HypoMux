@@ -29,6 +29,34 @@ func startHTTPForwardTestProxy(t *testing.T) string {
 	return endpoints.HTTP
 }
 
+func TestHTTPConnectPreservesTunnelDataAfterLongHeader(t *testing.T) {
+	target, stop := startEchoServer(t)
+	defer stop()
+	client, err := net.Dial("tcp", startHTTPForwardTestProxy(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	_ = client.SetDeadline(time.Now().Add(3 * time.Second))
+
+	// A long header spans several reads. Send tunnel bytes immediately after
+	// the blank line so the handshake reader can read ahead into the tunnel.
+	header := "CONNECT " + target + " HTTP/1.1\r\nHost: " + target + "\r\nX-Pad: " + strings.Repeat("x", 32*1024) + "\r\n\r\n"
+	payload := strings.Repeat("payload", 2048)
+	if _, err := io.WriteString(client, header+payload); err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(client)
+	reply, err := readHTTPHeader(reader)
+	if err != nil || !bytes.HasPrefix(reply, []byte("HTTP/1.1 200 ")) {
+		t.Fatalf("CONNECT failed: %q %v", reply, err)
+	}
+	got := make([]byte, len(payload))
+	if _, err := io.ReadFull(reader, got); err != nil || string(got) != payload {
+		t.Fatalf("tunnel payload lost or changed: %v", err)
+	}
+}
+
 func TestHTTPForwardDoesNotLeakRequestsAcrossOrigins(t *testing.T) {
 	var aRequests atomic.Int32
 	originA := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

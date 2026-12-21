@@ -1,9 +1,13 @@
 import type { AppearancePersistence, AppearanceSettings } from "./appearance.types";
 import { appServices } from "../platform/services";
 import { isDesktopRuntime } from "../platform/runtime";
+import { isStoredPhoto } from "./wallpaper";
 
 const STORAGE_KEY = "hypomux.appearance.v1";
 let persistedLocalBackgroundURL: string | undefined;
+// Only the initially loaded photo has a versioned URL. Later file selections
+// already carry their own data in the editor's undo snapshots.
+let previousPhoto: { url: string; image: Blob } | undefined;
 let appearanceSaveQueue: Promise<void> = Promise.resolve();
 
 const rememberPersistedBackground = (settings: AppearanceSettings) => {
@@ -38,7 +42,8 @@ export const loadLegacyBrowserAppearance = (): AppearanceSettings | null => {
 const saveBrowserPreview = (settings: AppearanceSettings) => {
   try {
     const safeSettings = settings.localBackgroundUrl?.startsWith("data:") || settings.localBackgroundUrl?.startsWith("blob:")
-      ? { ...settings, localBackgroundUrl: undefined, backgroundSource: "builtin" as const }
+      ? { ...settings, localBackgroundUrl: undefined,
+          backgroundSource: settings.backgroundSource === "local" ? "system" : settings.backgroundSource }
       : settings;
     localStorage.setItem(STORAGE_KEY, JSON.stringify(safeSettings));
   } catch {
@@ -51,10 +56,11 @@ export const appearancePersistence: AppearancePersistence = {
     const legacy = loadLegacyBrowserAppearance();
     if (!isDesktopRuntime()) return legacy;
     persistedLocalBackgroundURL = undefined;
+    previousPhoto = undefined;
     const payload = await appServices.appearance.load();
     if (payload) {
-      removeLegacyBrowserAppearance();
       const loaded = JSON.parse(payload) as AppearanceSettings;
+      removeLegacyBrowserAppearance();
       // If backgroundSource is "local" but localBackgroundUrl is missing,
       // reset to system background to prevent visual corruption
       if (loaded.backgroundSource === "local" && !loaded.localBackgroundUrl) {
@@ -88,18 +94,53 @@ export const appearancePersistence: AppearancePersistence = {
       const localBackgroundURL = settings.backgroundSource === "local"
         ? settings.localBackgroundUrl
         : undefined;
-      if (localBackgroundURL && localBackgroundURL === persistedLocalBackgroundURL) {
+      const stored = persistedLocalBackgroundURL;
+      // The desktop removes its old file as soon as the new settings commit.
+      // Keep the original in memory for undo, before allowing that write.
+      if (stored && stored !== localBackgroundURL && isStoredPhoto(stored) && previousPhoto?.url !== stored) {
+        try {
+          const response = await fetch(stored);
+          if (response.ok) previousPhoto = { url: stored, image: await response.blob() };
+        } catch {
+          // A missing file can disable undo, but must not prevent replacing it.
+        }
+      }
+      if (!localBackgroundURL || localBackgroundURL === stored) {
         delete settingsToSave.localBackgroundUrl;
+      } else if (isStoredPhoto(localBackgroundURL)) {
+        if (previousPhoto?.url !== localBackgroundURL) throw new Error("无法恢复原背景，请重新选择图片");
+        settingsToSave.localBackgroundUrl = await backgroundService.fromFile(previousPhoto.image);
       }
 
-      await appServices.appearance.save(JSON.stringify(settingsToSave));
+      try {
+        await appServices.appearance.save(JSON.stringify(settingsToSave));
+      } catch (error) {
+        // The original may have disappeared after the upload. Let an explicit
+        // retry include the bytes still available in the current editor.
+        if (localBackgroundURL === stored && stored?.startsWith("data:")) persistedLocalBackgroundURL = undefined;
+        throw error;
+      }
       persistedLocalBackgroundURL = localBackgroundURL;
     });
   },
 };
 
 export const backgroundService = {
-  fromFile(file: File): Promise<string> {
+  async readImage(file: File, unsupported: string): Promise<string> {
+    // Match the native store, even if the file association or extension is
+    // wrong. A WebView can display formats the desktop cannot persist.
+    const data = await this.fromFile(file);
+    const start = data.indexOf(",") + 1;
+    const header = atob(data.slice(start, start + 40));
+    const type = header.startsWith("\x89PNG\r\n\x1a\n") ? "png"
+      : header.startsWith("\xff\xd8\xff") ? "jpeg"
+      : header.length >= 26 && header.startsWith("BM") ? "bmp"
+      : header.length >= 30 && header.startsWith("RIFF") && header.slice(8, 12) === "WEBP" ? "webp"
+      : undefined;
+    if (!type) throw new Error(unsupported);
+    return "data:image/" + type + ";base64," + data.slice(start);
+  },
+  fromFile(file: Blob): Promise<string> {
     return new Promise((resolve, reject) => {
       if (file.size < 1 || file.size > 20 * 1024 * 1024) {
         reject(new Error("背景图片为空或超过 20 MiB"));

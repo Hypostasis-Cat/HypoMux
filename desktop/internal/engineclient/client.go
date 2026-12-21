@@ -59,6 +59,7 @@ type response struct {
 }
 
 type Event struct {
+	origin   *coreSession
 	Name     string
 	Sequence uint64
 	Data     json.RawMessage
@@ -93,6 +94,8 @@ type Client struct {
 	normalLauncher   coreLauncher
 	elevatedLauncher coreLauncher
 	events           chan Event
+	logs             chan Event
+	lost             chan struct{}
 	done             chan struct{}
 	closed           atomic.Bool
 	lastLaunch       LaunchReport
@@ -125,12 +128,34 @@ func newClient(normal, elevated coreLauncher) *Client {
 		normalLauncher:   normal,
 		elevatedLauncher: elevated,
 		events:           make(chan Event, 64),
+		logs:             make(chan Event, 64),
+		lost:             make(chan struct{}, 1),
 		done:             make(chan struct{}),
 	}
 }
 
 func (c *Client) Events() <-chan Event {
 	return c.events
+}
+
+// Logs have a separate budget so high volume diagnostics cannot evict a
+// recovery notification. Queued events are rechecked at consumption time.
+func (c *Client) Logs() <-chan Event { return c.logs }
+
+func (c *Client) Current(event Event) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return event.origin != nil && c.session == event.origin
+}
+
+// Disconnected is an edge-triggered hint. A consumer must check Hello again
+// after acquiring its lifecycle gate. A replacement session may already exist.
+func (c *Client) Disconnected() <-chan struct{} { return c.lost }
+func (c *Client) signalDisconnect() {
+	select {
+	case c.lost <- struct{}{}:
+	default:
+	}
 }
 
 // Done closes when the client is permanently shut down. Event consumers
@@ -201,6 +226,10 @@ func (c *Client) ensure(ctx context.Context, requireElevated bool) (Hello, error
 	}
 
 	c.mu.Lock()
+	if c.closed.Load() {
+		c.mu.Unlock()
+		return Hello{}, errors.New("聚合核心客户端已关闭")
+	}
 	active := c.session != nil
 	hello := c.hello
 	c.mu.Unlock()
@@ -237,7 +266,7 @@ func (c *Client) ensure(ctx context.Context, requireElevated bool) (Hello, error
 	}
 	c.recordSessionAttempt(session, "handshake", "failed", negotiateErr.Error())
 
-	if requireElevated && ctx.Err() == nil {
+	if requireElevated && !c.closed.Load() && ctx.Err() == nil {
 		if fallbackLauncher, ok := launcher.(postHandshakeFallbackLauncher); ok {
 			fallbackSession, attempted, fallbackErr := fallbackLauncher.FallbackAfterHandshake(
 				ctx, path, session, negotiateErr,
@@ -281,16 +310,15 @@ func (c *Client) negotiateSession(
 		// Close ran while the launcher was in flight. Kill cannot have seen
 		// this session yet, so terminate the new Core here.
 		c.mu.Unlock()
-		_ = session.closeTransport()
-		_ = session.process.Kill()
+		session.discard()
 		return Hello{}, errors.New("聚合核心客户端已关闭")
 	}
 	if c.session != nil {
 		c.mu.Unlock()
-		_ = session.closeTransport()
-		_ = session.process.Kill()
+		session.discard()
 		return Hello{}, errors.New("聚合核心已由另一启动请求连接")
 	}
+	session.exited = make(chan struct{})
 	c.session = session
 	c.path = path
 	c.pending = map[string]chan response{}
@@ -299,6 +327,7 @@ func (c *Client) negotiateSession(
 
 	go c.readLoop(session)
 	go func() {
+		defer close(session.exited)
 		_ = session.process.Wait()
 		c.failSession(session, errors.New("聚合核心进程已退出"))
 	}()
@@ -319,11 +348,13 @@ func (c *Client) negotiateSession(
 		return Hello{}, errors.New("独立聚合核心未获得管理员权限；TUN 启动已取消")
 	}
 	c.mu.Lock()
-	if c.session == session {
-		negotiated.Launcher = string(session.source)
-		negotiated.Fallback = session.fallback != ""
-		c.hello = negotiated
+	if c.session != session || c.closed.Load() {
+		c.mu.Unlock()
+		return Hello{}, errors.New("聚合核心在协议协商期间已断开")
 	}
+	negotiated.Launcher = string(session.source)
+	negotiated.Fallback = session.fallback != ""
+	c.hello = negotiated
 	c.mu.Unlock()
 	return negotiated, nil
 }
@@ -377,10 +408,17 @@ func (c *Client) recordLaunchAttempt(attempt LaunchAttempt) {
 }
 
 func (c *Client) Request(ctx context.Context, method string, params any, target any) error {
+	return c.request(ctx, nil, method, params, target)
+}
+
+func (c *Client) request(ctx context.Context, expected *coreSession, method string, params any, target any) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if strings.TrimSpace(method) == "" {
 		return errors.New("核心方法不能为空")
 	}
-	id := fmt.Sprintf("wails-%d", c.sequence.Add(1))
+	id := fmt.Sprintf("agent-%d", c.sequence.Add(1))
 	request := map[string]any{
 		"protocol": ProtocolVersion,
 		"id":       id,
@@ -398,11 +436,12 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 	}
 	reply := make(chan response, 1)
 	c.mu.Lock()
-	if c.session == nil || c.session.writer == nil {
+	if c.session == nil || c.session.writer == nil || (expected != nil && c.session != expected) {
 		c.mu.Unlock()
 		return errors.New("聚合核心未连接")
 	}
-	writer := c.session.writer
+	active := c.session
+	writer := active.writer
 	c.pending[id] = reply
 	c.mu.Unlock()
 
@@ -411,6 +450,11 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 	case <-ctx.Done():
 		c.removePending(id)
 		return fmt.Errorf("等待发送核心请求超时：%w", ctx.Err())
+	}
+	if err := ctx.Err(); err != nil {
+		<-c.writeGate
+		c.removePending(id)
+		return err
 	}
 	writeResult := make(chan error, 1)
 	go func() {
@@ -424,7 +468,7 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 	case <-ctx.Done():
 		// Closing the transport interrupts a blocked named-pipe/stdio write and
 		// prevents one wedged Core session from freezing every future request.
-		c.killCurrent(fmt.Errorf("发送核心请求超时：%w", ctx.Err()))
+		c.killSession(active, fmt.Errorf("发送核心请求超时：%w", ctx.Err()))
 		// The old writer belongs to the killed session. Releasing the gate lets
 		// a newly negotiated session recover even if a broken OS transport never
 		// wakes the abandoned write goroutine.
@@ -455,9 +499,35 @@ func (c *Client) Request(ctx context.Context, method string, params any, target 
 }
 
 func (c *Client) Shutdown(ctx context.Context) {
-	var ignored map[string]any
-	_ = c.Request(ctx, "host.shutdown", nil, &ignored)
-	c.Kill()
+	c.mu.Lock()
+	session := c.session
+	c.mu.Unlock()
+	if session == nil {
+		return
+	}
+	// An acknowledgement precedes Core's final event, resource cleanup and
+	// process exit. EOF can also arrive before Wait releases the executable.
+	// Keep the original session even when another launcher replaces it.
+	if err := c.request(ctx, session, "host.shutdown", nil, nil); err == nil && session.waitForExit(ctx) {
+		return
+	}
+	c.killSession(session, errors.New("聚合核心连接已关闭"))
+	session.waitForExit(ctx)
+}
+
+func (s *coreSession) waitForExit(ctx context.Context) bool {
+	if s.exited == nil {
+		return false
+	}
+	timer := time.NewTimer(time.Second)
+	defer timer.Stop()
+	select {
+	case <-s.exited:
+		return true
+	case <-ctx.Done():
+	case <-timer.C:
+	}
+	return false
 }
 
 func (c *Client) Kill() {
@@ -465,7 +535,15 @@ func (c *Client) Kill() {
 }
 
 func (c *Client) killCurrent(reason error) {
+	c.killSession(nil, reason)
+}
+
+func (c *Client) killSession(expected *coreSession, reason error) {
 	c.mu.Lock()
+	if expected != nil && c.session != expected {
+		c.mu.Unlock()
+		return
+	}
 	session := c.session
 	c.session = nil
 	c.path = ""
@@ -474,6 +552,7 @@ func (c *Client) killCurrent(reason error) {
 	c.pending = map[string]chan response{}
 	c.mu.Unlock()
 	if session != nil {
+		c.signalDisconnect()
 		_ = session.closeTransport()
 		_ = session.process.Kill()
 	}
@@ -489,11 +568,16 @@ func (c *Client) readLoop(session *coreSession) {
 			continue
 		}
 		if message.Event != "" {
+			event := Event{origin: session, Name: message.Event, Sequence: message.Sequence, Data: message.Data}
+			if !c.Current(event) {
+				return
+			}
+			queue := c.events
+			if message.Event == "log.record" {
+				queue = c.logs
+			}
 			select {
-			case c.events <- Event{
-				Name: message.Event, Sequence: message.Sequence,
-				Data: append(json.RawMessage(nil), message.Data...),
-			}:
+			case queue <- event:
 			default:
 			}
 			continue
@@ -528,6 +612,7 @@ func (c *Client) failSession(session *coreSession, reason error) {
 	pending := c.pending
 	c.pending = map[string]chan response{}
 	c.mu.Unlock()
+	c.signalDisconnect()
 	_ = session.closeTransport()
 	failReplies(pending, reason)
 }

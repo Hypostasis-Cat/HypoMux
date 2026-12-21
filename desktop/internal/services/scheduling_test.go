@@ -4,13 +4,60 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
+
+func TestStrategyOnlyApprovalDoesNotRewriteInventory(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	cfg := config.New()
+	ids := []string{"offline", "second", "first"}
+	weights := map[string]int{"offline": 8, "second": 2}
+	if _, err := cfg.UpdateHomeStrategy("proxy", false, ids, weights, "round-robin"); err != nil {
+		t.Fatal(err)
+	}
+	inventory := cfg.ApplyPreferences([]AdapterView{
+		{ID: "first", Operational: true}, {ID: "second", Operational: true}, {ID: "unrelated", Operational: true},
+	})
+	s := &EngineService{settings: cfg, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1),
+		runtimeAdapters: func() ([]AdapterView, error) { return inventory, nil }}
+	defer s.client.Close()
+	pinned := ApprovedPlan{Revisions: cfg.Revisions(), Adapters: PinAdapterConsent(inventory)}
+	if err := s.ApplyStrategy(t.Context(), "weighted", pinned); err != nil {
+		t.Fatal(err)
+	}
+	got := config.New().Cached()
+	if got.Strategy != "weighted" || !got.Weighted || !reflect.DeepEqual(got.SelectedAdapterIDs, ids) ||
+		!reflect.DeepEqual(got.AdapterWeights, weights) {
+		t.Fatalf("strategy edit changed link intent: %v %v", got.SelectedAdapterIDs, got.AdapterWeights)
+	}
+}
+
+func TestSchedulingCancellationAfterApplyCompensates(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	previous := json.RawMessage(`{"strategy":"round-robin"}`)
+	err := commitScheduling(ctx, func(step context.Context, _ string, data, dst any) error {
+		calls++
+		if calls == 1 {
+			*dst.(*json.RawMessage) = previous
+			cancel()
+			return nil
+		}
+		if step.Err() != nil || !reflect.DeepEqual(data, previous) {
+			t.Fatal("rollback did not retain an independent budget and previous state")
+		}
+		return nil
+	}, "weighted", func() error { t.Error("saved a canceled request"); return nil })
+	if !errors.Is(err, context.Canceled) || calls != 2 {
+		t.Fatalf("canceled apply was not compensated: calls=%d err=%v", calls, err)
+	}
+}
 
 func TestSchedulingCommitRollsBackOnlyFailedPersistence(t *testing.T) {
 	for _, stage := range []string{"success", "apply", "persist", "rollback"} {
@@ -64,18 +111,28 @@ func TestDiagnosticSelectionPreservesModeStrategyWeightsAndRules(t *testing.T) {
 	for _, strategy := range []string{"round-robin", "weighted", "adaptive-throughput", "latency-first"} {
 		t.Run(strategy, func(t *testing.T) {
 			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-			settings := NewSettingsService()
+			settings := config.New()
 			next := settings.Get()
 			next.Mode = "proxy"
 			next.Strategy = strategy
 			next.Weighted = strategy == "weighted"
 			next.SelectedAdapterIDs = []string{"previous"}
 			next.AdapterWeights = map[string]int{"previous": 9}
-			next.RoutingRules = []RoutingRule{{MatchType: "process", Value: "cs2.exe", Outbound: "direct"}}
-			if _, err := settings.Update(next); err != nil {
+			next.RoutingRules = []routing.Rule{{MatchType: "process", Value: "cs2.exe", Outbound: "direct"}}
+			if _, err := settings.UpdateHomeStrategy(next.Mode, next.Weighted, next.SelectedAdapterIDs, next.AdapterWeights, next.Strategy); err != nil {
+				t.Fatal(err)
+			}
+			state := settings.Routing()
+			state.Rules = next.RoutingRules
+			if err := settings.CommitRouting(&state); err != nil {
 				t.Fatal(err)
 			}
 			s := &EngineService{settings: settings, adapters: NewAdapterService(settings), client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
+			// This removes a visible selection. Missing devices retain their
+			// intent until an explicit removal, regardless of the host running this test.
+			s.runtimeAdapters = func() ([]AdapterView, error) {
+				return []AdapterView{{ID: "previous", Operational: true, Selected: true}}, nil
+			}
 			if _, err := s.SaveDiagnosticSelection(nil); err != nil {
 				t.Fatal(err)
 			}
@@ -113,21 +170,17 @@ func TestSchedulingAdaptersUsesCurrentOSBinding(t *testing.T) {
 func TestSchedulingStoppedPersistenceAndFailure(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HYPOMUX_DATA_DIR", dir)
-	settings := NewSettingsService()
+	settings := config.New()
 	adapters := NewAdapterService(settings)
 	s := &EngineService{settings: settings, adapters: adapters, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
 	adapters.saveRuntimeSelection = s.saveRuntimeSelection
 	if _, err := adapters.SaveSelection("proxy", true, nil); err != nil {
 		t.Fatal(err)
 	}
-	if !NewSettingsService().Get().Weighted {
+	if !config.New().Get().Weighted {
 		t.Fatal("save did not persist")
 	}
-	blocker := filepath.Join(dir, "blocker")
-	if err := os.WriteFile(blocker, []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	settings.path = filepath.Join(blocker, "settings.json")
+	blockProfileWrite(t, settings)
 	if _, err := adapters.SaveSelection("proxy", false, nil); err == nil {
 		t.Fatal("expected persistence error")
 	}
@@ -136,5 +189,80 @@ func TestSchedulingStoppedPersistenceAndFailure(t *testing.T) {
 	}
 	if s.client.Hello().ProtocolVersion != 0 {
 		t.Fatal("settings started Core")
+	}
+}
+
+func TestAdapterEditsReturnTheValidatedInventory(t *testing.T) {
+	for _, operation := range []string{"schedule", "diagnostics", "egress"} {
+		t.Run(operation, func(t *testing.T) {
+			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+			cfg := config.New()
+			s := &EngineService{settings: cfg, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
+			scans := 0
+			inventory := []AdapterView{{ID: "a", Name: "OS name", Weight: 1, Operational: true}}
+			s.runtimeAdapters = func() ([]AdapterView, error) {
+				scans++
+				if scans > 1 {
+					return nil, errors.New("device unplugged after commit")
+				}
+				return inventory, nil
+			}
+			var got []AdapterView
+			var err error
+			switch operation {
+			case "schedule":
+				got, err = s.SaveScheduling("proxy", "weighted", []AdapterView{{ID: "a", Name: "old name", Selected: true, Weight: 7}})
+			case "diagnostics":
+				got, err = s.SaveDiagnosticSelection([]string{"a"})
+			case "egress":
+				got, err = s.SetEgressAllowed("a", true)
+			}
+			if err != nil || scans != 1 || len(got) != 1 || got[0].Name != "OS name" || !got[0].Allowed || got[0].Selected != (operation != "egress") {
+				t.Fatalf("unexpected response after %d scans: %+v %v", scans, got, err)
+			}
+			if operation == "schedule" && got[0].Weight != 7 {
+				t.Fatalf("lost weight: %+v", got)
+			}
+			if inventory[0].Selected || inventory[0].Allowed || !reflect.DeepEqual(got, config.New().ApplyPreferences(inventory)) {
+				t.Fatal("response differs from persisted preferences or mutated inventory")
+			}
+		})
+	}
+}
+
+func TestRejectInterruptedOrInvalidScheduling(t *testing.T) {
+	for _, cause := range []string{"cancel", "exit", "lost core", "duplicate unchecked", "blank id", "invalid weight"} {
+		t.Run(cause, func(t *testing.T) {
+			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+			cfg := config.New()
+			before := cfg.Cached()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			s := &EngineService{settings: cfg, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1)}
+			edits := []AdapterView{{ID: "a", Selected: true, Weight: 1}}
+			s.runtimeAdapters = func() ([]AdapterView, error) {
+				switch cause {
+				case "cancel":
+					cancel()
+				case "exit":
+					s.closing = true
+				case "lost core":
+					s.runtimeBindingEnabled = true
+				}
+				return []AdapterView{{ID: "a", Weight: 1, Operational: true}}, nil
+			}
+			switch cause {
+			case "duplicate unchecked":
+				edits = append(edits, AdapterView{ID: "a", Weight: 2})
+			case "blank id":
+				edits = append(edits, AdapterView{ID: " ", Weight: 2})
+			case "invalid weight":
+				edits = append(edits, AdapterView{ID: "b", Weight: config.AdapterWeightMax + 1})
+			}
+			_, err := s.saveScheduling(ctx, "proxy", "weighted", edits, nil)
+			if err == nil || !reflect.DeepEqual(before, cfg.Cached()) || len(s.lifecycleGate) != 0 {
+				t.Fatalf("invalid edit changed settings or retained lifecycle gate: %v", err)
+			}
+		})
 	}
 }

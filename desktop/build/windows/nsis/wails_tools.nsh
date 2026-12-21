@@ -14,7 +14,7 @@
     !define INFO_PRODUCTNAME "HypoMux"
 !endif
 !ifndef INFO_PRODUCTVERSION
-    !define INFO_PRODUCTVERSION "2.9.0-beta.1"
+    !define INFO_PRODUCTVERSION "3.0.0-beta.1"
 !endif
 !ifndef INFO_COPYRIGHT
     !define INFO_COPYRIGHT "Copyright 2026 HypoMux contributors"

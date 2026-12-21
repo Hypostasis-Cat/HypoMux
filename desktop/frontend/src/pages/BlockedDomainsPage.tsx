@@ -1,22 +1,7 @@
-import {
-  Badge,
-  Button,
-  Dialog,
-  DialogActions,
-  DialogBody,
-  DialogContent,
-  DialogSurface,
-  DialogTitle,
-  DialogTrigger,
-} from "@fluentui/react-components";
-import {
-  ArrowLeft20Regular,
-  ArrowSync20Regular,
-  Delete20Regular,
-  Dismiss20Regular,
-} from "@fluentui/react-icons";
+import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
+import { Button, Chip, Modal, Table } from "@heroui/react";
+import { ArrowLeft, RefreshCw, Trash2, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { GlassSurface } from "../components/material/GlassSurface";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { appServices, type BlockedDomainSnapshot } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
@@ -90,72 +75,75 @@ export function BlockedDomainsPage({ onBack }: { onBack: () => void }) {
   return (
     <main className="blocked-domains-page">
       <PageHeader
-        leading={<Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={onBack}>{text("返回设置", "Back to settings")}</Button>}
+        leading={<Button onPress={onBack} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回设置", "Back to settings")}</Button>}
         title={t("blocked_title")}
         description={t("blocked_hint")}
       />
 
-      <GlassSurface className="blocked-domains-surface">
+      <Panel className="blocked-domains-surface">
         <div className="blocked-toolbar">
           <div>
-            <Badge appearance="tint" color={snapshot.enabled ? "success" : "informative"}>
+            <Chip color={snapshot.enabled ? "success" : "default"} variant="soft" size="sm">
               {snapshot.enabled
                 ? text("自动分流清单已启用", "Auto-bypass list enabled")
                 : text("自动分流清单已暂停", "Auto-bypass list paused")}
-            </Badge>
+            </Chip>
             <span>{t("blocked_domain_count", { count: snapshot.entries.length })}</span>
           </div>
           <div>
-            <Button icon={<ArrowSync20Regular />} disabled={loading} onClick={refresh}>{t("blocked_refresh")}</Button>
-            <Dialog open={clearOpen} onOpenChange={(_, data) => setClearOpen(data.open)}>
-              <DialogTrigger disableButtonEnhancement>
-                <Button icon={<Delete20Regular />} disabled={snapshot.entries.length === 0}>{t("blocked_clear_all")}</Button>
-              </DialogTrigger>
-              <DialogSurface>
-                <DialogBody>
-                  <DialogTitle>{text("清空全部域名隔离记录？", "Clear all domain-isolation records?")}</DialogTitle>
-                  <DialogContent>{text(
+            <Button isDisabled={loading} onPress={refresh} variant="secondary" size="sm"><RefreshCw size={17} />{t("blocked_refresh")}</Button>
+            <Modal isOpen={clearOpen} onOpenChange={open => setClearOpen(open)}>
+
+                <Button isDisabled={snapshot.entries.length === 0} variant="secondary" size="sm"><Trash2 size={17} />{t("blocked_clear_all")}</Button>
+
+              <DialogBackdrop><Modal.Container size="md" placement="center">
+                <Modal.Dialog>
+
+                  <Modal.Header><Modal.Heading>{text("清空全部域名隔离记录？", "Clear all domain-isolation records?")}</Modal.Heading></Modal.Header>
+                  <Modal.Body>{text(
                     "此操作会删除所有网卡的已确认记录，无法撤销。新的连接失败仍可能重新生成记录。",
                     "This permanently removes confirmed records for every NIC. New comparative failures may create records again.",
-                  )}</DialogContent>
-                  <DialogActions>
-                    <DialogTrigger disableButtonEnhancement><Button>{t("routing_dialog_cancel")}</Button></DialogTrigger>
-                    <Button appearance="primary" onClick={clear}>{text("确认清空", "Clear records")}</Button>
-                  </DialogActions>
-                </DialogBody>
-              </DialogSurface>
-            </Dialog>
+                  )}</Modal.Body>
+                  <Modal.Footer>
+                    <Button onPress={() => setClearOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
+                    <Button onPress={clear} variant="danger" size="sm">{text("确认清空", "Clear records")}</Button>
+                  </Modal.Footer>
+                </Modal.Dialog>
+              </Modal.Container></DialogBackdrop>
+            </Modal>
           </div>
         </div>
 
         {snapshot.entries.length === 0 ? (
           <div className="blocked-empty">{loading ? text("正在加载…", "Loading…") : t("blocked_no_data")}</div>
         ) : (
-          <div className="blocked-list" role="table" aria-label={t("blocked_title")}>
-            <div className="blocked-list-header" role="row">
-              <span role="columnheader">{t("blocked_nic_label")}</span>
-              <span role="columnheader">{text("域名", "Domain")}</span>
-              <span role="columnheader">{text("状态", "Status")}</span>
-              <span role="columnheader" aria-label={text("操作", "Actions")} />
-            </div>
-            {snapshot.entries.map((entry) => (
-              <div className="blocked-list-row" role="row" key={`${entry.adapter}:${entry.domain}`}>
-                <strong role="cell">{entry.adapter}</strong>
-                <span role="cell">{entry.domain}</span>
-                <span role="cell">{remainingText(entry.remaining_seconds, entry.permanent)}</span>
-                <Button
-                  appearance="subtle"
-                  icon={<Dismiss20Regular />}
-                  aria-label={`${t("blocked_delete_domain")} ${entry.domain}`}
-                  onClick={() => remove(entry.adapter, entry.domain)}
-                >
-                  {t("blocked_delete_domain")}
-                </Button>
-              </div>
-            ))}
-          </div>
+          <Table className="blocked-list"><Table.ScrollContainer>
+            <Table.Content aria-label={t("blocked_title")}>
+              <Table.Header>
+                <Table.Column>{t("blocked_nic_label")}</Table.Column>
+                <Table.Column isRowHeader>{text("域名", "Domain")}</Table.Column>
+                <Table.Column>{text("状态", "Status")}</Table.Column>
+                <Table.Column>{text("操作", "Actions")}</Table.Column>
+              </Table.Header>
+              <Table.Body>
+                {snapshot.entries.map(entry => (
+                  <Table.Row key={`${entry.adapter}:${entry.domain}`} textValue={entry.domain}>
+                    <Table.Cell>{entry.adapter}</Table.Cell>
+                    <Table.Cell>{entry.domain}</Table.Cell>
+                    <Table.Cell>{remainingText(entry.remaining_seconds, entry.permanent)}</Table.Cell>
+                    <Table.Cell>
+                      <Button aria-label={`${t("blocked_delete_domain")} ${entry.domain}`} variant="ghost"
+                        size="sm" onPress={() => remove(entry.adapter, entry.domain)}>
+                        <X size={17} />{t("blocked_delete_domain")}
+                      </Button>
+                    </Table.Cell>
+                  </Table.Row>
+                ))}
+              </Table.Body>
+            </Table.Content>
+          </Table.ScrollContainer></Table>
         )}
-      </GlassSurface>
+      </Panel>
     </main>
   );
 }

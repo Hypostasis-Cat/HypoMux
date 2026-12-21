@@ -1,16 +1,22 @@
 # HypoMux engine protocol v1
 
+The `engine.start` result includes `started_at`, the timestamp of the same
+session reported by `engine.telemetry`. This additive field lets clients
+preserve the session timer and history from the first successful start.
+When using an older Core that omits it, wait for the first telemetry sample.
+
 ## Experimental adaptive scheduling
 
-`engine.hello.scheduling_strategies` advertises `round-robin`, `weighted`, and
-`adaptive-throughput`. This is a separate optional field; `capabilities` remains
-the RPC method list. Missing strategy support means legacy boolean scheduling only.
+`engine.hello.scheduling_strategies` advertises `round-robin`, `weighted`,
+`adaptive-throughput`, and [`latency-first`](../../docs/architecture/latency-first.md).
+The optional strategy list is separate from the RPC methods in `capabilities`.
+Missing strategy support means legacy boolean scheduling only.
 
 Both `engine.start` and `engine.scheduling` accept optional `strategy`. If omitted,
 `weighted: true` means weighted and false means round-robin. An explicit strategy
 is authoritative; unknown values fail validation. Returned scheduling configuration
 includes the strategy and a normalized `weighted` flag for rollback. Clients must
-not send adaptive mode to a Core that does not advertise it.
+check support before requesting `adaptive-throughput` or `latency-first`.
 
 Adaptive TCP scheduling starts with uniform rotation, then slowly adjusts shares
 using sustained observations and sufficient natural connection arrivals. Half of
@@ -78,9 +84,22 @@ sing-box resolves its destinations before forwarding literal IP targets.
 `managed_tun_lifecycle` indicates the two-phase TUN transaction. Clients first
 prepare `tun_tcp_pool`, generate configuration from the returned endpoints,
 then call `tun.activate`. The host validates configuration before network
-mutation, owns the exact sing-box process tree, and guarantees that
-`engine.stop` deactivates TUN before stopping the pool. `tun.status` is
+mutation and owns the exact sing-box process tree. `tun.status` is
 read-only and `tun.deactivate` is safe to retry.
+
+Before applying system proxy settings, the Agent checks the running state,
+mode and returned loopback addresses against the requested HTTP and SOCKS
+ports. For `tun_tcp_pool`, channel names match the plan and each channel
+gets a distinct, nonzero local port. A mismatched reply triggers rollback.
+
+`engine.stop` attempts TUN deactivation first, then releases DNS exemptions
+and the proxy pool even if another cleanup step failed. A cleanup failure
+returns `stop_failed`. The optional top-level `engine.status` result field
+`cleanup_pending: true` indicates that a failed Core still owns resources.
+Clients can retry `engine.stop` to release the remaining resources. A stop
+on an already stopped Core succeeds with `accepted: false`. A failed
+`host.shutdown` returns the stop error and leaves the control channel open
+for retry. It acknowledges shutdown only after cleanup succeeds.
 
 For a privileged Core, `tun.activate.executable` is only a compatibility
 assertion: the Core launches the sing-box path pinned by installation policy

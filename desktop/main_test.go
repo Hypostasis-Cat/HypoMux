@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
 
@@ -58,8 +59,8 @@ func TestPrivilegeNormalizationPrecedesDesktopSideEffects(t *testing.T) {
 		t.Fatal("desktop entry point does not exit after a successful standard-permission relaunch")
 	}
 	for _, sideEffect := range []string{
-		"desktopplatform.WebView2Available",
-		"application.New(",
+		"controlapi.Listen()",
+		"agent.New(",
 	} {
 		sideEffectAt := strings.Index(source, sideEffect)
 		if sideEffectAt < 0 || prepareAt >= sideEffectAt {
@@ -85,12 +86,12 @@ func TestOrdinaryStartupDoesNotRunDestructiveRecovery(t *testing.T) {
 			t.Fatalf("ordinary desktop startup still contains destructive recovery %q", forbidden)
 		}
 	}
-	if !strings.Contains(source, "SingleInstance:") {
+	if !strings.Contains(source, "controlapi.Listen()") || !strings.Contains(source, "storage.Claim()") {
 		t.Fatal("desktop startup lost its single-instance boundary")
 	}
 }
 
-func TestElevatedCompatibilityFallbackDoesNotShowStartupModal(t *testing.T) {
+func TestPrivilegedLaunchCannotBecomeAgent(t *testing.T) {
 	sourceBytes, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
@@ -99,32 +100,32 @@ func TestElevatedCompatibilityFallbackDoesNotShowStartupModal(t *testing.T) {
 	if strings.Contains(source, "ShowElevationCompatibilityMessage") || strings.Contains(source, "MessageBoxW") {
 		t.Fatal("startup compatibility fallback must not show a modal message box")
 	}
-	if !strings.Contains(source, "desktop privilege compatibility fallback") {
-		t.Fatal("startup compatibility fallback must be recorded in the process log")
+	if !strings.Contains(source, "if launchSecurity.Elevated") || strings.Index(source, "launchSecurity.Elevated") > strings.Index(source, "runAgent(silent") {
+		t.Fatal("a privileged user agent must not start")
 	}
 }
 
-func TestTrayUsesPopupWithNativeFallback(t *testing.T) {
-	hostSource, err := os.ReadFile("internal/platform/wails/desktop.go")
+func TestDesktopAndAgentHaveSeparateLifetimes(t *testing.T) {
+	agent, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
-	host := strings.Join(strings.Fields(string(hostSource)), " ")
-	for _, required := range []string{
-		"menu := d.app.Menu.New()",
-		"d.trayStatus = menu.Add",
-		"d.tray.OnClick",
-		"d.tray.SetMenu(menu)",
-		"d.tray.OnRightClick",
-		"HideOnFocusLost: true",
-		"HiddenOnTaskbar: true",
-		"DisableFramelessWindowDecorations: true",
-		"CloseButtonState: application.ButtonHidden",
-		"d.tray.ShowMenu()",
-	} {
-		if !strings.Contains(host, required) {
-			t.Fatalf("tray popup or fallback is missing %q", required)
+	ui, err := os.ReadFile("cmd/hypomux-ui/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, forbidden := range []string{"application.New(", "WebView2Available", "/platform/wails"} {
+		if strings.Contains(string(agent), forbidden) {
+			t.Fatal("agent depends on UI", forbidden)
 		}
+	}
+	for _, forbidden := range []string{"NewEngineService", "NewSettingsService", "RestoreSystemProxy", "/engineclient"} {
+		if strings.Contains(string(ui), forbidden) {
+			t.Fatal("UI owns network state", forbidden)
+		}
+	}
+	if !strings.Contains(string(ui), "SingleInstance:") || !strings.Contains(string(agent), "tray.Run(") {
+		t.Fatal("missing native tray or single window boundary")
 	}
 }
 
@@ -138,7 +139,7 @@ func TestHasArgument(t *testing.T) {
 }
 
 func TestRunAutoStartAccelerationUpdatesTrayStatus(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Mode = "proxy"
 	statuses := make([]string, 0, 2)
 	err := runAutoStartAcceleration(
@@ -180,7 +181,7 @@ func TestRunAutoStartAccelerationUpdatesTrayStatus(t *testing.T) {
 }
 
 func TestRunAutoStartAccelerationWaitsForAdapters(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Mode = "tun"
 	ready := false
 	started := false
@@ -213,7 +214,7 @@ func TestRunAutoStartAccelerationWaitsForAdapters(t *testing.T) {
 }
 
 func TestRunAutoStartAccelerationReadinessTimeoutDoesNotStart(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Mode = "proxy"
 	expected := context.DeadlineExceeded
 	started := false
@@ -276,17 +277,35 @@ func TestWaitForSelectedAdaptersReportsMissingAdaptersAtDeadline(t *testing.T) {
 }
 
 func TestShouldAutoStartAcceleration(t *testing.T) {
-	settings := services.DefaultSettings()
+	settings := config.Defaults()
 	settings.Autostart = true
 	settings.AutoStartEngine = true
-	if !shouldAutoStartAcceleration(true, settings) {
+	ready := services.EngineSnapshot{Phase: "stopped"}
+	if !shouldAutoStartAcceleration(true, settings, ready) {
 		t.Fatal("silent boot launch should start acceleration when both preferences are enabled")
 	}
-	if shouldAutoStartAcceleration(false, settings) {
+	if shouldAutoStartAcceleration(false, settings, ready) {
 		t.Fatal("normal interactive launch must not auto-start acceleration")
 	}
+	settings.Mode, settings.SystemProxyTakeover = "proxy", true
+	for _, state := range []services.EngineSnapshot{
+		{Phase: "stopped", Reason: "user changed proxy"}, {Phase: "stopped", Stale: true},
+		{Phase: "stopped", CleanupPending: true}, {Phase: "failed"},
+	} {
+		if shouldAutoStartAcceleration(true, settings, state) {
+			t.Fatal("automatic takeover ignored recovery status", state)
+		}
+	}
+	previous := settings.Settings
+	settings.SystemProxyTakeover = false
+	if loginInputsMatch(previous, settings.Settings) || loginInputsMatch(settings.Settings, previous) {
+		t.Fatal("automatic startup continued after changing takeover scope")
+	}
+	if !shouldAutoStartAcceleration(true, settings, services.EngineSnapshot{Phase: "stopped", Reason: "proxy notice"}) {
+		t.Fatal("a local listener doesn't change Windows proxy settings")
+	}
 	settings.Autostart = false
-	if shouldAutoStartAcceleration(true, settings) {
+	if shouldAutoStartAcceleration(true, settings, ready) {
 		t.Fatal("acceleration must not auto-start when launch at startup is disabled")
 	}
 }
@@ -336,7 +355,7 @@ func TestBootWiFiCancellationDoesNotContinueWaiting(t *testing.T) {
 }
 
 func TestPrepareBootWiFiHonorsLivePreferences(t *testing.T) {
-	expected := services.DefaultSettings()
+	expected := config.Defaults().Settings
 	expected.Autostart, expected.AutoStartEngine = true, true
 	expected.SelectedAdapterIDs = []string{"WLAN"}
 	current := expected
@@ -356,6 +375,13 @@ func TestPrepareBootWiFiHonorsLivePreferences(t *testing.T) {
 	current.AutoStartEngine = false
 	if err := prepareBootWiFi(context.Background(), expected, current, connect); !errors.Is(err, context.Canceled) {
 		t.Fatal("startup continued after automatic acceleration was disabled")
+	}
+	current = expected
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	current.AutoConnectWiFi = true
+	if err := prepareBootWiFi(stopped, expected, current, connect); !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatal("cancelled login sent a Wi-Fi request")
 	}
 	current = expected
 	current.SelectedAdapterIDs = []string{"new-WLAN"}

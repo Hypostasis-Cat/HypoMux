@@ -8,8 +8,9 @@ import (
 	"strings"
 	"unsafe"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/processes"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/systemproxy"
 	"golang.org/x/sys/windows"
-	"golang.org/x/sys/windows/registry"
 )
 
 func detectCompatibilityPlan() compatibilityPlan {
@@ -29,7 +30,7 @@ func detectCompatibilityPlan() compatibilityPlan {
 			if _, ok := known[strings.ToLower(name)]; !ok {
 				continue
 			}
-			path := processImageName(entry.ProcessID)
+			path := processes.ImageName(entry.ProcessID)
 			if path != "" {
 				paths = append(paths, path)
 			}
@@ -51,7 +52,7 @@ func detectCompatibilityPlan() compatibilityPlan {
 				continue
 			}
 			seenPID[row.OwningPID] = struct{}{}
-			path := processImageName(row.OwningPID)
+			path := processes.ImageName(row.OwningPID)
 			if path == "" {
 				continue
 			}
@@ -65,17 +66,8 @@ func detectCompatibilityPlan() compatibilityPlan {
 }
 
 func currentLoopbackProxyPorts() map[uint16]struct{} {
-	key, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE)
-	if err != nil {
-		return nil
-	}
-	defer key.Close()
-	enabled, _, err := key.GetIntegerValue("ProxyEnable")
-	if err != nil || enabled == 0 {
-		return nil
-	}
-	server, _, err := key.GetStringValue("ProxyServer")
-	if err != nil {
+	server := systemproxy.CurrentServer()
+	if server == "" {
 		return nil
 	}
 	ports := map[uint16]struct{}{}

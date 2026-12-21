@@ -18,6 +18,8 @@ type fakePlatform struct {
 }
 
 func (p *fakePlatform) Snapshot(string) (json.RawMessage, error) { return json.Marshal(p.service) }
+func (*fakePlatform) ValidateRecovery(string, *Journal) error    { return nil }
+func (*fakePlatform) CleanupSnapshot(string, json.RawMessage)    {}
 func (p *fakePlatform) Quiesce() error                           { p.stops++; p.service = "disabled"; return p.stopError }
 func (p *fakePlatform) Restore(_ string, b json.RawMessage) error {
 	if p.restoreError != nil {
@@ -94,6 +96,7 @@ func TestTransactionRecoversEveryReplacementBoundary(t *testing.T) {
 	for failAt := 0; failAt < 3; failAt++ {
 		t.Run(string(rune('0'+failAt)), func(t *testing.T) {
 			tx, items, p := fixture(t)
+			tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
 			if e := tx.Begin(items); e != nil {
 				t.Fatal(e)
 			}
@@ -107,9 +110,13 @@ func TestTransactionRecoversEveryReplacementBoundary(t *testing.T) {
 				t.Fatal("fault not injected")
 			}
 			// A new instance represents a new installer after process loss.
-			recovered := Transaction{Root: tx.Root, Platform: p}
+			mustText(t, tx.MarkerPath, "")
+			recovered := Transaction{Root: tx.Root, Platform: p, MarkerPath: tx.MarkerPath}
 			if e := recovered.Recover(); e != nil {
 				t.Fatal(e)
+			}
+			if _, err := os.Stat(tx.MarkerPath); !os.IsNotExist(err) {
+				t.Fatalf("marker remained after recovery: %v", err)
 			}
 			assertRestored(t, items, p)
 			if e := recovered.Recover(); e != nil {
@@ -119,6 +126,102 @@ func TestTransactionRecoversEveryReplacementBoundary(t *testing.T) {
 		})
 	}
 }
+
+func TestSetupMarkerLifetime(t *testing.T) {
+	for _, finish := range []string{"cancel", "commit", "failed-rollback"} {
+		t.Run(finish, func(t *testing.T) {
+			tx, items, p := fixture(t)
+			tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
+			if err := tx.Begin(items); err != nil {
+				t.Fatal(err)
+			}
+			mustText(t, tx.MarkerPath, "")
+			if finish == "cancel" {
+				if err := tx.cancelPrepared(); err != nil || p.stops != 0 {
+					t.Fatalf("close failure disrupted a running service: stops=%d, %v", p.stops, err)
+				}
+			} else {
+				if err := tx.Apply(); err != nil {
+					t.Fatal(err)
+				}
+				if err := tx.cancelPrepared(); err == nil {
+					t.Fatal("applying transaction canceled without rollback")
+				}
+				if finish == "commit" {
+					if err := tx.Commit(); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					p.restoreError = errors.New("failed service recovery")
+					if err := tx.Rollback(); err == nil {
+						t.Fatal("rollback failure ignored")
+					}
+					mustText(t, tx.MarkerPath, "")
+					p.restoreError = nil
+					if err := tx.Recover(); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if _, err := os.Stat(tx.MarkerPath); !os.IsNotExist(err) {
+				t.Fatalf("marker remained after %s: %v", finish, err)
+			}
+			// Power loss after publishing a terminal journal but before removing the marker.
+			mustWrite(t, tx.MarkerPath, "")
+			if err := tx.Recover(); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := os.Stat(tx.MarkerPath); !os.IsNotExist(err) {
+				t.Fatal("stale completed marker was not cleared")
+			}
+		})
+	}
+}
+
+func TestPendingSetupMissingJournalBlocksReplacement(t *testing.T) {
+	tx, items, p := fixture(t)
+	tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
+	mustWrite(t, tx.MarkerPath, "")
+	if err := tx.Rollback(); err == nil || p.stops != 0 {
+		t.Fatalf("rollback incorrectly reported recovery: stops=%d, error=%v", p.stops, err)
+	}
+	if err := tx.Begin(items); err == nil || p.stops != 0 {
+		t.Fatalf("missing journal: stops=%d, error=%v", p.stops, err)
+	}
+	mustText(t, tx.MarkerPath, "")
+}
+
+func TestTransactionRemovesOwnedCopiesOnlyAfterDurableRollback(t *testing.T) {
+	tx, items, p := fixture(t)
+	unowned := filepath.Join(tx.Root, "old-2")
+	mustWrite(t, unowned, "not part of this transaction")
+	if err := tx.Begin(items); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Apply(); err != nil {
+		t.Fatal(err)
+	}
+	p.restoreError = errors.New("service unavailable")
+	if err := tx.Rollback(); err == nil {
+		t.Fatal("incomplete rollback reported as success")
+	}
+	mustText(t, filepath.Join(tx.Root, "old-0"), "old hypomux.exe")
+	p.restoreError = nil
+	if err := tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	assertRestored(t, items, p)
+	for _, file := range []string{"old-0", "old-1", "new-0", "new-1", "new-2"} {
+		if _, err := os.Stat(filepath.Join(tx.Root, file)); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("retained %s after rollback: %v", file, err)
+		}
+	}
+	if err := tx.Recover(); err != nil {
+		t.Fatal(err)
+	}
+	mustText(t, unowned, "not part of this transaction")
+}
+
 func TestTransactionPreparedAndServiceStopFailureRecover(t *testing.T) {
 	for _, stopFailure := range []bool{false, true} {
 		tx, items, p := fixture(t)
@@ -137,6 +240,130 @@ func TestTransactionPreparedAndServiceStopFailureRecover(t *testing.T) {
 		}
 		assertRestored(t, items, p)
 	}
+}
+
+func TestRecoveryBeforeNetworkChangesDoesNotTouchInstalledFiles(t *testing.T) {
+	tx, items, p := fixture(t)
+	tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
+	if err := tx.Begin(items); err != nil {
+		t.Fatal(err)
+	}
+	// The installer crashed while waiting for close. Another application
+	// updated the old file and created a previously absent one.
+	mustWrite(t, items[0].Target, "independent update")
+	mustWrite(t, items[2].Target, "independent creation")
+	if err := tx.Recover(); err != nil || p.stops != 0 {
+		t.Errorf("recovery disrupted an untouched installation: stops=%d, %v", p.stops, err)
+	}
+	mustText(t, items[0].Target, "independent update")
+	mustText(t, items[2].Target, "independent creation")
+	for _, removed := range []string{tx.MarkerPath, filepath.Join(tx.Root, "old-0"), filepath.Join(tx.Root, "new-2")} {
+		if _, err := os.Stat(removed); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("staged data or marker retained", removed, err)
+		}
+	}
+}
+
+func TestNetworkRecoveryBoundaryPreservesLegacyServiceRecovery(t *testing.T) {
+	for _, stage := range []string{"before-stop", "service-stopped", "applied"} {
+		t.Run(stage, func(t *testing.T) {
+			tx, items, p := fixture(t)
+			tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
+			if err := tx.Begin(items); err != nil {
+				t.Fatal(err)
+			}
+			if stage == "before-stop" {
+				mustWrite(t, items[2].Target, "independent")
+				if err := tx.armRecovery(); err == nil || p.stops != 0 {
+					t.Fatal("accepted a changed destination", err)
+				}
+				if err := tx.Recover(); err != nil || p.stops != 0 {
+					t.Fatal(err)
+				}
+				mustText(t, items[2].Target, "independent")
+				return
+			}
+			if err := tx.armRecovery(); err != nil {
+				t.Fatal(err)
+			}
+			p.service = "stopped"
+			if err := tx.cancelPrepared(); err == nil {
+				t.Fatal("abandoned transaction after possible service changes")
+			}
+			if stage == "applied" {
+				if err := tx.Apply(); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := tx.Recover(); err != nil {
+				t.Fatal(err)
+			}
+			assertRestored(t, items, p)
+			if _, err := os.Stat(tx.MarkerPath); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("pending marker survived recovery", err)
+			}
+		})
+	}
+}
+
+func TestMalformedRecoveryJournalCannotTouchServiceOrTargets(t *testing.T) {
+	for _, damage := range []string{"duplicate", "alias", "missing", "null", "lost-backup-flag", "missing-system", "missing-hash"} {
+		t.Run(damage, func(t *testing.T) {
+			tx, items, p := fixture(t)
+			tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
+			if err := tx.Begin(items); err != nil {
+				t.Fatal(err)
+			}
+			if err := tx.Apply(); err != nil {
+				t.Fatal(err)
+			}
+			stops := p.stops
+			path := filepath.Join(tx.Root, "journal.json")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			corrupt := string(raw)
+			switch damage {
+			case "duplicate":
+				corrupt = strings.Replace(corrupt, "{", `{"Phase":"committed",`, 1)
+			case "alias":
+				corrupt = strings.Replace(corrupt, `"Existed": true`, `"Existed": true,"EXISTED": false`, 1)
+			case "missing":
+				corrupt = strings.Replace(corrupt, `"Existed": true,`, "", 1)
+			case "null":
+				corrupt = strings.Replace(corrupt, `"Existed": true`, `"Existed": null`, 1)
+			case "lost-backup-flag":
+				corrupt = strings.Replace(corrupt, `"Existed": true`, `"Existed": false`, 1)
+			case "missing-system":
+				corrupt = strings.Replace(corrupt, `"System": "running-old"`, `"System": null`, 1)
+			case "missing-hash":
+				corrupt = strings.Replace(corrupt, `"Hash":`, `"Hash": null, "hash":`, 1)
+			}
+			if corrupt == string(raw) || !json.Valid([]byte(corrupt)) {
+				t.Fatal("fixture did not inject the intended fault")
+			}
+			mustWrite(t, path, corrupt)
+			if err := tx.Recover(); err == nil || p.stops != stops {
+				t.Errorf("accepted ambiguous journal or stopped service: %v", err)
+			}
+			mustText(t, tx.MarkerPath, "")
+			mustText(t, filepath.Join(tx.Root, "old-0"), "old hypomux.exe")
+			mustText(t, items[0].Target, "new hypomux.exe")
+		})
+	}
+}
+
+func TestApplyValidatesRollbackDataBeforeStoppingService(t *testing.T) {
+	tx, items, p := fixture(t)
+	if err := tx.Begin(items); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(tx.Root, "old-1"), "broken backup")
+	if err := tx.Apply(); err == nil || p.stops != 0 {
+		t.Fatalf("changed the installation without usable rollback data: %v, stops=%d", err, p.stops)
+	}
+	assertRestored(t, items, p)
 }
 func TestTransactionCommitNeverRollsBack(t *testing.T) {
 	tx, items, p := fixture(t)

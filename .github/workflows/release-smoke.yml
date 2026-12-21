@@ -42,7 +42,7 @@ jobs:
           set -euo pipefail
           mkdir -p smoke
           printf '%s\n' '{"schema_version":1,"smoke_test":true}' > smoke/latest.json
-          public_key="$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
+          public_key="$(tr -d '\r\n' < desktop/internal/update/update_manifest_ed25519_public_key.txt)"
           go -C desktop run ./cmd/update-manifest-sign \
             -input ../smoke/latest.json \
             -output ../smoke/latest.json.sig \
@@ -135,7 +135,7 @@ jobs:
           cmp --silent smoke/channel/github-latest.json smoke/channel/cnb-latest.json
           cmp --silent smoke/channel/github-latest.json.sig smoke/channel/cnb-latest.json.sig
 
-          public_key="$(tr -d '\r\n' < desktop/internal/services/update_manifest_ed25519_public_key.txt)"
+          public_key="$(tr -d '\r\n' < desktop/internal/update/update_manifest_ed25519_public_key.txt)"
           go -C desktop run ./cmd/update-manifest-sign \
             -verify-only \
             -input ../smoke/channel/github-latest.json \

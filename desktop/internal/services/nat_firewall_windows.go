@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"syscall"
-	"unsafe"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -18,24 +18,6 @@ import (
 const natFirewallRuleName = "HypoMux NAT Type Detection"
 
 const natFirewallShellMaskNoCloseProcess = 0x00000040
-
-type natFirewallShellExecuteInfo struct {
-	Size        uint32
-	Mask        uint32
-	Window      windows.Handle
-	Verb        *uint16
-	File        *uint16
-	Parameters  *uint16
-	Directory   *uint16
-	Show        int32
-	Instance    windows.Handle
-	IDList      uintptr
-	Class       *uint16
-	ClassKey    windows.Handle
-	HotKey      uint32
-	IconMonitor windows.Handle
-	Process     windows.Handle
-}
 
 var natFirewallRegistryPaths = []string{
 	`SYSTEM\CurrentControlSet\Services\SharedAccess\Parameters\FirewallPolicy\FirewallRules`,
@@ -147,17 +129,14 @@ func runElevatedFirewallCommand(parameters string) error {
 	if err != nil {
 		return err
 	}
-	info := natFirewallShellExecuteInfo{
+	info := platform.ShellExecuteInfo{
 		Mask:       natFirewallShellMaskNoCloseProcess,
 		Verb:       verb,
 		File:       file,
 		Parameters: parameterPointer,
 		Show:       0,
 	}
-	info.Size = uint32(unsafe.Sizeof(info))
-	procedure := windows.NewLazySystemDLL("shell32.dll").NewProc("ShellExecuteExW")
-	result, _, callErr := procedure.Call(uintptr(unsafe.Pointer(&info)))
-	if result == 0 {
+	if callErr := info.Execute(); callErr != nil {
 		if errors.Is(callErr, windows.ERROR_CANCELLED) || errors.Is(callErr, syscall.Errno(windows.ERROR_CANCELLED)) {
 			return errors.New("user cancelled the administrator permission request")
 		}

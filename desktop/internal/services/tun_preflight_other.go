@@ -2,7 +2,9 @@
 
 package services
 
-func inspectTunPlatform(checkWFP bool) tunPlatformSnapshot {
+import "context"
+
+func inspectTunPlatform(_ context.Context, checkWFP bool) tunPlatformSnapshot {
 	detail := "Windows Filtering Platform is unavailable on this platform"
 	if !checkWFP {
 		detail = "strict route is disabled"

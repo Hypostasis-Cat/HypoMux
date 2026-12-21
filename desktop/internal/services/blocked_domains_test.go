@@ -9,16 +9,18 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 	dataDir := t.TempDir()
 	t.Setenv("HYPOMUX_DATA_DIR", dataDir)
-	settings := NewSettingsService()
+	settings := config.New()
 	current := settings.Get()
 	current.BlockedDomainBypass = true
 	current.BlockedDomainExpiry = true
-	if _, err := settings.Update(current); err != nil {
+	if _, err := settings.UpdateFields(current.Settings, []string{"blocked_domain_bypass", "blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(
@@ -50,11 +52,11 @@ func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 	}
 }
 
-func newBlockedDomainTestService(t *testing.T, useExpiry bool) *BlockedDomainService {
+func newBlockedDomainTestService(t testing.TB, useExpiry bool) *BlockedDomainService {
 	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
-	if _, err := settings.UpdateFields(AppSettings{
+	settings := config.New()
+	if _, err := settings.UpdateFields(config.Settings{
 		BlockedDomainBypass: true, BlockedDomainExpiry: useExpiry,
 	}, []string{"blocked_domain_bypass", "blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
@@ -73,7 +75,7 @@ func reloadBlockedDomainTestService(t *testing.T, service *BlockedDomainService)
 	t.Helper()
 	// Inject the same clock before load, which may purge expired entries.
 	reloaded := &BlockedDomainService{
-		path: service.path, settings: NewSettingsService(), now: service.now,
+		path: service.path, settings: config.New(), now: service.now,
 		entries: map[string]map[string]float64{},
 	}
 	if err := reloaded.load(); err != nil {
@@ -82,9 +84,9 @@ func reloadBlockedDomainTestService(t *testing.T, service *BlockedDomainService)
 	return reloaded
 }
 
-func setBlockedDomainExpiry(t *testing.T, settings *SettingsService, useExpiry bool) {
+func setBlockedDomainExpiry(t *testing.T, settings *config.Store, useExpiry bool) {
 	t.Helper()
-	if _, err := settings.UpdateFields(AppSettings{BlockedDomainExpiry: useExpiry}, []string{"blocked_domain_expiry"}); err != nil {
+	if _, err := settings.UpdateFields(config.Settings{BlockedDomainExpiry: useExpiry}, []string{"blocked_domain_expiry"}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -239,6 +241,65 @@ func TestBlockedDomainManualRemovalPersistsWhenExpiryDisabled(t *testing.T) {
 	requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, service), nil)
 }
 
+func TestBlockedDomainDamagedRecordsCannotBeReplaced(t *testing.T) {
+	for _, content := range []string{
+		`{"WLAN":`, `null`, `{"a":["valid.test"], "b":42}`,
+		`{"WLAN":null}`, `{"WLAN":{"one.test":null}}`, `{"WLAN":{"one.test":1,"ONE.test":2}}`,
+		`{"WLAN":["a.test"],"WLAN":["b.test"]}`, `{"WLAN":{"a.test":1e100}}`,
+	} {
+		t.Run(content, func(t *testing.T) {
+			s := newBlockedDomainTestService(t, false)
+			if err := os.WriteFile(s.path, []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			damaged := NewBlockedDomainService(s.settings)
+			if _, err := damaged.List(); err == nil {
+				t.Error("malformed domain records silently became an empty or partial list")
+			}
+			damaged.evictRuntime = func(map[string]any, func() error) error {
+				t.Fatal("evicted from the Core before checking the saved records")
+				return nil
+			}
+			if damaged.Clear() == nil || damaged.Remove("WLAN", "one.test") == nil {
+				t.Fatal("a manual edit replaced the damaged file")
+			}
+			if err := damaged.ReplaceRuntime([]BlockedDomainEntry{{Adapter: "WLAN", Domain: "two.test", ExpiresAt: time.Now().Add(time.Hour)}}); err == nil {
+				t.Fatal("a sample replaced the damaged file")
+			}
+			if after, err := os.ReadFile(s.path); err != nil || string(after) != content {
+				t.Fatalf("changed the damaged source: %s %v", after, err)
+			}
+		})
+	}
+}
+
+func TestBlockedDomainRemovalDoesNotPublishFailedWrite(t *testing.T) {
+	for _, clearAll := range []bool{false, true} {
+		t.Run(fmt.Sprintf("clear=%t", clearAll), func(t *testing.T) {
+			s := newBlockedDomainTestService(t, false)
+			expiry := s.now().Add(time.Hour)
+			syncBlockedDomains(t, s, BlockedDomainEntry{Adapter: "WLAN", Domain: "one.test", ExpiresAt: expiry})
+			original := s.path
+			s.path = filepath.Join(original, "invalid")
+			remove := func() error {
+				if clearAll {
+					return s.Clear()
+				}
+				return s.Remove("WLAN", "one.test")
+			}
+			if err := remove(); err == nil {
+				t.Fatal("expected storage error")
+			}
+			s.path = original
+			requireBlockedDomainRecords(t, s, map[string]time.Time{"WLAN/one.test": expiry})
+			if err := remove(); err != nil {
+				t.Fatal(err)
+			}
+			requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, s), nil)
+		})
+	}
+}
+
 func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 	for _, useExpiry := range []bool{false, true} {
 		t.Run(fmt.Sprintf("expiry=%t", useExpiry), func(t *testing.T) {
@@ -253,11 +314,10 @@ func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			// A directory at the temporary-file path forces a deterministic
-			// write failure without changing permissions or the real record file.
-			if err := os.Mkdir(service.path+".tmp", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			// Force a deterministic write failure by asking to create a file
+			// beneath an existing file. The real record must remain untouched.
+			original := service.path
+			service.path = filepath.Join(original, "cannot-create")
 			incoming := []BlockedDomainEntry{
 				{Adapter: "WLAN", Domain: "a.example.com", ExpiresAt: renewed},
 				{Adapter: "WLAN", Domain: "c.example.com", ExpiresAt: renewed},
@@ -268,12 +328,10 @@ func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 			requireBlockedDomainRecords(t, service, map[string]time.Time{
 				"WLAN/a.example.com": expiresAt, "以太网/b.example.com": expiresAt,
 			})
+			service.path = original
 			after, err := os.ReadFile(service.path)
 			if err != nil || !bytes.Equal(before, after) {
 				t.Fatalf("failed write changed persisted data: %q, error: %v", after, err)
-			}
-			if err := os.Remove(service.path + ".tmp"); err != nil {
-				t.Fatal(err)
 			}
 			// The exact same sample must retry, not be considered unchanged.
 			syncBlockedDomains(t, service, incoming...)
@@ -284,9 +342,7 @@ func TestBlockedDomainReplaceRuntimeRetriesFailedPersistence(t *testing.T) {
 			requireBlockedDomainRecords(t, service, want)
 			requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, service), want)
 			// Once persisted, unchanged telemetry must avoid rewriting the file.
-			if err := os.Mkdir(service.path+".tmp", 0o700); err != nil {
-				t.Fatal(err)
-			}
+			service.path = filepath.Join(original, "no-write-expected")
 			syncBlockedDomains(t, service, incoming...)
 			if !useExpiry {
 				syncBlockedDomains(t, service)
@@ -310,7 +366,7 @@ func TestBlockedDomainDropsSampleRequestedBeforeRemoval(t *testing.T) {
 	if err := service.Remove("WLAN", "a.example.com"); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.replaceRuntimeSample(token, stale); err != nil {
+	if err := service.replaceRuntimeSample(token, stale, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	want := map[string]time.Time{"WLAN/b.example.com": expiresAt}
@@ -320,13 +376,13 @@ func TestBlockedDomainDropsSampleRequestedBeforeRemoval(t *testing.T) {
 	if err := service.Clear(); err != nil {
 		t.Fatal(err)
 	}
-	if err := service.replaceRuntimeSample(token, stale); err != nil {
+	if err := service.replaceRuntimeSample(token, stale, nil, false); err != nil {
 		t.Fatal(err)
 	}
 	requireBlockedDomainRecords(t, service, nil)
 
 	// A sample requested after the removal is current: a new failure still counts.
-	if err := service.replaceRuntimeSample(service.runtimeSampleToken(), stale[:1]); err != nil {
+	if err := service.replaceRuntimeSample(service.runtimeSampleToken(), stale[:1], nil, false); err != nil {
 		t.Fatal(err)
 	}
 	requireBlockedDomainRecords(t, service, map[string]time.Time{"WLAN/a.example.com": expiresAt})
@@ -416,7 +472,10 @@ func TestBlockedDomainLoadLimitsStoredPermanentRecordsWhenExpiryEnabled(t *testi
 
 	// Records written by an earlier version are repaired on the first load.
 	want := map[string]time.Time{"WLAN/a.example.com": now.Add(blockedDomainExpiryTTL)}
-	requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, service), want)
+	first := reloadBlockedDomainTestService(t, service)
+	requireBlockedDomainRecords(t, first, want)
+	first.now = func() time.Time { return now.Add(10 * time.Minute) }
+	requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, first), want)
 }
 
 func TestBlockedDomainConcurrentPermanentSyncAndList(t *testing.T) {

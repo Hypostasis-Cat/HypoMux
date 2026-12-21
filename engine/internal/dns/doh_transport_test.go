@@ -53,7 +53,9 @@ func newDoHFixture(t *testing.T, http2 bool, handler http.HandlerFunc) *dohFixtu
 	f.root, f.cancel = context.WithCancel(context.Background())
 	t.Cleanup(f.cancel)
 	var err error
-	f.resolver, err = New(f.root, Config{Policy: PolicyAliDNS, QueryTimeout: time.Second}, func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
+	// Leave room for a cold loopback TLS handshake on loaded race builders.
+	// Deadline and cancellation tests impose their own shorter request budgets.
+	f.resolver, err = New(f.root, Config{Policy: PolicyAliDNS, QueryTimeout: 5 * time.Second}, func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
 		f.mu.Lock()
 		f.dials = append(f.dials, dohTestDial{binding: binding, network: network, address: address})
 		f.mu.Unlock()
@@ -133,6 +135,82 @@ func TestDoHReusesHTTPConnections(t *testing.T) {
 	}
 }
 
+func TestDoHDialLivesOnlyWhileAnotherRequestCanReuseIt(t *testing.T) {
+	started := make(chan struct{})
+	var firstStart, firstStop sync.Once
+	stopped := make(chan struct{})
+	resolver, err := New(t.Context(), Config{Policy: PolicyAliDNS, QueryTimeout: 5 * time.Second}, func(ctx context.Context, _ string, _ string, _ Binding) (net.Conn, error) {
+		firstStart.Do(func() { close(started) })
+		<-ctx.Done()
+		firstStop.Do(func() { close(stopped) })
+		return nil, ctx.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := Endpoint{Host: "example.com", IP: "192.0.2.53", Path: "/dns-query"}
+	tr, err := resolver.doHTransport(loopbackBinding, endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tr.MaxConnsPerHost = 1
+	query := func() (context.CancelFunc, <-chan error) {
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := resolver.queryDoH(ctx, "example.org", dnsTypeA, loopbackBinding, endpoint)
+			done <- err
+		}()
+		return cancel, done
+	}
+	cancel1, done1 := query()
+	defer cancel1()
+	select {
+	case <-started:
+	case <-time.After(time.Second):
+		t.Fatal("no dial")
+	}
+	cancel2, done2 := query()
+	defer cancel2()
+	deadline := time.Now().Add(time.Second)
+	for {
+		tr.mu.Lock()
+		waiters := tr.waiters
+		tr.mu.Unlock()
+		if waiters == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("no second waiter")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel1()
+	if err := <-done1; !errors.Is(err, context.Canceled) {
+		t.Fatalf("first error=%v", err)
+	}
+	if setup := tr.setupContext(); setup == nil || setup.Err() != nil {
+		t.Fatal("first cancellation abandoned an active waiter")
+	}
+	select {
+	case <-stopped:
+		t.Fatal("shared dial canceled too early")
+	default:
+	}
+	cancel2()
+	if err := <-done2; !errors.Is(err, context.Canceled) {
+		t.Fatalf("second error=%v", err)
+	}
+	select {
+	case <-stopped:
+	case <-time.After(time.Second):
+		t.Fatal("dial outlived the last request")
+	}
+	if tr.setupContext() != nil {
+		t.Fatal("transport retained an old setup context")
+	}
+}
+
 func TestDoHPoolsAreIsolatedByBindingAndEndpoint(t *testing.T) {
 	f := newDoHFixture(t, true, func(w http.ResponseWriter, req *http.Request) { serveDoHAnswer(t, w, req) })
 	otherName, otherIP, otherIndex := loopbackBinding, loopbackBinding, loopbackBinding
@@ -156,7 +234,7 @@ func TestDoHPoolsAreIsolatedByBindingAndEndpoint(t *testing.T) {
 		}
 		for j := 0; j < 2; j++ {
 			if _, _, err := f.resolver.queryDoH(f.root, "isolation.example", dnsTypeA, item.binding, item.endpoint); err != nil {
-				t.Fatal(err)
+				t.Fatalf("pool %d request %d: %v", i, j, err)
 			}
 		}
 	}
@@ -342,16 +420,19 @@ func TestDoHPoolLimitAndRootCleanup(t *testing.T) {
 func TestDoHRootCancellationStopsTLSHandshake(t *testing.T) {
 	root, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	started := make(chan struct{})
-	closed := make(chan struct{})
+	// Wait for every concurrent provider handshake before cancellation so
+	// the test checks that all outstanding sockets are released.
+	attempts := min(maxDoHRace, len(boundEndpoints(PolicyAliDNS, loopbackBinding)))
+	started := make(chan struct{}, attempts)
+	closed := make(chan struct{}, attempts)
 	r, err := New(root, Config{Policy: PolicyAliDNS, QueryTimeout: 5 * time.Second}, func(ctx context.Context, _, _ string, _ Binding) (net.Conn, error) {
 		client, server := net.Pipe()
 		go func() {
 			defer server.Close()
-			defer close(closed)
+			defer func() { closed <- struct{}{} }()
 			buffer := make([]byte, 4096)
 			if _, err := server.Read(buffer); err == nil {
-				close(started)
+				started <- struct{}{}
 				io.Copy(io.Discard, server)
 			}
 		}()
@@ -365,10 +446,12 @@ func TestDoHRootCancellationStopsTLSHandshake(t *testing.T) {
 		_, err := r.Resolve(root, Query{Domain: "stall.example", Binding: loopbackBinding})
 		done <- err
 	}()
-	select {
-	case <-started:
-	case <-time.After(time.Second):
-		t.Fatal("TLS handshake did not start")
+	for range attempts {
+		select {
+		case <-started:
+		case <-time.After(time.Second):
+			t.Fatal("TLS handshake did not start")
+		}
 	}
 	cancel()
 	select {
@@ -379,10 +462,12 @@ func TestDoHRootCancellationStopsTLSHandshake(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("lookup did not cancel")
 	}
-	select {
-	case <-closed:
-	case <-time.After(time.Second):
-		t.Fatal("TLS socket retained after shutdown")
+	for range attempts {
+		select {
+		case <-closed:
+		case <-time.After(time.Second):
+			t.Fatal("TLS socket retained after shutdown")
+		}
 	}
 }
 

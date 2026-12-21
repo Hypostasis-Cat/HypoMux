@@ -3,15 +3,17 @@ package services
 import (
 	"reflect"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestDoTSettingsPersistValidateAndRemainIsolated(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	service := NewSettingsService()
+	service := config.New()
 	next := service.Get()
 	next.DNSPolicy = "dot"
 	next.DoTServers = []string{" tls://DNS.Example.com ", "tls://dns.example.com:853", "tls://[2001:db8::53]:8853"}
-	saved, err := service.UpdateFields(next, []string{"dns_policy", "dot_servers"})
+	saved, err := service.UpdateFields(next.Settings, []string{"dns_policy", "dot_servers"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -19,18 +21,18 @@ func TestDoTSettingsPersistValidateAndRemainIsolated(t *testing.T) {
 		t.Fatalf("not normalized: %+v", saved)
 	}
 	saved.DoTServers[0] = "tls://wrong.example"
-	reloaded := NewSettingsService().Get()
+	reloaded := config.New().Get()
 	if !reflect.DeepEqual(service.Get(), reloaded) || reloaded.DNSPolicy != "dot" {
 		t.Fatal("DoT settings lost or mutated through Get")
 	}
 	for _, value := range []string{"", "https://dns.example", "tls://dns.example/", "tls://dns.example?", "tls://dns.example#", "tls://user@dns.example", "tls://dns.example:0", "tls://dns.example:65536", "tls://dns.example:", "tls://0.0.0.0", "tls://[fe80::1]", "tls://127.1", "tls://☃.example"} {
 		next.DoTServers = []string{value}
-		if err := validateSettings(next); err == nil {
+		if err := config.Validate(next); err == nil {
 			t.Errorf("accepted %q", value)
 		}
 	}
 	next.DoTServers = nil
-	if err := validateSettings(next); err == nil {
+	if err := config.Validate(next); err == nil {
 		t.Fatal("accepted empty DoT policy")
 	}
 }
@@ -64,12 +66,12 @@ func TestTUNDoTUsesVerifiedTLSAndCannotDowngrade(t *testing.T) {
 
 func TestCustomDNSListsPersistAndRemainIsolated(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	service := NewSettingsService()
+	service := config.New()
 	next := service.Get()
 	next.DNSServers = []string{" 1.1.1.1 ", "2001:4860:4860::8888", "1.1.1.1"}
 	next.DoHServers = []string{"https://DNS.Example.com:8443/custom?key=hello", "https://dns.google"}
 	next.DNSPolicy = "custom"
-	saved, err := service.UpdateFields(next, []string{"dns_servers", "doh_servers", "dns_policy"})
+	saved, err := service.UpdateFields(next.Settings, []string{"dns_servers", "doh_servers", "dns_policy"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,13 +80,13 @@ func TestCustomDNSListsPersistAndRemainIsolated(t *testing.T) {
 	}
 	saved.DNSServers[0] = "9.9.9.9"
 	saved.DoHServers[0] = "https://wrong.example/dns-query"
-	reloaded := NewSettingsService().Get()
+	reloaded := config.New().Get()
 	if !reflect.DeepEqual(service.Get(), reloaded) {
 		t.Fatal("lists changed through Get or were not persisted")
 	}
 	next = service.Get()
 	next.DNSServer = "8.8.8.8"
-	updated, err := service.UpdateFields(next, []string{"dns_server"})
+	updated, err := service.UpdateFields(next.Settings, []string{"dns_server"})
 	if err != nil || updated.DNSServers[0] != "8.8.8.8" || len(updated.DNSServers) != 2 {
 		t.Fatalf("legacy field edit lost list: %+v %v", updated, err)
 	}
@@ -92,22 +94,22 @@ func TestCustomDNSListsPersistAndRemainIsolated(t *testing.T) {
 
 func TestCustomDNSSettingsRejectInvalidEntries(t *testing.T) {
 	for _, address := range []string{"", "0.0.0.0", "224.0.0.1", "fe80::1", "example.com"} {
-		settings := DefaultSettings()
+		settings := config.Defaults()
 		settings.DNSServers = []string{"1.1.1.1", address}
-		if err := validateSettings(settings); err == nil {
+		if err := config.Validate(settings); err == nil {
 			t.Errorf("accepted DNS %q", address)
 		}
 	}
 	for _, address := range []string{"", "http://dns.example/query", "https://user:pass@dns.example/query", "https://dns.example/#fragment", "https://dns.example:99999/", "https://0.0.0.0/query"} {
-		settings := DefaultSettings()
+		settings := config.Defaults()
 		settings.DoHServers = []string{address}
-		if err := validateSettings(settings); err == nil {
+		if err := config.Validate(settings); err == nil {
 			t.Errorf("accepted DoH %q", address)
 		}
 	}
-	settings := DefaultSettings()
+	settings := config.Defaults()
 	settings.DNSPolicy = "custom"
-	if err := validateSettings(settings); err == nil {
+	if err := config.Validate(settings); err == nil {
 		t.Fatal("accepted empty custom DoH")
 	}
 }

@@ -1,5 +1,6 @@
 import { usePageActiveRef } from "./shell/PageActivity";
-import { Switch, Tooltip } from "@fluentui/react-components";
+import { Toggle } from "./ui/Toggle";
+import { Tooltip } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
 import { appServices, type HotspotStatus } from "../platform/services";
@@ -71,11 +72,16 @@ export function HotspotQuickControl({ onConfigure }: { onConfigure: () => void }
     : status.stop_reason === "windows_off" ? text("热点已被 Windows 关闭", "Windows turned off the hotspot")
     : !status.ready ? text("请先启动 TUN 聚合", "Start TUN aggregation first") : text("热点已关闭", "Hotspot is off");
   return <>
-    <div className="toolbox-tile-switch"><Switch aria-label={text("聚合热点快捷开关", "Aggregation hotspot quick switch")} checked={!!active || operation === "start"} disabled={(pending && operation !== "start") || status?.state === "stopping" || !status || (!active && (!status.ready || !!error))} onChange={(_, data) => void toggle(data.checked)} /></div>
+    <div className="toolbox-tile-switch"><Toggle
+      checked={!!active || operation === "start"}
+      disabled={(pending && operation !== "start") || status?.state === "stopping" || !status || (!active && (!status.ready || !!error))}
+      onChange={checked => void toggle(checked)}
+      label={text("聚合热点快捷开关", "Aggregation hotspot quick switch")} /></div>
     <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
       <span className="toolbox-state-dot" data-active={status?.state === "running" && !error} />
-      <Tooltip content={error || label} relationship={error ? "description" : "label"}>
-        <span className="toolbox-status-text" tabIndex={0}>{label}</span>
+      <Tooltip delay={450}>
+        <Tooltip.Trigger className="toolbox-status-text">{label}</Tooltip.Trigger>
+        <Tooltip.Content>{error || label}</Tooltip.Content>
       </Tooltip>
     </div>
   </>;

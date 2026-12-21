@@ -17,10 +17,16 @@ import (
 
 func dualStackTestResolver(t *testing.T, server *Server, v4, v6 []string, delayA time.Duration) {
 	t.Helper()
+	dualStackResolverDelays(t, server, v4, v6, delayA, 0)
+}
+
+func dualStackResolverDelays(t *testing.T, server *Server, v4, v6 []string, delayA, delayAAAA time.Duration) {
+	t.Helper()
 	root, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
+	expectedSource := server.scheduler.snapshot().Adapters[0].SourceIPv6
 	resolver, err := dns.New(root, dns.Config{Policy: dns.PolicyOff, QueryTimeout: 4 * time.Second}, func(ctx context.Context, network string, _ string, binding dns.Binding) (net.Conn, error) {
-		if binding.SourceIPv6 != server.config.Adapters[0].SourceIPv6 {
+		if binding.SourceIPv6 != expectedSource {
 			t.Error("DNS lost IPv6 source binding")
 		}
 		client, peer := net.Pipe()
@@ -50,11 +56,14 @@ func dualStackTestResolver(t *testing.T, server *Server, v4, v6 []string, delayA
 			}
 			typeID := binary.BigEndian.Uint16(query[len(query)-4:])
 			addresses := v4
+			delay := delayA
 			if typeID == 28 {
 				addresses = v6
-			} else if delayA > 0 {
+				delay = delayAAAA
+			}
+			if delay > 0 {
 				select {
-				case <-time.After(delayA):
+				case <-time.After(delay):
 				case <-ctx.Done():
 					return
 				}
@@ -376,6 +385,72 @@ func TestDualStackLoserIsCancelledWithoutLeakingSocket(t *testing.T) {
 	case <-loserDone:
 	case <-time.After(time.Second):
 		t.Fatal("losing dial survived the winner")
+	}
+}
+
+func TestLiveIPv6OnlyPoolReservesNAT64LookupTime(t *testing.T) {
+	server, err := New(Config{
+		Adapters:       []Adapter{{Name: "initial-v4", SourceIP: "127.0.0.1"}},
+		ConnectTimeout: 100 * time.Millisecond, DNS: dns.Config{QueryTimeout: time.Second},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.ctx = t.Context()
+	server.scheduler.update(SchedulingConfig{Strategy: StrategyRoundRobin, Adapters: []Adapter{{
+		Name: "new-v6", SourceIPv6: "::1", DNSServers: []string{"::1"}, Weight: 1,
+	}}})
+	// Prefix discovery takes longer than the TCP budget, within the DNS budget.
+	dualStackResolverDelays(t, server, nil, []string{"64:ff9b::c000:aa", "64:ff9b::c000:ab"}, 0, 180*time.Millisecond)
+	server.dialTCP = func(_ context.Context, _ *net.Dialer, target string) (net.Conn, error) {
+		if target != "[64:ff9b::c000:221]:443" {
+			t.Errorf("unexpected NAT64 target %s", target)
+		}
+		client, peer := net.Pipe()
+		peer.Close()
+		return client, nil
+	}
+	session := server.registry.BeginAddress("socks5", "", "test", nil)
+	defer server.registry.Finish(session)
+	conn, adapter, err := server.connect(session, "192.0.2.33:443")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if adapter.Name != "new-v6" {
+		t.Fatal("connection used a retired adapter", adapter.Name)
+	}
+}
+
+func TestLiteralCancellationClosesLateSocketAndReleasesReservation(t *testing.T) {
+	_, pool, _ := adaptiveFixture()
+	s, err := New(Config{Adapters: pool, Strategy: StrategyAdaptive})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	client, peer := net.Pipe()
+	defer client.Close()
+	defer peer.Close()
+	dials := 0
+	s.dialTCP = func(context.Context, *net.Dialer, string) (net.Conn, error) {
+		dials++
+		cancel()
+		return client, nil
+	}
+	conn, _, err := s.dialUpstream(ctx, "192.0.2.3:443", s.scheduler, true, false)
+	if !errors.Is(err, context.Canceled) || conn != nil || dials != 1 {
+		t.Fatalf("canceled dial: connection=%v calls=%d error=%v", conn, dials, err)
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("late socket not closed: %v", err)
+	}
+	for _, l := range s.performance.links {
+		if l.load != 0 || len(l.leases) != 0 {
+			t.Fatal("reservation leaked on cancellation")
+		}
 	}
 }
 

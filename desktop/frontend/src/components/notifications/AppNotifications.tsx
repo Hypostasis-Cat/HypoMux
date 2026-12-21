@@ -1,13 +1,5 @@
-import { Button } from "@fluentui/react-components";
-import {
-  CheckmarkCircle20Regular,
-  ChevronDown16Regular,
-  ChevronUp16Regular,
-  Dismiss16Regular,
-  ErrorCircle20Regular,
-  Info20Regular,
-  Warning20Regular,
-} from "@fluentui/react-icons";
+import { Button, Surface } from "@heroui/react";
+import { ChevronDown, ChevronUp, CircleAlert, CircleCheck, Info, TriangleAlert, X } from "lucide-react";
 import {
   createContext,
   useCallback,
@@ -71,10 +63,10 @@ const ISLAND_EXIT_MS = 300;
 const DETAILS_EXIT_MS = 200;
 
 const notificationIcon = (intent: NotificationIntent): ReactNode => {
-  if (intent === "success") return <CheckmarkCircle20Regular />;
-  if (intent === "warning") return <Warning20Regular />;
-  if (intent === "info") return <Info20Regular />;
-  return <ErrorCircle20Regular />;
+  if (intent === "success") return <CircleCheck size={17} />;
+  if (intent === "warning") return <TriangleAlert size={17} />;
+  if (intent === "info") return <Info size={17} />;
+  return <CircleAlert size={17} />;
 };
 
 export function AppNotificationProvider({ children }: PropsWithChildren) {
@@ -83,7 +75,7 @@ export function AppNotificationProvider({ children }: PropsWithChildren) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const [interactionPaused, setInteractionPaused] = useState(false);
   const [documentHidden, setDocumentHidden] = useState(document.hidden);
-  const countdown = useRef<{ notification: AppNotification; remaining: number }>();
+  const countdown = useRef<{ notification: AppNotification; remaining: number }>(undefined);
 
   const dismiss = useCallback((id: string) => {
     setNotifications((current) => current.filter((notification) => notification.id !== id));
@@ -190,8 +182,7 @@ function AppNotificationViewport({
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
   const [detailsMounted, setDetailsMounted] = useState(false);
-  // Alternating pulse classes restart the squash animation whenever the
-  // visible island swaps or merges content without remounting the region.
+  // Animate updated content while keeping the live region and its focus stable.
   const [pulse, setPulse] = useState<0 | 1 | 2>(0);
   const previousActive = useRef<AppNotification | undefined>(active);
 
@@ -246,7 +237,8 @@ function AppNotificationViewport({
     stackDepth > 0 && `has-stack-${stackDepth}`,
   ].filter(Boolean).join(" ");
   return (
-    <section
+    <Surface
+      variant="transparent"
       className={regionClasses}
       style={islandStyle}
       role={shown.intent === "error" ? "alert" : "status"}
@@ -302,34 +294,36 @@ function AppNotificationViewport({
         {shown.detail && (
           <Button
             className="global-notification-button global-notification-details-button"
-            appearance="subtle"
-            size="small"
-            icon={detailsOpen ? <ChevronUp16Regular /> : <ChevronDown16Regular />}
-            onClick={() => setDetailsOpen((open) => !open)}
+            size="sm"
+            onPress={() => setDetailsOpen((open) => !open)}
             aria-expanded={detailsOpen}
             aria-controls={detailsOpen ? "notification-details" : undefined}
-          >
+            variant="ghost">{detailsOpen ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
             {detailsOpen ? (locale === "en" ? "Hide" : "收起") : (locale === "en" ? "Details" : "详情")}
           </Button>
         )}
         {shown.action && (
           <Button
             className="global-notification-button global-notification-action"
-            appearance="subtle"
-            size="small"
-            onClick={shown.action.onClick}
-          >
+            size="sm"
+            isDisabled={isLeaving}
+            onPress={() => {
+              // Consume this choice before running it. A failed retry can
+              // immediately post a fresh action with the same dedupe key.
+              dismiss(shown.id);
+              shown.action?.onClick();
+            }}
+            variant="ghost">
             {shown.action.label}
           </Button>
         )}
         <Button
           className="global-notification-button global-notification-dismiss"
-          appearance="subtle"
-          size="small"
-          icon={<Dismiss16Regular />}
+          size="sm"
           aria-label={locale === "en" ? "Dismiss notification" : "关闭通知"}
-          onClick={() => dismiss(shown.id)}
-        />
+          onPress={() => dismiss(shown.id)}
+          variant="ghost"
+          isIconOnly><X size={15} /></Button>
       </div>
       {showDetails && (
         <div id="notification-details" className={`global-notification-details${detailsOpen ? "" : " is-closing"}`}>
@@ -337,7 +331,7 @@ function AppNotificationViewport({
             <div className="global-notification-details-content">
               <pre>{shown.detail}</pre>
               {notifications.length > 1 && (
-                <Button className="global-notification-button" appearance="subtle" size="small" onClick={clear}>
+                <Button className="global-notification-button" size="sm" onPress={clear} variant="ghost">
                   {locale === "en" ? "Clear all" : "清除全部"}
                 </Button>
               )}
@@ -345,7 +339,7 @@ function AppNotificationViewport({
           </div>
         </div>
       )}
-    </section>
+    </Surface>
   );
 }
 

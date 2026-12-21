@@ -1,70 +1,41 @@
-import { Button } from "@fluentui/react-components";
-import {
-  AppsListDetail20Regular,
-  DataUsage20Regular,
-  ShieldCheckmark20Regular,
-} from "@fluentui/react-icons";
-import type { EnginePhase } from "../../state/useEngineState";
-import { GlassSurface } from "../material/GlassSurface";
+import { Button } from "@heroui/react";
+import { ArrowUpRight, ArrowLeftRight, Info, Link2 } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 
-const StatusItem = ({
-  icon,
-  label,
-  value,
-}: {
-  icon: React.ReactNode;
-  label: string;
-  value: React.ReactNode;
-}) => (
-  <div className="runtime-item">
-    <span className="runtime-icon">{icon}</span>
-    <span>
-      <small>{label}</small>
-      <strong>{value}</strong>
-    </span>
-  </div>
-);
+const formatBytes = (value: number) => {
+  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(2)} GB`;
+  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`;
+  if (value >= 1024) return `${(value / 1024).toFixed(0)} KB`;
+  return `${value} B`;
+};
 
-export function RuntimeStatusBar({
-  phase,
-  sessionTraffic,
-  coreVersion,
-  preview,
-  telemetryUnavailable = false,
-  onOpenConnections,
-}: {
-  phase: EnginePhase;
-  sessionTraffic: string;
+type SessionProps = {
+  connections: number;
+  sessionBytes: number;
   coreVersion: string;
   preview: boolean;
-  telemetryUnavailable?: boolean;
-  onOpenConnections?: () => void;
-}) {
-  const { locale } = useI18n();
-  const text = (zh: string, en: string) => locale === "en" ? en : zh;
-  const phaseLabel = phase === "running"
-    ? text("运行中", "Running")
-    : phase === "degraded"
-      ? text("降级运行", "Degraded")
-    : phase === "starting"
-      ? text("正在启动", "Starting")
-      : phase === "stopping"
-        ? text("正在停止", "Stopping")
-        : phase === "failed"
-          ? text("失败", "Failed")
-          : text("待命", "Idle");
+  telemetryUnavailable: boolean;
+  onOpenConnections: () => void;
+};
+
+export function RuntimeStatusBar({ connections, sessionBytes, coreVersion, preview, telemetryUnavailable, onOpenConnections }: SessionProps) {
+  const en = useI18n().locale === "en";
+  const label = en ? "Active connections" : "活动连接";
+  const count = telemetryUnavailable ? "—" : connections.toLocaleString(en ? "en" : "zh-CN");
   return (
-    <GlassSurface as="footer" tone="secondary" className="runtime-status" aria-label={text("会话运行状态", "Session runtime status")}>
-      <StatusItem
-        icon={<ShieldCheckmark20Regular />}
-        label={text("核心状态", "Core status")}
-        value={preview ? text("浏览器容量预览", "Browser capacity preview") : `${phaseLabel} · ${coreVersion}`}
-      />
-      <StatusItem icon={<DataUsage20Regular />} label={text("会话流量", "Session traffic")} value={telemetryUnavailable ? "—" : sessionTraffic} />
-      <Button appearance="primary" size="small" icon={<AppsListDetail20Regular />} onClick={onOpenConnections}>
-        {text("活动连接", "Connections")}
+    <div className="session-bar" role="group" aria-label={en ? "Session runtime status" : "会话运行状态"}>
+      <div className="session-volume" title={coreVersion && coreVersion !== "—" ? `Core ${coreVersion}` : undefined}>
+        <ArrowLeftRight size={16} aria-hidden="true" />
+        <span>{en ? "Session traffic" : "本次流量"}</span>
+        <strong>{telemetryUnavailable ? "—" : formatBytes(sessionBytes)}</strong>
+      </div>
+      <Button variant="ghost" size="sm" className="session-connections" aria-label={`${label} ${count}`} onPress={onOpenConnections}>
+        <Link2 size={16} aria-hidden="true" />
+        <span>{label}</span>
+        <strong>{count}</strong>
+        <ArrowUpRight size={14} aria-hidden="true" />
       </Button>
-    </GlassSurface>
+      {preview && <span className="preview-indicator"><Info size={15} />{en ? "Demo data" : "模拟数据"}</span>}
+    </div>
   );
 }

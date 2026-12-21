@@ -1,0 +1,54 @@
+package observe
+
+import "time"
+
+type AdapterRuntime struct {
+	ID          string              `json:"id"`
+	DownloadBPS float64             `json:"download_bps"`
+	UploadBPS   float64             `json:"upload_bps"`
+	Connections int                 `json:"connections"`
+	BytesDown   int64               `json:"bytes_down"`
+	BytesUp     int64               `json:"bytes_up"`
+	HealthState string              `json:"health_state"`
+	IPv4Health  FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
+	IPv6Health  FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
+}
+
+type FamilyRuntimeHealth struct {
+	State               string `json:"state"`
+	Successes           uint64 `json:"successes"`
+	Failures            uint64 `json:"failures"`
+	ConsecutiveFailures int    `json:"consecutive_failures"`
+}
+
+// ProxySession is the configuration committed to the running proxy listeners.
+// Edits made for the next launch must never update a published session.
+type ProxySession struct {
+	HTTPPort            int  `json:"http_port"`
+	SOCKSPort           int  `json:"socks_port"`
+	SystemProxyTakeover bool `json:"system_proxy_takeover"`
+}
+
+type EngineSnapshot struct {
+	BindingRefresh   string           `json:"binding_refresh,omitempty"`
+	CleanupPending   bool             `json:"cleanup_pending,omitempty"`
+	ActiveProxy      *ProxySession    `json:"active_proxy,omitempty"`
+	StartedAt        time.Time        `json:"started_at"`
+	Stale            bool             `json:"stale,omitempty"`
+	Phase            string           `json:"phase"`
+	Mode             string           `json:"mode"`
+	Strategy         string           `json:"strategy,omitempty"`
+	Weighted         bool             `json:"weighted"`
+	Reason           string           `json:"reason,omitempty"`
+	CoreConnected    bool             `json:"core_connected"`
+	CoreVersion      string           `json:"core_version,omitempty"`
+	CoreElevated     bool             `json:"core_elevated"`
+	DownloadBPS      float64          `json:"download_bps"`
+	UploadBPS        float64          `json:"upload_bps"`
+	Connections      int              `json:"connections"`
+	SessionBytes     int64            `json:"session_bytes"`
+	TCPProfile       string           `json:"tcp_profile,omitempty"`
+	IPv4OnlyFallback bool             `json:"ipv4_only_fallback,omitempty"`
+	Adapters         []AdapterRuntime `json:"adapters"`
+	SampledAt        time.Time        `json:"sampled_at"`
+}

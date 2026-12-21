@@ -1,21 +1,24 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { publishAIAvailability } from "../../state/aiAvailability";
+import { afterEach, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { usePageActive } from "./PageActivity";
 import type { AppPage } from "./CompactNavigation";
 
-const mocks = vi.hoisted(() => ({ get: vi.fn() }));
-vi.mock("../../platform/services", () => ({ appServices: { settings: { get: mocks.get } } }));
-vi.mock("../ai/AIAssistant", () => ({ AIAssistant: () => <div data-testid="assistant">Mux</div> }));
 vi.mock("../material/useCardGlowField", () => ({ useCardGlowField: () => {} }));
-vi.mock("./TitleBar", () => ({ TitleBar: () => null }));
-vi.mock("./CompactNavigation", () => ({ CompactNavigation: ({ aiEnabled }: { aiEnabled: boolean }) => <nav>{aiEnabled && <button>AI assistant</button>}</nav> }));
+vi.mock("../../theme/appearance.store", () => ({ useAppearance: () => ({ resolvedMode: "light", update: vi.fn() }) }));
+vi.mock("./TitleBar", () => ({
+  TitleBar: ({ collapsed, onToggle }: { collapsed: boolean; onToggle: () => void }) => (
+    <button className="sidebar-toggle" aria-expanded={!collapsed} onClick={onToggle}>Menu</button>
+  ),
+}));
 vi.mock("../../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
-afterEach(cleanup);
-beforeEach(() => { mocks.get.mockReset().mockResolvedValue({ ai_enabled: false }); });
+afterEach(() => {
+  cleanup();
+  localStorage.removeItem("hypomux.sidebar");
+  vi.unstubAllGlobals();
+});
 
 function DraftPage({ page }: { page: AppPage }) {
   const [draft, setDraft] = useState("");
@@ -44,46 +47,92 @@ it("mounts pages on demand and preserves drafts, scroll and DOM identity across 
   expect(screen.getByTestId("settings").dataset.active).toBe("false");
 });
 
-it("does not mount AI while settings load or when persisted AI is off", async () => {
-  let resolve!: (settings: { ai_enabled: boolean }) => void;
-  mocks.get.mockReturnValue(new Promise(done => { resolve = done; }));
-  render(<AppShell page="home" onPageChange={() => {}} pageDirection="forward" animatePage={false} />);
-  expect(screen.queryByTestId("assistant")).toBeNull();
-  expect(screen.queryByRole("button", { name: "AI assistant" })).toBeNull();
-  await act(async () => resolve({ ai_enabled: false }));
-  expect(screen.queryByTestId("assistant")).toBeNull();
+it("keeps Select All in a copyable surface and leaves native editing alone", () => {
+  render(<AppShell page="about" onPageChange={() => {}} pageDirection="forward" animatePage={false}>
+    <p>Navigation and help</p>
+    <div tabIndex={0} data-copyable>Read <b>this log</b></div>
+    <input aria-label="Search" />
+  </AppShell>);
+  const select = (target: Element) => fireEvent.keyDown(target, { key: "a", ctrlKey: true });
+  const selection = window.getSelection()!;
+  selection.removeAllRanges();
+  expect(select(document.body)).toBe(false);
+  expect(selection.toString()).toBe("");
+  expect(select(screen.getByText("this log"))).toBe(false);
+  expect(selection.toString()).toBe("Read this log");
+  expect(select(screen.getByRole("textbox"))).toBe(true);
+  selection.removeAllRanges();
 });
 
-it("unmounts AI, hides its entry and redirects an open workspace when disabled", async () => {
-  mocks.get.mockResolvedValue({ ai_enabled: true });
+it("keeps navigation keyboard accessible without stealing modal shortcuts", () => {
+  const jump = vi.fn();
+  render(<AppShell page="home" onPageChange={jump} pageDirection="forward" animatePage={false} />);
+  const home = screen.getByRole("button", { name: "Aggregate" });
+  expect(home.getAttribute("aria-current")).toBe("page");
+  home.focus();
+  fireEvent.keyDown(home, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Connections" }));
+  fireEvent.keyDown(window, { ctrlKey: true, key: "3" });
+  expect(jump).toHaveBeenCalledWith("routing");
+  const dialog = document.createElement("div");
+  dialog.setAttribute("aria-modal", "true");
+  document.body.appendChild(dialog);
+  try {
+    fireEvent.keyDown(window, { ctrlKey: true, key: "1" });
+    expect(jump).toHaveBeenCalledTimes(1);
+  } finally {
+    dialog.remove();
+  }
+});
+
+it("retains each desktop navigation button and does not rerender workspaces on consecutive toggles", () => {
+  vi.stubGlobal("innerWidth", 1120);
+  const renderPage = vi.fn((item: AppPage) => <DraftPage page={item} />);
+  const mount = () => render(<AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false} renderPage={renderPage} />);
+  const view = mount();
+  const menu = screen.getByRole("button", { name: "Menu" });
+  const routing = screen.getByRole("button", { name: "Routing" });
+  const icon = routing.querySelector("svg");
+  const about = screen.getByRole("button", { name: "About" });
+  const initial = renderPage.mock.calls.length;
+  expect(menu.getAttribute("aria-expanded")).toBe("true");
+  for (let i = 0; i < 5; i++) {
+    fireEvent.click(menu);
+    expect(routing.querySelector("svg")).toBe(icon);
+    expect(screen.getByRole("button", { name: "About" })).toBe(about);
+    expect(menu.getAttribute("aria-expanded")).toBe(String(i % 2 === 1));
+  }
+  expect(renderPage.mock.calls).toHaveLength(initial);
+  expect(localStorage.getItem("hypomux.sidebar")).toBe("compact");
+  view.unmount();
+  mount();
+  expect(screen.getByRole("button", { name: "Menu" }).getAttribute("aria-expanded")).toBe("false");
+});
+
+it("dismisses the narrow menu without overwriting the desktop preference", () => {
+  vi.stubGlobal("innerWidth", 640);
+  localStorage.setItem("hypomux.sidebar", "expanded");
   const navigate = vi.fn();
-  render(<AppShell page="assistant" onPageChange={navigate} pageDirection="forward" animatePage={false} />);
-  expect(await screen.findByTestId("assistant")).toBeTruthy();
-  expect(screen.getByRole("button", { name: "AI assistant" })).toBeTruthy();
-  expect(navigate).not.toHaveBeenCalled();
-  act(() => publishAIAvailability(false));
-  expect(screen.queryByTestId("assistant")).toBeNull();
-  expect(screen.queryByRole("button", { name: "AI assistant" })).toBeNull();
-  expect(navigate).toHaveBeenCalledWith("home");
-  act(() => publishAIAvailability(true));
-  expect(await screen.findByTestId("assistant")).toBeTruthy();
-});
-
-it("keeps AI disabled after a settings read failure and recovers on confirmed settings", async () => {
-  mocks.get.mockRejectedValue(new Error("read failed"));
-  render(<AppShell page="home" onPageChange={() => {}} pageDirection="forward" animatePage={false} />);
-  await waitFor(() => expect(mocks.get).toHaveBeenCalled());
-  expect(screen.queryByTestId("assistant")).toBeNull();
-  act(() => publishAIAvailability(true));
-  expect(await screen.findByTestId("assistant")).toBeTruthy();
-});
-
-it("ignores an older startup response after a confirmed toggle", async () => {
-  let resolve!: (settings: { ai_enabled: boolean }) => void;
-  mocks.get.mockReturnValue(new Promise(done => { resolve = done; }));
-  render(<AppShell page="home" onPageChange={() => {}} pageDirection="forward" animatePage={false} />);
-  act(() => publishAIAvailability(false));
-  await act(async () => resolve({ ai_enabled: true }));
-  expect(screen.queryByTestId("assistant")).toBeNull();
-  expect(screen.queryByRole("button", { name: "AI assistant" })).toBeNull();
+  render(<AppShell page="home" onPageChange={navigate} pageDirection="forward" animatePage={false}>
+    <button>Content</button>
+  </AppShell>);
+  const menu = screen.getByRole("button", { name: "Menu" });
+  const expanded = () => menu.getAttribute("aria-expanded");
+  expect(expanded()).toBe("false");
+  fireEvent.click(menu);
+  expect(expanded()).toBe("true");
+  fireEvent.keyDown(screen.getByRole("button", { name: "About" }), { key: "Escape" });
+  expect(expanded()).toBe("false");
+  expect(document.activeElement).toBe(menu);
+  fireEvent.click(menu);
+  fireEvent.pointerDown(screen.getByRole("button", { name: "Content" }));
+  expect(expanded()).toBe("false");
+  fireEvent.click(menu);
+  fireEvent.click(screen.getByRole("button", { name: "About" }));
+  expect(navigate).toHaveBeenCalledWith("about");
+  expect(expanded()).toBe("false");
+  vi.stubGlobal("innerWidth", 960);
+  fireEvent.resize(window);
+  expect(expanded()).toBe("true");
+  expect(localStorage.getItem("hypomux.sidebar")).toBe("expanded");
 });

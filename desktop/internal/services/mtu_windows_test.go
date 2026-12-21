@@ -25,6 +25,10 @@ func TestMTUWindowsReadOnlySmoke(t *testing.T) {
 	if info.Current < 576 || info.GUID == "" || info.Address == "" {
 		t.Fatalf("invalid info: %+v", info)
 	}
+	byGUID, err := readMTU(ctx, "{"+info.GUID+"}")
+	if err != nil || byGUID.GUID != info.GUID || byGUID.Current != info.Current || byGUID.Address != info.Address || byGUID.IfIndex != info.IfIndex {
+		t.Fatalf("identity mismatch between alias and GUID reads: %v", err)
+	}
 	// Local echo exercises pointer layout, source address, and DF flag without
 	// depending on an external target permitting echo requests.
 	if ok, err := probeMTU(ctx, info.Address, info.Address, 576); err != nil || !ok {

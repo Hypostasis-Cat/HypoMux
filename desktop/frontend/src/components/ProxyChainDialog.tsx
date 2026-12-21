@@ -1,4 +1,6 @@
-import { Button, Checkbox, Dialog, DialogActions, DialogBody, DialogContent, DialogSurface, DialogTitle, MessageBar, MessageBarBody, Tab, TabList, Textarea } from "@fluentui/react-components";
+import { DialogBackdrop } from "./ui/Surfaces";
+import { Button, Checkbox, Label, Modal, Tabs, TextArea } from "@heroui/react";
+import { Notice } from "./ui/Notice";
 import { useEffect, useState } from "react";
 import { useI18n } from "../i18n/i18n";
 import { appServices } from "../platform/services";
@@ -98,10 +100,11 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
   };
 
   return (
-    <Dialog open={open} onOpenChange={(_, data) => { if (!data.open) onClose(); }}>
-      <DialogSurface className="glass-surface proxy-chain-dialog" data-tone="primary"><DialogBody>
-        <DialogTitle>{text("与 Clash 等代理软件联动", "Use with Clash and other proxy clients")}</DialogTitle>
-        <DialogContent className="proxy-chain-content">
+    <DialogBackdrop isOpen={open} onOpenChange={open => { if (!open) onClose(); }}>
+      <Modal.Container size="lg" placement="center">
+        <Modal.Dialog className="proxy-chain-dialog">
+        <Modal.Header><Modal.Heading>{text("与 Clash 等代理软件联动", "Use with Clash and other proxy clients")}</Modal.Heading></Modal.Header>
+        <Modal.Body className="proxy-chain-content">
           <p>{text(
             "联动后，代理软件继续负责系统代理、TUN、节点和分流规则；它连接节点的每条连接再交给 HypoMux 分配到不同网卡。两者不再争抢系统设置，也不会互相回环。",
             "In chain mode, the proxy client keeps the system proxy, its TUN, nodes and rules, and hands each node connection to HypoMux, which spreads them across your adapters. Neither app competes for system settings and no loop is formed.",
@@ -113,7 +116,7 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
               <span>{systemProxyTakeover
                 ? text("关闭“管理 Windows 系统代理”，之后以系统代理模式启动聚合。", "Turn off Windows system proxy management, then start aggregation in System Proxy mode.")
                 : text("已关闭系统代理接管。请以系统代理模式启动聚合。", "System proxy management is off. Start aggregation in System Proxy mode.")}</span>
-              {systemProxyTakeover && <Button size="small" appearance="primary" disabled={busy} onClick={() => void onEnableChainMode()}>
+              {systemProxyTakeover && <Button size="sm" isDisabled={busy} onPress={() => void onEnableChainMode()}>
                 {text("关闭系统代理接管", "Turn off system proxy management")}
               </Button>}
             </li>
@@ -129,20 +132,27 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
               )}</span>
             </li>
           </ol>
-          <TabList size="small" selectedValue={format} onTabSelect={(_, data) => setFormat(data.value as ChainFormat)}>
-            <Tab value="script">{text("Mihomo 脚本（推荐）", "Mihomo script (recommended)")}</Tab>
-            <Tab value="yaml">{text("Mihomo YAML", "Mihomo YAML")}</Tab>
-            <Tab value="singbox">sing-box</Tab>
-          </TabList>
-          {format === "script" && <Checkbox checked={aggregateDirect} onChange={(_, data) => setAggregateDirect(Boolean(data.checked))}
-            label={text(
-              "直连流量也参与聚合（局域网地址，以及按进程、来源或入站指定的直连保持不变）",
-              "Aggregate direct traffic too (LAN addresses and direct rules pinned by process, source or inbound stay direct)",
-            )} />}
-          <Textarea className="proxy-chain-code" readOnly resize="vertical" value={content}
-            aria-label={text("联动配置", "Chain configuration")} />
-          {copied === format && <MessageBar intent="success"><MessageBarBody>{text("已复制到剪贴板。", "Copied to the clipboard.")}</MessageBarBody></MessageBar>}
-          {copyError && <MessageBar intent="error"><MessageBarBody>{copyError}</MessageBarBody></MessageBar>}
+          <Tabs selectedKey={format} onSelectionChange={key => setFormat(key as ChainFormat)}>
+            <Tabs.ListContainer>
+              <Tabs.List aria-label={text("配置格式", "Configuration format")}>
+                <Tabs.Tab id="script">{text("Mihomo 脚本（推荐）", "Mihomo script (recommended)")}<Tabs.Indicator /></Tabs.Tab>
+                <Tabs.Tab id="yaml">{text("Mihomo YAML", "Mihomo YAML")}<Tabs.Indicator /></Tabs.Tab>
+                <Tabs.Tab id="singbox">sing-box<Tabs.Indicator /></Tabs.Tab>
+              </Tabs.List>
+            </Tabs.ListContainer>
+          </Tabs>
+          {format === "script" && <Checkbox isSelected={aggregateDirect} onChange={checked => setAggregateDirect(checked)}>
+            <Checkbox.Content>
+              <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+              <Label>{text(
+                "直连流量也参与聚合（局域网地址，以及按进程、来源或入站指定的直连保持不变）",
+                "Aggregate direct traffic too (LAN addresses and direct rules pinned by process, source or inbound stay direct)",
+              )}</Label>
+            </Checkbox.Content>
+          </Checkbox>}
+          <TextArea className="proxy-chain-code" readOnly value={content} aria-label={text("联动配置", "Chain configuration")} />
+          {copied === format && <Notice intent="success">{text("已复制到剪贴板。", "Copied to the clipboard.")}</Notice>}
+          {copyError && <Notice intent="error">{copyError}</Notice>}
           <p className="proxy-chain-note">{text(
             `修改 HypoMux 的 SOCKS5 端口（当前 ${socksPort}）后需要重新复制配置。sing-box 和其他客户端只聚合节点流量，规则里的直连流量不参与。`,
             `Copy the configuration again after changing HypoMux's SOCKS5 port (currently ${socksPort}). sing-box and other clients aggregate node traffic only; traffic their rules send direct is not aggregated.`,
@@ -153,28 +163,29 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
               "两个 TUN 不能同时接管默认路由：请关闭代理软件的 TUN，只保留它的系统代理。HypoMux 默认让代理软件直连；点下面的按钮会为正在运行的代理内核（Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox）添加“多卡聚合”进程规则，它连节点的流量就会被 HypoMux TUN 分到多张网卡。sing-box 内核与 HypoMux 自带内核同名，无法这样区分，请改用上面的 sing-box 配置。",
               "Two TUNs cannot both own the default route: turn off the client's TUN and keep only its system proxy. HypoMux sends proxy clients direct by default; the button below adds aggregation process rules for running proxy cores (Mihomo, FlClash, Xray/V2Ray, Hiddify, NekoBox) so HypoMux's TUN spreads their node connections across adapters. sing-box cores share their name with HypoMux's own core and cannot be told apart, so use the sing-box configuration above instead.",
             )}</span>
-            <Button size="small" disabled={tunBusy} onClick={() => void addTunRules()}>
+            <Button size="sm" isDisabled={tunBusy} onPress={() => void addTunRules()} variant="secondary">
               {tunBusy ? text("正在添加…", "Adding…") : text("让代理内核参与聚合", "Aggregate proxy cores")}
             </Button>
             {tunResult && <ChainTunMessage result={tunResult} text={text} />}
-            {tunError && <MessageBar intent="error"><MessageBarBody>{tunError}</MessageBarBody></MessageBar>}
+            {tunError && <Notice intent="error">{tunError}</Notice>}
           </section>
-        </DialogContent>
-        <DialogActions>
-          <Button onClick={onClose}>{text("关闭", "Close")}</Button>
-          <Button appearance="primary" onClick={() => void copy()}>{text("复制配置", "Copy configuration")}</Button>
-        </DialogActions>
-      </DialogBody></DialogSurface>
-    </Dialog>
+        </Modal.Body>
+        <Modal.Footer>
+          <Button onPress={onClose} variant="secondary" size="sm">{text("关闭", "Close")}</Button>
+          <Button onPress={() => void copy()} size="sm">{text("复制配置", "Copy configuration")}</Button>
+        </Modal.Footer>
+        </Modal.Dialog>
+      </Modal.Container>
+    </DialogBackdrop>
   );
 }
 
 function ChainTunMessage({ result, text }: { result: ChainTunResult; text: (zh: string, en: string) => string }) {
   if (result.detected.length === 0) {
-    return <MessageBar intent="warning"><MessageBarBody>{text(
+    return <Notice intent="warning">{text(
       "未检测到正在运行的代理内核（如 verge-mihomo.exe、mihomo.exe、xray.exe）。请先启动代理软件再试。",
       "No running proxy core (such as verge-mihomo.exe, mihomo.exe or xray.exe) was found. Start the proxy client and try again.",
-    )}</MessageBarBody></MessageBar>;
+    )}</Notice>;
   }
   const lines: string[] = [];
   if (result.added.length > 0) {
@@ -194,25 +205,25 @@ function ChainTunMessage({ result, text }: { result: ChainTunResult; text: (zh: 
     ));
   }
   const intent = result.conflicts.length > 0 ? "warning" : result.added.length > 0 ? "success" : "info";
-  return <MessageBar intent={intent}><MessageBarBody>{lines.join(" ")}</MessageBarBody></MessageBar>;
+  return <Notice intent={intent}>{lines.join(" ")}</Notice>;
 }
 
 function ChainStatusMessage({ status, text }: { status: ChainStatus; text: (zh: string, en: string) => string }) {
   if (status.state === "active") {
     const adapters = status.adapters.length > 0 ? text(`，分布在 ${status.adapters.join("、")}`, ` across ${status.adapters.join(", ")}`) : "";
-    return <MessageBar intent="success"><MessageBarBody>{text(
+    return <Notice intent="success">{text(
       `联动已生效：${status.processes.join("、")} 有 ${status.connections} 条连接正经 HypoMux 出站${adapters}。`,
       `Chain is active: ${status.processes.join(", ")} has ${status.connections} connection(s) leaving through HypoMux${adapters}.`,
-    )}</MessageBarBody></MessageBar>;
+    )}</Notice>;
   }
   if (status.state === "waiting") {
-    return <MessageBar intent="info"><MessageBarBody>{text(
+    return <Notice intent="info">{text(
       "聚合正在运行，但尚未检测到代理软件经 HypoMux 出站。完成下面的设置后，用代理软件访问一次网络即可确认。",
       "Aggregation is running, but no proxy client is leaving through HypoMux yet. Finish the steps below and browse once through the client to confirm.",
-    )}</MessageBarBody></MessageBar>;
+    )}</Notice>;
   }
-  return <MessageBar intent="warning"><MessageBarBody>{text(
+  return <Notice intent="warning">{text(
     "聚合未运行，暂时无法检测联动状态。",
     "Aggregation is not running, so the chain status cannot be checked yet.",
-  )}</MessageBarBody></MessageBar>;
+  )}</Notice>;
 }

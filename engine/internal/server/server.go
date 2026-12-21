@@ -14,14 +14,13 @@ import (
 	"time"
 
 	api "github.com/Hypostasis-Cat/HypoMux/engine/internal/api/v1"
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/platform"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/proxy"
 	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
-	"github.com/Hypostasis-Cat/HypoMux/engine/internal/wfp"
 )
 
 type Metadata struct {
@@ -32,57 +31,60 @@ type Metadata struct {
 	TunExecutableSHA256 string
 }
 
-type tunController interface {
-	Activate(context.Context, tun.Config) (tun.Status, error)
-	Stop(context.Context) (tun.Status, error)
-	Status() tun.Status
-	SetHandlers(func(string), func(tun.Status))
-}
-
 type Server struct {
-	input               io.Reader
-	encoder             *json.Encoder
-	metadata            Metadata
-	identity            platform.Identity
-	runtime             *engineRuntime.Runtime
-	proxy               *proxy.Server
-	tun                 tunController
-	adapters            []wfp.Adapter
-	dnsExemption        wfp.DNSExemption
-	mode                string
-	activeTunGeneration uint64
-	startedAt           time.Time
-	started             time.Time
-	writeMu             sync.Mutex
-	lifecycleMu         sync.Mutex
-	eventSeq            uint64
-	background          sync.WaitGroup
-	inspectSharing      func(context.Context) (platform.SharingSnapshot, error)
+	input          io.Reader
+	encoder        *json.Encoder
+	metadata       Metadata
+	identity       platform.Identity
+	core           *control.Controller
+	startedAt      time.Time
+	started        time.Time
+	writeMu        sync.Mutex
+	eventSeq       uint64
+	background     sync.WaitGroup
+	inspectSharing func(context.Context) (platform.SharingSnapshot, error)
+	inspectWFP     func(bool) (platform.WFPStatus, error)
 }
 
 func New(input io.Reader, output io.Writer, metadata Metadata) *Server {
 	now := time.Now()
 	server := &Server{
-		input:     input,
-		encoder:   json.NewEncoder(output),
-		metadata:  metadata,
-		identity:  platform.CurrentIdentity(),
-		runtime:   engineRuntime.New(time.Now),
-		startedAt: now.UTC(),
-		started:   now,
-		tun:       tun.NewSupervisor(),
-
+		input:          input,
+		encoder:        json.NewEncoder(output),
+		metadata:       metadata,
+		identity:       platform.CurrentIdentity(),
+		startedAt:      now.UTC(),
+		started:        now,
 		inspectSharing: platform.InspectSharing,
+		inspectWFP:     platform.InspectWFP,
 	}
-	server.tun.SetHandlers(server.handleTunLog, server.handleTunUnexpectedExit)
+	server.core = server.newController(nil)
 	return server
+}
+
+func (s *Server) newController(sidecar control.TunController) *control.Controller {
+	return control.New(sidecar, control.Events{
+		TunLog: s.handleTunLog,
+		TunExit: func(status tun.Status, state engineRuntime.Snapshot) {
+			_ = s.emitEvent(api.EventTunStateChanged, status)
+			_ = s.emitEvent(api.EventEngineStateChanged, state)
+		},
+		DNSFallback: s.handleDNSFallback,
+		ConnectFailure: func(message string) {
+			_ = s.emitEvent(api.EventLogRecord, api.LogRecordData{Component: "proxy", Message: message})
+		},
+	})
 }
 
 // Run serves protocol-v1 requests as newline-delimited JSON. Standard output is
 // reserved for protocol messages; callers must send human-readable logs to
 // standard error.
-func (s *Server) Run(ctx context.Context) error {
-	defer s.stopProxyForHostExit()
+func (s *Server) Run(ctx context.Context) (runErr error) {
+	defer func() {
+		if _, err := s.core.Stop(); err != nil {
+			runErr = errors.Join(runErr, fmt.Errorf("release engine on host exit: %w", err))
+		}
+	}()
 	// A service context can outlive many client sessions. Give the reader its
 	// own lifetime so every Run exit also releases queued request delivery.
 	ctx, cancel := context.WithCancel(ctx)
@@ -148,19 +150,19 @@ func (s *Server) Run(ctx context.Context) error {
 			continue
 		}
 
-		stateBefore := s.runtime.Snapshot()
-		tunBefore := s.tun.Status()
+		stateBefore := s.core.Snapshot()
+		tunBefore := s.core.TunStatus()
 		response, shutdown := s.handle(ctx, line)
 		if err := s.writeMessage(response); err != nil {
 			return fmt.Errorf("write response: %w", err)
 		}
-		stateAfter := s.runtime.Snapshot()
+		stateAfter := s.core.Snapshot()
 		if stateAfter.Sequence != stateBefore.Sequence {
 			if err := s.emitEvent(api.EventEngineStateChanged, stateAfter); err != nil {
 				return fmt.Errorf("write state event: %w", err)
 			}
 		}
-		tunAfter := s.tun.Status()
+		tunAfter := s.core.TunStatus()
 		if tunAfter.State != tunBefore.State || tunAfter.PID != tunBefore.PID {
 			if err := s.emitEvent(api.EventTunStateChanged, tunAfter); err != nil {
 				return fmt.Errorf("write TUN state event: %w", err)
@@ -228,7 +230,7 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 	case api.MethodTunActivate:
 		return s.activateTun(ctx, request), false
 	case api.MethodTunStatus:
-		return protocol.Result(request.ID, s.tun.Status()), false
+		return protocol.Result(request.ID, s.core.TunStatus()), false
 	case api.MethodTunDeactivate:
 		return s.deactivateTun(ctx, request.ID), false
 	case api.MethodDNSResolve:
@@ -240,7 +242,7 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 	case api.MethodHealthCheck:
 		return protocol.Result(request.ID, api.HealthResult{
 			OK:           true,
-			State:        s.runtime.Snapshot().State,
+			State:        s.core.Snapshot().State,
 			HostUptimeMS: s.uptimeMilliseconds(),
 		}), false
 	case api.MethodDiagnosticRun:
@@ -256,8 +258,7 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		if !s.identity.Elevated {
 			return protocol.Failure(request.ID, "elevation_required", "修改 MTU 需要管理员 Core", nil), false
 		}
-		state := s.runtime.Snapshot().State
-		if state != "stopped" && state != "failed" {
+		if !s.core.Idle() {
 			return protocol.Failure(request.ID, "engine_running", "请先停止网络服务", nil), false
 		}
 		var params platform.MTUChange
@@ -287,7 +288,10 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 				return protocol.Failure(request.ID, "invalid_params", "WFP params are not valid JSON", nil), false
 			}
 		}
-		result, err := platform.InspectWFP(params.Repair)
+		if params.Repair && !s.core.Idle() {
+			return protocol.Failure(request.ID, "engine_running", "请先停止网络服务", nil), false
+		}
+		result, err := s.inspectWFP(params.Repair)
 		if err != nil {
 			code := "wfp_unavailable"
 			if params.Repair && !s.identity.Elevated {
@@ -299,7 +303,9 @@ func (s *Server) handle(ctx context.Context, line []byte) (protocol.Response, bo
 		}
 		return protocol.Result(request.ID, result), false
 	case api.MethodHostShutdown:
-		_ = s.stopProxy(request.ID)
+		if response := s.stopProxy(request.ID); response.Error != nil {
+			return response, false
+		}
 		return protocol.Result(request.ID, api.ShutdownResult{Accepted: true}), true
 	default:
 		return protocol.Failure(
@@ -323,38 +329,28 @@ func (s *Server) hello() api.HelloResult {
 }
 
 func (s *Server) status() api.StatusResult {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
+	current := s.core.Status()
 	result := api.StatusResult{
-		Engine:       s.runtime.Snapshot(),
-		HostUptimeMS: s.uptimeMilliseconds(),
+		Engine: current.Engine, HostUptimeMS: s.uptimeMilliseconds(),
+		CleanupPending: current.CleanupPending,
 	}
-	if s.proxy != nil {
+	if current.Mode != "" {
 		result.Proxy = &api.ProxyStatus{
-			Mode:      s.mode,
-			Running:   s.proxy.Running(),
-			Endpoints: s.proxy.Endpoints(),
-			Telemetry: s.proxy.Snapshot(false),
+			Mode:      current.Mode,
+			Running:   current.Running,
+			Endpoints: current.Endpoints,
+			Telemetry: current.Telemetry,
 		}
 	}
-	tunStatus := s.tun.Status()
-	if tunStatus.State != tun.StateStopped {
-		result.Tun = &tunStatus
+	if current.Tun.State != tun.StateStopped {
+		result.Tun = &current.Tun
 	}
 	return result
 }
 
 func (s *Server) startProxy(request protocol.Request) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	state := s.runtime.Snapshot().State
-	if state != engineRuntime.StateStopped && state != engineRuntime.StateFailed {
-		return protocol.Failure(
-			request.ID,
-			"invalid_state",
-			"engine must be stopped before it can start",
-			map[string]any{"state": state},
-		)
+	if !s.core.Idle() {
+		return protocol.Failure(request.ID, "invalid_state", "engine must finish stopping before it can start", map[string]any{"state": s.core.Snapshot().State})
 	}
 	var params api.EngineStartParams
 	if err := json.Unmarshal(request.Params, &params); err != nil {
@@ -388,149 +384,35 @@ func (s *Server) startProxy(request protocol.Request) protocol.Response {
 			nil,
 		)
 	}
-	if _, err := s.runtime.Transition(engineRuntime.StateStarting, mode+" start requested"); err != nil {
+	run, err := s.core.Start(params.ProxyConfig())
+	if errors.Is(err, control.ErrInvalidState) {
 		return protocol.Failure(request.ID, "invalid_state", err.Error(), nil)
 	}
-	// A new proxy-pool transaction must never inherit ownership from a TUN
-	// process whose delayed cleanup callback is still in flight.
-	s.activeTunGeneration = 0
-	proxyServer, err := proxy.New(params.ProxyConfig())
-	if err == nil {
-		proxyServer.SetDNSFallbackHandler(s.handleDNSFallback)
-		proxyServer.SetConnectFailureHandler(func(message string) {
-			_ = s.emitEvent(api.EventLogRecord, api.LogRecordData{Component: "proxy", Message: message})
-		})
-		var endpoints proxy.Endpoints
-		endpoints, err = proxyServer.Start()
-		if err == nil {
-			s.proxy = proxyServer
-			s.mode = mode
-			s.adapters = make([]wfp.Adapter, 0, len(params.Adapters))
-			for _, adapter := range params.Adapters {
-				if adapter.SourceIPv6 != "" && adapter.IPv6IfIndex == 0 {
-					adapter.IPv6IfIndex = adapter.IfIndex
-				}
-				if adapter.IfIndex <= 0 && adapter.IPv6IfIndex <= 0 {
-					continue
-				}
-				s.adapters = append(s.adapters, wfp.Adapter{
-					Name:        adapter.Name,
-					SourceIP:    adapter.SourceIP,
-					IfIndex:     uint32(adapter.IfIndex),
-					SourceIPv6:  adapter.SourceIPv6,
-					IPv6IfIndex: uint32(adapter.IPv6IfIndex),
-				})
-			}
-			_, _ = s.runtime.Transition(engineRuntime.StateRunning, mode+" listeners ready")
-			return protocol.Result(request.ID, api.EngineStartResult{
-				State:     s.runtime.Snapshot(),
-				Mode:      mode,
-				Endpoints: endpoints,
-			})
-		}
+	if err != nil {
+		return protocol.Failure(request.ID, "start_failed", "could not start proxy engine", map[string]any{"message": err.Error()})
 	}
-	_, _ = s.runtime.Transition(engineRuntime.StateFailed, "proxy start failed")
-	return protocol.Failure(
-		request.ID,
-		"start_failed",
-		"could not start proxy engine",
-		map[string]any{"message": err.Error()},
-	)
-}
-
-func (s *Server) stopProxy(requestID string) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	return s.stopProxyLocked(requestID)
-}
-
-func (s *Server) stopProxyLocked(requestID string) protocol.Response {
-	state := s.runtime.Snapshot().State
-	if state == engineRuntime.StateStopped {
-		s.activeTunGeneration = 0
-		return protocol.Result(requestID, api.EngineStopResult{
-			Accepted: false,
-			State:    s.runtime.Snapshot(),
-		})
-	}
-	if state == engineRuntime.StateFailed {
-		stopCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_, tunErr := s.tun.Stop(stopCtx)
-		cancel()
-		wfpErr := s.closeDNSExemption()
-		var proxyErr error
-		if s.proxy != nil {
-			proxyCtx, proxyCancel := context.WithTimeout(
-				context.Background(),
-				5*time.Second,
-			)
-			proxyErr = s.proxy.Stop(proxyCtx)
-			proxyCancel()
-		}
-		s.proxy = nil
-		s.mode = ""
-		s.adapters = nil
-		s.activeTunGeneration = 0
-		_, _ = s.runtime.Transition(engineRuntime.StateStopped, "failed proxy cleared")
-		if err := errors.Join(tunErr, wfpErr, proxyErr); err != nil {
-			return protocol.Failure(
-				requestID,
-				"stop_failed",
-				"could not clear failed engine",
-				map[string]any{"message": err.Error()},
-			)
-		}
-		return protocol.Result(requestID, api.EngineStopResult{
-			Accepted: true,
-			State:    s.runtime.Snapshot(),
-		})
-	}
-	if state != engineRuntime.StateRunning && state != engineRuntime.StateDegraded {
-		return protocol.Failure(
-			requestID,
-			"invalid_state",
-			"engine cannot stop from its current state",
-			map[string]any{"state": state},
-		)
-	}
-	_, _ = s.runtime.Transition(engineRuntime.StateStopping, "proxy stop requested")
-	stopCtx, stopCancel := context.WithTimeout(
-		context.Background(),
-		20*time.Second,
-	)
-	_, tunErr := s.tun.Stop(stopCtx)
-	stopCancel()
-	wfpErr := s.closeDNSExemption()
-	var proxyErr error
-	if s.proxy != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		proxyErr = s.proxy.Stop(ctx)
-		cancel()
-	}
-	if err := errors.Join(tunErr, wfpErr, proxyErr); err != nil {
-		_, _ = s.runtime.Transition(engineRuntime.StateFailed, "engine stop failed")
-		return protocol.Failure(
-			requestID,
-			"stop_failed",
-			"could not stop engine transaction",
-			map[string]any{"message": err.Error()},
-		)
-	}
-	s.proxy = nil
-	s.mode = ""
-	s.adapters = nil
-	s.activeTunGeneration = 0
-	_, _ = s.runtime.Transition(engineRuntime.StateStopped, "proxy stopped")
-	return protocol.Result(requestID, api.EngineStopResult{
-		Accepted: true,
-		State:    s.runtime.Snapshot(),
+	return protocol.Result(request.ID, api.EngineStartResult{
+		State:     run.State,
+		StartedAt: run.StartedAt,
+		Mode:      mode,
+		Endpoints: run.Endpoints,
 	})
 }
 
+func (s *Server) stopProxy(requestID string) protocol.Response {
+	accepted, err := s.core.Stop()
+	if errors.Is(err, control.ErrInvalidState) {
+		return protocol.Failure(requestID, "invalid_state", err.Error(), map[string]any{"state": s.core.Snapshot().State})
+	}
+	if err != nil {
+		return protocol.Failure(requestID, "stop_failed", "could not stop engine transaction", map[string]any{"message": err.Error()})
+	}
+	return protocol.Result(requestID, api.EngineStopResult{Accepted: accepted, State: s.core.Snapshot()})
+}
+
 func (s *Server) proxyTelemetry(request protocol.Request) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	if s.proxy == nil || !s.proxy.Running() {
+	pool := s.core.Proxy()
+	if pool == nil {
 		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
 	}
 	var params api.EngineTelemetryParams
@@ -539,13 +421,12 @@ func (s *Server) proxyTelemetry(request protocol.Request) protocol.Response {
 			return protocol.Failure(request.ID, "invalid_params", "telemetry params are not valid JSON", nil)
 		}
 	}
-	return protocol.Result(request.ID, s.proxy.Snapshot(params.IncludeConnections))
+	return protocol.Result(request.ID, pool.Snapshot(params.IncludeConnections))
 }
 
 func (s *Server) resolveDNS(ctx context.Context, request protocol.Request) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	if s.proxy == nil || !s.proxy.Running() {
+	pool := s.core.Proxy()
+	if pool == nil {
 		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
 	}
 	var params api.DNSResolveParams
@@ -560,7 +441,7 @@ func (s *Server) resolveDNS(ctx context.Context, request protocol.Request) proto
 		defer cancel()
 		ctx = lookupCtx
 	}
-	result, err := s.proxy.ResolveDNS(ctx, params.Domain, params.Adapter, params.RecordType, params.Bootstrap)
+	result, err := pool.ResolveDNS(ctx, params.Domain, params.Adapter, params.RecordType, params.Bootstrap)
 	if err != nil {
 		return protocol.Failure(
 			request.ID,
@@ -573,16 +454,15 @@ func (s *Server) resolveDNS(ctx context.Context, request protocol.Request) proto
 }
 
 func (s *Server) dnsDoHRelay(request protocol.Request) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	if s.proxy == nil || !s.proxy.Running() {
+	pool := s.core.Proxy()
+	if pool == nil {
 		return protocol.Failure(request.ID, "invalid_state", "proxy engine is not running", nil)
 	}
 	var params api.DNSDoHRelayParams
 	if err := json.Unmarshal(request.Params, &params); err != nil {
 		return protocol.Failure(request.ID, "invalid_params", "invalid DoH relay params", nil)
 	}
-	address, err := s.proxy.StartDNSDoHRelay(params.Adapter, params.Endpoint)
+	address, err := pool.StartDNSDoHRelay(params.Adapter, params.Endpoint)
 	if err != nil {
 		return protocol.Failure(request.ID, "dns_failed", err.Error(), nil)
 	}
@@ -590,12 +470,11 @@ func (s *Server) dnsDoHRelay(request protocol.Request) protocol.Response {
 }
 
 func (s *Server) dnsStatus(requestID string) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	if s.proxy == nil {
+	pool := s.core.Proxy()
+	if pool == nil {
 		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
 	}
-	status, ok := s.proxy.DNSStatus()
+	status, ok := pool.DNSStatus()
 	if !ok {
 		return protocol.Failure(requestID, "invalid_state", "proxy engine is not running", nil)
 	}
@@ -614,11 +493,7 @@ func (s *Server) activateTun(
 	ctx context.Context,
 	request protocol.Request,
 ) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	if s.runtime.Snapshot().State != engineRuntime.StateRunning ||
-		s.proxy == nil ||
-		s.mode != "tun_tcp_pool" {
+	if !s.core.ReadyForTun() {
 		return protocol.Failure(
 			request.ID,
 			"invalid_state",
@@ -656,106 +531,24 @@ func (s *Server) activateTun(
 			)
 		}
 	}
-	if params.StrictRoute {
-		if !s.identity.Elevated {
-			return protocol.Failure(
-				request.ID,
-				"elevation_required",
-				"strict-route WFP DNS exemption requires an elevated Core",
-				nil,
-			)
-		}
-		exemption, err := wfp.OpenDNSExemption("", s.adapters)
-		if err != nil {
-			return protocol.Failure(
-				request.ID,
-				"wfp_unavailable",
-				"could not install the dynamic WFP DNS exemption",
-				map[string]any{"message": err.Error()},
-			)
-		}
-		if closeErr := s.closeDNSExemption(); closeErr != nil {
-			_ = exemption.Close()
-			return protocol.Failure(
-				request.ID,
-				"wfp_unavailable",
-				"could not replace the previous dynamic WFP DNS exemption",
-				map[string]any{"message": closeErr.Error()},
-			)
-		}
-		s.dnsExemption = exemption
+	if params.StrictRoute && !s.identity.Elevated {
+		return protocol.Failure(request.ID, "elevation_required", "strict-route WFP DNS exemption requires an elevated Core", nil)
 	}
-	status, err := s.tun.Activate(ctx, primaryConfig)
-	recoveredStaleAdapter := false
-	if err != nil && isStaleTunAdapterError(err) {
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_, cleanupErr := s.tun.Stop(stopCtx)
-		stopCancel()
-		if cleanupErr == nil {
-			status, err = s.tun.Activate(ctx, primaryConfig)
-			if err == nil {
-				recoveredStaleAdapter = true
-			} else {
-				err = errors.Join(errors.New("stale TUN adapter retry failed"), err)
-			}
-		} else {
-			err = errors.Join(errors.New("stale TUN adapter retry cleanup failed"), cleanupErr)
-		}
+	result, err := s.core.Activate(ctx, primaryConfig, fallbackConfig, params.StrictRoute)
+	switch {
+	case errors.Is(err, control.ErrInvalidState):
+		return protocol.Failure(request.ID, "invalid_state", err.Error(), nil)
+	case errors.Is(err, control.ErrExemption):
+		return protocol.Failure(request.ID, "wfp_unavailable", "could not install the dynamic WFP DNS exemption", map[string]any{"message": err.Error()})
+	case err != nil:
+		return protocol.Failure(request.ID, "tun_failed", "could not activate managed TUN lifecycle", map[string]any{"message": err.Error()})
 	}
-	ipv4OnlyFallback := false
-	if err != nil && strings.TrimSpace(params.IPv4FallbackConfigPath) != "" && isIPv6AddressSetupError(err) {
-		// The first activation can have created a partial Wintun/TUN state.
-		// Stop it completely before asking sing-box to try the IPv4-only file.
-		stopCtx, stopCancel := context.WithTimeout(context.Background(), 20*time.Second)
-		_, cleanupErr := s.tun.Stop(stopCtx)
-		stopCancel()
-		if cleanupErr == nil {
-			status, err = s.tun.Activate(ctx, fallbackConfig)
-			if err == nil {
-				ipv4OnlyFallback = true
-			} else {
-				err = errors.Join(errors.New("IPv4-only TUN retry failed"), err)
-			}
-		} else {
-			err = errors.Join(errors.New("IPv4-only TUN retry cleanup failed"), cleanupErr)
-		}
-	}
-	if err == nil {
-		s.activeTunGeneration = status.Generation
-		return protocol.Result(request.ID, api.TunLifecycleResult{
-			Accepted:              true,
-			RecoveredStaleAdapter: recoveredStaleAdapter,
-			IPv4OnlyFallback:      ipv4OnlyFallback,
-			Tun:                   status,
-		})
-	}
-
-	stopCtx, stopCancel := context.WithTimeout(
-		context.Background(),
-		20*time.Second,
-	)
-	_, tunStopErr := s.tun.Stop(stopCtx)
-	stopCancel()
-	wfpErr := s.closeDNSExemption()
-	proxyCtx, proxyCancel := context.WithTimeout(
-		context.Background(),
-		5*time.Second,
-	)
-	proxyStopErr := s.proxy.Stop(proxyCtx)
-	proxyCancel()
-	s.proxy = nil
-	s.mode = ""
-	s.adapters = nil
-	s.activeTunGeneration = 0
-	_, _ = s.runtime.Transition(engineRuntime.StateFailed, "TUN activation failed")
-	return protocol.Failure(
-		request.ID,
-		"tun_failed",
-		"could not activate managed TUN lifecycle",
-		map[string]any{
-			"message": errors.Join(err, tunStopErr, wfpErr, proxyStopErr).Error(),
-		},
-	)
+	return protocol.Result(request.ID, api.TunLifecycleResult{
+		Accepted:              true,
+		RecoveredStaleAdapter: result.RecoveredStaleAdapter,
+		IPv4OnlyFallback:      result.IPv4OnlyFallback,
+		Tun:                   result.Status,
+	})
 }
 
 func (s *Server) authorizeTunConfig(config tun.Config) (tun.Config, error) {
@@ -791,49 +584,12 @@ func (s *Server) authorizeTunConfig(config tun.Config) (tun.Config, error) {
 	return config, nil
 }
 
-func isIPv6AddressSetupError(err error) bool {
-	if err == nil {
-		return false
+func (s *Server) deactivateTun(ctx context.Context, requestID string) protocol.Response {
+	status, accepted, err := s.core.Deactivate(ctx)
+	if err != nil {
+		return protocol.Failure(requestID, "tun_failed", "could not deactivate managed TUN lifecycle", map[string]any{"message": err.Error()})
 	}
-	value := strings.ToLower(err.Error())
-	return strings.Contains(value, "set ipv6 address") ||
-		(strings.Contains(value, "ipv6") && strings.Contains(value, "element not found"))
-}
-
-func isStaleTunAdapterError(err error) bool {
-	if err == nil {
-		return false
-	}
-	value := strings.ToLower(err.Error())
-	return strings.Contains(value, "cannot create a file when that file already exists") ||
-		(strings.Contains(value, "create adapter") &&
-			strings.Contains(value, "open existing adapter") &&
-			strings.Contains(value, "element not found")) ||
-		strings.Contains(value, "stale hypomux-tun device still exists")
-}
-
-func (s *Server) deactivateTun(
-	ctx context.Context,
-	requestID string,
-) protocol.Response {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	statusBefore := s.tun.Status()
-	status, err := s.tun.Stop(ctx)
-	wfpErr := s.closeDNSExemption()
-	if joined := errors.Join(err, wfpErr); joined != nil {
-		return protocol.Failure(
-			requestID,
-			"tun_failed",
-			"could not deactivate managed TUN lifecycle",
-			map[string]any{"message": joined.Error()},
-		)
-	}
-	s.activeTunGeneration = 0
-	return protocol.Result(requestID, api.TunLifecycleResult{
-		Accepted: statusBefore.State != tun.StateStopped,
-		Tun:      status,
-	})
+	return protocol.Result(requestID, api.TunLifecycleResult{Accepted: accepted, Tun: status})
 }
 
 func (s *Server) handleTunLog(message string) {
@@ -841,73 +597,6 @@ func (s *Server) handleTunLog(message string) {
 		Component: "sing-box",
 		Message:   message,
 	})
-}
-
-func (s *Server) handleTunUnexpectedExit(status tun.Status) {
-	s.lifecycleMu.Lock()
-	if status.Generation == 0 || status.Generation != s.activeTunGeneration {
-		s.lifecycleMu.Unlock()
-		return
-	}
-	s.activeTunGeneration = 0
-	_ = s.closeDNSExemption()
-	if s.mode == "tun_tcp_pool" && s.proxy != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = s.proxy.Stop(ctx)
-		cancel()
-		s.proxy = nil
-		s.mode = ""
-		s.adapters = nil
-	}
-	state := s.runtime.Snapshot().State
-	if state == engineRuntime.StateRunning || state == engineRuntime.StateDegraded {
-		_, _ = s.runtime.Transition(
-			engineRuntime.StateFailed,
-			"managed TUN sidecar exited unexpectedly",
-		)
-	}
-	engineState := s.runtime.Snapshot()
-	s.lifecycleMu.Unlock()
-	_ = s.emitEvent(api.EventTunStateChanged, status)
-	_ = s.emitEvent(api.EventEngineStateChanged, engineState)
-}
-
-func (s *Server) stopProxyForHostExit() {
-	s.lifecycleMu.Lock()
-	defer s.lifecycleMu.Unlock()
-	tunCtx, tunCancel := context.WithTimeout(context.Background(), 20*time.Second)
-	_, _ = s.tun.Stop(tunCtx)
-	tunCancel()
-	s.activeTunGeneration = 0
-	_ = s.closeDNSExemption()
-	if s.proxy != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_ = s.proxy.Stop(ctx)
-		cancel()
-	}
-	s.proxy = nil
-	s.mode = ""
-	s.adapters = nil
-	state := s.runtime.Snapshot().State
-	if state == engineRuntime.StateRunning || state == engineRuntime.StateDegraded {
-		_, _ = s.runtime.Transition(engineRuntime.StateStopping, "host exiting")
-		_, _ = s.runtime.Transition(engineRuntime.StateStopped, "host exited")
-	}
-}
-
-func (s *Server) closeDNSExemption() error {
-	current := s.dnsExemption
-	if current == nil {
-		return nil
-	}
-	if err := current.Close(); err != nil {
-		// Close failed, so the session is still open. Keep the reference: every
-		// caller aborts on this error, and the next call retries the cleanup
-		// instead of stranding the WFP engine handle for the process lifetime.
-		return err
-	}
-	s.dnsExemption = nil
-	return nil
 }
 
 func (s *Server) uptimeMilliseconds() int64 {

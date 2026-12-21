@@ -6,6 +6,8 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestIPv6OnlyTUNDNSAndSourceBinding(t *testing.T) {
@@ -39,9 +41,9 @@ func TestIPv6OnlyDiagnosticsUseIPv6SourceAndMetadata(t *testing.T) {
 }
 
 func TestIPv6SettingsDNSAddress(t *testing.T) {
-	settings := DefaultSettings()
+	settings := config.Defaults()
 	settings.DNSServer = "2001:4860:4860::8888"
-	if err := validateSettings(settings); err != nil {
+	if err := config.Validate(settings); err != nil {
 		t.Fatal(err)
 	}
 }

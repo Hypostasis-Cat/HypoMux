@@ -73,9 +73,11 @@ func TestForcedPreflightDoesNotVetoEnvironmentAndInvalidatesCache(t *testing.T) 
 	if err != nil || !snapshot.Ready || !hasTunIssue(snapshot, "foreign_tun") {
 		t.Fatalf("normal startup should allow route overlap: %+v %v", snapshot, err)
 	}
-	s.settings.mu.Lock()
-	s.settings.settings.ForceTUNBypass = true
-	s.settings.mu.Unlock()
+	pref := s.settings.Cached()
+	pref.ForceTUNBypass = true
+	if _, err := s.settings.UpdateFields(pref.Settings, []string{"force_tun_connectivity_bypass"}); err != nil {
+		t.Fatal(err)
+	}
 	adapters, _ := s.listAdapters()
 	if _, reused := s.consumeRecentPreflight(adapters[:1]); reused {
 		t.Fatal("force setting change reused normal preflight")
@@ -116,13 +118,13 @@ func TestForcedAddressInspectionUsesKnownAllocationsWhenScanFails(t *testing.T) 
 }
 
 func TestRepeatedConnectivityFailuresRemainAdvisoryAndRecover(t *testing.T) {
-	s := &EngineService{}
+	var session tunRuntime
 	for i := 0; i < 5; i++ {
-		if notice := s.recordTUNConnectivityOutcome(errors.New("blocked test site")); !strings.Contains(notice, "实际访问") {
+		if notice := session.setConnectivityOutcome(errors.New("blocked test site")); !strings.Contains(notice, "实际访问") {
 			t.Fatal("missing actionable advisory", notice)
 		}
 	}
-	if notice := s.recordTUNConnectivityOutcome(nil); notice != "" {
+	if notice := session.setConnectivityOutcome(nil); notice != "" {
 		t.Fatal("recovered probe kept old warning")
 	}
 }

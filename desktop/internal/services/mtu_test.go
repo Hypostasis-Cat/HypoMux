@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestMTUSearchBoundaries(t *testing.T) {
@@ -41,6 +42,38 @@ func TestMTUSearchCancellationAndVerification(t *testing.T) {
 		t.Fatalf("unstable result accepted: %d %v", got, err)
 	}
 }
+func TestMTUCancelDuringReadDiscardsLateRecommendation(t *testing.T) {
+	s := &MTUService{result: &MTUResult{Recommended: 1492}}
+	reading := make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.runDetection(func(ctx context.Context) (MTUResult, error) {
+			close(reading)
+			select {
+			case <-ctx.Done():
+			case <-time.After(2 * time.Second):
+				t.Error("cancel was blocked by the read")
+			}
+			return MTUResult{Recommended: 1472}, nil
+		})
+		done <- err
+	}()
+	<-reading
+	if _, err := s.Apply("other"); err == nil {
+		t.Error("allowed MTU change while testing")
+	}
+	s.Cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) || s.result != nil || s.cancel != nil {
+		t.Fatalf("cancelled detection left an applicable result: %v", err)
+	}
+	_, err := s.runDetection(func(context.Context) (MTUResult, error) {
+		return MTUResult{Recommended: 1480}, nil
+	})
+	if err != nil || s.result == nil || s.result.Recommended != 1480 {
+		t.Fatal("could not test again after cancellation", err)
+	}
+}
+
 func TestMTUOriginalSurvivesRestartAndRepeatedChanges(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "originals.json")
 	service := &MTUService{path: path}
@@ -65,10 +98,12 @@ func TestMTUOriginalSurvivesRestartAndRepeatedChanges(t *testing.T) {
 	if err != nil || values["adapter-a"] != 1480 {
 		t.Fatalf("new baseline not saved: %v %v", values, err)
 	}
-	if err := os.WriteFile(path, []byte("broken"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := restarted.saveOriginal("adapter-b", 1500); err == nil {
-		t.Fatal("overwrote damaged recovery record")
+	for _, damaged := range []string{"broken", "null"} {
+		if err := os.WriteFile(path, []byte(damaged), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := restarted.saveOriginal("adapter-b", 1500); err == nil {
+			t.Fatal("overwrote damaged recovery record")
+		}
 	}
 }

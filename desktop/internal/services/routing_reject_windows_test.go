@@ -6,41 +6,49 @@ import (
 	"encoding/json"
 	"os"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/app"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 func TestRejectRoutingSaveAndBackup(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
-	rules := []RoutingRule{
-		{MatchType: MatchProcess, Value: "blocked.exe", Outbound: OutboundReject},
-		{MatchType: MatchDomain, Value: "example.com", Outbound: OutboundReject},
-		{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: OutboundReject},
+	settings := config.New()
+	service := app.NewRouting(settings, NewAdapterService(settings), testPublisher())
+	rules := []routing.Rule{
+		{MatchType: routing.MatchProcess, Value: "blocked.exe", Outbound: routing.OutboundReject},
+		{MatchType: routing.MatchDomain, Value: "example.com", Outbound: routing.OutboundReject},
+		{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: routing.OutboundReject},
 	}
-	snapshot, err := service.Save(rules)
+	before, err := service.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := service.SaveOrderedChecked(rules, before.MatchOrder, before.Revision)
 	if err != nil {
 		t.Fatal(err)
 	}
 	found := false
 	for _, outbound := range snapshot.Outbounds {
-		found = found || outbound.ID == OutboundReject
+		found = found || outbound.ID == routing.OutboundReject
 	}
 	if !found {
 		t.Fatal("reject missing from available choices")
 	}
 	data, err := json.Marshal(map[string]any{
-		"format": RoutingBackupFormat, "version": RoutingBackupVersion,
-		"rules": NewSettingsService().Get().RoutingRules,
+		"format": routing.RoutingBackupFormat, "version": routing.RoutingBackupVersion,
+		"rules": config.New().Get().RoutingRules,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	restored, err := parseRoutingBackup(data)
-	if err != nil || len(restored) != 3 {
+	restored, err := routing.ParseBackup(data)
+	if err != nil || len(restored.Rules) != 3 {
 		t.Fatalf("restore = %v, %v", restored, err)
 	}
-	for _, rule := range restored {
-		if rule.Outbound != OutboundReject {
+	for _, rule := range restored.Rules {
+		if rule.Outbound != routing.OutboundReject {
 			t.Fatalf("lost reject: %+v", rule)
 		}
 	}
@@ -48,14 +56,14 @@ func TestRejectRoutingSaveAndBackup(t *testing.T) {
 
 func TestRejectRoutingOldManifestRequiresRestart(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, nil, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	rules := []RoutingRule{{MatchType: MatchProcess, Value: "app.exe", Outbound: OutboundReject}}
-	if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+	rules := []routing.Rule{{MatchType: routing.MatchProcess, Value: "app.exe", Outbound: routing.OutboundReject}}
+	if err := refreshRules(rules, nil); err != nil {
 		t.Fatal(err)
 	}
-	if restart, reason := singBoxRuleSetRestartRequirement(rules, nil); !restart || reason != "outbound_changed" {
+	if restart, reason := testPublisher().RestartRequirement(rules, nil); !restart || reason != "outbound_changed" {
 		t.Fatalf("old configuration must require restart: %v %s", restart, reason)
 	}
 }
@@ -76,35 +84,35 @@ func TestRejectRoutingPriorityAndHotReload(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			rules := []RoutingRule{
-				{MatchType: MatchProcess, Value: "blocked.exe", Outbound: OutboundReject},
-				{MatchType: MatchProcess, Value: "allowed.exe", Outbound: "direct"},
-				{MatchType: MatchDomain, Value: "example.com", Outbound: OutboundReject},
-				{MatchType: MatchDomain, Value: "allowed.example.com", Outbound: "direct"},
-				{MatchType: MatchIP, Value: "203.0.113.0/24", Outbound: OutboundReject, Priority: 10},
-				{MatchType: MatchIP, Value: "2001:db8::/32", Outbound: OutboundReject, Priority: 10},
-				{MatchType: MatchIP, Value: "203.0.113.7/32", Outbound: "direct", Priority: 20},
+			rules := []routing.Rule{
+				{MatchType: routing.MatchProcess, Value: "blocked.exe", Outbound: routing.OutboundReject},
+				{MatchType: routing.MatchProcess, Value: "allowed.exe", Outbound: "direct"},
+				{MatchType: routing.MatchDomain, Value: "example.com", Outbound: routing.OutboundReject},
+				{MatchType: routing.MatchDomain, Value: "allowed.example.com", Outbound: "direct"},
+				{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: routing.OutboundReject, Priority: 10},
+				{MatchType: routing.MatchIP, Value: "2001:db8::/32", Outbound: routing.OutboundReject, Priority: 10},
+				{MatchType: routing.MatchIP, Value: "203.0.113.7/32", Outbound: "direct", Priority: 20},
 			}
-			if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+			if err := refreshRules(rules, nil); err != nil {
 				t.Fatal(err)
 			}
 			checkSingBoxConfig(t, exe, path)
 			// Domain additions can still require enabling FakeIP under DNS off;
 			// adding the reserved reject action itself never requires a restart.
-			if restart, reason := singBoxRuleSetRestartRequirement(rules, nil); restart && reason != "enable_fakeip" {
+			if restart, reason := testPublisher().RestartRequirement(rules, nil); restart && reason != "enable_fakeip" {
 				t.Fatalf("unexpected restart: %s", reason)
 			}
 			cases := []struct {
 				flow priorityFlow
 				want string
 			}{
-				{priorityFlow{process: "blocked.exe", ip: "192.0.2.1"}, OutboundReject},
-				{priorityFlow{domain: "sub.example.com", ip: "192.0.2.1"}, OutboundReject},
+				{priorityFlow{process: "blocked.exe", ip: "192.0.2.1"}, routing.OutboundReject},
+				{priorityFlow{domain: "sub.example.com", ip: "192.0.2.1"}, routing.OutboundReject},
 				{priorityFlow{process: "allowed.exe", domain: "example.com", ip: "192.0.2.1"}, "direct"},
 				{priorityFlow{domain: "allowed.example.com", ip: "192.0.2.1"}, "direct"},
-				{priorityFlow{process: "proxy.exe", domain: "example.com", ip: "192.0.2.1"}, OutboundReject},
-				{priorityFlow{process: "proxy.exe", ip: "203.0.113.8"}, OutboundReject},
-				{priorityFlow{ip: "2001:db8::1"}, OutboundReject},
+				{priorityFlow{process: "proxy.exe", domain: "example.com", ip: "192.0.2.1"}, routing.OutboundReject},
+				{priorityFlow{process: "proxy.exe", ip: "203.0.113.8"}, routing.OutboundReject},
+				{priorityFlow{ip: "2001:db8::1"}, routing.OutboundReject},
 				{priorityFlow{ip: "203.0.113.7"}, "direct"},
 				{priorityFlow{ip: "192.0.2.1"}, "aggregation"},
 			}
@@ -114,13 +122,13 @@ func TestRejectRoutingPriorityAndHotReload(t *testing.T) {
 				}
 			}
 			rules[0].Disabled = true
-			if err := refreshSingBoxRuleSets(rules, nil); err != nil {
+			if err := refreshRules(rules, nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := priorityRouteFor(t, path, cases[0].flow); got != "aggregation" {
 				t.Fatalf("disabled reject: %s", got)
 			}
-			if err := refreshSingBoxRuleSets(nil, nil); err != nil {
+			if err := refreshRules(nil, nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := priorityRouteFor(t, path, cases[4].flow); got != "system-direct" {

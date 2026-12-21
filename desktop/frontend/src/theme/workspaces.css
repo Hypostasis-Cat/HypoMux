@@ -1,0 +1,68 @@
+/* Desktop workspaces share a top edge with the home and settings views. */
+:where(.page-viewport main:not(.settings-page, .home-page)) {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin-inline: auto;
+  max-width: calc(var(--hm-page-max-width) + var(--window-gutter) * 2);
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: var(--page-top) var(--window-gutter) clamp(16px, 2.6vh, 32px);
+  overflow: auto;
+  gap: var(--page-gap);
+}
+.page-heading, .page-heading-copy {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  flex: none;
+}
+.page-heading { flex-wrap: wrap; gap: 10px 20px; min-height: 36px; }
+.page-heading-copy { gap: 6px; }
+.page-heading h1 { font: 680 24px/1.25 var(--display-font); letter-spacing: -.035em; outline: none; white-space: nowrap; }
+.page-heading-copy > .button:first-child { margin-left: -9px; }
+.page-heading .workspace-hint { width: 28px; height: 28px; margin-inline: -3px; }
+.page-heading .workspace-hint .lucide { width: 15px; height: 15px; color: var(--symbol-blue); }
+.page-heading .page-tabs { min-width: 0; max-width: 100%; }
+.page-tabs .tabs__tab { height: 29px; padding-inline: clamp(10px, 1.45cqw, 18px); }
+.page-tabs .tabs__list-container { background: var(--wash); }
+.page-heading .button { flex: none; }
+.appearance-lab { gap: 24px; }
+.appearance-lab > * { flex: none; }
+.lab-options.card { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.lab-options .card__header { grid-column: 1/-1; }
+:is(.proxy-chain-dialog, .tun-preflight-dialog).modal__dialog { max-width: min(650px, 100%); }
+.proxy-chain-content, .tun-preflight-content { display: grid; gap: 13px; }
+.proxy-chain-content > * { min-width: 0; }
+.proxy-chain-content .tabs__tab { padding-inline: 13px; }
+.proxy-chain-steps { padding-left: 22px; list-style: decimal; line-height: 1.75; }
+.proxy-chain-code { font: 12px/1.55 Consolas, monospace; height: clamp(112px, 19vh, 220px); width: 100%; }
+.proxy-chain-tun { padding: 13px; background: var(--wash); border-radius: var(--field-radius); display: grid; gap: 7px; }
+.proxy-chain-tun strong { color: var(--ink); }
+.proxy-chain-note, .tun-preflight-reminder-hint { color: var(--ink-muted); font-size: 12px; }
+.tun-preflight-title, .tun-preflight-summary, .tun-preflight-evidence { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; }
+.tun-preflight-title svg, .tun-preflight-issue-icon { color: var(--symbol-amber); flex: none; }
+.tun-preflight-title.is-blocked svg { color: var(--symbol-coral); }
+.tun-preflight-issues { display: grid; gap: 8px; }
+.tun-preflight-issue { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--field-radius); background: var(--wash); padding: 12px; }
+.tun-preflight-issue strong { color: var(--ink); }
+
+.blocked-domains-surface.card { flex: 1 0 240px; padding: 0; overflow: hidden; gap: 0; }
+.blocked-toolbar, .blocked-toolbar > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+.blocked-toolbar { justify-content: space-between; padding: 15px 18px; font-size: 13px; color: var(--ink-secondary); }
+.blocked-list { min-height: 0; padding: 0; }
+.blocked-list .table__scroll-container { height: 100%; overflow: auto; }
+.blocked-list .table__header { position: sticky; top: 0; }
+.blocked-list .table__content { min-width: 520px; }
+.blocked-list .table__cell { overflow-wrap: anywhere; font-size: 13px; }
+.blocked-list .table__cell:last-child .lucide { color: var(--symbol-coral); }
+
+@container workspace (width < 840px) {
+  .page-heading { column-gap: 12px; }
+}
+@container workspace (width < 700px) {
+  .page-heading h1, .settings-heading h1 { font-size: 21px; }
+  .page-tabs .tabs__tab { font-size: 12px; }
+  .page-heading .page-tabs { order: 2; }
+}

@@ -69,6 +69,9 @@ func probeICMPv6WithAPI(ctx context.Context, source, target string,
 		sent++
 		count, sendErr := send(handle, &src, &dst, payload, reply, timeout)
 		if count == 0 {
+			if apiFailed {
+				continue
+			}
 			if errno, ok := sendErr.(syscall.Errno); ok {
 				note = "Icmp6SendEcho2 failed: " + diagnosticICMPError(uint32(errno))
 				apiFailed = apiFailed || errno != 11010
@@ -80,7 +83,9 @@ func probeICMPv6WithAPI(ctx context.Context, source, target string,
 		}
 		result := (*echoReply)(unsafe.Pointer(&reply[0]))
 		if result.Status != 0 {
-			note = fmt.Sprintf("ICMPv6 reply status: %d", result.Status)
+			if !apiFailed {
+				note = fmt.Sprintf("ICMPv6 reply status: %d", result.Status)
+			}
 			continue
 		}
 		rtt := int(result.RoundTripTime)

@@ -59,13 +59,13 @@ type linkPerformance struct {
 	updated           time.Time
 }
 type performanceTable struct {
-	minimumTransfers int
-	allocation       adaptiveAllocation
-	mu               sync.Mutex
-	links            map[bindingKey]*linkPerformance
-	now              func() time.Time
-	decisions        uint64
-	reasons          map[string]uint64
+	udp        bool
+	allocation adaptiveAllocation
+	mu         sync.Mutex
+	links      map[bindingKey]*linkPerformance
+	now        func() time.Time
+	decisions  uint64
+	reasons    map[string]uint64
 }
 type performanceLease struct {
 	table       *performanceTable
@@ -74,20 +74,22 @@ type performanceLease struct {
 	lastBytes   uint64
 	started     time.Time
 	activeUntil time.Time
+	slot        *tcpOccupancy // Points into one allocation generation, never a replacement pool.
 	attached    bool
 	finished    bool
 	counted     bool
+	occupied    bool
 }
 
 func newPerformanceTable() *performanceTable {
-	return &performanceTable{minimumTransfers: 2, links: make(map[bindingKey]*linkPerformance), now: time.Now, reasons: make(map[string]uint64)}
+	return &performanceTable{links: make(map[bindingKey]*linkPerformance), now: time.Now, reasons: make(map[string]uint64)}
 }
 
 func newUDPPerformanceTable() *performanceTable {
 	p := newPerformanceTable()
 	// QUIC multiplexes transfers in one flow. Keep TCP's stricter demand gate
 	// separate, while requiring sustained traffic on every UDP candidate.
-	p.minimumTransfers = 1
+	p.udp = true
 	return p
 }
 func (p *performanceTable) link(a Adapter) *linkPerformance {
@@ -118,6 +120,7 @@ func (p *performanceTable) acquire(candidates []Adapter, adaptive bool, fallback
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	chosen, reason := fallback, "legacy-or-single"
+	var slot *tcpOccupancy
 	if adaptive && len(candidates) > 1 {
 		p.decisions++
 		pool := candidates
@@ -127,27 +130,59 @@ func (p *performanceTable) acquire(candidates []Adapter, adaptive bool, fallback
 		if !p.allocation.matches(pool) {
 			p.allocation.reset(pool, p.now())
 		}
-		// Address-family, health and retry filters constrain only this dial.
-		// Use its legacy rotation without erasing the full pool's learning or
-		// counting a constrained arrival as evidence for allocation changes.
-		if p.allocation.matches(candidates) {
-			chosen = p.allocation.choose(candidates, fallback, p.now())
+		// Family, health and retry filters only remove adapters in pool order.
+		// A shorter list uses legacy rotation without training the full pool.
+		if len(candidates) == len(pool) {
+			chosen = p.allocation.choose(candidates, fallback)
+			if !p.udp {
+				slot = p.allocation.slotFor(chosen.Name)
+			}
 			reason = p.allocation.state
+			if p.allocation.balancingTCP() {
+				reason = "tcp-replenish"
+			}
 		} else {
 			reason = "constrained-pool"
 		}
 	}
 	l := p.link(chosen)
 	p.reasons[reason]++
-	lease := &performanceLease{table: p, link: l, started: p.now(), counted: true}
+	lease := &performanceLease{table: p, link: l, started: p.now(), counted: true, slot: slot}
+	lease.setOccupied(true)
 	l.leases[lease] = struct{}{}
 	l.load++
 	return chosen, lease
 }
+
+// Reserve a slot immediately so concurrent dials see each other. At the next
+// sample only attached, actively downloading streams retain their slots.
+// The owning table's mutex protects both the lease and the slot count.
+func (l *performanceLease) setOccupied(active bool) {
+	if l.slot == nil || l.occupied == active {
+		return
+	}
+	if active {
+		l.slot.open++
+	} else {
+		l.slot.open--
+	}
+	l.occupied = active
+}
+
 func (l *performanceLease) attach() {
+	l.attachReplacing(nil)
+}
+
+// Steam may replace the upstream on the same NIC before the first payload.
+// Transfer the reservation without counting another scheduling decision.
+func (l *performanceLease) attachReplacing(previous *performanceLease) {
 	l.table.mu.Lock()
 	defer l.table.mu.Unlock()
 	if !l.finished {
+		if previous != nil && previous.table == l.table && previous.link == l.link && !previous.finished {
+			l.slot, l.occupied = previous.slot, previous.occupied
+			previous.slot, previous.occupied = nil, false
+		}
 		l.attached = true
 		l.started = l.table.now()
 	}
@@ -162,8 +197,15 @@ func (l *performanceLease) finish() {
 		return
 	}
 	l.finished = true
-	if l.bytes.Load()-l.lastBytes >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
+	l.setOccupied(false)
+	if delta := l.bytes.Load() - l.lastBytes; delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
 		l.link.finishedTransfers++
+		if l.slot != nil && l.attached {
+			// A short chunk can finish entirely between two ticks. It shows
+			// demand in this window but must not hold a slot after close.
+			l.slot.completed++
+			l.slot.bytes += delta
+		}
 	}
 	if l.counted {
 		l.link.load--
@@ -192,6 +234,14 @@ func (p *performanceTable) sample() {
 		for l := range link.leases {
 			b := l.bytes.Load()
 			delta := b - l.lastBytes
+			if l.slot != nil {
+				// Count progress on a crowded slow NIC separately from the
+				// stricter 64 KiB per-stream rate learning threshold below.
+				l.setOccupied(l.attached && delta >= 8*1024)
+				if l.occupied {
+					l.slot.bytes += delta
+				}
+			}
 			if delta > 0 {
 				if delta >= 64*1024 {
 					link.windowTransfers++
@@ -216,7 +266,7 @@ func (p *performanceTable) sample() {
 			link.updated = now
 		}
 	}
-	p.allocation.observe(p.links, now, p.minimumTransfers)
+	p.allocation.observe(p.links, now, p.udp)
 }
 func (p *performanceTable) run(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
@@ -272,21 +322,22 @@ func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
 		return result
 	}
 	if s.udpPerformance != nil {
-		result.UDPState, result.UDPDecisions, result.UDPLinks = s.udpPerformance.snapshot(s.adapters, strategy)
+		result.UDPState, result.UDPDecisions, result.UDPLinks, _ = s.udpPerformance.snapshot(s.adapters, strategy)
 		if strategy == StrategyAdaptive && result.UDPState == "adapting" {
 			result.UDPStrategy = StrategyAdaptive
 		}
 	}
 	if s.performance != nil {
-		result.State, result.Decisions, result.Links = s.performance.snapshot(s.adapters, strategy)
-		if strategy == StrategyAdaptive && result.State == "adapting" {
+		var replenishing bool
+		result.State, result.Decisions, result.Links, replenishing = s.performance.snapshot(s.adapters, strategy)
+		if strategy == StrategyAdaptive && (result.State == "adapting" || replenishing) {
 			result.EffectiveTCPStrategy = StrategyAdaptive
 		}
 	}
 	return result
 }
 
-func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string, map[string]uint64, []SchedulingLinkTelemetry) {
+func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string, map[string]uint64, []SchedulingLinkTelemetry, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	state := "legacy"
@@ -301,30 +352,26 @@ func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string
 		decisions[reason] = count
 	}
 	links := make([]SchedulingLinkTelemetry, 0, len(adapters))
-	for _, adapter := range adapters {
-		l := p.links[performanceKey(adapter)]
+	now := p.now()
+	for i, adapter := range adapters {
+		key := performanceKey(adapter)
+		l := p.links[key]
 		item := SchedulingLinkTelemetry{Name: adapter.Name, SampleAgeMS: -1}
 		if strategy == StrategyAdaptive {
 			item.AllocationShare = 1 / float64(len(adapters))
-			if len(p.allocation.keys) > 1 {
-				item.AllocationShare = 0
-				for index, key := range p.allocation.keys {
-					if key == performanceKey(adapter) {
-						item.AllocationShare = p.allocation.shares[index]
-						break
-					}
-				}
+			if i < len(p.allocation.keys) && p.allocation.keys[i] == key {
+				item.AllocationShare = p.allocation.shares[i]
 			}
 		}
 		if l != nil {
 			item.DownloadBPS, item.Load, item.Samples = l.rate, l.load, l.samples
 			if !l.updated.IsZero() {
-				item.SampleAgeMS = p.now().Sub(l.updated).Milliseconds()
+				item.SampleAgeMS = now.Sub(l.updated).Milliseconds()
 			}
 		}
 		links = append(links, item)
 	}
-	return state, decisions, links
+	return state, decisions, links, p.allocation.balancingTCP()
 }
 
 type leasedConn struct {

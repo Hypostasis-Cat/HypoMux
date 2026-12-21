@@ -2,17 +2,18 @@
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useEngineState } from "./useEngineState";
+import { adapterSaveQueue } from "../platform/adapterSaveQueue";
+import type { AdapterView } from "../platform/services";
 
-const mocks = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn(), diagnosticResults: [] as any[], runtimeAdapters: [] as any[] }));
+const mocks = vi.hoisted(() => ({ list: vi.fn(), refresh: vi.fn(), save: vi.fn(), saveSelected: vi.fn(), diagnosticResults: [] as any[], runtimeAdapters: [] as any[] }));
 vi.mock("../platform/runtime", () => ({ isDesktopRuntime: () => true }));
-vi.mock("../platform/desktop", () => ({ desktopPlatform: { setEngineTrayStatus: vi.fn() } }));
 vi.mock("../platform/serialPoll", () => ({ startSerialPoll: () => () => {} }));
 vi.mock("../platform/services", () => ({
   appServices: {
     adapters: mocks,
     settings: { get: async () => ({ weighted: false, hide_virtual_adapters: false }) },
     diagnostics: { latest: async () => ({ results: mocks.diagnosticResults }) },
-    engine: { snapshot: async () => ({ phase: "running", mode: "proxy", adapters: mocks.runtimeAdapters, download_bps: 0 }) },
+    engine: { view: async () => ({ sequence: 1, snapshot: { phase: "running", mode: "proxy", adapters: mocks.runtimeAdapters, download_bps: 0 } }) },
   },
   withServiceTimeout: (task: Promise<unknown>) => task,
 }));
@@ -81,6 +82,104 @@ describe("adapter application feedback", () => {
     await act(async () => resolves[1](added.map((adapter) => ({ ...adapter, weight: 2 }))));
     expect(result.current.adapterFeedback?.status).toBe("success");
     expect(result.current.adapterFeedback?.changes[0].id).toBe("b");
+  });
+
+  it("only confirms the latest weight from a burst and rejects a mismatched saved weight", async () => {
+    const resolves: ((value: unknown) => void)[] = [];
+    mocks.save.mockImplementation(() => new Promise(resolve => resolves.push(resolve)));
+    const { result } = renderHook(() => useEngineState(vi.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => {
+      result.current.updateWeight("a", 2);
+      result.current.updateWeight("a", 3);
+      result.current.updateWeight("a", 4);
+    });
+    expect(result.current.adapterFeedback).toEqual({
+      status: "pending", changes: [{ id: "a", name: "Ethernet", weight: 4 }],
+    });
+    await act(async () => resolves[0]([{ ...adapters[0], weight: 2 }, adapters[1]]));
+    expect(result.current.adapters[0].weight).toBe(4);
+    expect(result.current.adapterFeedback?.status).toBe("pending");
+    await act(async () => resolves[1](adapters));
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(result.current.adapterFeedback?.status).toBe("error");
+    expect(result.current.adapters[0].weight).toBe(1);
+  });
+
+  it("coalesces a burst of ten-link edits without losing earlier optimistic choices", async () => {
+    const rows = Array.from({ length: 10 }, (_, i) => ({ ...adapters[1], id: String(i), name: "Link " + i, selected: i < 2 }));
+    mocks.list.mockResolvedValue(rows);
+    let finish!: () => void;
+    mocks.save.mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve(rows); }))
+      .mockImplementation(async (_mode, _weighted, next) => next);
+    const { result } = renderHook(() => useEngineState(vi.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => {
+      for (let i = 2; i < 10; i++) result.current.toggleAdapter(String(i), true);
+    });
+    expect(result.current.adapterFeedback?.changes).toHaveLength(8);
+    expect(result.current.selected).toHaveLength(10);
+    await act(async () => finish());
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(result.current.selected).toHaveLength(10);
+    expect(result.current.adapterFeedback?.status).toBe("success");
+  });
+
+  it("does not let an earlier rescan replace a newer selection", async () => {
+    let complete!: (rows: unknown) => void;
+    mocks.refresh.mockImplementationOnce(() => new Promise(resolve => { complete = resolve; }));
+    mocks.save.mockResolvedValue(added);
+    const { result } = renderHook(() => useEngineState(vi.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    act(() => { void result.current.refreshAdapters(); });
+    await act(async () => result.current.toggleAdapter("b", true));
+    await act(async () => complete(adapters));
+    expect(result.current.selected).toHaveLength(2);
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.refreshed).toBe(false);
+  });
+
+  it("confirms only applied rescans, keeping the previous list on failure", async () => {
+    const notify = vi.fn();
+    mocks.refresh.mockResolvedValueOnce(added).mockRejectedValueOnce(new Error("scan failed"));
+    const { result } = renderHook(() => useEngineState(notify));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.refreshAdapters());
+    expect(result.current.refreshed).toBe(true);
+    expect(result.current.selected).toHaveLength(2);
+    await act(async () => result.current.refreshAdapters());
+    expect(result.current.refreshed).toBe(false);
+    expect(result.current.refreshing).toBe(false);
+    expect(result.current.selected).toHaveLength(2);
+    expect(notify).toHaveBeenCalledWith("scan failed", expect.any(Function));
+  });
+
+  it("follows an edit submitted by Diagnostics without issuing a second save", async () => {
+    mocks.saveSelected.mockResolvedValueOnce(added);
+    const { result } = renderHook(() => useEngineState(vi.fn()));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => {
+      const handle = adapterSaveQueue.enqueue({ selectedIDs: ["a", "b"] });
+      result.current.applyHealthUpdate({ kind: "selection", adapters: added as AdapterView[], handle });
+      await handle.done;
+    });
+    expect(mocks.save).not.toHaveBeenCalled();
+    expect(result.current.selected).toHaveLength(2);
+    expect(result.current.adapterFeedback?.status).toBe("success");
+  });
+
+  it("clears a failed write after a confirmed reload and ignores its obsolete retry", async () => {
+    const notify = vi.fn();
+    mocks.save.mockRejectedValueOnce(new Error("offline")).mockResolvedValueOnce(added);
+    const { result } = renderHook(() => useEngineState(notify));
+    await waitFor(() => expect(result.current.loading).toBe(false));
+    await act(async () => result.current.toggleAdapter("b", true));
+    const retry = notify.mock.calls[0][1];
+    await expect(adapterSaveQueue.flush()).resolves.toBeUndefined();
+    await act(async () => result.current.toggleAdapter("b", true));
+    await act(async () => retry());
+    expect(mocks.save).toHaveBeenCalledTimes(2);
+    expect(result.current.selected).toHaveLength(2);
   });
 
   it("does not create success feedback for a rejected last-adapter removal", async () => {

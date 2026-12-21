@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 func TestVirtualAdapterClassification(t *testing.T) {
@@ -40,26 +42,26 @@ func TestVirtualAdapterClassification(t *testing.T) {
 
 func TestHideVirtualAdaptersDefaultsAndPersistence(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	if !DefaultSettings().HideVirtualAdapters {
+	if !config.Defaults().HideVirtualAdapters {
 		t.Fatal("fresh default should hide virtual adapters")
 	}
 	path := filepath.Join(settingsDirectory(), "settings.json")
 	if err := os.WriteFile(path, []byte(`{"mode":"proxy","socks_port":10800,"http_port":10801}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	s := NewSettingsService()
+	s := config.New()
 	if !s.Get().HideVirtualAdapters {
 		t.Fatal("older settings did not get the default")
 	}
 	next := s.Get()
 	next.HideVirtualAdapters = false
-	if _, err := s.Update(next); err != nil {
+	if _, err := s.UpdateFields(next.Settings, []string{"hide_virtual_adapters"}); err != nil {
 		t.Fatal(err)
 	}
-	if NewSettingsService().Get().HideVirtualAdapters {
+	if config.New().Get().HideVirtualAdapters {
 		t.Fatal("explicit false did not persist")
 	}
-	migrated, err := migrateLegacySettings([]byte(`{}`))
+	migrated, err := config.DecodeLegacy([]byte(`{}`))
 	if err != nil || !migrated.HideVirtualAdapters {
 		t.Fatalf("legacy default: %+v %v", migrated, err)
 	}

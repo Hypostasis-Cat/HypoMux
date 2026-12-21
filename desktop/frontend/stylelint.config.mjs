@@ -1,48 +1,30 @@
-// Guards the Fluent 2 design tokens adopted across the desktop UI: type, weight,
-// corner radius and spacing must come from the shared scales, not ad-hoc values.
-// Intentional exceptions carry a `stylelint-disable-next-line` comment with a reason.
-
-/** Fluent 2 spacing ramp (XXS 2 … XXXL 32) plus larger multiples of 4. */
-const SPACING_RAMP = [0, 1, 2, 4, 6, 8, 10, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 56, 64, 72, 80, 96];
-
-// A one- or two-digit px value that is not on the ramp; calc()/clamp()/min()/max()
-// expressions are left alone because they derive from tokens.
-const offRampSpacing = new RegExp(
-  String.raw`^(?!.*(?:calc|clamp|min|max)\().*(?<![\w.])(?!(?:${SPACING_RAMP.join("|")})px\b)\d{1,2}(?:\.\d+)?px`,
-);
-
+// Verify what the WebView can render. The window, network charts and other
+// workspaces share the palette and motion primitives in src/theme.
 export default {
   rules: {
-    "declaration-property-value-disallowed-list": [
-      {
-        "font-size": [/^\d+(?:\.\d+)?px$/],
-        "font-weight": [/^(?:\d+|bold|bolder|lighter|normal)$/],
-        // Fluent var(--lineHeight*) for UI text, var(--hm-line-height-reading|display) otherwise.
-        "line-height": [/^(?!var\(|1$|normal$|inherit$)/],
-        "/^border(?:-(?:top|bottom|start|end)-(?:left|right|start|end))?-radius$/": [/^(?!.*calc\().*\d+px/],
-        "/^(?:padding|margin)(?:-(?:top|right|bottom|left|inline|block)(?:-(?:start|end))?)?$/": [offRampSpacing],
-        "/^(?:gap|row-gap|column-gap)$/": [offRampSpacing],
-        // UI timing comes from the motion tokens (springs, durations, stagger); only choreographed
-        // or ambient loops of 600ms and longer, 0ms and linear/steps() timing stay literal.
-        "/^(?:transition|animation)(?:-duration|-timing-function|-delay)?$/": [
-          /(?<![\w.-])(?:[1-9]\d?|[1-5]\d\d)ms\b/,
-          /(?<![\w.-])0?\.[0-5]\d*s\b/,
-          /(?<![\w-])(?:ease|ease-in|ease-out|ease-in-out)(?![\w-])|cubic-bezier\(/,
-        ],
-        // Literal colors belong in custom properties (token definitions), never in declarations.
-        "/^(?!--)/": [/#[0-9a-f]{3,8}\b/i, /rgba?\(\s*\d/i, /hsla?\(\s*\d/i],
-      },
-      {
-        message: (property, value) =>
-          `"${property}: ${value}" bypasses the design tokens. Use the Fluent token (var(--fontSize*), var(--fontWeight*), var(--lineHeight*), var(--borderRadius*)), var(--hm-line-height-reading|display), a color or motion token (var(--hm-spring-*), var(--hm-motion-*)), or a value on the spacing ramp ${SPACING_RAMP.join("/")}px.`,
-      },
-    ],
-  },
-  overrides: [
-    {
-      // Theme token files define the palette itself.
-      files: ["src/theme/*.tokens.css"],
-      rules: { "declaration-property-value-disallowed-list": null },
+    "at-rule-no-unknown": true,
+    "block-no-empty": true,
+    "color-no-invalid-hex": true,
+    "declaration-block-no-duplicate-properties": [true, { ignore: ["consecutive-duplicates-with-different-values"] }],
+    "declaration-block-no-duplicate-custom-properties": true,
+    "function-calc-no-unspaced-operator": true,
+    "function-linear-gradient-no-nonstandard-direction": true,
+    "keyframe-declaration-no-important": true,
+    "media-feature-name-no-unknown": true,
+    "no-duplicate-at-import-rules": true,
+    "no-invalid-position-at-import-rule": true,
+    "keyframe-block-no-duplicate-selectors": true,
+    "no-irregular-whitespace": true,
+    "property-no-unknown": true,
+    "selector-pseudo-class-no-unknown": true,
+    "selector-pseudo-element-no-unknown": true,
+    "string-no-newline": true,
+    "unit-no-unknown": true,
+    "declaration-property-value-disallowed-list": {
+      // Keep expensive layout/filter changes out of implicit transitions.
+      "transition": [/^all\b/],
+      "transition-property": [/\ball\b/],
+      "animation-duration": [/^-[\d.]+m?s$/],
     },
-  ],
+  },
 };

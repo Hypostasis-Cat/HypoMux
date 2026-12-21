@@ -1,8 +1,9 @@
+import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
-import { Badge, Button, Switch, Tooltip } from "@fluentui/react-components";
-import { ArrowLeft20Regular, ArrowRight20Regular, Games24Regular, Wifi124Regular } from "@fluentui/react-icons";
-import { useEffect, useRef, useState } from "react";
-import { GlassSurface } from "../components/material/GlassSurface";
+import { Button, Chip, Tooltip } from "@heroui/react";
+import { Toggle } from "../components/ui/Toggle";
+import { ArrowLeft, ArrowRight, ChevronRight, Download, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { SteamCDNPanel } from "../components/SteamCDNPanel";
 import { HotspotPanel } from "../components/HotspotPanel";
 import { HotspotQuickControl } from "../components/HotspotQuickControl";
@@ -11,7 +12,37 @@ import { useAppNotifications } from "../components/notifications/AppNotification
 import { useI18n } from "../i18n/i18n";
 import { appServices, type SteamCDNStatus } from "../platform/services";
 
-export function ToolsPage() {
+function ToolTile({ id, name, openLabel, description, icon, entryRef, onOpen, children }: {
+  id: "steam" | "hotspot";
+  name: string;
+  openLabel: string;
+  description: string;
+  icon: ReactNode;
+  entryRef: Ref<HTMLButtonElement>;
+  onOpen: () => void;
+  children: ReactNode;
+}) {
+  const en = useI18n().locale === "en";
+  const title = id + "-tool-title";
+  return (
+    <Panel className="toolbox-tile" data-tool={id} aria-labelledby={title}>
+      <div className="toolbox-tile-body">
+        <span className="tool-icon" aria-hidden="true">{icon}</span>
+        <div className="tool-title">
+          <h2 id={title}>{name}</h2>
+          <Chip variant="soft" size="sm">{en ? "Experimental" : "实验性"}</Chip>
+        </div>
+        <p>{description}</p>
+      </div>
+      <Button variant="ghost" ref={entryRef} className="plain toolbox-tile-open" onPress={onOpen} aria-label={openLabel}>
+        {en ? "View details" : "查看详情"} <ArrowRight size={16} />
+      </Button>
+      {children}
+    </Panel>
+  );
+}
+
+export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat" | "mtu") => void }) {
   const pageActive = usePageActive();
   const { locale } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -30,9 +61,13 @@ export function ToolsPage() {
   const lastDetail = useRef<"steam" | "hotspot">("steam");
   const titleRef = useRef<HTMLHeadingElement>(null);
   const navigated = useRef(false);
-  useEffect(() => {
+  const scroll = useRef<HTMLElement>(null);
+  const overviewTop = useRef(0);
+  useLayoutEffect(() => {
     if (!navigated.current) return;
-    if (detail) titleRef.current?.focus(); else (lastDetail.current === "hotspot" ? hotspotEntryRef : entryRef).current?.focus();
+    if (scroll.current) scroll.current.scrollTop = detail ? 0 : overviewTop.current;
+    const target = detail ? titleRef : lastDetail.current === "hotspot" ? hotspotEntryRef : entryRef;
+    target.current?.focus({ preventScroll: true });
   }, [detail]);
   useEffect(() => {
     if (detail || loading || saving || !pageActive) return;
@@ -49,11 +84,18 @@ export function ToolsPage() {
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [detail, loading, saving, enabled, revision, pageActive]);
-  const navigate = (next: false | "steam" | "hotspot") => { navigated.current = true; if (next) lastDetail.current = next; setDetail(next); };
+  const navigate = (next: false | "steam" | "hotspot") => {
+    navigated.current = true;
+    if (next) {
+      lastDetail.current = next;
+      overviewTop.current = scroll.current?.scrollTop ?? 0;
+    }
+    setDetail(next);
+  };
   useEffect(() => {
     const changed = () => setRevision(value => value + 1);
-    window.addEventListener("hypomux:ai-changed", changed);
-    return () => window.removeEventListener("hypomux:ai-changed", changed);
+    window.addEventListener("hypomux:config-changed", changed);
+    return () => window.removeEventListener("hypomux:config-changed", changed);
   }, []);
   useEffect(() => {
     if (!pageActive || saving) return;
@@ -90,17 +132,17 @@ export function ToolsPage() {
     : status.runtime_state === "unsupported" ? text("已开启 · 需要更新 Core", "Enabled · Core update required")
     : !status.enabled ? text("已开启 · 等待引擎", "Enabled · waiting for engine")
     : status.probing > 0 ? text("正在验证节点", "Checking candidates")
-    : status.entries.some(entry => entry.preferred) ? text("正在优选 · 已有优先节点", "Optimizing · preferred nodes available")
-    : status.entries.some(entry => (entry.switched_active ?? 0) > 0) ? text("正在优选 · 试用候选", "Optimizing · trying candidates")
+    : status.entries?.some(entry => entry.preferred) ? text("正在优选 · 已有优先节点", "Optimizing · preferred nodes available")
+    : status.entries?.some(entry => (entry.switched_active ?? 0) > 0) ? text("正在优选 · 试用候选", "Optimizing · trying candidates")
     : (status.recognized ?? 0) > 0 ? text("已识别下载 · 沿用原节点", "Download recognized · using original nodes")
     : text("已开启 · 等待下载", "Enabled · waiting for download");
-  const control = <Switch aria-label={name} checked={enabled} disabled={loading || saving || !!error} onChange={(_, data) => void toggle(data.checked)} />;
-  const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onClick={() => setRevision(value => value + 1)}>{text("重试", "Retry")}</Button></div>;
+  const control = <Toggle checked={enabled} disabled={loading || saving || !!error} onChange={checked => void toggle(checked)} label={name} />;
+  const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{text("重试", "Retry")}</Button></div>;
 
-  return <main className="tools-page">
+  return <main className="tools-page" ref={scroll}>
     {detail === "hotspot" ? <div key="hotspot" className="tool-view hotspot-view page-transition-layer is-entering">
       <PageHeader
-        leading={<Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(false)}>{text("返回工具箱", "Back to toolbox")}</Button>}
+        leading={<Button onPress={() => navigate(false)} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回工具箱", "Back to toolbox")}</Button>}
         title={text("聚合热点", "Aggregation hotspot")}
         titleRef={titleRef}
         titleFocusable
@@ -109,53 +151,59 @@ export function ToolsPage() {
       <HotspotPanel />
     </div> : detail ? <div key="detail" className="tool-view page-transition-layer is-entering">
       <PageHeader
-        leading={<Button appearance="subtle" icon={<ArrowLeft20Regular />} onClick={() => navigate(false)}>{text("返回工具箱", "Back to toolbox")}</Button>}
+        leading={<Button onPress={() => navigate(false)} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回工具箱", "Back to toolbox")}</Button>}
         title={name}
         titleRef={titleRef}
         titleFocusable
         description={text("查看下载表现、候选节点与诊断。开关作用于新连接。", "Inspect downloads, candidate nodes and diagnostics. Changes apply to new connections.")}
       />
-      <GlassSurface className="tool-card steam-tool-card" aria-label={name}>
+      <Panel className="tool-card steam-tool-card" aria-label={name}>
         <header className="tool-card-heading">
-          <span className="tool-icon" aria-hidden="true"><Games24Regular /></span>
-          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载节点优选", "Download node optimization")}</h2><Badge appearance="tint">{text("实验性", "Experimental")}</Badge></div><p>{text("根据实际下载表现，学习适合当前网络的节点。", "Learn suitable nodes from actual download performance.")}</p></div>
+          <span className="tool-icon" aria-hidden="true"><Download size={22} /></span>
+          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载节点优选", "Download node optimization")}</h2><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip></div><p>{text("根据实际下载表现，学习适合当前网络的节点。", "Learn suitable nodes from actual download performance.")}</p></div>
           {control}
         </header>
         {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
-      </GlassSurface>
+      </Panel>
     </div> : <div key="overview" className={`tool-view${navigated.current ? " page-transition-layer is-entering" : ""}`} data-direction="backward">
-      <PageHeader
-        kicker={text("按需启用的网络增强", "Optional network add-ons")}
-        title={text("工具箱", "Toolbox")}
-        description={text("按需开启，让网络更适合你的应用。", "Optional tools for the apps you use.")}
-      />
+      <PageHeader title={text("工具箱", "Toolbox")} />
       <div className="toolbox-grid">
-        <GlassSurface className="toolbox-tile" aria-labelledby="steam-tool-title">
-          <button ref={entryRef} className="toolbox-tile-open" aria-label={text("查看 Steam 下载优选详情", "View Steam download optimization details")} onClick={() => navigate("steam")}>
-            <span className="tool-icon" aria-hidden="true"><Games24Regular /></span>
-            <h2 id="steam-tool-title">{name}</h2>
-            <span className="toolbox-tile-description">{text("为 Steam 下载寻找更合适的节点。", "Find suitable nodes for your Steam downloads.")}</span>
-            <span className="toolbox-tile-footer"><Badge appearance="tint">{text("实验性", "Experimental")}</Badge><span>{text("查看详情", "View details")} <ArrowRight20Regular /></span></span>
-          </button>
+        <ToolTile id="steam" name={name} entryRef={entryRef} icon={<Download size={22} />} onOpen={() => navigate("steam")}
+          openLabel={text("查看 Steam 下载优选详情", "View Steam download optimization details")}
+          description={text("为 Steam 下载寻找更合适的节点。", "Find suitable nodes for your Steam downloads.")}>
           <div className="toolbox-tile-switch">{control}</div>
           <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
             <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError} />
-            <Tooltip content={error || stateText} relationship={error ? "description" : "label"}>
-              <span className="toolbox-status-text" tabIndex={error ? 0 : undefined}>{stateText}</span>
+            <Tooltip delay={450}>
+              <Tooltip.Trigger className="toolbox-status-text">{stateText}</Tooltip.Trigger>
+              <Tooltip.Content>{error || stateText}</Tooltip.Content>
             </Tooltip>
-            {error && <Button size="small" appearance="subtle" onClick={() => setRevision(value => value + 1)}>{text("重试", "Retry")}</Button>}
+            {error && <Button size="sm" onPress={() => setRevision(value => value + 1)} variant="ghost">{text("重试", "Retry")}</Button>}
           </div>
-        </GlassSurface>
-        <GlassSurface className="toolbox-tile" aria-labelledby="hotspot-tool-title">
-          <button ref={hotspotEntryRef} className="toolbox-tile-open" onClick={() => navigate("hotspot")} aria-label={text("查看聚合热点详情", "View aggregation hotspot details")}>
-            <span className="tool-icon" aria-hidden="true"><Wifi124Regular /></span>
-            <h2 id="hotspot-tool-title">{text("聚合热点", "Aggregation hotspot")}</h2>
-            <span className="toolbox-tile-description">{text("手机连上 Wi-Fi，共享电脑的聚合网络。", "Share your PC’s aggregated network over Wi-Fi.")}</span>
-            <span className="toolbox-tile-footer"><Badge appearance="tint">{text("实验性", "Experimental")}</Badge><span>{text("查看详情", "View details")} <ArrowRight20Regular /></span></span>
-          </button>
+        </ToolTile>
+        <ToolTile id="hotspot" name={text("聚合热点", "Aggregation hotspot")} entryRef={hotspotEntryRef}
+          openLabel={text("查看聚合热点详情", "View aggregation hotspot details")}
+          icon={<Radio size={22} />} onOpen={() => navigate("hotspot")}
+          description={text("手机连上 Wi-Fi，共享电脑的聚合网络。", "Share your PC’s aggregated network over Wi-Fi.")}>
           <HotspotQuickControl onConfigure={() => navigate("hotspot")} />
-        </GlassSurface>
+        </ToolTile>
       </div>
+      {onDiagnosis && <section className="diagnostic-shortcuts">
+        <h2>{text("诊断与检测", "Diagnostics")}</h2>
+        <Panel className="diagnostic-list">
+          {([
+            { id: "link", icon: <Activity size={17} />, name: text("链路体检", "Link diagnostics"), description: text("检查各网卡的连通性、延迟与抖动", "Check connectivity, latency and jitter per link") },
+            { id: "nat", icon: <Waypoints size={17} />, name: text("NAT 类型检测", "NAT type detection"), description: text("查看 UDP 映射与过滤行为", "Inspect UDP mapping and filtering behavior") },
+            { id: "mtu", icon: <MoveHorizontal size={17} />, name: text("路径 MTU", "Path MTU"), description: text("测量并调整网卡的最大传输单元", "Measure and adjust the maximum transmission unit") },
+          ] as const).map(item => (
+            <Button variant="ghost" className="plain" key={item.id} data-diagnostic={item.id} onPress={() => onDiagnosis(item.id)}>
+              <span aria-hidden="true">{item.icon}</span>
+              <span>{item.name}<small>{item.description}</small></span>
+              <ChevronRight size={15} />
+            </Button>
+          ))}
+        </Panel>
+      </section>}
     </div>}
   </main>;
 }

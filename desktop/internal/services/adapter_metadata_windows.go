@@ -4,20 +4,23 @@ package services
 
 import (
 	"errors"
-	"net"
+	"net/netip"
 	"strconv"
 	"unsafe"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
 	"golang.org/x/sys/windows"
 )
-
-var getIPInterfaceEntry = windows.NewLazySystemDLL("iphlpapi.dll").NewProc("GetIpInterfaceEntry")
 
 // adapterPlatformMetadata reads the IP Helper tables in-process. The previous
 // implementation launched PowerShell/Get-NetIPConfiguration for every list,
 // which made the first page load and the five-second adapter refresh visibly
 // block for seconds.
-func adapterPlatformMetadata() map[int]adapterMetadata {
+func adapterPlatformMetadata() map[int]adapters.Metadata {
+	return windowsAdapterMetadata(nil)
+}
+
+func windowsAdapterMetadata(skipped map[uint64]skippedSources) map[int]adapters.Metadata {
 	const flags = windows.GAA_FLAG_INCLUDE_GATEWAYS |
 		windows.GAA_FLAG_SKIP_ANYCAST |
 		windows.GAA_FLAG_SKIP_MULTICAST
@@ -39,20 +42,20 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 			break
 		}
 		if !errors.Is(err, windows.ERROR_BUFFER_OVERFLOW) {
-			return map[int]adapterMetadata{}
+			return map[int]adapters.Metadata{}
 		}
 		first = nil
 	}
 	if first == nil {
-		return map[int]adapterMetadata{}
+		return map[int]adapters.Metadata{}
 	}
 
-	result := make(map[int]adapterMetadata)
+	result := make(map[int]adapters.Metadata)
 	for current := first; current != nil; current = current.Next {
 		if current.IfIndex == 0 && current.Ipv6IfIndex == 0 {
 			continue
 		}
-		details := adapterMetadata{
+		details := adapters.Metadata{
 			IsTunnel:       current.IfType == windows.IF_TYPE_TUNNEL,
 			Description:    windows.UTF16PtrToString(current.Description),
 			Metric:         int(current.Ipv4Metric),
@@ -60,6 +63,20 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 			IPv6IfIndex:    int(current.Ipv6IfIndex),
 			IPv6Metric:     int(current.Ipv6Metric),
 			IPv6AutoMetric: true,
+		}
+		// AdapterName is the network interface GUID. FriendlyName may change,
+		// an interface index may be reused, and an IP is only a current binding.
+		if current.AdapterName != nil {
+			if guid, parseErr := windows.GUIDFromString(windows.BytePtrToString(current.AdapterName)); parseErr == nil && guid != (windows.GUID{}) {
+				details.StableID = guid.String()
+			}
+		}
+		details.Alias = windows.UTF16PtrToString(current.FriendlyName)
+		switch current.IfType {
+		case windows.IF_TYPE_IEEE80211:
+			details.Kind = "wifi"
+		case windows.IF_TYPE_ETHERNET_CSMACD:
+			details.Kind = "ethernet"
 		}
 		for gateway := current.FirstGatewayAddress; gateway != nil; gateway = gateway.Next {
 			if ip := gateway.Address.IP(); ip != nil {
@@ -78,9 +95,11 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 				break
 			}
 		}
-		// The IPv6 source is chosen after the gateway so that a ULA-only link
-		// without an IPv6 default route is not mistaken for IPv6 egress.
-		details.PreferredIPv6 = preferredIPv6Source(current.FirstUnicastAddress, details.IPv6Gateway != "")
+		// Resolve both sources from this same interface snapshot after
+		// enumerating the gateways. No per-NIC address enumeration is needed.
+		excluded := skipped[current.Luid]
+		details.PreferredIPv4, details.IPv4PrefixLength = preferredIPv4Source(current.FirstUnicastAddress, details.Gateway, excluded)
+		details.PreferredIPv6 = preferredIPv6Source(current.FirstUnicastAddress, details.IPv6Gateway != "", excluded)
 		seenDNS := make(map[string]struct{})
 		for server := current.FirstDnsServerAddress; server != nil; server = server.Next {
 			ip := server.Address.IP()
@@ -105,11 +124,10 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 			InterfaceLuid:  current.Luid,
 			InterfaceIndex: current.IfIndex,
 		}
-		if status, _, _ := getIPInterfaceEntry.Call(uintptr(unsafe.Pointer(&row))); status == 0 {
+		if current.IfIndex != 0 && windows.GetIpInterfaceEntry(&row) == nil {
 			details.Metric = int(row.Metric)
 			details.AutoMetric = row.UseAutomaticMetric != 0
 		}
-		result[int(current.IfIndex)] = details
 		if current.Ipv6IfIndex != 0 {
 			row6 := windows.MibIpInterfaceRow{Family: windows.AF_INET6, InterfaceLuid: current.Luid, InterfaceIndex: current.Ipv6IfIndex}
 			if err := windows.GetIpInterfaceEntry(&row6); err == nil {
@@ -117,20 +135,20 @@ func adapterPlatformMetadata() map[int]adapterMetadata {
 				details.IPv6AutoMetric = row6.UseAutomaticMetric != 0
 			}
 			result[int(current.Ipv6IfIndex)] = details
-			if current.IfIndex != 0 {
-				result[int(current.IfIndex)] = details
-			}
+		}
+		if current.IfIndex != 0 {
+			result[int(current.IfIndex)] = details
 		}
 	}
 	return result
 }
 
-func preferredIPv6Source(first *windows.IpAdapterUnicastAddress, hasIPv6Gateway bool) string {
-	var preferred net.IP
+func preferredIPv6Source(first *windows.IpAdapterUnicastAddress, hasIPv6Gateway bool, skipped skippedSources) string {
+	var preferred netip.Addr
 	preferredPriority := 4
 	for address := first; address != nil; address = address.Next {
-		ip := address.Address.IP()
-		if ip == nil || ip.To4() != nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() || address.DadState != windows.IpDadStatePreferred || address.ValidLifetime == 0 || address.PreferredLifetime == 0 {
+		ip := usableSource(address, skipped)
+		if !ip.Is6() {
 			continue
 		}
 		// A unique local address (fc00::/7) only reaches the Internet through a
@@ -152,12 +170,12 @@ func preferredIPv6Source(first *windows.IpAdapterUnicastAddress, hasIPv6Gateway 
 		if address.SuffixOrigin == windows.IpSuffixOriginRandom {
 			priority++
 		}
-		if preferred == nil || priority < preferredPriority || (priority == preferredPriority && ip.String() < preferred.String()) {
+		if !preferred.IsValid() || priority < preferredPriority || (priority == preferredPriority && ip.String() < preferred.String()) {
 			preferred = ip
 			preferredPriority = priority
 		}
 	}
-	if preferred == nil {
+	if !preferred.IsValid() {
 		return ""
 	}
 	return preferred.String()

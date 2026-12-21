@@ -1,0 +1,78 @@
+# Agent 本地控制协议 v1
+
+[方法与帧上限](manifest.json)记录随本版发布的能力。[协议类型](../../desktop/internal/control/protocol.go)用于客户端和 Agent 之间的本机通信。Agent 与 Core 的私有 [JSONL 协议](../v1/README.md)单独演进。
+
+## 建立连接
+
+- [客户端](../../desktop/internal/agentclient/)每次调用打开一条本机命名管道。[服务端](../../desktop/internal/controlapi/)每条连接只处理一次请求，最多并发 48 条连接。取消等待会关闭该连接。
+- [进程核对](../../desktop/internal/agentpeer/)检查对端的 Windows 用户、登录会话、进程映像所在目录、文件类型和程序名。角色由传输层提供。请求正文不能声明角色。这些检查不提供发布签名验证。
+- 每帧使用 4 字节小端长度前缀，后接 UTF-8 JSON。单帧上限 1 MiB。超过单帧的消息按最多 720 KiB 原始数据分片，帧中 `_chunk` 为 Base64 数据，`more` 表示后续还有分片。组装后的 JSON 上限 16 MiB。
+- [帧解析](../../desktop/internal/control/envelope.go)在分片前后均校验外层字段。禁止重复键、未知字段、嵌套分片、分片与普通消息混排及同一响应同时携带 `result` 和 `error`。方法参数的内容由各自路由校验。
+- 调用 `hello` 获取实例标识、角色、允许的方法和帧上限。客户端核对响应中的请求 ID 和两个 `agent_id`，拒绝版本不兼容或无法承载当前帧大小的实例。以本次握手结果决定可用能力。后台重启后重新握手、读取状态，再决定后续操作。
+
+请求的 `id` 与 `method` 各为 1–96 字节，可选的 `agent_id` 不超过 96 字节。`params` 是按顺序排列的参数数组，最多 16 项。响应回显 `version` 和 `id`，并返回 `agent_id` 及 `result` 或 `error`。下例省略帧长度。
+
+```json
+{"version":1,"id":"request-1","method":"hello"}
+```
+
+```json
+{"version":1,"id":"request-1","agent_id":"agent-a","result":{"agent_id":"agent-a","role":"mcp","methods":["hello","links","status"],"max_frame":1048576}}
+```
+
+## 权限与状态
+
+| 角色 | 当前用途 |
+| --- | --- |
+| `desktop` | 界面读取 `state.view`、`state.wait`、操作进度和最近历史，编辑配置、执行诊断。具体参数见[桌面路由](../../desktop/internal/agent/desktop.go) |
+| `launcher` | 请求显示界面或退出后台，检查后台可用性，执行本地启停和操作查询 |
+| `cli` | 读取精简状态与链路，调用 `status.wait` 等待更新。启动、停止和提交调度策略需要一次性确认 |
+| `mcp` | 只有握手、精简状态和链路查询。stdio 工具只发布 `hypomux_status` 和 `hypomux_links` |
+
+停用外部控制时 CLI 和 MCP 无法握手或调用命令。[状态投影](../../desktop/internal/agent/automation.go)使用临时网卡标识，省略原始故障描述、地址和热点凭据。`status.sequence` 与 `session_bytes` 为十进制字符串。`status.wait` 传入上次序号对应的无符号整数，最多等待 5 秒，同时最多 16 个 CLI 等待者。遇到 `cleanup_pending: true` 时先重试停止，等待网络清理完成。
+
+## 会话与修复状态
+
+- `waiting_network` 表示登录自启正在等待网卡。桌面可用 `network.stop` 取消等待。正在执行的启停操作、待清理和过期状态优先于等待提示。
+- `state.wait` 和 `status.wait` 共用一个采样源。持续订阅时每秒采样，无订阅后每两秒采样。普通快照读取和托盘刷新不会加速采样。启停等状态变化会立即唤醒读者，健康监测和网卡恢复使用独立的计时器。
+- 桌面 `state.view` 与 `state.wait` 的结果携带 `agent_id`。序号只在同一实例内有意义。首次连接失败后恢复或更换实例时，界面重新读取配置、端口、网卡和诊断，保留未提交的分流草稿。旧连接的迟到响应不能覆盖新实例的状态。
+- 长等待有独立并发上限。`agent.wait` 允许 2 个，`state.wait` 和 `status.wait` 各 16 个，`operation.get` 等待完成时允许 6 个，检查更新、下载与重新下载共用 4 个。超过上限时返回 `busy`，已完成操作仍可立即查询。其他短请求也计入 48 条连接的总上限。
+- CLI 申请启动或切换调度时，Agent 在展示原生确认前记录网卡身份及绑定，确认后和实际执行前再次核对。设备替换、地址或 DNS 变化会使原确认失效。停止操作不依赖成功枚举网卡。
+- 配置损坏时 `state.get` 返回 `repair`。此时不创建 Core、配置写入或更新服务，CLI 和 MCP 不可用。桌面握手只提供 `hello`、`agent.ping`、`agent.show`、`agent.quit`、`state.get` 和 `config.path`。桌面将 `agent.show` 绑定到握手返回的后台实例并打开原生修复窗口。修复重试后客户端需要重新握手。
+
+## 桌面写入契约
+
+下表给出 `desktop` 角色的有序 `params`。无参数用 `[]`。读取和写入应使用同一个 Agent 实例。配置、分流、订阅和更新分别校验自己的输入。
+
+| 方法 | 参数 | 返回与约束 |
+| --- | --- | --- |
+| `config.get`、`config.patch` | `[]`、`[subset, fields]` | 读取当前设置，或提交只含声明字段的对象和非空字段名列表。拒绝多余、缺少、重复、空值和非白名单字段。显式的 `false` 有效 |
+| `routing.get`、`routing.save` | `[]`、`[rules, order, revision]` | 返回规则快照。保存使用上次读取的编辑版本。写入受监视文件后返回 `published`，运行时采纳情况仍需单独验证 |
+| `routing.validate`、`routing.preview` | `[rule, existing]`、`[type, values, outbound, existing]` | 对当前候选项或批量新增项校验和预览 |
+| `routing.import`、`routing.export` | `[content]`、`[rules, order]` | 导入返回草稿，另行调用保存。导出使用传入的草稿 |
+| `rulesets.snapshot`、`rulesets.save` | `[]`、`[sets, revision]` | 订阅有独立的编辑版本。更换来源需重新下载 |
+| `rulesets.refresh`、`rulesets.entries` | `[id, revision]`、`[id, query, offset, limit]` | 刷新校验来源和版本，条目按条件分页 |
+| `update.check`、`update.progress` | `[]` | 查询当前渠道的发布信息和后台任务进度 |
+| `update.download`、`update.redownload` | `[release]` | 传回已核验的发布信息。返回本次安装凭据。普通下载允许复用，重新下载成功后替换凭据 |
+| `update.install` | `[id]` | 只接受当前安装凭据。界面进程号来自管道连接。安装交接见[更新流程](../../docs/architecture/installation-transactions.md) |
+
+发生编辑版本冲突时，保留本地草稿并重新读取对应快照，再由用户决定如何合并。客户端不得替换为新版本号后直接重发原草稿。
+
+`state.view` 的 `snapshot.binding_refresh` 是可选的恢复原因。自动换绑时 `phase` 为 `starting`，原因包括 `ipv4`、`ipv6`、`dns`、`adapter`、`selection`、`waiting` 和 `retry`。此时允许停止并取消恢复。若有未清理的资源，优先显示 `cleanup_pending`，不提示用户再次启动。
+
+## 变更与重试
+
+[网络操作](../../desktop/internal/session/operations.go)提交时绑定当前 Agent、请求 ID、角色、方法和参数。CLI 与启动器按已保存的模式启动，无需传入桌面预检参数。外部命令等待用户确认最多 45 秒，执行前复核配置版本。断开未确认的请求会取消等待。
+
+桌面 `network.start` 的参数取决于模式。
+
+| 模式 | 参数 | 校验 |
+| --- | --- | --- |
+| 本地代理 | `["proxy"]` | 采用后台保存的端口和接管设置 |
+| TUN | `["tun", confirmation_id]` | 先调用 `tun.preflight`，核对就绪状态与警告，原样传回检查结果中的 `confirmation_id` |
+
+TUN 确认与当前后台、配置版本、出口绑定和风险提示关联。相同条件下可复用一次 8 秒内的检查。超时会重新检查，风险或出口变化需要重新确认。缺失或不匹配的确认会返回 `stale`。桌面与 Agent 应使用同一安装包的版本，旧界面只传模式时无法启动新版后台的 TUN。
+
+操作获接纳后由 Agent 继续执行，状态为 `running`、`succeeded`、`canceled` 或 `failed`。停止会先取消未完成的启动并等待回滚。Agent 在内存中保留最近 128 个已结束操作。[客户端](../../desktop/internal/agentclient/application.go)核对实例、操作 ID、方法、起止时间、结果与错误的对应关系。若提交回执中断或无效，使用 `operation.get` 传入原请求 ID 和是否等待完成，查询原实例。遇到 `stale` 或 `unknown` 先读取状态，不自动重发变更。
+
+[角色契约测试](../../desktop/internal/agent/agent_test.go)将四种角色实际返回的能力逐一与清单对照。[依赖测试](../../desktop/architecture_test.go)检查各程序编译依赖。长期目标与实机验收范围分别见[架构设计](../../docs/architecture/backend-control.md)和[本轮验收](../../docs/validation/backend-completion-2026-12-21.md)。

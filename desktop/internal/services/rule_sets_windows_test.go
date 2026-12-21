@@ -5,6 +5,8 @@ package services
 import (
 	"os/exec"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 // TestTunConfigWithExternalRuleSetPassesBundledSingBoxCheck is the load-bearing
@@ -20,13 +22,13 @@ func TestTunConfigWithExternalRuleSetPassesBundledSingBoxCheck(t *testing.T) {
 		"aggregation":  "127.0.0.1:19103",
 		"direct":       "127.0.0.1:19104",
 	}
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "nic_wifi", Priority: 20,
 	}
 	publishExternalRuleSetFixture(t, set, []string{".steamcommunity.com"})
-	rules, err := normalizeRulesStrict([]RoutingRule{
-		{MatchType: MatchDomain, Value: "login.steamcommunity.com", Outbound: "direct", Priority: 90},
+	rules, err := routing.NormalizeStrict([]routing.Rule{
+		{MatchType: routing.MatchDomain, Value: "login.steamcommunity.com", Outbound: "direct", Priority: 90},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -34,7 +36,7 @@ func TestTunConfigWithExternalRuleSetPassesBundledSingBoxCheck(t *testing.T) {
 	executable, configPath, _, err := writeSingBoxConfigWithOptions(
 		endpoints, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"},
 		rules, compatibilityPlan{}, true,
-		tunConfigOptions{DNSPolicy: "auto", RuleSets: []RuleSet{set}},
+		tunConfigOptions{DNSPolicy: "auto", RuleSets: []routing.RuleSet{set}},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -70,14 +72,14 @@ func TestTunConfigWithoutPublishedRuleSetFileStillPassesCheck(t *testing.T) {
 		"aggregation":  "127.0.0.1:19113",
 		"direct":       "127.0.0.1:19114",
 	}
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "never-fetched", Name: "Fresh", URL: "https://a.example.test/fresh.json",
 		Outbound: "direct",
 	}
 	executable, configPath, _, err := writeSingBoxConfigWithOptions(
 		endpoints, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"},
 		nil, compatibilityPlan{}, true,
-		tunConfigOptions{DNSPolicy: "auto", RuleSets: []RuleSet{set}},
+		tunConfigOptions{DNSPolicy: "auto", RuleSets: []routing.RuleSet{set}},
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -93,16 +95,16 @@ func TestTunConfigWithoutPublishedRuleSetFileStillPassesCheck(t *testing.T) {
 
 func TestExternalRulesKeepPinnedRoutingCorrectAcrossEdits(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	high := RuleSet{ID: "high", Name: "High", URL: "https://example.com/high", Outbound: "direct", Priority: 80}
-	low := RuleSet{ID: "low", Name: "Low", URL: "https://example.com/low", Outbound: "aggregation", Priority: 20}
-	for _, set := range []RuleSet{high, low} {
+	high := routing.RuleSet{ID: "high", Name: "High", URL: "https://example.com/high", Outbound: "direct", Priority: 80}
+	low := routing.RuleSet{ID: "low", Name: "Low", URL: "https://example.com/low", Outbound: "aggregation", Priority: 20}
+	for _, set := range []routing.RuleSet{high, low} {
 		publishExternalRuleSetFixture(t, set, []string{".example.com"})
 	}
-	rules, err := normalizeRulesStrict([]RoutingRule{{MatchType: MatchDomain, Value: "login.example.com", Outbound: "aggregation", Priority: 90}})
+	rules, err := routing.NormalizeStrict([]routing.Rule{{MatchType: routing.MatchDomain, Value: "login.example.com", Outbound: "aggregation", Priority: 90}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	executable, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "direct": "127.0.0.1:19104", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, rules, compatibilityPlan{}, true, tunConfigOptions{DNSPolicy: "auto", RuleSets: []RuleSet{high, low}})
+	executable, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "direct": "127.0.0.1:19104", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, rules, compatibilityPlan{}, true, tunConfigOptions{DNSPolicy: "auto", RuleSets: []routing.RuleSet{high, low}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,25 +119,25 @@ func TestExternalRulesKeepPinnedRoutingCorrectAcrossEdits(t *testing.T) {
 	// Outbound edits cannot change the pinned route before restart. Its manual
 	// carve-out must still use direct, or login would incorrectly become direct.
 	high.Outbound = "aggregation"
-	if err := refreshSingBoxRuleSets(rules, []RuleSet{high, low}); err != nil {
+	if err := refreshRules(rules, []routing.RuleSet{high, low}); err != nil {
 		t.Fatal(err)
 	}
 	check("login.example.com", "aggregation")
 	check("cdn.example.com", "direct")
 	high.Outbound = "direct"
 	low.Priority = 85
-	if err := refreshSingBoxRuleSets(rules, []RuleSet{high, low}); err != nil {
+	if err := refreshRules(rules, []routing.RuleSet{high, low}); err != nil {
 		t.Fatal(err)
 	}
 	check("cdn.example.com", "aggregation")
 	low.Disabled = true
-	if err := refreshSingBoxRuleSets(rules, []RuleSet{high, low}); err != nil {
+	if err := refreshRules(rules, []routing.RuleSet{high, low}); err != nil {
 		t.Fatal(err)
 	}
 	check("cdn.example.com", "direct")
 	// Removing the earlier pinned set must not leave its old file matching.
 	low.Disabled = false
-	if err := refreshSingBoxRuleSets(rules, []RuleSet{low}); err != nil {
+	if err := refreshRules(rules, []routing.RuleSet{low}); err != nil {
 		t.Fatal(err)
 	}
 	check("cdn.example.com", "aggregation")
@@ -146,9 +148,9 @@ func TestExternalRulesKeepPinnedRoutingCorrectAcrossEdits(t *testing.T) {
 
 func TestExternalRejectUsesRejectAction(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{ID: "block", Name: "Block", URL: "https://example.com/block", Outbound: OutboundReject}
+	set := routing.RuleSet{ID: "block", Name: "Block", URL: "https://example.com/block", Outbound: routing.OutboundReject}
 	publishExternalRuleSetFixture(t, set, []string{".example.com"})
-	plan, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"direct", "aggregation"}, true)
+	plan, err := testPublisher().WritePlan(nil, []routing.RuleSet{set}, []string{"direct", "aggregation"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,6 +19,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"golang.org/x/net/proxy"
 )
 
 func ensureRuntimeBindingTestCore(t *testing.T) {
@@ -45,6 +49,7 @@ func TestRuntimeBindingRealCoreIPv6Loopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("recovered")) }))
+	_ = server.Listener.Close()
 	server.Listener = listener
 	server.StartTLS()
 	defer server.Close()
@@ -52,21 +57,22 @@ func TestRuntimeBindingRealCoreIPv6Loopback(t *testing.T) {
 	// Check the same bound source independently of Core; keep this a failure,
 	// so restricted hosts cannot silently claim IPv6 acceptance coverage.
 	dialer := net.Dialer{Timeout: time.Second, LocalAddr: &net.TCPAddr{IP: net.IPv6loopback}}
-	conn, err := dialer.Dial("tcp6", listener.Addr().String())
+	cert := server.Certificate()
+	roots := x509.NewCertPool()
+	roots.AddCert(cert)
+	clientTLS := &tls.Config{ServerName: cert.DNSNames[0], RootCAs: roots, MinVersion: tls.VersionTLS12}
+	conn, err := tls.DialWithDialer(&dialer, "tcp6", listener.Addr().String(), clientTLS)
 	if err != nil {
 		t.Fatalf("host IPv6 loopback connection failed before Core recovery (check host routing/network filters): %v", err)
 	}
 	_ = conn.Close()
 	ensureRuntimeBindingTestCore(t)
-	cert := server.Certificate()
-	roots := x509.NewCertPool()
-	roots.AddCert(cert)
 	current := AdapterView{ID: "loopback", Name: "loopback", SourceIPv6: "::1", Selected: true, Operational: true, Weight: 1}
 	stale := current
 	stale.SourceIPv6 = "::2"
-	settings := NewSettingsService()
+	settings := config.New()
 	runRuntimeBindingCoreRecovery(t, settings, NewAdapterService(settings), stale, current,
-		listener.Addr().String(), &tls.Config{ServerName: cert.DNSNames[0], RootCAs: roots, MinVersion: tls.VersionTLS12}, false)
+		listener.Addr().String(), clientTLS.Clone(), false)
 }
 
 // Real Core lifecycle coverage uses IPv4 loopback so IPv6 availability is not
@@ -113,7 +119,7 @@ func TestRuntimeBindingRealCoreRetryAndRejoin(t *testing.T) {
 			if scenario == "rejoin" {
 				available = append(available, b)
 			}
-			s.runtimeAdapters = func() ([]AdapterView, error) { return cloneRuntimeBindings(available), nil }
+			s.runtimeAdapters = func() ([]AdapterView, error) { return adapters.Clone(available), nil }
 			if scenario == "explicit_stop" {
 				s.cancelRuntimeBindingRefresh()
 				if _, err := s.stopLocked(ctx); err != nil {
@@ -158,13 +164,63 @@ func TestRuntimeBindingRealCoreRetryAndRejoin(t *testing.T) {
 	}
 }
 
-// The caller holds the lifecycle gate while replacing the OS inventory fixture.
-func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*EngineService, context.Context, func()) {
+func TestRuntimeBindingRealCoreKeepsSessionOnDuplicateSource(t *testing.T) {
+	ensureRuntimeBindingTestCore(t)
+	available := []AdapterView{
+		{ID: "a", Name: "a", Address: "127.0.0.1", Selected: true, Operational: true, Weight: 1},
+		{ID: "b", Name: "b", Address: "127.0.0.2", Selected: true, Operational: true, Weight: 1},
+	}
+	s, ctx, _ := newRuntimeBindingLoopbackService(t, &available)
+	telemetry := func() telemetryResult {
+		t.Helper()
+		var result telemetryResult
+		if err := s.client.Request(ctx, "engine.telemetry", nil, &result); err != nil || result.StartedAt.IsZero() {
+			t.Fatal("lost the running Core", err, result.StartedAt)
+		}
+		return result
+	}
+	before := telemetry()
+	available[1].Address = available[0].Address
+	if err := s.refreshRuntimeBindings(ctx, s.runtimeBindingActions()); err != nil {
+		t.Fatal(err)
+	}
+	after := telemetry()
+	if !after.StartedAt.Equal(before.StartedAt) || len(after.Adapters) != 2 || s.runtimeBindingNotice == "" {
+		t.Fatal("duplicate addresses interrupted a running proxy or produced no warning", after.StartedAt, s.runtimeBindingNotice)
+	}
+	available[1].Address = "127.0.0.2"
+	if err := s.refreshRuntimeBindings(ctx, s.runtimeBindingActions()); err != nil || s.runtimeBindingNotice != "" {
+		t.Fatal("transient conflict did not clear", s.runtimeBindingNotice, err)
+	}
+	if !telemetry().StartedAt.Equal(before.StartedAt) {
+		t.Fatal("a transient conflict forced an unnecessary restart")
+	}
+}
+
+func startLoopbackProxy(t *testing.T, available *[]AdapterView) (*EngineService, context.Context) {
 	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
+	s := NewEngineService(settings, NewAdapterService(settings))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	t.Cleanup(s.Shutdown)
+	ConfigureLoopbackProxyForTest(t, s, available)
+	if _, err := s.StartContext(ctx, "proxy"); err != nil {
+		t.Fatal(err)
+	}
+	return s, ctx
+}
+
+// Share the loopback fixture with external-package Agent integration tests.
+// Only the test build can substitute an inventory for the live OS scan.
+func ConfigureLoopbackProxyForTest(t *testing.T, s *EngineService, available *[]AdapterView) {
+	t.Helper()
+	ensureRuntimeBindingTestCore(t)
+	settings := s.settings
 	next := settings.Get()
 	next.Mode, next.SystemProxyTakeover = "proxy", false
+	next.SelectedAdapterIDs = nil
 	var reservations []net.Listener
 	for range 2 {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -177,16 +233,29 @@ func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*
 	next.SOCKSPort = reservations[0].Addr().(*net.TCPAddr).Port
 	next.HTTPPort = reservations[1].Addr().(*net.TCPAddr).Port
 	for _, adapter := range *available {
-		next.SelectedAdapterIDs = append(next.SelectedAdapterIDs, adapter.ID)
+		if adapter.Selected {
+			next.SelectedAdapterIDs = append(next.SelectedAdapterIDs, adapter.ID)
+		}
 	}
-	if _, err := settings.Update(next); err != nil {
+	if _, err := settings.UpdateHomeStrategy(next.Mode, next.Weighted, next.SelectedAdapterIDs, next.AdapterWeights, next.Strategy); err != nil {
 		t.Fatal(err)
 	}
-	s := NewEngineService(settings, NewAdapterService(settings))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	if _, err := settings.UpdateFields(next.Settings, []string{"http_port", "socks_port", "dns_policy", "system_proxy_takeover"}); err != nil {
+		t.Fatal(err)
+	}
+	s.runtimeAdapters = func() ([]AdapterView, error) {
+		return settings.ApplyPreferences(*available), nil
+	}
+	for _, listener := range reservations {
+		_ = listener.Close()
+	}
+}
+
+// The caller holds the lifecycle gate while replacing the OS inventory fixture.
+func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*EngineService, context.Context, func()) {
+	t.Helper()
+	s, ctx := startLoopbackProxy(t, available)
 	if err := s.acquireLifecycle(ctx); err != nil {
-		s.Shutdown()
-		cancel()
 		t.Fatal(err)
 	}
 	held := true
@@ -195,21 +264,20 @@ func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*
 		if held {
 			s.releaseLifecycle()
 		}
-		s.Shutdown()
-		cancel()
 	})
-	s.runtimeAdapters = func() ([]AdapterView, error) { return cloneRuntimeBindings(*available), nil }
-	for _, listener := range reservations {
-		_ = listener.Close()
-	}
-	if _, err := s.startLocked(ctx, "proxy"); err != nil {
-		t.Fatal(err)
-	}
 	poll := func() {
 		t.Helper()
 		held = false
 		s.releaseLifecycle()
-		s.scheduleRuntimeBindingRefresh()
+		// The inventory scan intentionally runs without the lifecycle gate.
+		// Wait for this scan and its transaction before editing the fixture.
+		if done := s.scheduleRuntimeBindingRefresh(); done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
 		if err := s.acquireLifecycle(ctx); err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +297,7 @@ func TestRuntimeBindingRealCoreRecoversStaleIPv6Source(t *testing.T) {
 		t.Fatal("select an independently built development Core")
 	}
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
+	settings := config.New()
 	adapters := NewAdapterService(settings)
 	available, err := adapters.List()
 	if err != nil {
@@ -254,8 +322,20 @@ func TestRuntimeBindingRealCoreRecoversStaleIPv6Source(t *testing.T) {
 		&tls.Config{ServerName: "dns.alidns.com", MinVersion: tls.VersionTLS12}, true)
 }
 
-func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adapters *AdapterService,
-	stale, current AdapterView, target string, tlsConfig *tls.Config, publicDNS bool) {
+// The monitor, real Core, binding telemetry and old-client retirement do not
+// depend on an IPv6 payload reaching the loopback listener. Exercise these
+// separately, retaining the end-to-end TLS test above on every host.
+func TestRuntimeBindingRealCoreIPv6ControlPlane(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	ensureRuntimeBindingTestCore(t)
+	current := AdapterView{ID: "loopback", Name: "loopback", SourceIPv6: "::1", Selected: true, Operational: true, Weight: 1}
+	stale := current
+	stale.SourceIPv6 = "::2"
+	settings := config.New()
+	startReboundIPv6Core(t, settings, NewAdapterService(settings), stale, current)
+}
+
+func startReboundIPv6Core(t *testing.T, settings *config.Store, inventory *AdapterService, stale, current AdapterView) (*EngineService, context.Context, string) {
 	t.Helper()
 	var reservations []net.Listener
 	for range 2 {
@@ -271,11 +351,14 @@ func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adap
 	next.SelectedAdapterIDs = []string{current.ID}
 	next.SOCKSPort = reservations[0].Addr().(*net.TCPAddr).Port
 	next.HTTPPort = reservations[1].Addr().(*net.TCPAddr).Port
-	if _, err := settings.Update(next); err != nil {
+	if _, err := settings.UpdateHomeStrategy(next.Mode, next.Weighted, next.SelectedAdapterIDs, next.AdapterWeights, next.Strategy); err != nil {
 		t.Fatal(err)
 	}
-	service := NewEngineService(settings, adapters)
-	defer service.Shutdown()
+	if _, err := settings.UpdateFields(next.Settings, []string{"http_port", "socks_port", "dns_policy", "system_proxy_takeover"}); err != nil {
+		t.Fatal(err)
+	}
+	service := NewEngineService(settings, inventory)
+	t.Cleanup(service.Shutdown)
 	var mu sync.RWMutex
 	observed := stale
 	changedScan := make(chan struct{}, 1)
@@ -288,7 +371,7 @@ func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adap
 			default:
 			}
 		}
-		return cloneRuntimeBindings([]AdapterView{observed}), nil
+		return []AdapterView{observed.Clone()}, nil
 	}
 	for _, listener := range reservations {
 		_ = listener.Close()
@@ -296,9 +379,13 @@ func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adap
 	if _, err := service.Start("proxy"); err != nil {
 		t.Fatal(err)
 	}
-	defer service.Stop()
+	t.Cleanup(func() {
+		if _, err := service.Stop(); err != nil {
+			t.Error(err)
+		}
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
-	defer cancel()
+	t.Cleanup(cancel)
 	assertBinding := func(expected AdapterView) {
 		t.Helper()
 		var telemetry struct {
@@ -322,14 +409,15 @@ func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adap
 		t.Fatal(err)
 	}
 	defer oldClient.Close()
+	_ = oldClient.SetDeadline(time.Now().Add(5 * time.Second))
 	// Complete only method negotiation; hold a real accepted client across the
 	// restart to prove the old listener's connections are retired.
 	if _, err := oldClient.Write([]byte{5, 1, 0}); err != nil {
 		t.Fatal(err)
 	}
 	var method [2]byte
-	if _, err := io.ReadFull(oldClient, method[:]); err != nil {
-		t.Fatal(err)
+	if _, err := io.ReadFull(oldClient, method[:]); err != nil || method != [2]byte{5, 0} {
+		t.Fatal("old client failed method negotiation", method, err)
 	}
 	mu.Lock()
 	observed = current
@@ -352,6 +440,21 @@ func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adap
 	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
 		t.Fatal("old client was not closed")
 	}
+	service.mu.Lock()
+	baseline, notice, enabled := adapters.Clone(service.runtimeBindings), service.runtimeBindingNotice, service.runtimeBindingEnabled
+	service.mu.Unlock()
+	if len(baseline) != 1 || baseline[0].SourceIPv6 != current.SourceIPv6 || notice != "" || !enabled {
+		t.Fatal("successful recovery did not commit its new baseline")
+	}
+	t.Log("actual Core replaced IPv6 binding without UI polling and closed the old client")
+	return service, ctx, proxy
+}
+
+func runRuntimeBindingCoreRecovery(t *testing.T, settings *config.Store, inventory *AdapterService,
+	stale, current AdapterView, target string, tlsConfig *tls.Config, publicDNS bool) {
+	t.Helper()
+	service, ctx, proxy := startReboundIPv6Core(t, settings, inventory, stale, current)
+	var method [2]byte
 	if publicDNS {
 		var answer dnsResolveResult
 		if err := service.client.Request(ctx, "dns.resolve", map[string]any{"domain": "dns.alidns.com", "record_type": "AAAA", "adapter": current.Name}, &answer); err != nil {
@@ -431,11 +534,101 @@ func runRuntimeBindingCoreRecovery(t *testing.T, settings *SettingsService, adap
 			t.Fatal("IPv6 payload after recovery failed", response.StatusCode, err)
 		}
 	}
-	service.mu.Lock()
-	baseline, notice, enabled := cloneRuntimeBindings(service.runtimeBindings), service.runtimeBindingNotice, service.runtimeBindingEnabled
-	service.mu.Unlock()
-	if len(baseline) != 1 || baseline[0].SourceIPv6 != current.SourceIPv6 || notice != "" || !enabled {
-		t.Fatal("successful recovery did not commit its new baseline")
-	}
 	t.Log("without UI polling: actual Core binding replaced; old client closed; verified IPv6 SOCKS TLS passed")
+}
+
+// Keep a real SOCKS stream open while the same binding observer used by TUN
+// sees a transient prefix loss, a DNS change and a disappearing peer. This
+// exercises actual traffic, without claiming the real machine's TUN or proxy.
+func TestRuntimeBindingRealCoreKeepsStreamDuringTransientChanges(t *testing.T) {
+	ensureRuntimeBindingTestCore(t)
+	var available []AdapterView
+	for i := 1; i <= 10; i++ {
+		name := fmt.Sprintf("link-%d", i)
+		available = append(available, AdapterView{ID: name, Name: name, Address: fmt.Sprintf("127.0.0.%d", i), Operational: true, Selected: true, Weight: 1})
+	}
+	available[1].SourceIPv6 = "::1"
+	available[1].DNSServers = []string{"127.0.0.1", "::1"}
+	s, ctx, _ := newRuntimeBindingLoopbackService(t, &available)
+	listening, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listening.Close()
+	done := make(chan error, 1)
+	go func() {
+		conn, err := listening.Accept()
+		if err == nil {
+			defer conn.Close()
+			_ = conn.SetDeadline(time.Now().Add(15 * time.Second))
+			_, err = io.Copy(conn, conn)
+		}
+		done <- err
+	}()
+	socks := net.JoinHostPort("127.0.0.1", strconv.Itoa(s.settings.Cached().SOCKSPort))
+	dialer, err := proxy.SOCKS5("tcp", socks, nil, &net.Dialer{Timeout: 3 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	stream, err := dialer.(proxy.ContextDialer).DialContext(ctx, "tcp", listening.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stream.Close()
+	exchange := func(seq byte) {
+		t.Helper()
+		_ = stream.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := stream.Write([]byte{seq}); err != nil {
+			t.Fatal(seq, err)
+		}
+		var reply [1]byte
+		if _, err := io.ReadFull(stream, reply[:]); err != nil || reply[0] != seq {
+			t.Fatal("original stream lost", seq, reply, err)
+		}
+	}
+	started := func() time.Time {
+		t.Helper()
+		var state telemetryResult
+		if err := s.client.Request(ctx, "engine.telemetry", nil, &state); err != nil || state.StartedAt.IsZero() || len(state.Adapters) != 10 {
+			t.Fatal("invalid Core telemetry", err)
+		}
+		return state.StartedAt
+	}
+	before := started()
+	stable := adapters.Clone(available)
+	exchange(0)
+	actions := s.runtimeBindingActions()
+	for i := 1; i <= 60; i++ {
+		available = adapters.Clone(stable)
+		switch i % 6 {
+		case 1:
+			available[1].SourceIPv6 = ""
+		case 2:
+			available[1].DNSServers = []string{"127.0.0.2", "::1"}
+		case 3:
+			available = available[:9]
+		case 4:
+			available[1].DNSServers = []string{"127.0.0.1"}
+		case 5:
+			available[1].IPv6Metric = 12 + i
+		}
+		if err := s.refreshRuntimeBindings(ctx, actions); err != nil {
+			t.Fatal(err)
+		}
+		exchange(byte(i))
+	}
+	if !before.Equal(started()) || len(s.runtimeBindingRestarts) != 0 || s.runtimeBindingNotice != "" {
+		t.Fatal("transient observations affected a healthy ten-adapter session", s.runtimeBindingNotice)
+	}
+	if err := stream.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
 }

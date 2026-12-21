@@ -9,20 +9,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/app"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
 )
 
 func TestSingBoxRuleSetPlanPreservesOverlappingRulePriority(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	rules, err := normalizeRulesStrict([]RoutingRule{
-		{MatchType: MatchDomain, Value: "a.example.com", Outbound: "nic_wifi"},
-		{MatchType: MatchDomain, Value: "example.com", Outbound: "direct"},
-		{MatchType: MatchIP, Value: "10.0.0.1/32", Outbound: "nic_wifi"},
-		{MatchType: MatchIP, Value: "10.0.0.0/24", Outbound: "direct"},
+	rules, err := routing.NormalizeStrict([]routing.Rule{
+		{MatchType: routing.MatchDomain, Value: "a.example.com", Outbound: "nic_wifi"},
+		{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct"},
+		{MatchType: routing.MatchIP, Value: "10.0.0.1/32", Outbound: "nic_wifi"},
+		{MatchType: routing.MatchIP, Value: "10.0.0.0/24", Outbound: "direct"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	plan, err := writeSingBoxRuleSetPlan(rules, nil, []string{"nic_wifi", "direct"}, true)
+	plan, err := testPublisher().WritePlan(rules, nil, []string{"nic_wifi", "direct"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,24 +45,24 @@ func TestSingBoxRuleSetPlanPreservesOverlappingRulePriority(t *testing.T) {
 		if err := json.Unmarshal(data, &source); err != nil {
 			t.Fatal(err)
 		}
-		if source.Version != singBoxRuleSetVersion || len(source.Rules) != 1 || source.Rules[0]["type"] != "logical" {
+		if source.Version != routing.RuleSetVersion || len(source.Rules) != 1 || source.Rules[0]["type"] != "logical" {
 			t.Fatalf("%s direct rule-set did not preserve earlier overlapping rules: %s", scope, data)
 		}
 	}
-	assertLogicalRuleSet(ruleSetScopeDomain)
-	assertLogicalRuleSet(ruleSetScopeIP)
+	assertLogicalRuleSet(routing.ScopeDomain)
+	assertLogicalRuleSet(routing.ScopeIP)
 }
 
 func TestRefreshSingBoxRuleSetsAtomicallyPublishesSavedRules(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
-	plan, err := writeSingBoxRuleSetPlan(initial, nil, []string{"aggregation", "direct"}, true)
+	initial := []routing.Rule{{MatchType: routing.MatchProcess, Value: "old.exe", Outbound: "direct"}}
+	plan, err := testPublisher().WritePlan(initial, nil, []string{"aggregation", "direct"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := ruleSetPathFor(t, plan, ruleSetScopeProcess, "direct")
-	updated := []RoutingRule{{MatchType: MatchProcess, Value: "new.exe", Outbound: "direct"}}
-	if err := refreshSingBoxRuleSets(updated, nil); err != nil {
+	path := ruleSetPathFor(t, plan, routing.ScopeProcess, "direct")
+	updated := []routing.Rule{{MatchType: routing.MatchProcess, Value: "new.exe", Outbound: "direct"}}
+	if err := refreshRules(updated, nil); err != nil {
 		t.Fatal(err)
 	}
 	data, err := os.ReadFile(path)
@@ -74,7 +79,7 @@ func TestRefreshSingBoxRuleSetsAtomicallyPublishesSavedRules(t *testing.T) {
 
 func TestPublishRuleSetFilesRollsBackEveryReplacementOnFailure(t *testing.T) {
 	directory := t.TempDir()
-	files := []ruleSetFile{
+	files := []routing.File{
 		{Path: filepath.Join(directory, "first.json"), Data: []byte("new-first"), Mode: 0o600},
 		{Path: filepath.Join(directory, "second.json"), Data: []byte("new-second"), Mode: 0o600},
 		{Path: filepath.Join(directory, "third.json"), Data: []byte("new-third"), Mode: 0o600},
@@ -86,12 +91,12 @@ func TestPublishRuleSetFilesRollsBackEveryReplacementOnFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	replacements := 0
-	_, err := publishRuleSetFiles(files, func(path string, data []byte, mode os.FileMode) error {
+	_, err := rulepublish.PublishFiles(files, func(path string, data []byte, mode os.FileMode) error {
 		replacements++
 		if replacements == 3 {
 			return errors.New("injected replacement failure")
 		}
-		return replaceFileAtomically(path, data, mode)
+		return rulepublish.ReplaceFile(path, data, mode)
 	})
 	if err == nil {
 		t.Fatal("injected replacement failure was ignored")
@@ -115,16 +120,16 @@ func TestPublishRuleSetFilesRollsBackEveryReplacementOnFailure(t *testing.T) {
 
 func TestRefreshRuleSetsRestoresFilesWhenSettingsCommitFails(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
-	plan, err := writeSingBoxRuleSetPlan(initial, nil, []string{"aggregation", "direct"}, false)
+	initial := []routing.Rule{{MatchType: routing.MatchProcess, Value: "old.exe", Outbound: "direct"}}
+	plan, err := testPublisher().WritePlan(initial, nil, []string{"aggregation", "direct"}, "off", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	paths := ruleSetPaths(plan)
 	before := readRuleSetFiles(t, paths)
-	updated := []RoutingRule{{MatchType: MatchProcess, Value: "new.exe", Outbound: "direct"}}
+	updated := []routing.Rule{{MatchType: routing.MatchProcess, Value: "new.exe", Outbound: "direct"}}
 	commitErr := errors.New("injected settings failure")
-	if err := refreshSingBoxRuleSetsAndCommit(updated, nil, func() error { return commitErr }); !errors.Is(err, commitErr) {
+	if err := refreshWithCommit(updated, nil, func() error { return commitErr }); !errors.Is(err, commitErr) {
 		t.Fatalf("refresh error = %v", err)
 	}
 	after := readRuleSetFiles(t, paths)
@@ -135,43 +140,56 @@ func TestRefreshRuleSetsRestoresFilesWhenSettingsCommitFails(t *testing.T) {
 
 func TestRoutingSaveRestoresSettingsAndRuleSetsAfterPartialPublish(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	settings := NewSettingsService()
-	service := NewRoutingRuleService(settings, NewAdapterService(settings), nil)
-	initial := []RoutingRule{{MatchType: MatchProcess, Value: "old.exe", Outbound: "direct"}}
-	if err := settings.saveRoutingRules(initial); err != nil {
+	settings := config.New()
+
+	initial := []routing.Rule{{MatchType: routing.MatchProcess, Value: "old.exe", Outbound: "direct"}}
+	state := settings.Routing()
+	state.Rules = initial
+	if err := settings.CommitRouting(&state); err != nil {
 		t.Fatal(err)
 	}
-	plan, err := writeSingBoxRuleSetPlan(initial, nil, []string{"aggregation", "direct"}, false)
+	plan, err := testPublisher().WritePlan(initial, nil, []string{"aggregation", "direct"}, "off", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	directory := filepath.Join(settingsDirectory(), "runtime", "rule-sets")
-	paths := append(ruleSetPaths(plan), filepath.Join(directory, singBoxRuleSetManifestName))
+	paths := append(ruleSetPaths(plan), filepath.Join(directory, routing.ManifestName))
 	beforeFiles := readRuleSetFiles(t, paths)
-	beforeSettings, err := os.ReadFile(settings.path)
+	beforeSettings, err := os.ReadFile(settings.ConfigPath())
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	originalReplace := replaceSingBoxRuleSet
+	injected := errors.New("injected replacement failure")
 	replacements := 0
-	replaceSingBoxRuleSet = func(path string, data []byte, mode os.FileMode) error {
+	publisher := rulepublish.New(settingsDirectory(), func(path string, data []byte, mode os.FileMode) error {
 		replacements++
 		if replacements == 3 {
-			return errors.New("injected replacement failure")
+			return injected
 		}
-		return replaceFileAtomically(path, data, mode)
-	}
-	t.Cleanup(func() { replaceSingBoxRuleSet = originalReplace })
+		return rulepublish.ReplaceFile(path, data, mode)
+	})
+	service := app.NewRouting(settings, NewAdapterService(settings), publisher)
 
-	if _, err := service.Save([]RoutingRule{{MatchType: MatchProcess, Value: "new.exe", Outbound: "direct"}}); err == nil {
-		t.Fatal("partial rule-set replacement failure was ignored")
+	// The publisher skips byte-identical files. Change three independent
+	// match groups and fail the third replacement after two actual writes.
+	draft, err := service.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = service.SaveOrderedChecked([]routing.Rule{
+		{MatchType: routing.MatchProcess, Value: "new.exe", Outbound: "direct"},
+		{MatchType: routing.MatchDomain, Value: "other.example", Outbound: "aggregation"},
+		{MatchType: routing.MatchIP, Value: "192.0.2.0/24", Outbound: "direct"},
+	}, draft.MatchOrder, draft.Revision)
+	if !errors.Is(err, injected) || replacements != 3 {
+		t.Fatalf("expected the injected third replacement failure, got %d calls, %v", replacements, err)
 	}
 	afterFiles := readRuleSetFiles(t, paths)
 	if !reflect.DeepEqual(afterFiles, beforeFiles) {
 		t.Fatalf("rule-sets changed after partial publish\nbefore=%q\nafter=%q", beforeFiles, afterFiles)
 	}
-	afterSettings, err := os.ReadFile(settings.path)
+	afterSettings, err := os.ReadFile(settings.ConfigPath())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,11 +205,11 @@ func TestRoutingSaveRestoresSettingsAndRuleSetsAfterPartialPublish(t *testing.T)
 
 func TestRuleSetRestartRequirementDetectsFirstOffPolicyDomainRule(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, false); err != nil {
+	if _, err := testPublisher().WritePlan(nil, nil, []string{"aggregation", "direct"}, "off", nil); err != nil {
 		t.Fatal(err)
 	}
-	required, reason := singBoxRuleSetRestartRequirement(
-		[]RoutingRule{{MatchType: MatchDomain, Value: "example.com", Outbound: "direct"}}, nil,
+	required, reason := testPublisher().RestartRequirement(
+		[]routing.Rule{{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct"}}, nil,
 	)
 	if !required || reason != "enable_fakeip" {
 		t.Fatalf("restart requirement = %v, %q", required, reason)
@@ -199,18 +217,18 @@ func TestRuleSetRestartRequirementDetectsFirstOffPolicyDomainRule(t *testing.T) 
 }
 
 func TestExternalRuleSetTagAndPathStayStableAcrossURLEdits(t *testing.T) {
-	set := RuleSet{ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct"}
-	firstTag, firstPath := externalRuleSetBinding(set)
+	set := routing.RuleSet{ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct"}
+	firstTag, firstPath := testBinding(set)
 	edited := set
 	edited.URL = "https://b.example.test/other.yaml"
-	secondTag, secondPath := externalRuleSetBinding(edited)
+	secondTag, secondPath := testBinding(edited)
 	if firstTag != secondTag || firstPath != secondPath {
 		t.Fatalf("tag or path moved with the URL: %q/%q vs %q/%q", firstTag, firstPath, secondTag, secondPath)
 	}
 	if !strings.HasPrefix(firstTag, "hypomux-ext-") {
 		t.Fatalf("unexpected external rule-set tag %q", firstTag)
 	}
-	otherTag, otherPath := externalRuleSetBinding(RuleSet{ID: "google-id", Outbound: "direct"})
+	otherTag, otherPath := testBinding(routing.RuleSet{ID: "google-id", Outbound: "direct"})
 	if otherTag == firstTag || otherPath == firstPath {
 		t.Fatalf("different ids share a binding: %q %q", otherTag, otherPath)
 	}
@@ -218,16 +236,16 @@ func TestExternalRuleSetTagAndPathStayStableAcrossURLEdits(t *testing.T) {
 
 func TestSingBoxRuleSetPlanReferencesPublishedExternalRuleSet(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "nic_wifi", Priority: 50,
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	plan, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"nic_wifi", "direct"}, true)
+	plan, err := testPublisher().WritePlan(nil, []routing.RuleSet{set}, []string{"nic_wifi", "direct"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tag, path := externalRuleSetBinding(set)
+	tag, path := testBinding(set)
 	definition := ruleSetDefinition(t, plan, tag)
 	if definition["type"] != "local" || definition["format"] != "source" || definition["path"] != path {
 		t.Fatalf("external rule-set definition is not the watched local source: %v", definition)
@@ -248,7 +266,7 @@ func TestSingBoxRuleSetPlanReferencesPublishedExternalRuleSet(t *testing.T) {
 	}
 	// A rule-set file cannot reference another rule-set (sing-box rejects the
 	// recursion), so the tags must stay out of every per-outbound file.
-	for _, scope := range []string{ruleSetScopeDomain, ruleSetScopeProcess, ruleSetScopeIP} {
+	for _, scope := range []string{routing.ScopeDomain, routing.ScopeProcess, routing.ScopeIP} {
 		payload := readRuleSetPayload(t, ruleSetPathFor(t, plan, scope, "nic_wifi"))
 		if payloadReferencesTag(payload, tag) {
 			t.Fatalf("%s/%s rule-set references %s: %s", scope, "nic_wifi", tag, payload)
@@ -266,15 +284,15 @@ func TestSingBoxRuleSetPlanReferencesPublishedExternalRuleSet(t *testing.T) {
 
 func TestSingBoxRuleSetPlanNeverReferencesAnExternalRuleSetWithoutAPublishedFile(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "never-fetched", Name: "Fresh", URL: "https://a.example.test/fresh.json",
 		Outbound: "direct",
 	}
-	plan, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"aggregation", "direct"}, true)
+	plan, err := testPublisher().WritePlan(nil, []routing.RuleSet{set}, []string{"aggregation", "direct"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tag, path := externalRuleSetBinding(set)
+	tag, path := testBinding(set)
 	for _, raw := range plan.Definitions {
 		definition := raw.(map[string]any)
 		if definition["tag"] == tag || definition["path"] == path {
@@ -288,16 +306,16 @@ func TestSingBoxRuleSetPlanNeverReferencesAnExternalRuleSetWithoutAPublishedFile
 
 func TestSingBoxRuleSetPlanSkipsDisabledExternalRuleSet(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "direct", Disabled: true,
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	plan, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"aggregation", "direct"}, true)
+	plan, err := testPublisher().WritePlan(nil, []routing.RuleSet{set}, []string{"aggregation", "direct"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tag, _ := externalRuleSetBinding(set)
+	tag, _ := testBinding(set)
 	for _, raw := range plan.Definitions {
 		if raw.(map[string]any)["tag"] == tag {
 			t.Fatalf("disabled rule-set is still declared: %v", raw)
@@ -310,21 +328,21 @@ func TestSingBoxRuleSetPlanSkipsDisabledExternalRuleSet(t *testing.T) {
 
 func TestExternalRuleSetExcludesHigherPriorityManualRule(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "direct", Priority: 10,
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	rules, err := normalizeRulesStrict([]RoutingRule{
-		{MatchType: MatchDomain, Value: "steamcommunity.com", Outbound: "nic_wifi", Priority: 90},
+	rules, err := routing.NormalizeStrict([]routing.Rule{
+		{MatchType: routing.MatchDomain, Value: "steamcommunity.com", Outbound: "nic_wifi", Priority: 90},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeSingBoxRuleSetPlan(rules, []RuleSet{set}, []string{"nic_wifi", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(rules, []routing.RuleSet{set}, []string{"nic_wifi", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	tag, path := externalRuleSetBinding(set)
+	tag, path := testBinding(set)
 	// The set is lower priority, so the manual destination must be carved out of
 	// the watched file instead of being swallowed by the catch-all list.
 	bound := readRuleSetPayload(t, path)
@@ -338,16 +356,16 @@ func TestExternalRuleSetExcludesHigherPriorityManualRule(t *testing.T) {
 	}
 	// An equal-priority manual rule must stay an exception too, while a
 	// lower-priority one must not steal destinations from the list.
-	low := append([]RoutingRule(nil), rules...)
+	low := append([]routing.Rule(nil), rules...)
 	low[0].Priority = 10
-	if _, err := writeSingBoxRuleSetPlan(low, []RuleSet{set}, []string{"nic_wifi", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(low, []routing.RuleSet{set}, []string{"nic_wifi", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
 	if bound = readRuleSetPayload(t, path); !strings.Contains(bound, `"invert"`) {
 		t.Fatalf("equal-priority manual rule was not excluded from the set: %s", bound)
 	}
 	low[0].Priority = 5
-	if _, err := writeSingBoxRuleSetPlan(low, []RuleSet{set}, []string{"nic_wifi", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(low, []routing.RuleSet{set}, []string{"nic_wifi", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
 	if bound = readRuleSetPayload(t, path); strings.Contains(bound, `"invert"`) {
@@ -360,30 +378,30 @@ func TestExternalRuleSetExcludesHigherPriorityManualRule(t *testing.T) {
 // manifest nor the restart check may turn it into a restart.
 func TestExternalRuleSetPriorityChangeStaysHot(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json",
 		Outbound: "direct", Priority: 10,
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	rules, err := normalizeRulesStrict([]RoutingRule{
-		{MatchType: MatchDomain, Value: "steamcommunity.com", Outbound: "nic_wifi", Priority: 90},
+	rules, err := routing.NormalizeStrict([]routing.Rule{
+		{MatchType: routing.MatchDomain, Value: "steamcommunity.com", Outbound: "nic_wifi", Priority: 90},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeSingBoxRuleSetPlan(rules, []RuleSet{set}, []string{"nic_wifi", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(rules, []routing.RuleSet{set}, []string{"nic_wifi", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	if required, reason := singBoxRuleSetRestartRequirement(rules, []RuleSet{set}); required {
+	if required, reason := testPublisher().RestartRequirement(rules, []routing.RuleSet{set}); required {
 		t.Fatalf("unchanged configuration demanded a restart: %q", reason)
 	}
 	reprioritized := set
 	reprioritized.Priority = 80
-	if required, reason := singBoxRuleSetRestartRequirement(rules, []RuleSet{reprioritized}); required {
+	if required, reason := testPublisher().RestartRequirement(rules, []routing.RuleSet{reprioritized}); required {
 		t.Fatalf("priority edit demanded a restart: %q", reason)
 	}
-	_, path := externalRuleSetBinding(set)
-	if err := refreshSingBoxRuleSets(rules, []RuleSet{reprioritized}); err != nil {
+	_, path := testBinding(set)
+	if err := refreshRules(rules, []routing.RuleSet{reprioritized}); err != nil {
 		t.Fatal(err)
 	}
 	// Priority 80 still ranks below the manual rule, so the carve-out must
@@ -394,7 +412,7 @@ func TestExternalRuleSetPriorityChangeStaysHot(t *testing.T) {
 	// Once the list outranks the manual rule the carve-out must disappear —
 	// without a restart.
 	reprioritized.Priority = 95
-	if err := refreshSingBoxRuleSets(rules, []RuleSet{reprioritized}); err != nil {
+	if err := refreshRules(rules, []routing.RuleSet{reprioritized}); err != nil {
 		t.Fatal(err)
 	}
 	if payload := readRuleSetPayload(t, path); strings.Contains(payload, `"invert"`) {
@@ -402,7 +420,7 @@ func TestExternalRuleSetPriorityChangeStaysHot(t *testing.T) {
 	}
 	rebound := set
 	rebound.Outbound = "nic_wifi"
-	if required, reason := singBoxRuleSetRestartRequirement(rules, []RuleSet{rebound}); !required || reason != "external_ruleset_changed" {
+	if required, reason := testPublisher().RestartRequirement(rules, []routing.RuleSet{rebound}); !required || reason != "external_ruleset_changed" {
 		t.Fatalf("outbound edit restart requirement = %v, %q", required, reason)
 	}
 }
@@ -410,22 +428,22 @@ func TestExternalRuleSetPriorityChangeStaysHot(t *testing.T) {
 // publishExternalRuleSetFixture stands in for the ingestion step: it writes the
 // normalized payload an update would have published, so the compiler is tested
 // against a set that has (or has not) been fetched successfully.
-func publishExternalRuleSetFixture(t *testing.T, set RuleSet, suffixes []string) {
+func publishExternalRuleSetFixture(t *testing.T, set routing.RuleSet, suffixes []string) {
 	t.Helper()
-	tag, _ := externalRuleSetBinding(set)
+	tag, _ := testBinding(set)
 	payload, err := json.MarshalIndent(map[string]any{
-		"version": singBoxRuleSetVersion,
+		"version": routing.RuleSetVersion,
 		"rules":   []any{map[string]any{"domain_suffix": suffixes}},
 	}, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	directory := ruleSetDirectory()
-	source := externalRuleSetSourcePathIn(directory, set)
+	directory := testPublisher().Directory()
+	source := routing.SourcePath(directory, set)
 	if err := os.MkdirAll(directory, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceFileAtomically(source, append(payload, '\n'), 0o600); err != nil {
+	if err := rulepublish.ReplaceFile(source, append(payload, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if tag == "" {
@@ -435,19 +453,19 @@ func publishExternalRuleSetFixture(t *testing.T, set RuleSet, suffixes []string)
 
 func TestSingBoxRuleSetManifestRecordsDeclaredExternalSets(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	if _, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, []routing.RuleSet{set}, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	tag, _ := externalRuleSetBinding(set)
+	tag, _ := testBinding(set)
 	manifest := readRuleSetManifestFixture(t)
-	if manifest.Version != singBoxRuleSetManifestVersion {
-		t.Fatalf("manifest version = %d, want %d", manifest.Version, singBoxRuleSetManifestVersion)
+	if manifest.Version != routing.ManifestVersion {
+		t.Fatalf("manifest version = %d, want %d", manifest.Version, routing.ManifestVersion)
 	}
-	want := []externalRuleSetRecord{{Tag: tag, Outbound: "direct", Priority: set.Priority}}
+	want := []routing.Declaration{{Tag: tag, Outbound: "direct", Priority: set.Priority}}
 	if !reflect.DeepEqual(manifest.ExternalSets, want) {
 		t.Fatalf("manifest external sets = %v, want %v", manifest.ExternalSets, want)
 	}
@@ -457,22 +475,22 @@ func TestRefreshNeverReferencesAnExternalRuleSetTheRunningConfigOmitted(t *testi
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	// The engine started while no list was configured, so the pinned main
 	// configuration declares no external rule-set definition at all.
-	plan, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true)
+	plan, err := testPublisher().WritePlan(nil, nil, []string{"aggregation", "direct"}, "auto", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	domainFile := ruleSetPathFor(t, plan, ruleSetScopeDomain, "direct")
+	domainFile := ruleSetPathFor(t, plan, routing.ScopeDomain, "direct")
 
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "late-id", Name: "Late", URL: "https://a.example.test/late.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, set, []string{"late.example"})
-	if err := refreshSingBoxRuleSets(nil, []RuleSet{set}); err != nil {
+	if err := refreshRules(nil, []routing.RuleSet{set}); err != nil {
 		t.Fatal(err)
 	}
 	// A set the running configuration never declared must gain neither a
 	// watched file nor a reference; the restart prompt carries the change.
-	tag, path := externalRuleSetBinding(set)
+	tag, path := testBinding(set)
 	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("undeclared set gained a watched file: %v", err)
 	}
@@ -483,14 +501,14 @@ func TestRefreshNeverReferencesAnExternalRuleSetTheRunningConfigOmitted(t *testi
 
 func TestRuleSetRestartRequirementDetectsNewlyLiveExternalRuleSet(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, nil, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	required, reason := singBoxRuleSetRestartRequirement(nil, []RuleSet{set})
+	required, reason := testPublisher().RestartRequirement(nil, []routing.RuleSet{set})
 	if !required || reason != "external_ruleset_changed" {
 		t.Fatalf("restart requirement = %v, %q", required, reason)
 	}
@@ -498,32 +516,32 @@ func TestRuleSetRestartRequirementDetectsNewlyLiveExternalRuleSet(t *testing.T) 
 
 func TestRuleSetRestartRequirementDetectsARemovedExternalRuleSet(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
-	if _, err := writeSingBoxRuleSetPlan(nil, []RuleSet{set}, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, []routing.RuleSet{set}, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	if required, reason := singBoxRuleSetRestartRequirement(nil, []RuleSet{set}); required {
+	if required, reason := testPublisher().RestartRequirement(nil, []routing.RuleSet{set}); required {
 		t.Fatalf("unchanged declaration demanded a restart: %q", reason)
 	}
 	// Deleting the list must surface a restart without removing the file the
 	// running configuration still points at.
-	if required, reason := singBoxRuleSetRestartRequirement(nil, nil); !required || reason != "external_ruleset_changed" {
+	if required, reason := testPublisher().RestartRequirement(nil, nil); !required || reason != "external_ruleset_changed" {
 		t.Fatalf("restart requirement = %v, %q", required, reason)
 	}
-	if _, err := os.Stat(ruleSetManifestPath()); err != nil {
+	if _, err := os.Stat(testPublisher().ManifestPath()); err != nil {
 		t.Fatalf("manifest disappeared: %v", err)
 	}
 }
 
 func TestRuleSetRestartRequirementFallsBackOnOlderManifestOnlyWhenAListIsLive(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	if _, err := writeSingBoxRuleSetPlan(nil, nil, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, nil, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	set := RuleSet{
+	set := routing.RuleSet{
 		ID: "steam-id", Name: "Steam", URL: "https://a.example.test/steam.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, set, []string{"steamcommunity.com"})
@@ -532,44 +550,44 @@ func TestRuleSetRestartRequirementFallsBackOnOlderManifestOnlyWhenAListIsLive(t 
 	manifest := readRuleSetManifestFixture(t)
 	manifest.Version = 2
 	writeRuleSetManifestFixture(t, manifest)
-	if required, reason := singBoxRuleSetRestartRequirement(nil, []RuleSet{set}); !required || reason != "external_ruleset_changed" {
+	if required, reason := testPublisher().RestartRequirement(nil, []routing.RuleSet{set}); !required || reason != "external_ruleset_changed" {
 		t.Fatalf("restart requirement = %v, %q", required, reason)
 	}
 	// With nothing subscribed the declaration list is irrelevant, so an old
 	// manifest must not nag every upgrading user once.
-	if required, reason := singBoxRuleSetRestartRequirement(nil, nil); required {
+	if required, reason := testPublisher().RestartRequirement(nil, nil); required {
 		t.Fatalf("older manifest without rule sets demanded a restart: %q", reason)
 	}
-	if err := refreshSingBoxRuleSets(nil, []RuleSet{set}); err != nil {
+	if err := refreshRules(nil, []routing.RuleSet{set}); err != nil {
 		t.Fatalf("older manifest rejected the refresh: %v", err)
 	}
 }
 
-func readRuleSetManifestFixture(t *testing.T) singBoxRuleSetManifest {
+func readRuleSetManifestFixture(t *testing.T) routing.Manifest {
 	t.Helper()
-	data, err := os.ReadFile(ruleSetManifestPath())
+	data, err := os.ReadFile(testPublisher().ManifestPath())
 	if err != nil {
 		t.Fatal(err)
 	}
-	var manifest singBoxRuleSetManifest
+	var manifest routing.Manifest
 	if err := json.Unmarshal(data, &manifest); err != nil {
 		t.Fatal(err)
 	}
 	return manifest
 }
 
-func writeRuleSetManifestFixture(t *testing.T, manifest singBoxRuleSetManifest) {
+func writeRuleSetManifestFixture(t *testing.T, manifest routing.Manifest) {
 	t.Helper()
 	data, err := json.MarshalIndent(manifest, "", "  ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := replaceFileAtomically(ruleSetManifestPath(), append(data, '\n'), 0o600); err != nil {
+	if err := rulepublish.ReplaceFile(testPublisher().ManifestPath(), append(data, '\n'), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
 
-func ruleSetDefinition(t *testing.T, plan singBoxRuleSetPlan, tag string) map[string]any {
+func ruleSetDefinition(t *testing.T, plan routing.Plan, tag string) map[string]any {
 	t.Helper()
 	for _, raw := range plan.Definitions {
 		definition := raw.(map[string]any)
@@ -623,7 +641,7 @@ func payloadReferencesTag(payload, tag string) bool {
 	return false
 }
 
-func ruleSetPaths(plan singBoxRuleSetPlan) []string {
+func ruleSetPaths(plan routing.Plan) []string {
 	paths := make([]string, 0, len(plan.Definitions))
 	for _, raw := range plan.Definitions {
 		paths = append(paths, raw.(map[string]any)["path"].(string))
@@ -644,7 +662,7 @@ func readRuleSetFiles(t *testing.T, paths []string) map[string]string {
 	return result
 }
 
-func ruleSetPathFor(t *testing.T, plan singBoxRuleSetPlan, scope, outbound string) string {
+func ruleSetPathFor(t *testing.T, plan routing.Plan, scope, outbound string) string {
 	t.Helper()
 	prefix := "hypomux-" + scope + "-"
 	for _, raw := range plan.Definitions {
@@ -665,34 +683,34 @@ func ruleSetPathFor(t *testing.T, plan singBoxRuleSetPlan, scope, outbound strin
 
 func TestCleanupKeepsDisabledSubscriptionPayloads(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
-	disabled := RuleSet{
+	disabled := routing.RuleSet{
 		ID: "off-id", Name: "Off", URL: "https://a.example.test/off.json",
 		Outbound: "direct", Disabled: true,
 	}
-	enabled := RuleSet{
+	enabled := routing.RuleSet{
 		ID: "on-id", Name: "On", URL: "https://a.example.test/on.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, disabled, []string{"off.example"})
 	publishExternalRuleSetFixture(t, enabled, []string{"on.example"})
 
-	if _, err := writeSingBoxRuleSetPlan(nil, []RuleSet{disabled, enabled}, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, []routing.RuleSet{disabled, enabled}, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
 	// A disabled subscription is configured, not deleted: its cached payload
 	// must survive so re-enabling and a conditional not-modified refetch work.
-	if _, err := os.Stat(externalRuleSetSourcePathIn(ruleSetDirectory(), disabled)); err != nil {
+	if _, err := os.Stat(routing.SourcePath(testPublisher().Directory(), disabled)); err != nil {
 		t.Fatalf("disabled subscription lost its cached payload: %v", err)
 	}
 
 	// A subscription that is actually removed from the configuration is cleaned.
-	removed := RuleSet{
+	removed := routing.RuleSet{
 		ID: "gone-id", Name: "Gone", URL: "https://a.example.test/gone.json", Outbound: "direct",
 	}
 	publishExternalRuleSetFixture(t, removed, []string{"gone.example"})
-	if _, err := writeSingBoxRuleSetPlan(nil, []RuleSet{disabled, enabled}, []string{"aggregation", "direct"}, true); err != nil {
+	if _, err := testPublisher().WritePlan(nil, []routing.RuleSet{disabled, enabled}, []string{"aggregation", "direct"}, "auto", nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(externalRuleSetSourcePathIn(ruleSetDirectory(), removed)); !errors.Is(err, os.ErrNotExist) {
+	if _, err := os.Stat(routing.SourcePath(testPublisher().Directory(), removed)); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("removed subscription kept its files: %v", err)
 	}
 }

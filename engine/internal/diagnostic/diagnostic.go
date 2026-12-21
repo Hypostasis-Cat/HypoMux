@@ -45,6 +45,7 @@ type probeResult struct {
 	success         bool
 	bindError       bool
 	errorCode       uint32
+	replyStatus     uint32
 }
 
 type prober interface {

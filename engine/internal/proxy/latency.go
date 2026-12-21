@@ -5,6 +5,7 @@ import (
 	"math"
 	"net"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 
@@ -55,17 +56,25 @@ func newLatencyTable() *latencyTable {
 	return &latencyTable{values: make(map[latencyKey]latencySample), targets: make(map[netip.Addr]time.Time), choices: make(map[string]latencyChoice), now: time.Now, probe: diagnostic.Run, reasons: make(map[string]uint64)}
 }
 
-func latencyHost(target string) string {
-	if host, _, err := net.SplitHostPort(target); err == nil {
-		target = host
+func latencyAddress(target string) netip.Addr {
+	if strings.Contains(target, ":") {
+		if host, _, err := net.SplitHostPort(target); err == nil {
+			target = host
+		}
 	}
-	ip := net.ParseIP(target)
-	// Only literal targets are measured; reference measurements must use the
-	// same address family and source binding as the destination.
-	if ip == nil || ip.IsUnspecified() || ip.IsMulticast() || ip.IsLinkLocalUnicast() {
+	addr, _ := netip.ParseAddr(target)
+	if addr.Zone() != "" {
+		return netip.Addr{}
+	}
+	return addr.Unmap()
+}
+
+func latencyHost(target string) string {
+	addr := latencyAddress(target)
+	if !latencyWatchable(addr) {
 		return ""
 	}
-	return ip.String()
+	return addr.String()
 }
 
 // latencyWatchable mirrors the literal-address filter applied by latencyHost:
@@ -78,15 +87,7 @@ func latencyWatchable(addr netip.Addr) bool {
 }
 
 func (p *latencyTable) watch(target string) {
-	host := latencyHost(target)
-	if host == "" {
-		return
-	}
-	addr, err := netip.ParseAddr(host)
-	if err != nil {
-		return
-	}
-	p.watchAddr(addr)
+	p.watchAddr(latencyAddress(target))
 }
 
 // watchAddr registers an already-parsed destination. It is the path taken once
@@ -156,13 +157,13 @@ func (p *latencyTable) selectAdapter(candidates []Adapter, target string) Adapte
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	host := latencyHost(target)
-	ipTarget := target
-	if h, _, err := net.SplitHostPort(target); err == nil {
-		ipTarget = h
+	addr := latencyAddress(target)
+	host := ""
+	if latencyWatchable(addr) {
+		host = addr.String()
 	}
 	references := latencyReferences
-	if ip := net.ParseIP(ipTarget); (ip != nil && ip.To4() == nil) || (ip == nil && candidates[0].SourceIP == "") {
+	if addr.Is6() || (!addr.IsValid() && candidates[0].SourceIP == "") {
 		references = latencyReferencesIPv6
 	}
 	sources := []string{host, references[0], references[1]}
@@ -212,10 +213,10 @@ func (p *latencyTable) selectAdapter(candidates []Adapter, target string) Adapte
 
 // Only repeated comparative failures on a previously responsive target count.
 // ICMP blocked everywhere, stale probes and silent applications are not faults.
-func (p *latencyTable) failedAgainst(current, alternative Adapter, target string) bool {
+// host is the flow's canonical, validated IP without a port.
+func (p *latencyTable) failedAgainst(current, alternative Adapter, host string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	host := latencyHost(target)
 	if host == "" {
 		return false
 	}
@@ -226,7 +227,7 @@ func (p *latencyTable) failedAgainst(current, alternative Adapter, target string
 		return a.fresh(now) && b.fresh(now) && !a.LastReply.IsZero() && a.Failures >= 3 && b.Failures == 0 && now.Sub(b.LastReply) <= 3*time.Second
 	}
 	references := latencyReferences
-	if ip := net.ParseIP(host); ip != nil && ip.To4() == nil {
+	if strings.Contains(host, ":") {
 		references = latencyReferencesIPv6
 	}
 	return failed(host) || (failed(references[0]) && failed(references[1]))
@@ -235,14 +236,7 @@ func (p *latencyTable) failedAgainst(current, alternative Adapter, target string
 func (s *scheduler) selectForTarget(excluded map[string]struct{}, target string) (Adapter, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.strategy != StrategyLatency || s.latency == nil {
-		return s.selectLocked(excluded, "")
-	}
-	candidates := s.health.candidates(s.adapters, excluded, "")
-	if len(candidates) == 0 {
-		return Adapter{}, false
-	}
-	return s.latency.selectAdapter(candidates, target), true
+	return s.selectLocked(s.candidatesLocked(excluded, ""), target)
 }
 
 // watchLatency registers a destination for latency probing. It runs once per
@@ -263,18 +257,21 @@ func (s *scheduler) watchLatencyAddr(addr netip.Addr) {
 	}
 }
 
-func (s *scheduler) latencyFailover(current Adapter, target string) bool {
+func (s *scheduler) latencyFailover(current Adapter, addr netip.Addr, host string) bool {
+	if s.latencyWatch.Load() == nil || !latencyWatchable(addr) {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.strategy != StrategyLatency || s.latency == nil {
 		return false
 	}
-	ip := net.ParseIP(latencyHost(target))
-	if ip == nil {
-		return false
+	network := "udp4"
+	if addr.Is6() {
+		network = "udp6"
 	}
-	for _, other := range s.health.candidates(s.adapters, map[string]struct{}{current.Name: {}}, "") {
-		if adapterSupportsNetwork(other, networkForIP("udp", ip)) && s.latency.failedAgainst(current, other, target) {
+	for _, other := range s.candidatesLocked(map[string]struct{}{current.Name: {}}, "") {
+		if adapterSupportsNetwork(other, network) && s.latency.failedAgainst(current, other, host) {
 			return true
 		}
 	}

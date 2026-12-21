@@ -3,39 +3,23 @@ package services
 import (
 	"fmt"
 	"net"
+	"runtime"
 	"sort"
 	"strings"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
-type AdapterView struct {
-	ID             string   `json:"id"`
-	Name           string   `json:"name"`
-	Description    string   `json:"description"`
-	Address        string   `json:"address"`
-	PrefixLength   int      `json:"prefix_length"`
-	SourceIPv6     string   `json:"source_ipv6,omitempty"`
-	IfIndex        int      `json:"if_index"`
-	IPv6IfIndex    int      `json:"ipv6_if_index,omitempty"`
-	Gateway        string   `json:"gateway,omitempty"`
-	IPv6Gateway    string   `json:"ipv6_gateway,omitempty"`
-	IPv6Metric     int      `json:"ipv6_metric,omitempty"`
-	IPv6AutoMetric bool     `json:"ipv6_automatic_metric,omitempty"`
-	DNSServers     []string `json:"dns_servers"`
-	Metric         int      `json:"metric"`
-	AutoMetric     bool     `json:"automatic_metric"`
-	Selected       bool     `json:"selected"`
-	Weight         int      `json:"weight"`
-	Kind           string   `json:"kind"`
-	Operational    bool     `json:"operational"`
-	IsVirtual      bool     `json:"is_virtual,omitempty"`
-}
+// Keep the control response type stable while the domain owns the facts.
+type AdapterView = adapters.View
 
 type AdapterService struct {
-	settings             *SettingsService
+	settings             *config.Store
 	saveRuntimeSelection func(string, bool, []AdapterView) ([]AdapterView, error)
 }
 
-func NewAdapterService(settings *SettingsService) *AdapterService {
+func NewAdapterService(settings *config.Store) *AdapterService {
 	return &AdapterService{settings: settings}
 }
 
@@ -44,49 +28,27 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 	if err != nil {
 		return nil, fmt.Errorf("扫描网络适配器失败：%w", err)
 	}
-	settings := s.settings.Get()
-	metadata := adapterPlatformMetadata()
-	selected := make(map[string]struct{}, len(settings.SelectedAdapterIDs))
-	for _, id := range settings.SelectedAdapterIDs {
-		selected[id] = struct{}{}
+	metadata, err := adapterInventory(interfaces)
+	if err != nil {
+		return nil, err
 	}
 	result := make([]AdapterView, 0, len(interfaces))
+	missingIdentity := false
 	for _, item := range interfaces {
 		if item.Flags&net.FlagUp == 0 || item.Flags&net.FlagLoopback != 0 || isHypoMuxManagedAdapter(item.Name) {
 			continue
 		}
-		addresses, addressErr := item.Addrs()
-		if addressErr != nil {
+		details := metadata[item.Index]
+		// net.Interfaces and GetAdaptersAddresses are separate snapshots.
+		// Reject an index which was recycled in between rather than applying a
+		// stored permission to another card or downgrading a GUID to an alias.
+		if runtime.GOOS == "windows" && (details.StableID == "" || !strings.EqualFold(details.Alias, item.Name)) {
+			missingIdentity = true
 			continue
 		}
-		var ipv4, ipv6 string
-		prefixLength := 0
-		for _, address := range addresses {
-			ip, network, parseErr := net.ParseCIDR(address.String())
-			if parseErr != nil || ip.IsLoopback() || ip.IsUnspecified() {
-				continue
-			}
-			if value := ip.To4(); value != nil {
-				if value[0] == 169 && value[1] == 254 {
-					continue
-				}
-				if ipv4 == "" {
-					ipv4 = value.String()
-					if ones, bits := network.Mask.Size(); bits == 32 {
-						prefixLength = ones
-					}
-				}
-			} else if !ip.IsLinkLocalUnicast() && !ip.IsMulticast() && !ip.IsPrivate() && ipv6 == "" {
-				// Without platform metadata there is no IPv6 gateway to prove that
-				// a unique local address (fc00::/7) reaches the Internet.
-				ipv6 = ip.String()
-			}
-		}
-		id := item.Name
-		_, isSelected := selected[id]
-		weight := settings.AdapterWeights[id]
-		if weight < AdapterWeightMin || weight > AdapterWeightMax {
-			weight = AdapterWeightDefault
+		id := details.StableID
+		if id == "" {
+			id = item.Name
 		}
 		kind := "ethernet"
 		lowerName := strings.ToLower(item.Name)
@@ -98,11 +60,10 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 		if description == "" {
 			description = "Windows 网络接口"
 		}
-		details, hasDetails := metadata[item.Index]
-		if !hasDetails {
-			details = adapterMetadata{Metric: -1, AutoMetric: true, IPv6Metric: -1, IPv6AutoMetric: true, IPv6IfIndex: item.Index, PreferredIPv6: ipv6}
+		if details.Kind != "" {
+			kind = details.Kind
 		}
-		ipv6 = details.PreferredIPv6
+		ipv4, ipv6 := details.PreferredIPv4, details.PreferredIPv6
 		if ipv4 == "" && ipv6 == "" {
 			continue
 		}
@@ -114,7 +75,7 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 			Name:           item.Name,
 			Description:    description,
 			Address:        ipv4,
-			PrefixLength:   prefixLength,
+			PrefixLength:   details.IPv4PrefixLength,
 			SourceIPv6:     ipv6,
 			IfIndex:        item.Index,
 			IPv6IfIndex:    details.IPv6IfIndex,
@@ -125,12 +86,13 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 			DNSServers:     details.DNSServers,
 			Metric:         details.Metric,
 			AutoMetric:     details.AutoMetric,
-			Selected:       isSelected,
-			Weight:         weight,
 			Kind:           kind,
 			Operational:    true,
 			IsVirtual:      details.IsTunnel || isVirtualAdapter(item.Name, description),
 		})
+	}
+	if missingIdentity && len(result) == 0 {
+		return nil, fmt.Errorf("暂时无法确认网络接口标识，请重新扫描")
 	}
 	sort.SliceStable(result, func(i, j int) bool {
 		if result[i].Kind != result[j].Kind {
@@ -138,7 +100,7 @@ func (s *AdapterService) List() ([]AdapterView, error) {
 		}
 		return strings.ToLower(result[i].Name) < strings.ToLower(result[j].Name)
 	})
-	return result, nil
+	return s.settings.ApplyPreferences(result), nil
 }
 
 func isHypoMuxManagedAdapter(name string) bool {
@@ -165,25 +127,6 @@ func isVirtualAdapter(name, description string) bool {
 	return false
 }
 
-// Validate before starting either mode; the core still enforces this invariant.
-func validateAdapterSources(adapters []AdapterView) error {
-	seen := make(map[string]AdapterView)
-	for _, adapter := range adapters {
-		for _, address := range []string{adapter.Address, adapter.SourceIPv6} {
-			ip := net.ParseIP(strings.TrimSpace(address))
-			if ip == nil {
-				continue
-			}
-			key := ip.String()
-			if previous, exists := seen[key]; exists {
-				return fmt.Errorf("%s（接口 %d）与 %s（接口 %d）使用相同的源 IP %s，无法同时参与聚合。请先只选择其中一张网卡；若 Windows 显示的地址不同，请重新扫描网卡并导出支持日志", previous.Name, previous.IfIndex, adapter.Name, adapter.IfIndex, key)
-			}
-			seen[key] = adapter
-		}
-	}
-	return nil
-}
-
 func (s *AdapterService) Refresh() ([]AdapterView, error) {
 	return s.List()
 }
@@ -196,37 +139,25 @@ func (s *AdapterService) SaveSelection(mode string, weighted bool, adapters []Ad
 }
 
 func (s *AdapterService) saveSelection(mode string, weighted bool, adapters []AdapterView) ([]AdapterView, error) {
+	available, err := s.List()
+	if err != nil {
+		return nil, err
+	}
 	if err := s.persistSelection(mode, weighted, adapters); err != nil {
 		return nil, err
 	}
-	return s.List()
+	return s.settings.ApplyPreferences(available), nil
 }
 
 func (s *AdapterService) persistSelection(mode string, weighted bool, adapters []AdapterView) error {
-	return s.persistSelectionStrategy(mode, weighted, adapters, "")
-}
-
-func (s *AdapterService) saveSelectionStrategy(mode string, weighted bool, adapters []AdapterView, strategy string) ([]AdapterView, error) {
-	if err := s.persistSelectionStrategy(mode, weighted, adapters, strategy); err != nil {
-		return nil, err
-	}
-	return s.List()
-}
-
-func (s *AdapterService) persistSelectionStrategy(mode string, weighted bool, adapters []AdapterView, strategy string) error {
-	selected := make([]string, 0, len(adapters))
-	weights := make(map[string]int, len(adapters))
-	for _, adapter := range adapters {
-		if adapter.Weight < AdapterWeightMin || adapter.Weight > AdapterWeightMax {
-			return fmt.Errorf("%s 的调度权重必须在 %d–%d 之间", adapter.Name, AdapterWeightMin, AdapterWeightMax)
-		}
-		weights[adapter.ID] = adapter.Weight
-		if adapter.Selected {
-			selected = append(selected, adapter.ID)
-		}
-	}
-	if _, err := s.settings.updateHomeStrategy(mode, weighted, selected, weights, strategy); err != nil {
+	selected, weights, err := prepareSelection(s.settings.Cached(), adapters)
+	if err != nil {
 		return err
 	}
-	return nil
+	_, err = s.settings.UpdateHome(mode, weighted, selected, weights)
+	return err
+}
+
+func prepareSelection(current config.Profile, inventory []AdapterView) ([]string, map[string]int, error) {
+	return current.Preferences().Selection(inventory)
 }

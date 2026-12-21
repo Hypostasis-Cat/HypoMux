@@ -24,10 +24,11 @@ export const selectConnections = (
 ) => {
   const needle = query.trim().toLocaleLowerCase();
   const adapter = adapterFilter.trim();
-  const filtered = connections
-    .filter((connection) => outboundFilter === "all" || connection.outbound === outboundFilter)
-    .filter((connection) => !adapter || connection.adapter === adapter)
-    .filter((connection) => !needle || searchableValues(connection)
-      .some((value) => value?.toLocaleLowerCase().includes(needle)));
+  if (!needle && !adapter && outboundFilter === "all") return sortConnections(connections, sort);
+  const filtered = connections.filter((connection) =>
+    (outboundFilter === "all" || connection.outbound === outboundFilter) &&
+    (!adapter || connection.adapter === adapter) &&
+    (!needle || searchableValues(connection).some((value) => value?.toLocaleLowerCase().includes(needle)))
+  );
   return sortConnections(filtered, sort);
 };
