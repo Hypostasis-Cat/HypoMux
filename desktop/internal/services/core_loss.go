@@ -46,9 +46,11 @@ func (s *EngineService) reconcileCoreLoss() {
 	s.recovery.disconnected = reason
 	s.recovery.pending = errorText(cleanupErr)
 	s.runtimeBindings = nil
+	s.runtimePool = nil
 	s.runtimeFixedCount = 0
 	s.runtimeBindingMode = ""
 	s.runtimeProxy = nil
+	s.runtimeDomainIsolation = false
 	s.runtimeBindingNotice = ""
 	s.throughput.Reset()
 	s.clearTUNResourcesLocked()

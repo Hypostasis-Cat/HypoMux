@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/hotspot"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/systemproxy"
 )
 
@@ -50,6 +50,7 @@ type engineEndpoints struct {
 
 type engineStartResult struct {
 	State     engineState     `json:"state"`
+	StartedAt time.Time       `json:"started_at"`
 	Mode      string          `json:"mode"`
 	Endpoints engineEndpoints `json:"endpoints"`
 }
@@ -99,20 +100,15 @@ type telemetryResult struct {
 		UDPStrategy          string `json:"udp_strategy"`
 		UDPState             string `json:"udp_state"`
 	} `json:"scheduling"`
-	SteamCDN          SteamCDNStatus        `json:"steam_cdn"`
-	StartedAt         time.Time             `json:"started_at"`
-	SampledAt         time.Time             `json:"sampled_at"`
-	TCPProfile        string                `json:"tcp_profile,omitempty"`
-	UDPProfile        string                `json:"udp_profile,omitempty"`
-	Adapters          []adapterTelemetry    `json:"adapters"`
-	Connections       []connectionTelemetry `json:"active_connections"`
-	DomainQuarantines []struct {
-		Adapter   string    `json:"adapter"`
-		Domain    string    `json:"domain"`
-		Evidence  int       `json:"evidence"`
-		ExpiresAt time.Time `json:"expires_at"`
-	} `json:"domain_quarantines"`
-	DomainIsolationExpiry *bool `json:"domain_isolation_expiry"`
+	SteamCDN              SteamCDNStatus        `json:"steam_cdn"`
+	StartedAt             time.Time             `json:"started_at"`
+	SampledAt             time.Time             `json:"sampled_at"`
+	TCPProfile            string                `json:"tcp_profile,omitempty"`
+	UDPProfile            string                `json:"udp_profile,omitempty"`
+	Adapters              []adapterTelemetry    `json:"adapters"`
+	Connections           []connectionTelemetry `json:"active_connections"`
+	DomainQuarantines     []BlockedDomainEntry  `json:"domain_quarantines"`
+	DomainIsolationExpiry *bool                 `json:"domain_isolation_expiry"`
 	Total                 struct {
 		Connections int   `json:"connections"`
 		BytesUp     int64 `json:"bytes_up"`
@@ -149,6 +145,8 @@ type EngineService struct {
 	hotspotLifecycle       hotspot.Lifecycle
 	mu                     sync.Mutex
 	lifecycleGate          chan struct{}
+	preflightCancel        context.CancelFunc
+	changeScanCancel       context.CancelFunc
 	transitionPhase        string
 	runtimeGeneration      uint64
 	client                 *engineclient.Client
@@ -162,13 +160,17 @@ type EngineService struct {
 	activeTUN              tunRuntime
 	runtimeAdapters        func() ([]AdapterView, error)
 	runtimeBindings        []AdapterView
+	runtimePool            []AdapterView
 	runtimeFixedCount      int
 	runtimeBindingMode     string
 	runtimeProxy           *ProxySession
+	runtimeDomainIsolation bool
+	domainSyncFailed       bool // serialized by lifecycleGate
 	runtimeBindingNotice   string
 	runtimeBindingCancel   context.CancelFunc
 	recoveryIntent         uint64
 	compatibility          compatibilityRecovery
+	runtimeBindingScan     bool
 	runtimeBindingRefresh  bool
 	runtimeBindingEnabled  bool
 	runtimeBindingRecovery *runtimeBindingRecovery
@@ -369,10 +371,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	var request requestCore
 	if connected {
 		if slices.Contains(hello.Capabilities, "steam_cdn.configure") && s.logs != nil {
-			var status SteamCDNStatus
-			if err := s.client.Request(ctx, "steam_cdn.configure", map[string]any{}, &status); err == nil {
-				status.CoreVersion, status.CoreCommit = hello.EngineVersion, hello.Commit
-				status.ConfiguredMode, status.Available = s.settings.Cached().Mode, true
+			if status, err := s.steamForLog(ctx); err == nil {
 				s.logs.RecordEvent("steam_cdn", "before_stop", map[string]any{"status": status})
 			}
 		}
@@ -387,6 +386,8 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	s.lastPerformanceLog = time.Time{}
 	s.clearTUNResourcesLocked()
 	s.runtimeProxy = nil
+	s.runtimePool = nil
+	s.runtimeDomainIsolation = false
 	// An automatic restart owns a recovery intent until startup succeeds.
 	// Keep it across cleanup/start failures; explicit Stop cancels it first.
 	if s.runtimeBindingRecovery == nil || !s.runtimeBindingEnabled {
@@ -400,9 +401,9 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	s.resetCompatibilityLocked()
 	s.mu.Unlock()
 
-	cfg := s.settings.Cached()
+	cfg := s.settings.Observation()
 	snapshot := EngineSnapshot{
-		Phase: "stopped", Mode: cfg.Mode, Weighted: cfg.Weighted, Strategy: config.EffectiveStrategy(cfg), CoreConnected: connected, Reason: proxyNotice,
+		Phase: "stopped", Mode: cfg.Mode, Weighted: cfg.Weighted, Strategy: cfg.Strategy, CoreConnected: connected, Reason: proxyNotice,
 		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(),
 	}
 	if stopErr != nil {

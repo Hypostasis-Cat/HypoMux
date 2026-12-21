@@ -5,6 +5,7 @@ import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
 import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
 import { useEngineState, type EnginePhase, type HomeAdapter } from "../state/useEngineState";
+import { useCloseBehaviorNotice } from "../state/useCloseBehaviorNotice";
 import { EngineHero } from "../components/home/EngineHero";
 import { SessionOptions } from "../components/home/SessionOptions";
 import { RuntimeStatusBar } from "../components/home/RuntimeStatusBar";
@@ -27,6 +28,7 @@ export function HomePage({
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
   const { notify } = useAppNotifications();
+  useCloseBehaviorNotice(() => onNavigate?.("settings"));
   const active = usePageActive();
   const notifyError = useCallback((message: string, retry?: () => void) => {
     if (message === lastLinkNotice) {

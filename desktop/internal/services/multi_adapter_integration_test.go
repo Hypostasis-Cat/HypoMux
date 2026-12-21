@@ -98,6 +98,24 @@ func TestTenAdapterLiveScheduling(t *testing.T) {
 	}
 	checkReload(all)
 	checkPool(all)
+	// A strategy-only request must not re-enumerate membership into a new
+	// order. Simulate a reversed inventory using the last committed pool.
+	beforeIDs := service.settings.Cached().SelectedAdapterIDs
+	for _, strategy := range []string{"weighted", "round-robin"} {
+		inventory, err := service.availableRuntimeAdapters()
+		if err != nil {
+			t.Fatal(err)
+		}
+		slices.Reverse(inventory)
+		approved := ApprovedPlan{Revisions: service.settings.Revisions(), Adapters: PinAdapterConsent(inventory)}
+		if err := service.ApplyStrategy(ctx, strategy, approved); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(beforeIDs, service.settings.Cached().SelectedAdapterIDs) {
+			t.Fatal("strategy update reordered the pool")
+		}
+		checkPool(all)
+	}
 	ten, err := service.Snapshot()
 	if err != nil || len(ten.Adapters) != 10 || !ten.StartedAt.Equal(before.StartedAt) || ten.SessionBytes <= before.SessionBytes {
 		t.Fatalf("missing live traffic or restarted proxy: %+v, %v", ten, err)

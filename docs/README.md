@@ -17,6 +17,8 @@
 - [后台控制接口与故障处理](architecture/backend-control.md) 定义授权、重连和网络生命周期。[配置迁移、发布与架构验收](architecture/backend-migration.md) 列出升级、回滚和测试条件。
 - [Agent 与桌面端验收记录](validation/agent-desktop-2026-12-21.md)列出多网卡、背景、清理重试和实机验证的范围。[本机控制协议](../protocol/control/README.md)记录当前可用的角色和方法。
 - [配置、分流、更新与重连回归](validation/backend-completion-2026-12-21.md)记录新版架构边界、热点重启复现、6 项 IPv6 复测与当前限制。
+- [独立 Agent 重构修复复测](validation/refactor-fixes-2026-12-21.md)记录安装中断、配置只读恢复、启动取消、网卡确认和采样的验证范围。
+- [重构复查与验证边界](validation/refactor-audit-2026-12-21.md)记录真实 Core 回环传输、客户端重连、配置冲突、恢复保护、[托盘菜单预览](validation/refactor-audit-2026-12-21.md#托盘菜单)、常驻路径基准和发布前待验项目。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。

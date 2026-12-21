@@ -135,7 +135,13 @@ func (a *Agent) maintain(parent context.Context, stop func() (services.EngineSna
 func (a *Agent) registerUpdates() {
 	u := a.updater
 	a.router.register("update.progress", get(u.Progress))
-	a.router.register("update.check", zero(u.Check))
+	waiters := make(waitBudget, 4)
+	a.router.register("update.check", waiters.wrap(func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+		if err := params(r); err != nil {
+			return nil, err
+		}
+		return u.CheckContext(ctx)
+	}))
 	transfer := func(start func(context.Context, update.ReleaseInfo) (string, error)) call {
 		return func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 			var release update.ReleaseInfo
@@ -145,8 +151,8 @@ func (a *Agent) registerUpdates() {
 			return start(ctx, release)
 		}
 	}
-	a.router.register("update.download", transfer(u.Download))
-	a.router.register("update.redownload", transfer(u.Redownload))
+	a.router.register("update.download", waiters.wrap(transfer(u.Download)))
+	a.router.register("update.redownload", waiters.wrap(transfer(u.Redownload)))
 	a.router.register("update.install", func(ctx context.Context, p control.Peer, r control.Request) (any, error) {
 		var id string
 		if err := params(r, &id); err != nil {

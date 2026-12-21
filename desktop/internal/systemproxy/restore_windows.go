@@ -58,6 +58,14 @@ func proxyOriginalValues(snapshot proxySnapshot) proxyRegistryValues {
 		snapshot.HasProxyServer, snapshot.ProxyServer, snapshot.HasProxyOverride, snapshot.ProxyOverride}
 }
 
+func proxyOwnedValues(snapshot proxySnapshot) proxyRegistryValues {
+	override := snapshot.OwnedOverride
+	if override == "" {
+		override = legacySystemProxyBypass
+	}
+	return proxyRegistryValues{true, 1, true, snapshot.OwnedServer, true, override}
+}
+
 // Each field can be at either end of our restoration. Any third value is an
 // external edit, including an edit made after a failed restoration attempt.
 func proxyRestoreValuesMatch(current, from, original proxyRegistryValues) bool {
@@ -80,11 +88,7 @@ func restoreProxySnapshot(key proxyRegistryKey, snapshot proxySnapshot, actions 
 		}
 		from = *snapshot.RestoreFrom
 	} else if snapshot.Version >= 1 && snapshot.OwnedServer != "" {
-		override := snapshot.OwnedOverride
-		if override == "" {
-			override = legacySystemProxyBypass
-		}
-		from = proxyRegistryValues{true, 1, true, snapshot.OwnedServer, true, override}
+		from = proxyOwnedValues(snapshot)
 	}
 	matches := proxyRestoreValuesMatch(current, from, original)
 	if snapshot.Version >= 2 && snapshot.State == "active" {

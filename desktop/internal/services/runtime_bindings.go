@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/hotspot"
 )
 
@@ -81,10 +82,55 @@ func (s *EngineService) availableRuntimeAdapters() ([]AdapterView, error) {
 	return s.adapters.List()
 }
 
+// Windows enumeration can block in a driver and has no cancel function.
+// Keep one read-only scan outstanding across mutations. Stop or a deadline
+// releases the caller's lifecycle gate immediately. A late read owns no
+// continuation that could launch Core or commit a profile.
+func (s *EngineService) scanForChange(parent context.Context, start *startAttempt) ([]AdapterView, error) {
+	s.mu.Lock()
+	if err := parent.Err(); err != nil {
+		s.mu.Unlock()
+		return nil, err
+	}
+	if s.closing || (start != nil && start.intent != s.recoveryIntent) {
+		s.mu.Unlock()
+		return nil, context.Canceled
+	}
+	if s.changeScanCancel != nil {
+		s.mu.Unlock()
+		return nil, errors.New("上次网卡扫描尚未返回，请稍后重试")
+	}
+	ctx, cancel := context.WithCancel(parent)
+	s.changeScanCancel = cancel
+	s.mu.Unlock()
+	defer cancel()
+
+	var links []AdapterView
+	var scanErr error
+	done := make(chan struct{})
+	go func() {
+		links, scanErr = s.availableRuntimeAdapters()
+		s.mu.Lock()
+		s.changeScanCancel = nil
+		s.mu.Unlock()
+		close(done)
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-done:
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return links, scanErr
+	}
+}
+
 // Track explicit NIC channels as well as the aggregation pool and TUN DNS
 // uplink. An unrelated interface or route change cannot trigger a restart.
 func (s *EngineService) rememberRuntimeBindingsLocked(mode string, selected []AdapterView, dns AdapterView) {
 	s.runtimeBindings = adapters.Clone(selected)
+	s.runtimePool = adapters.Clone(poolMembers(selected))
 	s.runtimeFixedCount = 0
 	if mode == "tun" {
 		if dns.ID != "" && !slices.ContainsFunc(selected, func(a AdapterView) bool { return a.ID == dns.ID }) {
@@ -109,6 +155,7 @@ func (s *EngineService) rememberAdditionalRuntimeBindings(selected []AdapterView
 	if !s.runtimeBindingEnabled {
 		return
 	}
+	s.runtimePool = adapters.Clone(selected)
 	registered := make(map[string]int, len(s.runtimeBindings))
 	for i := range s.runtimeBindings {
 		registered[s.runtimeBindings[i].ID] = i
@@ -156,7 +203,17 @@ func (s *EngineService) allowRuntimeBindingRestart(now time.Time) bool {
 func (s *EngineService) cancelRuntimeBindingRefresh() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.cancelRuntimeBindingRefreshLocked()
+}
+
+func (s *EngineService) cancelRuntimeBindingRefreshLocked() {
 	s.recoveryIntent++
+	if s.changeScanCancel != nil {
+		s.changeScanCancel()
+	}
+	if s.preflightCancel != nil {
+		s.preflightCancel()
+	}
 	if s.compatibility.cancel != nil {
 		s.compatibility.cancel()
 	}
@@ -171,10 +228,38 @@ func (s *EngineService) cancelRuntimeBindingRefresh() {
 	}
 }
 
-func (s *EngineService) scheduleRuntimeBindingRefresh() {
+func (s *EngineService) scheduleRuntimeBindingRefresh() <-chan struct{} {
 	s.mu.Lock()
-	if !s.runtimeBindingEnabled || s.closing || s.runtimeBindingRefresh ||
-		len(s.runtimeBindings) == 0 {
+	if !s.runtimeBindingEnabled || s.closing || s.runtimeBindingScan || s.runtimeBindingRefresh ||
+		s.transitionPhase != "" || len(s.runtimeBindings) == 0 || len(s.lifecycleGate) != 0 ||
+		(s.runtimeBindingRecovery != nil && time.Now().Before(s.runtimeBindingRecovery.retryAt)) {
+		s.mu.Unlock()
+		return nil
+	}
+	s.runtimeBindingScan = true
+	generation, intent, mode := s.runtimeGeneration, s.recoveryIntent, s.runtimeBindingMode
+	s.mu.Unlock()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		s.scanRuntimeBindings(generation, intent, mode)
+	}()
+	return done
+}
+
+// A Windows inventory call cannot always be interrupted. Never make Stop
+// depend on it. Discard late results on session, plan or ownership changes.
+func (s *EngineService) scanRuntimeBindings(generation, intent uint64, mode string) {
+	var versions config.Revisions
+	if s.settings != nil {
+		versions = s.settings.Revisions()
+	}
+	available, scanErr := s.availableRuntimeAdapters()
+	s.mu.Lock()
+	s.runtimeBindingScan = false
+	if !s.runtimeBindingEnabled || s.closing || s.runtimeGeneration != generation ||
+		s.recoveryIntent != intent || s.transitionPhase != "" ||
+		(s.settings != nil && !s.settings.Revisions().SamePlan(versions, mode)) {
 		s.mu.Unlock()
 		return
 	}
@@ -189,18 +274,16 @@ func (s *EngineService) scheduleRuntimeBindingRefresh() {
 	ctx, cancel := context.WithTimeout(context.Background(), 240*time.Second)
 	s.runtimeBindingRefresh, s.runtimeBindingCancel = true, cancel
 	s.mu.Unlock()
-	go func() {
-		defer func() {
-			cancel()
-			s.mu.Lock()
-			s.runtimeBindingRefresh, s.runtimeBindingCancel = false, nil
-			s.mu.Unlock()
-			s.releaseLifecycle()
-		}()
-		if err := s.refreshRuntimeBindings(ctx, s.runtimeBindingActions()); err != nil && !errors.Is(err, context.Canceled) {
-			s.setRuntimeBindingNotice("提示：自动更新网卡绑定未完成："+err.Error(), "refresh_failed")
-		}
+	defer func() {
+		cancel()
+		s.mu.Lock()
+		s.runtimeBindingRefresh, s.runtimeBindingCancel = false, nil
+		s.mu.Unlock()
+		s.releaseLifecycle()
 	}()
+	if err := s.applyRuntimeBindings(ctx, s.runtimeBindingActions(), available, scanErr); err != nil && ctx.Err() == nil && !errors.Is(err, context.Canceled) {
+		s.setRuntimeBindingNotice("提示：自动更新网卡绑定未完成："+err.Error(), "refresh_failed")
+	}
 }
 
 type runtimeBindingActions struct {
@@ -226,10 +309,10 @@ func (s *EngineService) runtimeBindingActions() runtimeBindingActions {
 	}
 }
 
-// lifecycleGate is held from the fresh OS scan through resource cleanup and
-// activation. A full owned-session restart retires explicit channels, DNS/DoH
-// pools, NAT64 cache, WFP rules and the sidecar's DNS source binding together.
-func (s *EngineService) refreshRuntimeBindings(ctx context.Context, actions runtimeBindingActions) error {
+// The lifecycle gate serializes cleanup and activation. A TUN restart lends
+// it back for read-only platform inspection after cleanup, then rechecks the
+// intent, device bindings and profile before touching Core again.
+func (s *EngineService) applyRuntimeBindings(ctx context.Context, actions runtimeBindingActions, available []AdapterView, scanErr error) error {
 	hotspotRevision := s.hotspotLifecycle.Revision()
 	s.mu.Lock()
 	previous, mode := s.monitoredBindingsLocked(), s.runtimeBindingMode
@@ -241,12 +324,11 @@ func (s *EngineService) refreshRuntimeBindings(ctx context.Context, actions runt
 	if closing || !enabled || len(previous) == 0 || (recovery != nil && time.Now().Before(recovery.retryAt)) {
 		return nil
 	}
-	available, err := s.availableRuntimeAdapters()
-	if err != nil {
+	if scanErr != nil {
 		s.mu.Lock()
 		s.bindingReview.pending = adapters.BindingDelta{}
 		s.mu.Unlock()
-		return err
+		return scanErr
 	}
 	if err := ctx.Err(); err != nil {
 		return err

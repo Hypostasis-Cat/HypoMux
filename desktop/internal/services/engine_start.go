@@ -24,10 +24,28 @@ type startAttempt struct {
 	stagedTUN     tunRuntime
 	compatibility compatibilityPlan
 	hello         engineclient.Hello
+	startedAt     time.Time
 	policy        string
 	strict        bool
 	takeover      bool
 	external      bool
+	gateHeld      bool
+	recovery      bool
+}
+
+func (a *startAttempt) acquireGate(ctx context.Context) error {
+	if err := a.service.acquireLifecycle(ctx); err != nil {
+		return err
+	}
+	a.gateHeld = true
+	return nil
+}
+
+func (a *startAttempt) releaseGate() {
+	if a.gateHeld {
+		a.service.releaseLifecycle()
+		a.gateHeld = false
+	}
 }
 
 func (s *EngineService) Start(mode string) (EngineSnapshot, error) {
@@ -38,9 +56,9 @@ func (s *EngineService) StartContext(parent context.Context, mode string) (Engin
 	return s.StartChecked(parent, mode, nil)
 }
 
-// StartChecked lets the automation boundary bind consent to the settings
+// StartChecked lets the Agent bind consent to the settings
 // actually presented. The check happens after we own the lifecycle gate.
-func (s *EngineService) StartChecked(parent context.Context, mode string, expected *config.Revisions) (EngineSnapshot, error) {
+func (s *EngineService) StartChecked(parent context.Context, mode string, expected *ApprovedPlan) (EngineSnapshot, error) {
 	if mode != "proxy" && mode != "tun" {
 		return EngineSnapshot{}, fmt.Errorf("不支持的运行模式：%s", mode)
 	}
@@ -49,10 +67,13 @@ func (s *EngineService) StartChecked(parent context.Context, mode string, expect
 	}
 	ctx, cancel := context.WithTimeout(parent, 75*time.Second)
 	defer cancel()
-	if err := s.acquireLifecycle(ctx); err != nil {
+	s.mu.Lock()
+	a := startAttempt{service: s, mode: mode, intent: s.recoveryIntent}
+	s.mu.Unlock()
+	if err := a.acquireGate(ctx); err != nil {
 		return EngineSnapshot{}, err
 	}
-	defer s.releaseLifecycle()
+	defer a.releaseGate()
 	s.mu.Lock()
 	pending := s.recovery.pending
 	s.mu.Unlock()
@@ -74,7 +95,7 @@ func (s *EngineService) StartChecked(parent context.Context, mode string, expect
 			activeMode := s.runtimeBindingMode
 			s.mu.Unlock()
 			if activeMode == "" {
-				activeMode = s.settings.Cached().Mode
+				activeMode = s.settings.Observation().Mode
 			}
 			if activeMode != mode {
 				return EngineSnapshot{}, errors.New("请先停止聚合再切换运行模式")
@@ -82,39 +103,89 @@ func (s *EngineService) StartChecked(parent context.Context, mode string, expect
 			return s.Snapshot()
 		}
 	}
-	s.cancelRuntimeBindingRefresh()
-	return s.launch(ctx, mode, expected)
+	s.mu.Lock()
+	if err := a.checkIntentLocked(ctx); err != nil {
+		s.mu.Unlock()
+		return EngineSnapshot{}, err
+	}
+	if s.preflightCancel != nil {
+		s.mu.Unlock()
+		return EngineSnapshot{}, errors.New("正在进行 TUN 启动检查，请稍后重试")
+	}
+	// Approval to start does not include canceling a prior session's
+	// pending recovery. Only local retries and explicit Stop may retire it.
+	if expected != nil && s.runtimeBindingRecovery != nil {
+		s.mu.Unlock()
+		return EngineSnapshot{}, errors.New("网卡绑定正在恢复，请稍后重试或先停止聚合")
+	}
+	s.cancelRuntimeBindingRefreshLocked()
+	a.intent = s.recoveryIntent
+	s.mu.Unlock()
+	return a.launch(ctx, expected)
 }
 
 func (s *EngineService) startLocked(ctx context.Context, mode string) (EngineSnapshot, error) {
-	return s.launch(ctx, mode, nil)
+	s.mu.Lock()
+	a := startAttempt{service: s, mode: mode, intent: s.recoveryIntent, gateHeld: true, recovery: true}
+	s.mu.Unlock()
+	return a.launch(ctx, nil)
 }
 
-// The caller owns lifecycleGate across the whole transaction.
-func (s *EngineService) launch(ctx context.Context, mode string, expected *config.Revisions) (snapshot EngineSnapshot, returnErr error) {
+func (a *startAttempt) launch(ctx context.Context, expected *ApprovedPlan) (snapshot EngineSnapshot, returnErr error) {
+	s, mode := a.service, a.mode
 	if err := ctx.Err(); err != nil {
 		return EngineSnapshot{}, err
 	}
 	cfg, base := s.settings.Read()
-	if expected != nil && (cfg.DisableExternalControl || base.Automation != expected.Automation || !base.SamePlan(*expected, mode)) {
+	a.external = expected != nil && expected.preflight == nil
+	if expected != nil && (!base.SamePlan(expected.Revisions, mode) ||
+		(a.external && (cfg.DisableExternalControl || base.Automation != expected.Automation)) ||
+		(expected.preflight != nil && mode != "tun")) {
 		return EngineSnapshot{}, config.ErrPlanChanged
 	}
-	a := startAttempt{service: s, settings: cfg, base: base, mode: mode, external: expected != nil, takeover: shouldTakeOverSystemProxy(mode, cfg)}
+	a.settings, a.base = cfg, base
+	if cfg.BlockedDomainBypass && s.blockedDomains != nil && s.blockedDomains.loadErr != nil {
+		return EngineSnapshot{}, s.blockedDomains.loadErr
+	}
+	a.takeover = shouldTakeOverSystemProxy(mode, cfg)
 	if err := a.begin(); err != nil {
 		return EngineSnapshot{}, err
 	}
-	defer s.clearTransition("starting")
-	available, err := s.availableRuntimeAdapters()
+	defer a.end()
+	var inspection tunStartInspection
+	if mode == "tun" {
+		var err error
+		inspection, err = a.inspectTUN(ctx)
+		if err != nil {
+			return EngineSnapshot{}, err
+		}
+	}
+	if err := a.check(ctx); err != nil {
+		return EngineSnapshot{}, err
+	}
+	available, err := s.scanForChange(ctx, a)
 	if err != nil {
 		return EngineSnapshot{}, err
 	}
+	if a.external && !expected.Adapters.Matches(available) {
+		return EngineSnapshot{}, config.ErrPlanChanged
+	}
 	if a.network, err = planForStart(cfg, available, mode == "tun"); err != nil {
+		return EngineSnapshot{}, err
+	}
+	if mode == "tun" && !inspection.valid(s.tun.now(), a.network) {
+		return EngineSnapshot{}, errors.New("TUN 预检已过期或网卡绑定发生变化，请重新检查后启动")
+	}
+	if expected != nil && expected.preflight != nil && !expected.preflight.confirms(a.network, inspection.snapshot) {
+		return EngineSnapshot{}, fmt.Errorf("TUN 出口或风险提示已变化，请重新预检：%w", config.ErrPlanChanged)
+	}
+	if err := a.check(ctx); err != nil {
 		return EngineSnapshot{}, err
 	}
 	finishLog := a.openLog()
 	defer func() { finishLog(returnErr) }()
 	if mode == "tun" {
-		if err = a.preflight(); err != nil {
+		if err = a.applyPreflight(inspection); err != nil {
 			return EngineSnapshot{}, err
 		}
 	}
@@ -141,6 +212,7 @@ func (s *EngineService) launch(ctx context.Context, mode string, expected *confi
 		if err := a.confirmListeners(started); err != nil {
 			return err
 		}
+		a.startedAt = started.StartedAt
 		s.recordStartStage("engine_started", nil)
 		if err := a.check(ctx); err != nil {
 			return err
@@ -166,7 +238,11 @@ func (s *EngineService) launch(ctx context.Context, mode string, expected *confi
 		if err := a.check(ctx); err != nil {
 			return err
 		}
-		if err := s.settings.CommitStart(a.base, a.mode); err != nil {
+		commit := s.settings.CommitStart
+		if a.external {
+			commit = s.settings.CommitApprovedStart
+		}
+		if err := commit(a.base, a.mode); err != nil {
 			return err
 		}
 		// The profile flush can overlap Stop. Keep the final ownership
@@ -225,11 +301,17 @@ func (a *startAttempt) begin() error {
 		}
 		return fmt.Errorf("管理员兼容模式已阻止系统代理：%s；请恢复普通权限后重试", detail)
 	}
-	a.intent = s.recoveryIntent
+	if s.recoveryIntent != a.intent {
+		return context.Canceled
+	}
+	if s.preflightCancel != nil {
+		return errors.New("正在进行 TUN 启动检查，请稍后重试")
+	}
 	s.resetCompatibilityLocked()
 	a.strict = a.settings.StrictRoute && !s.compatibility.wfpFallback
 	s.recovery.disconnected = ""
 	s.recovery.notice = ""
+	s.domainSyncFailed = false
 	s.recovery.protectionNotice = ""
 	s.beginTransitionLocked("starting")
 	s.clearTUNResourcesLocked()
@@ -238,6 +320,24 @@ func (a *startAttempt) begin() error {
 		a.policy = "off"
 	}
 	return nil
+}
+
+// Keep the reservation until the transition is retired. A cancellation may
+// finish without reacquiring the gate, while Stop owns it for cleanup.
+func (a *startAttempt) end() {
+	s := a.service
+	// Automatic recovery owns a larger transaction. Return its lease even
+	// if the inspection failed, so it can finish its own cleanup in order.
+	if a.recovery && !a.gateHeld {
+		s.lifecycleGate <- struct{}{}
+		a.gateHeld = true
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.preflightCancel = nil
+	if s.transitionPhase == "starting" {
+		s.transitionPhase = ""
+	}
 }
 
 func (a *startAttempt) openLog() func(error) {
@@ -272,10 +372,83 @@ func (a *startAttempt) openLog() func(error) {
 	}
 }
 
-func (a *startAttempt) preflight() error {
-	s, dnsEgress, selected := a.service, a.network.dns, a.network.bindings
-	compatibility := detectCompatibilityPlan()
-	a.compatibility = compatibility
+type tunStartInspection struct {
+	snapshot        TunPreflightSnapshot
+	reused          bool
+	selected        AdapterConsent
+	dnsID, bypassID string
+}
+
+func (p tunStartInspection) valid(now time.Time, plan networkPlan) bool {
+	age := now.Sub(p.snapshot.CheckedAt)
+	return age >= 0 && age <= startupPreflightReuseWindow && p.matches(plan)
+}
+
+func inspectionForPlan(plan networkPlan) tunStartInspection {
+	return tunStartInspection{
+		selected: PinAdapterConsent(plan.bindings),
+		dnsID:    plan.dns.Adapter.ID, bypassID: plan.bypass.Adapter.ID,
+	}
+}
+
+func (p tunStartInspection) matches(plan networkPlan) bool {
+	return p.dnsID == plan.dns.Adapter.ID && p.bypassID == plan.bypass.Adapter.ID &&
+		p.selected.Matches(plan.bindings)
+}
+
+func (p tunStartInspection) confirms(plan networkPlan, current TunPreflightSnapshot) bool {
+	return p.matches(plan) && p.snapshot.Ready && current.Ready &&
+		p.snapshot.EffectiveStrictRoute == current.EffectiveStrictRoute &&
+		slices.Equal(p.snapshot.Issues, current.Issues) &&
+		slices.Equal(p.snapshot.NetworkRisks, current.NetworkRisks)
+}
+
+// A pending check is cancellable by both the operation context and a direct
+// Stop. Only the attempt that registered it may return the check to idle.
+func (a *startAttempt) inspectTUN(parent context.Context) (tunStartInspection, error) {
+	s := a.service
+	if s.tun == nil {
+		return tunStartInspection{}, errors.New("TUN 启动前检查服务未注册；系统网络未修改")
+	}
+	s.mu.Lock()
+	if err := a.checkIntentLocked(parent); err != nil {
+		s.mu.Unlock()
+		return tunStartInspection{}, err
+	}
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	s.preflightCancel = cancel
+	s.mu.Unlock()
+	a.releaseGate()
+	available, err := s.scanForChange(ctx, a)
+	if err != nil {
+		return tunStartInspection{}, err
+	}
+	plan, err := planForStart(a.settings, available, true)
+	if err != nil {
+		return tunStartInspection{}, err
+	}
+	if err := a.check(ctx); err != nil {
+		return tunStartInspection{}, err
+	}
+	check := inspectionForPlan(plan)
+	check.snapshot, check.reused = s.tun.consumeRecentPreflight(plan.bindings)
+	if !check.reused {
+		check.snapshot, err = s.tun.evaluateSelected(ctx, a.settings, plan.bindings, nil, nil)
+		if err != nil {
+			return tunStartInspection{}, err
+		}
+	}
+	a.compatibility = detectCompatibilityPlan()
+	if err := a.acquireGate(ctx); err != nil {
+		return tunStartInspection{}, err
+	}
+	return check, ctx.Err()
+}
+
+func (a *startAttempt) applyPreflight(check tunStartInspection) error {
+	s, dnsEgress, compatibility := a.service, a.network.dns, a.compatibility
+	preflight, reusedPreflight := check.snapshot, check.reused
 	if s.logs != nil {
 		s.logs.RecordEvent("tun_dns", "egress_resolved", map[string]any{
 			"mode":       dnsEgress.Mode,
@@ -285,13 +458,6 @@ func (a *startAttempt) preflight() error {
 			"ambiguous":  dnsEgress.Ambiguous,
 			"detail":     dnsEgress.Detail,
 		})
-	}
-	if s.tun == nil {
-		return errors.New("TUN 启动前检查服务未注册；系统网络未修改")
-	}
-	preflight, reusedPreflight := s.tun.consumeRecentPreflight(selected)
-	if !reusedPreflight {
-		preflight = s.tun.checkSelected(selected)
 	}
 	a.strict = a.strict && preflight.EffectiveStrictRoute
 	if s.logs != nil {
@@ -366,19 +532,21 @@ func (a *startAttempt) payload() (map[string]any, error) {
 		"domain_isolation_expiry": settings.BlockedDomainExpiry,
 	}
 	if settings.BlockedDomainBypass && s.blockedDomains != nil {
-		if snapshot, snapshotErr := s.blockedDomains.List(); snapshotErr == nil {
-			seeds := make([]map[string]any, 0, len(snapshot.Entries))
-			for _, entry := range snapshot.Entries {
-				expiresAt := entry.ExpiresAt
-				if entry.Permanent {
-					expiresAt = time.Now().AddDate(100, 0, 0)
-				}
-				seeds = append(seeds, map[string]any{
-					"adapter": entry.Adapter, "domain": entry.Domain, "expires_at": expiresAt,
-				})
-			}
-			startPayload["domain_quarantines"] = seeds
+		snapshot, err := s.blockedDomains.List()
+		if err != nil {
+			return nil, err
 		}
+		seeds := make([]map[string]any, 0, len(snapshot.Entries))
+		for _, entry := range snapshot.Entries {
+			expiresAt := entry.ExpiresAt
+			if entry.Permanent {
+				expiresAt = time.Now().AddDate(100, 0, 0)
+			}
+			seeds = append(seeds, map[string]any{
+				"adapter": entry.Adapter, "domain": entry.Domain, "expires_at": expiresAt,
+			})
+		}
+		startPayload["domain_quarantines"] = seeds
 	}
 	if mode == "proxy" {
 		startPayload["mode"] = "proxy"
@@ -408,6 +576,7 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 		s.activeTUN.lastCheck = time.Now()
 	}
 	s.rememberRuntimeBindingsLocked(mode, a.network.bindings, a.network.dns.Adapter)
+	s.runtimeDomainIsolation = settings.BlockedDomainBypass
 	s.runtimeProxy = nil
 	var proxy *ProxySession
 	if mode == "proxy" {
@@ -435,6 +604,6 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 	return EngineSnapshot{
 		Phase: "running", Reason: connectivityNotice, Mode: mode, Weighted: settings.Weighted, Strategy: config.EffectiveStrategy(settings), CoreConnected: true,
 		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(), ActiveProxy: proxy,
-		IPv4OnlyFallback: ipv4Only,
+		IPv4OnlyFallback: ipv4Only, StartedAt: a.startedAt,
 	}, nil
 }

@@ -36,14 +36,10 @@ func main() {
 		log.Print(err)
 		return
 	}
-	if !platform.WebView2Available() {
-		platform.ShowWebView2MissingMessage()
-		return
-	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	client := agentclient.LocalClient()
-	session, _, err := agentclient.Connect(ctx, client)
+	session, hello, err := agentclient.Connect(ctx, client)
 	if err != nil {
 		if len(os.Args) == 1 {
 			if launchErr := agentclient.LaunchSibling("hypomux.exe"); launchErr == nil {
@@ -51,6 +47,17 @@ func main() {
 			}
 		}
 		platform.ShowErrorMessage("HypoMux", err.Error())
+		return
+	}
+	// The native repair dialog remains available without WebView2.
+	if repair, err := ui.ShowRepairIfNeeded(ctx, session, hello); repair {
+		if err != nil {
+			platform.ShowErrorMessage("HypoMux", err.Error())
+		}
+		return
+	}
+	if !platform.WebView2Available() {
+		platform.ShowWebView2MissingMessage()
 		return
 	}
 	var mainWindow application.Window

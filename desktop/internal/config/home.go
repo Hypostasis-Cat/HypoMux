@@ -4,6 +4,26 @@ import (
 	"fmt"
 )
 
+// CommitApprovedStrategy changes only the requested strategy. The CLI cannot
+// rewrite membership or assign default weights to newly enumerated devices.
+// Re-check authorization under the writer lock after any live Core operation.
+func (s *Store) CommitApprovedStrategy(expected Revisions, strategy string) error {
+	strategy, err := NormalizeStrategy(strategy, false)
+	if err != nil {
+		return err
+	}
+	s.writer.Lock()
+	defer s.writer.Unlock()
+	if s.settings.DisableExternalControl || expected.Automation != s.revisions.Automation ||
+		!s.revisions.SamePlan(expected, s.settings.Mode) {
+		return ErrPlanChanged
+	}
+	next := s.settings
+	next.Strategy = strategy
+	next.Weighted = strategy == "weighted"
+	return s.commitLocked(next)
+}
+
 func (s *Store) UpdateSelectedAdapters(ids []string) error {
 	s.writer.Lock()
 	defer s.writer.Unlock()

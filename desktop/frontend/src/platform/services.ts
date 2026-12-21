@@ -57,7 +57,9 @@ export const appServices = {
     view: () => invoke<T.AgentView>("state.view"),
     wait: (sequence: number) => invoke<T.AgentView>("state.wait", sequence),
     connections: () => invoke<T.ConnectionListSnapshot>("connections.list"),
-    start: (mode: string) => invoke<T.EngineSnapshot>("network.start", mode),
+    start: (mode: string, confirmationID?: string) => confirmationID
+      ? invoke<T.EngineSnapshot>("network.start", mode, confirmationID)
+      : invoke<T.EngineSnapshot>("network.start", mode),
     stop: () => invoke<T.EngineSnapshot>("network.stop"),
     repairWfp: () => invoke<T.WFPRepairResult>("maintenance.wfp"),
   },

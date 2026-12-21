@@ -8,12 +8,14 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/controlapi"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/session"
 )
 
 // Exercise framing, per-call connection teardown and the real router without
@@ -86,7 +88,7 @@ func TestReattachDesktopAndConcurrentReadersShareOneAgentView(t *testing.T) {
 		t.Fatal(hello, err)
 	}
 	var first observe.View
-	if err := ui.Call(ctx, "state.view", &first); err != nil || len(first.History) != 1 {
+	if err := ui.Call(ctx, "state.view", &first); err != nil || first.AgentID != hello.AgentID || len(first.History) != 1 {
 		t.Fatal(first, err)
 	}
 
@@ -134,7 +136,7 @@ func TestReattachDesktopAndConcurrentReadersShareOneAgentView(t *testing.T) {
 	for range readers {
 		got := <-results
 		v := got.view
-		if got.err != nil || v.Sequence != first.Sequence+1 || len(v.History) != 2 ||
+		if got.err != nil || v.AgentID != hello.AgentID || v.Sequence != first.Sequence+1 || len(v.History) != 2 ||
 			v.History[0].Links["device-1"] != 1024 || v.History[1].Links["device-1"] != 2048 ||
 			!v.Snapshot.StartedAt.Equal(start) || v.Snapshot.SessionBytes != sample.SessionBytes {
 			t.Fatal("reader diverged from single producer", got.err, v)
@@ -175,5 +177,72 @@ func TestReattachDesktopAndConcurrentReadersShareOneAgentView(t *testing.T) {
 	}
 	if a.State().Sequence != last.Sequence {
 		t.Fatal("reads sampled the engine")
+	}
+}
+
+func TestLongPollsLeaveRoomForCommandsAndReleaseCapacity(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		a := &Agent{router: NewRouter(), operations: session.New(nil), quitSignal: make(chan struct{}),
+			state: observe.New(observe.EngineSnapshot{Phase: "stopped"})}
+		a.registerControl()
+		start := reqFor(a, "network.start", "proxy")
+		if _, err := a.operations.Submit(control.Desktop, start, func(ctx context.Context) (any, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}); err != nil {
+			t.Fatal(err)
+		}
+		defer a.operations.Close(t.Context())
+		desk := control.Peer{Role: control.Desktop}
+		cases := []struct {
+			peer  control.Peer
+			req   control.Request
+			limit int
+		}{
+			{desk, reqFor(a, "agent.wait"), 2},
+			{desk, reqFor(a, "state.wait", a.State().Sequence), 16},
+			{control.Peer{Role: control.CLI}, reqFor(a, "status.wait", a.State().Sequence), 16},
+			{desk, reqFor(a, "operation.get", start.ID, true), 6},
+		}
+		for range 2 {
+			ctx, cancel := context.WithCancel(t.Context())
+			for _, tc := range cases {
+				result := make(chan control.Response, tc.limit+1)
+				for range tc.limit {
+					go func() { result <- a.router.Handle(ctx, tc.peer, tc.req) }()
+				}
+				synctest.Wait()
+				if len(result) != 0 {
+					t.Errorf("%s rejected observers below limit", tc.req.Method)
+				}
+				go func() { result <- a.router.Handle(ctx, tc.peer, tc.req) }()
+				synctest.Wait()
+				select {
+				case resp := <-result:
+					if resp.Error == nil || resp.Error.Code != "busy" {
+						t.Errorf("%s excess observer got %v", tc.req.Method, resp.Error)
+					}
+				default:
+					t.Errorf("%s occupied a command slot", tc.req.Method)
+				}
+			}
+			for _, r := range []control.Request{reqFor(a, "agent.ping"), reqFor(a, "operation.get", start.ID, false)} {
+				if out := a.router.Handle(ctx, desk, r); out.Error != nil {
+					t.Error("observers prevented command", r.Method, out.Error)
+				}
+			}
+			cancel()
+			synctest.Wait()
+		}
+	})
+}
+
+func TestDesktopCannotSubmitOtherAgentPreflight(t *testing.T) {
+	a := testAgent(t, nil)
+	for _, args := range [][]any{{"tun"}, {"tun", "old-agent"}, {"proxy", "old-agent"}} {
+		response := ask(a, control.Desktop, reqFor(a, "network.start", args...))
+		if response.Error == nil || (args[0] == "tun" && response.Error.Code != "stale") || a.operations.Current().ID != "" {
+			t.Fatalf("mismatched preflight reached the session or gave the wrong error: %+v", response)
+		}
 	}
 }

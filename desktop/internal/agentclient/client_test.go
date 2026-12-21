@@ -77,6 +77,41 @@ func TestHandshakeChecksVersionAndInstanceBeforeBinding(t *testing.T) {
 	}
 }
 
+type canceledDialConn struct {
+	net.Conn
+	writes int
+}
+
+func (c *canceledDialConn) Write([]byte) (int, error) {
+	c.writes++
+	return 0, net.ErrClosed
+}
+
+func TestCanceledCallCannotSubmitBeforeOrDuringDial(t *testing.T) {
+	for _, cancelEarly := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(t.Context())
+		if cancelEarly {
+			cancel()
+		}
+		server, pipe := net.Pipe()
+		defer server.Close()
+		defer pipe.Close()
+		conn := &canceledDialConn{Conn: pipe}
+		dials := 0
+		c := Client{Dial: func(context.Context) (net.Conn, error) {
+			dials++
+			cancel()
+			return conn, nil
+		}}
+		req, _ := control.NewRequest("network.start", "proxy")
+		_, err := c.Request(ctx, req)
+		cancel()
+		if !errors.Is(err, context.Canceled) || conn.writes != 0 || (cancelEarly && dials != 0) {
+			t.Fatalf("canceled request reached transport: early=%t dials=%d writes=%d error=%v", cancelEarly, dials, conn.writes, err)
+		}
+	}
+}
+
 func TestHandshakeHonorsCallerDeadline(t *testing.T) {
 	server, conn := net.Pipe()
 	defer server.Close()

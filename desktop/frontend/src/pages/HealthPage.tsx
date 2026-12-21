@@ -556,10 +556,12 @@ export function HealthPage({
           })}
         </div>
         {engineRunning && (
-          <div className="health-lock-note">{text(
-            "聚合引擎运行期间保持网卡选择不变；仍可对当前选择执行体检。",
-            "Adapter selection is locked while aggregation is running; diagnostics can still run against the current selection.",
-          )}</div>
+          <div className="health-lock-note">{enginePhase === "waiting_network"
+            ? text("正在等待网卡就绪。要更改选择，请先在首页取消等待。", "Waiting for adapters. Cancel the wait on Home to change the selection.")
+            : text(
+              "聚合运行期间网卡选择已锁定，仍可对当前选择执行体检。",
+              "Adapter selection is locked while aggregation is running. You can still test the selected adapters.",
+            )}</div>
         )}
           </Panel>
 

@@ -1,5 +1,10 @@
 # HypoMux engine protocol v1
 
+The `engine.start` result includes `started_at`, the timestamp of the same
+session reported by `engine.telemetry`. This additive field lets clients
+preserve the session timer and history from the first successful start.
+When using an older Core that omits it, wait for the first telemetry sample.
+
 ## Experimental adaptive scheduling
 
 `engine.hello.scheduling_strategies` advertises `round-robin`, `weighted`,

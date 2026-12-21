@@ -227,6 +227,7 @@ export interface TunPreflightIssue {
 }
 
 export interface TunPreflightSnapshot {
+  confirmation_id?: string;
   ready: boolean;
   checked_at: string;
   selected_adapter_ids: string[] | null;
@@ -258,6 +259,7 @@ export interface TrafficPoint {
 }
 
 export interface AgentView {
+  agent_id?: string;
   sequence: number;
   snapshot: EngineSnapshot;
   history?: TrafficPoint[];
@@ -392,6 +394,7 @@ export type ConnectionListSnapshot = {
 export type ConfigMigrationStatus = {
   legacy_found: boolean;
   applied: boolean;
+  close_behavior_migrated?: boolean;
   legacy_path: string;
   backup_path?: string;
   message: string;

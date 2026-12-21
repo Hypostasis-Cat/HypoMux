@@ -76,13 +76,23 @@ func copyCheck(result CheckResult) CheckResult {
 }
 
 func (s *Service) Check() (CheckResult, error) {
+	return s.CheckContext(context.Background())
+}
+
+// CheckContext owns a single wait, never the shared Agent job. Even the
+// initiating client may disconnect while other callers await the same offer.
+func (s *Service) CheckContext(ctx context.Context) (CheckResult, error) {
+	if err := ctx.Err(); err != nil {
+		return CheckResult{}, err
+	}
 	s.mu.Lock()
 	key := s.currentChannel()
 	if s.closed || s.handedOff {
 		s.mu.Unlock()
 		return CheckResult{}, context.Canceled
 	}
-	if job := s.task; job != nil {
+	job := s.task
+	if job != nil {
 		if job.operation == "download" && job.channelKey == key && s.offer != nil {
 			result := copyCheck(CheckResult{CurrentVersion: CurrentVersion, Available: true, Release: s.offer.release})
 			s.mu.Unlock()
@@ -92,13 +102,22 @@ func (s *Service) Check() (CheckResult, error) {
 		if job.operation != "check" || job.channelKey != key {
 			return CheckResult{}, ErrBusy
 		}
-		<-job.done
+	} else {
+		job = s.beginLocked("check", key)
+		s.mu.Unlock()
+		go s.check(job)
+	}
+	select {
+	case <-ctx.Done():
+		return CheckResult{}, ctx.Err()
+	case <-job.done:
 		return copyCheck(job.result), job.err
 	}
-	job := s.beginLocked("check", key)
-	s.mu.Unlock()
-	defer s.finish(job)
+}
 
+func (s *Service) check(job *work) {
+	defer s.finish(job)
+	key := job.channelKey
 	job.result, job.err = s.checkVersion(job.ctx, CurrentVersion, key.name)
 	s.mu.Lock()
 	if err := context.Cause(job.ctx); err != nil {
@@ -109,7 +128,7 @@ func (s *Service) Check() (CheckResult, error) {
 	if job.err != nil {
 		s.mu.Unlock()
 		job.result = CheckResult{}
-		return job.result, job.err
+		return
 	}
 	s.offer = nil
 	if job.result.Available {
@@ -124,7 +143,6 @@ func (s *Service) Check() (CheckResult, error) {
 	}
 	s.mu.Unlock()
 	old.discard()
-	return copyCheck(job.result), nil
 }
 
 func (o offer) matches(other offer) bool {

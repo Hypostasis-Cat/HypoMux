@@ -130,17 +130,17 @@ func TestSettingsLoadFailureBlocksOverwrite(t *testing.T) {
 func TestSetAutostartRollsBackSystemStateWhenDiskCommitFails(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	service := New()
-	occupiedPath := filepath.Join(t.TempDir(), "settings.json")
-	if err := os.Mkdir(occupiedPath, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	service.path = occupiedPath
 	systemEnabled := false
 	var changes []bool
 	service.autostartEnabled = func() (bool, error) { return systemEnabled, nil }
 	service.setAutostart = func(enabled bool) error {
 		systemEnabled = enabled
 		changes = append(changes, enabled)
+		if enabled {
+			// Simulate a conflict appearing after the OS write but before
+			// publication of settings.json.
+			return os.Mkdir(service.ConfigPath(), 0o755)
+		}
 		return nil
 	}
 
@@ -152,6 +152,9 @@ func TestSetAutostartRollsBackSystemStateWhenDiskCommitFails(t *testing.T) {
 	}
 	if service.settings.Autostart {
 		t.Fatal("memory changed after compensated autostart failure")
+	}
+	if _, err := service.SetAutostart(true); err == nil || len(changes) != 2 {
+		t.Fatal("known disk conflict must be detected before another OS write")
 	}
 }
 

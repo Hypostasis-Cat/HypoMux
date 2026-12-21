@@ -27,35 +27,38 @@ type Host struct {
 // Agent owns one set of application services, regardless of how many clients
 // are connected. Construction must follow successful single-instance election.
 type Agent struct {
-	router         *Router
-	host           Host
-	Settings       *config.Store
-	Adapters       *services.AdapterService
-	Engine         *services.EngineService
-	Logs           *services.SupportLogStore
-	diagnostics    *services.DiagnosticsService
-	mtu            *services.MTUService
-	state          *observe.Store
-	schedulingMu   sync.Mutex
-	operations     *session.Manager
-	exitMu         sync.Mutex
-	updater        *update.Service
-	ruleSets       *app.RuleSets
-	requests       admission
-	draining       atomic.Bool
-	closing        atomic.Bool
-	quitSignal     chan struct{}
-	cancel         context.CancelFunc
-	workers        sync.WaitGroup
-	approvalMu     sync.Mutex
-	cancelApproval context.CancelFunc
-	linkIDs        sync.Map
+	router            *Router
+	host              Host
+	Settings          *config.Store
+	Adapters          *services.AdapterService
+	Engine            *services.EngineService
+	Logs              *services.SupportLogStore
+	diagnostics       *services.DiagnosticsService
+	mtu               *services.MTUService
+	state             *observe.Store
+	schedulingMu      sync.Mutex
+	operations        *session.Manager
+	exitMu            sync.Mutex
+	updater           *update.Service
+	ruleSets          *app.RuleSets
+	requests          admission
+	draining          atomic.Bool
+	closing           atomic.Bool
+	quitSignal        chan struct{}
+	cancel            context.CancelFunc
+	workers           sync.WaitGroup
+	approvalMu        sync.Mutex
+	cancelApproval    context.CancelFunc
+	linkIDs           sync.Map
+	waitingNetwork    atomic.Bool
+	repairRequests    chan struct{}
+	approvalInventory func() ([]services.AdapterView, error)
 }
 
 func New(host Host) (*Agent, error) {
 	settings := config.New()
 	if err := settings.StartupError(); err != nil {
-		return nil, fmt.Errorf("无法安全加载配置 %s，已保留原文件：%w", settings.StartupErrorPath(), err)
+		return newRepairAgent(host, settings), nil
 	}
 	adapters := services.NewAdapterService(settings)
 	if err := adapters.PinIdentities(); err != nil {
@@ -74,6 +77,7 @@ func New(host Host) (*Agent, error) {
 	a := &Agent{
 		router: NewRouter(), host: host, Settings: settings, Adapters: adapters, Engine: engine, Logs: logs,
 		diagnostics: d, mtu: mtu, state: observe.New(initial), cancel: cancel, quitSignal: make(chan struct{}),
+		approvalInventory: adapters.List,
 	}
 	a.operations = session.New(a.state.Refresh)
 	a.updater = update.New(settings.UpdateChannel, a.handoff)
@@ -120,7 +124,7 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 	forbidden := func() control.Response {
 		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("forbidden", "后台已停用外部控制")}
 	}
-	if disabled {
+	if disabled || a.RepairRequired() {
 		return forbidden()
 	}
 	out := a.router.Handle(ctx, p, r)
@@ -137,8 +141,14 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 // completes. Engine.Snapshot can still describe the previous runtime while
 // an operation waits for the lifecycle gate, including a superseding Stop.
 func (a *Agent) project(view observe.View) observe.View {
+	// The desktop receives the payload without the transport envelope. Sequence
+	// numbers are local to this Agent and may repeat after a reconnect.
+	view.AgentID = a.router.id
 	if a.draining.Load() {
 		view.Snapshot.Phase = "stopping"
+		return view
+	}
+	if a.RepairRequired() {
 		return view
 	}
 	op := a.operations.Current()
@@ -149,8 +159,16 @@ func (a *Agent) project(view observe.View) observe.View {
 		case "network.stop":
 			view.Snapshot.Phase = "stopping"
 		}
+	} else if a.waitingNetwork.Load() && view.Snapshot.Phase == "stopped" && !view.Snapshot.Stale && !view.Snapshot.CleanupPending {
+		view.Snapshot.Phase = "waiting_network"
 	}
 	return view
+}
+
+func (a *Agent) SetWaitingForNetwork(value bool) {
+	if a.waitingNetwork.Swap(value) != value {
+		a.state.Refresh()
+	}
 }
 
 func (a *Agent) State() observe.View { return a.project(a.state.Read()) }
@@ -167,7 +185,9 @@ func (a *Agent) registerControl() {
 	on := a.router.register
 	operators := []control.Role{control.Desktop, control.Launcher, control.CLI}
 	on("agent.show", zero(func() (any, error) { return nil, a.host.Show() }), control.Launcher)
-	on("agent.wait", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+	// Up to 44 waits (2 quit + 16 UI + 16 CLI + 6 operation + 4 update)
+	// on the 48-connection transport. Point reads do not use these slots.
+	on("agent.wait", boundedWait(2, func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		if err := params(r); err != nil {
 			return nil, err
 		}
@@ -179,12 +199,12 @@ func (a *Agent) registerControl() {
 		case <-time.After(12 * time.Second):
 			return false, nil
 		}
-	})
+	}))
 	on("agent.ping", get(func() bool { return true }), control.Launcher, control.Desktop)
 	on("agent.quit", get(func() bool { a.host.Quit(); return true }), control.Launcher, control.Desktop)
 	on("state.get", get(func() services.EngineSnapshot { return a.State().Snapshot }))
 	on("state.view", get(a.State))
-	on("state.wait", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+	on("state.wait", boundedWait(16, func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		var since uint64
 		if err := params(r, &since); err != nil {
 			return nil, err
@@ -192,14 +212,29 @@ func (a *Agent) registerControl() {
 		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		return a.project(a.state.Wait(wait, since)), nil
-	})
+	}))
 	on("network.start", a.network, operators...)
 	on("network.stop", a.network, operators...)
+	operationWaiters := make(chan struct{}, 6)
 	on("operation.get", func(ctx context.Context, p control.Peer, r control.Request) (any, error) {
 		var id string
 		var wait bool
 		if err := params(r, &id, &wait); err != nil {
 			return nil, err
+		}
+		if wait {
+			select {
+			case operationWaiters <- struct{}{}:
+				defer func() { <-operationWaiters }()
+			default:
+				// A completed result (including a lost acknowledgement)
+				// is still available without tying up another connection.
+				op, err := a.operations.Get(ctx, p.Role, id, false)
+				if err == nil && op.State == "running" {
+					return nil, control.Failure("busy", "等待操作已达上限，请稍后查询原操作")
+				}
+				return projectOperation(p.Role, op), err
+			}
 		}
 		op, err := a.operations.Get(ctx, p.Role, id, wait)
 		return projectOperation(p.Role, op), err
@@ -215,41 +250,57 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 	if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
 		return projectOperation(p.Role, prior), err
 	}
-	settings, revision := a.Settings.Read()
+	settings, revision := a.Settings.ObserveWithRevisions()
 	mode := settings.Mode
 	start := r.Method == "network.start"
+	var desktopPlan *services.ApprovedPlan
 	if start && p.Role == control.Desktop {
-		if err := params(r, &mode); err != nil {
+		var confirmation string
+		if len(r.Params) == 2 {
+			if err := params(r, &mode, &confirmation); err != nil {
+				return nil, err
+			}
+		} else if err := params(r, &mode); err != nil {
 			return nil, err
 		}
-		if mode != "proxy" && mode != "tun" {
+		if mode == "tun" {
+			plan, err := a.Engine.PreflightService().ConfirmedPlan(confirmation)
+			if err != nil {
+				return nil, control.Failure("stale", "TUN 预检与当前后台或配置不匹配，请重新预检")
+			}
+			desktopPlan = plan
+		} else if mode != "proxy" || len(r.Params) != 1 {
 			return nil, control.Failure("invalid", "不支持的聚合模式")
 		}
 	} else if err := params(r); err != nil {
 		return nil, err
 	}
-	submit := func() (control.Operation, error) {
+	submit := func(plan *services.ApprovedPlan) (control.Operation, error) {
 		if a.host.CancelBoot != nil {
 			a.host.CancelBoot()
 		}
-		var expected *config.Revisions
-		if external(p.Role) {
-			expected = &revision
-		}
-		return a.submit(p.Role, r, mode, expected)
+		return a.submit(p.Role, r, mode, plan)
 	}
 	if !external(p.Role) {
-		return a.localCommand(ctx, submit)
+		return a.localCommand(ctx, func() (control.Operation, error) { return submit(desktopPlan) })
 	}
 	message := "停止聚合，断开当前连接并还原网络设置"
 	if start {
-		message = fmt.Sprintf("按已保存设置启动 %s 聚合，使用 %d 张网卡", mode, len(settings.SelectedAdapterIDs))
+		message = "按已保存设置启动 TUN 聚合，接管系统路由"
+		if mode == "proxy" {
+			message = "启动本地代理，仅开放代理端口"
+			if settings.SystemProxyTakeover {
+				message = "启动代理并接管 Windows 系统代理"
+			}
+		}
 	}
-	op, err := a.withApproval(ctx, p, message, revision, mode, submit)
+	op, err := a.withApproval(ctx, p, message, revision, mode, start, func(plan services.ApprovedPlan) (control.Operation, error) {
+		return submit(&plan)
+	})
 	return projectOperation(p.Role, op), err
 }
 
-func (a *Agent) submit(role control.Role, r control.Request, mode string, expected *config.Revisions) (session.Operation, error) {
+func (a *Agent) submit(role control.Role, r control.Request, mode string, expected *services.ApprovedPlan) (session.Operation, error) {
 	return a.operations.Submit(role, r, func(ctx context.Context) (any, error) {
 		var snap services.EngineSnapshot
 		var err error
@@ -267,6 +318,9 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 			a.state.Publish(snap)
 		}
 		if err != nil {
+			if external(role) && !snap.CleanupPending {
+				return nil, operationFailure(err)
+			}
 			return nil, err
 		}
 		if external(role) {
@@ -279,6 +333,9 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 // Command is for the native tray and login startup only. They take the same
 // execution path and retain operation IDs, without relying on a WebView.
 func (a *Agent) Command(ctx context.Context, start bool, mode string) (services.EngineSnapshot, error) {
+	if a.RepairRequired() {
+		return a.State().Snapshot, control.Failure("repair", "配置只读，请先修复配置")
+	}
 	if err := ctx.Err(); err != nil {
 		return services.EngineSnapshot{}, err
 	}
@@ -304,12 +361,19 @@ func (a *Agent) Command(ctx context.Context, start bool, mode string) (services.
 }
 
 func (a *Agent) Close() error {
+	if a.RepairRequired() {
+		a.closing.Store(true)
+		return nil
+	}
 	return a.shutdown(false, a.Engine.Close)
 }
 
 // TryClose is used for a user-requested exit. Keep the native tray, UI and
 // control pipe available if restoring the network fails.
 func (a *Agent) TryClose() error {
+	if a.RepairRequired() {
+		return a.Close()
+	}
 	return a.shutdown(true, a.Engine.TryClose)
 }
 

@@ -26,7 +26,7 @@ func (s *EngineService) adaptersForEdit(ctx context.Context) ([]AdapterView, err
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	available, err := s.availableRuntimeAdapters()
+	available, err := s.scanForChange(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -81,12 +81,12 @@ func (s *EngineService) SaveScheduling(mode, strategy string, adapters []Adapter
 
 // ApplyStrategy is the narrow automation operation. It never accepts a link
 // list, weights, addresses or a new mode from an external process.
-func (s *EngineService) ApplyStrategy(ctx context.Context, strategy string, expected config.Revisions) error {
+func (s *EngineService) ApplyStrategy(ctx context.Context, strategy string, expected ApprovedPlan) error {
 	_, err := s.saveScheduling(ctx, "", strategy, nil, &expected)
 	return err
 }
 
-func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *config.Revisions) ([]AdapterView, error) {
+func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *ApprovedPlan) ([]AdapterView, error) {
 	strategy, err := config.NormalizeStrategy(strategy, false)
 	if err != nil {
 		return nil, err
@@ -102,31 +102,40 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	if err != nil {
 		return nil, err
 	}
+	current, rev := s.settings.Read()
 	if expected != nil {
-		cfg, rev := s.settings.Read()
-		if cfg.DisableExternalControl || rev.Automation != expected.Automation || rev.Network != expected.Network || rev.Scheduling != expected.Scheduling {
+		if current.DisableExternalControl || rev.Automation != expected.Automation || !rev.SamePlan(expected.Revisions, current.Mode) ||
+			!expected.Adapters.Matches(available) {
 			return nil, config.ErrPlanChanged
 		}
-		mode = cfg.Mode
-		adapters = available
+		mode = current.Mode
 	}
 	if mode != "proxy" && mode != "tun" {
 		return nil, fmt.Errorf("不支持的运行模式：%s", mode)
 	}
-	current := s.settings.Cached()
-	ids, weights, err := prepareSelection(current, adapters)
-	if err != nil {
-		return nil, err
-	}
-	persist := func() error {
-		_, err := s.settings.UpdateHomeStrategy(mode, weighted, ids, weights, strategy)
-		return err
+	var persist func() error
+	if expected != nil {
+		persist = func() error {
+			return s.settings.CommitApprovedStrategy(expected.Revisions, strategy)
+		}
+	} else {
+		ids, weights, err := prepareSelection(current, adapters)
+		if err != nil {
+			return nil, err
+		}
+		persist = func() error {
+			_, err := s.settings.UpdateHomeStrategy(mode, weighted, ids, weights, strategy)
+			return err
+		}
 	}
 	hello := s.client.Hello()
 	var status engineStatusResult
 	if hello.ProtocolVersion == 0 {
 		status.Engine.State = "stopped"
 	} else if err := s.client.Request(ctx, "engine.status", nil, &status); err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if status.Engine.State == "stopped" || status.Engine.State == "failed" {
@@ -153,14 +162,23 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	if (strategy == "adaptive-throughput" || strategy == "latency-first") && !slices.Contains(hello.SchedulingStrategies, strategy) {
 		return nil, fmt.Errorf("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
 	}
-	// Bind using freshly enumerated OS data, never addresses supplied by the UI.
-	selected, err := schedulingAdapters(adapters, available)
-	if err != nil {
-		return nil, err
-	}
 	s.mu.Lock()
 	bound := routing.Links(s.runtimeBindings)
+	selected := s.runtimePool // immutable copy of the last acknowledged scheduler pool
 	s.mu.Unlock()
+	if expected != nil {
+		// A strategy-only operation must preserve the live order and bindings.
+		// Refuse to silently add, remove or rebind a device during a rescan.
+		if len(selected) == 0 || !PinAdapterConsent(selected).Matches(poolMembers(available)) {
+			return nil, config.ErrPlanChanged
+		}
+	} else {
+		// Never accept an address supplied by the UI.
+		selected, err = schedulingAdapters(adapters, available)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if err := networkplan.ValidateLiveIdentities(bound, routing.Links(selected)); err != nil {
 		return nil, err
 	}
@@ -170,7 +188,9 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	if err != nil {
 		return nil, err
 	}
-	s.rememberAdditionalRuntimeBindings(selected)
+	if expected == nil {
+		s.rememberAdditionalRuntimeBindings(selected)
+	}
 	return s.settings.ApplyPreferences(available), nil
 }
 
@@ -181,7 +201,11 @@ func commitScheduling(ctx context.Context, request func(context.Context, string,
 	}
 	// Persistence failure leaves settings untouched; restore the exact runtime
 	// configuration, including bindings no longer enumerated by Windows.
-	if err := persist(); err != nil {
+	err := ctx.Err()
+	if err == nil {
+		err = persist()
+	}
+	if err != nil {
 		rollbackCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 		defer cancel()
 		var ignored json.RawMessage
@@ -214,6 +238,7 @@ func schedulingAdapters(requested, available []AdapterView) ([]AdapterView, erro
 		seen[adapter.ID] = true
 		adapter.Weight = requested.Weight
 		adapter.Selected = true
+		adapter.Allowed = true
 		selected = append(selected, adapter)
 	}
 	if len(selected) == 0 {

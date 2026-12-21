@@ -3,13 +3,15 @@
 package systemproxy
 
 import (
+	"crypto/rand"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
-	"time"
+	"strings"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/jsonobject"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -45,8 +47,10 @@ func enableSystemProxy(owner string, httpPort int, socksPort int) error {
 		return err
 	}
 	defer release()
-	if _, err := restoreSystemProxyDetailedLocked(""); err != nil {
+	if notice, err := restoreSystemProxyDetailedLocked(""); err != nil {
 		return fmt.Errorf("启用代理前恢复上次状态失败：%w", err)
+	} else if notice != "" {
+		return fmt.Errorf("已暂停接管，请先核对 Windows 代理设置：%s", notice)
 	}
 	key, err := registry.OpenKey(registry.CURRENT_USER, internetSettingsPath, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
@@ -67,7 +71,10 @@ func claimProxy(key proxyRegistryKey, owner string, httpPort, socksPort int, sav
 	if err != nil {
 		return fmt.Errorf("读取原系统代理设置失败：%w", err)
 	}
-	server := fmt.Sprintf("http=127.0.0.1:%d;https=127.0.0.1:%d;socks=127.0.0.1:%d", httpPort, httpPort, socksPort)
+	if !validProxyValues(original) {
+		return fmt.Errorf("系统代理原值无法安全还原，已暂停接管")
+	}
+	server := proxyServer(httpPort, socksPort)
 	snapshot := proxySnapshot{
 		Version: 2, Owner: owner, State: "prepared", OwnedServer: server, OwnedOverride: systemProxyBypass,
 		HasProxyEnable: original.HasEnable, ProxyEnable: original.Enable,
@@ -181,33 +188,64 @@ func restoreRegistry(snapshot proxySnapshot) (string, error) {
 // the registry for writing. Keep the original record for manual recovery.
 func decodeProxyMarker(data []byte) (proxySnapshot, error) {
 	var snapshot proxySnapshot
+	fields, err := proxyFields(data, "version", "state", "owned_server", "has_proxy_enable", "has_proxy_server",
+		"has_proxy_override", "proxy_enable", "proxy_server", "proxy_override")
+	if err != nil {
+		return snapshot, err
+	}
 	if err := json.Unmarshal(data, &snapshot); err != nil {
 		return snapshot, err
 	}
 	if snapshot.Version != 1 && snapshot.Version != 2 {
 		return snapshot, fmt.Errorf("无法确认旧版代理记录的所有权")
 	}
-	if snapshot.State == "restoring" {
-		if snapshot.RestoreFrom == nil {
-			return snapshot, fmt.Errorf("缺少代理恢复前的状态")
-		}
-	} else if snapshot.State != "prepared" && snapshot.State != "active" {
+	if snapshot.State != "prepared" && snapshot.State != "active" && snapshot.State != "restoring" {
 		return snapshot, fmt.Errorf("代理恢复记录状态无效")
 	}
-	if !hypoMuxProxyServerPattern.MatchString(snapshot.OwnedServer) {
+	var httpPort, httpsPort, socksPort int
+	if _, err := fmt.Sscanf(snapshot.OwnedServer, "http=127.0.0.1:%d;https=127.0.0.1:%d;socks=127.0.0.1:%d", &httpPort, &httpsPort, &socksPort); err != nil ||
+		httpPort < 1 || httpPort > 65535 || socksPort < 1 || socksPort > 65535 || snapshot.OwnedServer != proxyServer(httpPort, socksPort) {
 		return snapshot, fmt.Errorf("缺少有效的代理地址记录")
 	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return snapshot, err
+	original := proxyOriginalValues(snapshot)
+	if !validProxyValues(original) {
+		return snapshot, fmt.Errorf("代理恢复点原值无效")
 	}
-	for _, name := range []string{"has_proxy_enable", "has_proxy_server", "has_proxy_override", "proxy_enable", "proxy_server", "proxy_override"} {
-		raw := fields[name]
-		if len(raw) == 0 || string(raw) == "null" {
-			return snapshot, fmt.Errorf("代理恢复点缺少原值 %s", name)
+	if snapshot.State == "restoring" {
+		if _, err := proxyFields(fields["restore_from"], "has_enable", "enable", "has_server", "server", "has_override", "override"); err != nil {
+			return snapshot, fmt.Errorf("代理恢复前状态无效：%w", err)
 		}
+		from := snapshot.RestoreFrom
+		if from == nil || !validProxyValues(*from) || !proxyRestoreValuesMatch(*from, proxyOwnedValues(snapshot), original) {
+			return snapshot, fmt.Errorf("无法确认代理恢复前状态的所有权")
+		}
+	} else if snapshot.RestoreFrom != nil {
+		return snapshot, fmt.Errorf("代理恢复状态与进度不一致")
 	}
 	return snapshot, nil
+}
+
+func proxyServer(httpPort, socksPort int) string {
+	return fmt.Sprintf("http=127.0.0.1:%d;https=127.0.0.1:%d;socks=127.0.0.1:%d", httpPort, httpPort, socksPort)
+}
+
+func validProxyValues(v proxyRegistryValues) bool {
+	return v.Enable <= 1<<32-1 && (v.HasEnable || v.Enable == 0) &&
+		(v.HasServer || v.Server == "") && (v.HasOverride || v.Override == "") &&
+		!strings.ContainsRune(v.Server, 0) && !strings.ContainsRune(v.Override, 0)
+}
+
+func proxyFields(data []byte, required ...string) (map[string]json.RawMessage, error) {
+	fields, err := jsonobject.FoldedFields(data)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range required {
+		if len(fields[name]) == 0 || string(fields[name]) == "null" {
+			return nil, fmt.Errorf("代理恢复点缺少原值 %s", name)
+		}
+	}
+	return fields, nil
 }
 
 func saveProxySnapshot(snapshot proxySnapshot) error {
@@ -221,7 +259,7 @@ func saveProxySnapshot(snapshot proxySnapshot) error {
 var hypoMuxProxyServerPattern = regexp.MustCompile(`^http=127\.0\.0\.1:[0-9]{1,5};https=127\.0\.0\.1:[0-9]{1,5};socks=127\.0\.0\.1:[0-9]{1,5}$`)
 
 func recoverCorruptProxyMarker(parseErr error) (string, error) {
-	corruptPath := fmt.Sprintf("%s.corrupt-%d", proxyMarkerPath(), time.Now().Unix())
+	corruptPath := proxyMarkerPath() + ".corrupt-" + rand.Text()
 	if err := os.Rename(proxyMarkerPath(), corruptPath); err != nil {
 		return "", fmt.Errorf("代理恢复点损坏且无法隔离：%w（原始错误：%v）", err, parseErr)
 	}

@@ -78,14 +78,35 @@ type SteamCDNStatus struct {
 }
 
 func (s *EngineService) SteamCDNStatus(reset bool) (SteamCDNStatus, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if reset && s.logs != nil {
-		if status, err := s.configureSteamCDNLocked(nil, false); err == nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if !reset {
+		s.mu.Lock()
+		generation := s.runtimeGeneration
+		s.mu.Unlock()
+		status, err := s.configureSteamCDN(ctx, nil, false)
+		if !s.isCurrentGeneration(generation) {
+			return SteamCDNStatus{}, errStaleRuntimeSample
+		}
+		return status, err
+	}
+	if err := s.acquireLifecycle(ctx); err != nil {
+		return SteamCDNStatus{}, err
+	}
+	defer s.releaseLifecycle()
+	if s.logs != nil {
+		if status, err := s.steamForLog(ctx); err == nil {
 			s.logs.RecordEvent("steam_cdn", "before_reset", map[string]any{"status": status})
 		}
 	}
-	return s.configureSteamCDNLocked(nil, reset)
+	return s.configureSteamCDN(ctx, nil, true)
+}
+
+// A best-effort log entry must never consume the network cleanup budget.
+func (s *EngineService) steamForLog(parent context.Context) (SteamCDNStatus, error) {
+	ctx, cancel := context.WithTimeout(parent, 300*time.Millisecond)
+	defer cancel()
+	return s.configureSteamCDN(ctx, nil, false)
 }
 
 // Keep runtime changes and persistence serialized with lifecycle operations.
@@ -97,20 +118,20 @@ func (s *EngineService) SetSteamCDNEnabled(enabled bool) (config.Profile, error)
 		return config.Profile{}, err
 	}
 	defer s.releaseLifecycle()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	previous := s.settings.Cached().SteamCDNEnabled
+	previous := s.settings.Observation().SteamCDNEnabled
 	if s.logs != nil {
-		if status, e := s.configureSteamCDNLocked(nil, false); e == nil {
+		if status, e := s.steamForLog(ctx); e == nil {
 			s.logs.RecordEvent("steam_cdn", "before_toggle", map[string]any{"status": status, "next_enabled": enabled})
 		}
 	}
-	if _, err := s.configureSteamCDNLocked(&enabled, false); err != nil {
+	if _, err := s.configureSteamCDN(ctx, &enabled, false); err != nil {
 		return config.Profile{}, err
 	}
 	next, err := s.settings.SetSteamCDNEnabled(enabled)
 	if err != nil {
-		if _, restoreErr := s.configureSteamCDNLocked(&previous, false); restoreErr != nil {
+		rollback, stop := context.WithTimeout(context.Background(), 3*time.Second)
+		defer stop()
+		if _, restoreErr := s.configureSteamCDN(rollback, &previous, false); restoreErr != nil {
 			return config.Profile{}, errors.Join(err, fmt.Errorf("恢复 Steam 优选状态失败：%w", restoreErr))
 		}
 		return config.Profile{}, err
@@ -118,14 +139,14 @@ func (s *EngineService) SetSteamCDNEnabled(enabled bool) (config.Profile, error)
 	return next, nil
 }
 
-func (s *EngineService) configureSteamCDNLocked(enabled *bool, reset bool) (SteamCDNStatus, error) {
+func (s *EngineService) configureSteamCDN(ctx context.Context, enabled *bool, reset bool) (SteamCDNStatus, error) {
 	result := SteamCDNStatus{RuntimeState: "offline", Entries: []SteamCDNEntry{}}
 	hello := s.client.Hello()
 	if hello.ProtocolVersion == 0 {
 		return result, nil
 	}
 	result.CoreVersion, result.CoreCommit = hello.EngineVersion, hello.Commit
-	result.ConfiguredMode = s.settings.Cached().Mode
+	result.ConfiguredMode = s.settings.Observation().Mode
 	if !slices.Contains(hello.Capabilities, "steam_cdn.configure") {
 		result.RuntimeState = "unsupported"
 		if enabled != nil && *enabled {
@@ -133,8 +154,6 @@ func (s *EngineService) configureSteamCDNLocked(enabled *bool, reset bool) (Stea
 		}
 		return result, nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
 	params := map[string]any{"reset": reset}
 	if enabled != nil {
 		params["enabled"] = *enabled
@@ -143,7 +162,7 @@ func (s *EngineService) configureSteamCDNLocked(enabled *bool, reset bool) (Stea
 		return result, err
 	}
 	result.CoreVersion, result.CoreCommit = hello.EngineVersion, hello.Commit
-	result.ConfiguredMode = s.settings.Cached().Mode
+	result.ConfiguredMode = s.settings.Observation().Mode
 	result.Available = true
 	result.RuntimeState = "stopped"
 	if !result.StartedAt.IsZero() {

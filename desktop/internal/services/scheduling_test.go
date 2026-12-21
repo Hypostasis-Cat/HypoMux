@@ -12,6 +12,53 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
+func TestStrategyOnlyApprovalDoesNotRewriteInventory(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	cfg := config.New()
+	ids := []string{"offline", "second", "first"}
+	weights := map[string]int{"offline": 8, "second": 2}
+	if _, err := cfg.UpdateHomeStrategy("proxy", false, ids, weights, "round-robin"); err != nil {
+		t.Fatal(err)
+	}
+	inventory := cfg.ApplyPreferences([]AdapterView{
+		{ID: "first", Operational: true}, {ID: "second", Operational: true}, {ID: "unrelated", Operational: true},
+	})
+	s := &EngineService{settings: cfg, client: engineclient.New(), lifecycleGate: make(chan struct{}, 1),
+		runtimeAdapters: func() ([]AdapterView, error) { return inventory, nil }}
+	defer s.client.Close()
+	pinned := ApprovedPlan{Revisions: cfg.Revisions(), Adapters: PinAdapterConsent(inventory)}
+	if err := s.ApplyStrategy(t.Context(), "weighted", pinned); err != nil {
+		t.Fatal(err)
+	}
+	got := config.New().Cached()
+	if got.Strategy != "weighted" || !got.Weighted || !reflect.DeepEqual(got.SelectedAdapterIDs, ids) ||
+		!reflect.DeepEqual(got.AdapterWeights, weights) {
+		t.Fatalf("strategy edit changed link intent: %v %v", got.SelectedAdapterIDs, got.AdapterWeights)
+	}
+}
+
+func TestSchedulingCancellationAfterApplyCompensates(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	calls := 0
+	previous := json.RawMessage(`{"strategy":"round-robin"}`)
+	err := commitScheduling(ctx, func(step context.Context, _ string, data, dst any) error {
+		calls++
+		if calls == 1 {
+			*dst.(*json.RawMessage) = previous
+			cancel()
+			return nil
+		}
+		if step.Err() != nil || !reflect.DeepEqual(data, previous) {
+			t.Fatal("rollback did not retain an independent budget and previous state")
+		}
+		return nil
+	}, "weighted", func() error { t.Error("saved a canceled request"); return nil })
+	if !errors.Is(err, context.Canceled) || calls != 2 {
+		t.Fatalf("canceled apply was not compensated: calls=%d err=%v", calls, err)
+	}
+}
+
 func TestSchedulingCommitRollsBackOnlyFailedPersistence(t *testing.T) {
 	for _, stage := range []string{"success", "apply", "persist", "rollback"} {
 		t.Run(stage, func(t *testing.T) {

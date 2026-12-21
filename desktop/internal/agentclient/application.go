@@ -69,7 +69,27 @@ func (a Application) Get(ctx context.Context, id string, wait bool) (control.Ope
 	if err == nil {
 		err = json.Unmarshal(raw, &op)
 	}
+	if err == nil && !validOperation(op, id, wait) {
+		return control.Operation{}, errors.New("操作查询结果与请求不匹配或状态无效")
+	}
 	return op, err
+}
+
+func validOperation(op control.Operation, id string, terminal bool) bool {
+	if op.ID == "" || op.ID != id || op.Method == "" || op.Started.IsZero() {
+		return false
+	}
+	finished := op.Finished != nil && !op.Finished.IsZero()
+	switch op.State {
+	case "running":
+		return !terminal && op.Error == nil && op.Finished == nil && len(op.Result) == 0
+	case "succeeded":
+		return finished && op.Error == nil && len(op.Result) != 0 && string(op.Result) != "null"
+	case "failed", "canceled":
+		return finished && op.Error != nil && op.Error.Code != "" && len(op.Result) == 0
+	default:
+		return false
+	}
 }
 
 // Run submits once. If acknowledgement is lost, the only permissible
@@ -85,14 +105,14 @@ func (a Application) Run(ctx context.Context, req control.Request, wait bool) (c
 	if err == nil {
 		err = json.Unmarshal(raw, &op)
 	}
+	if err == nil && (!validOperation(op, req.ID, false) || op.Method != req.Method) {
+		err = errors.New("操作回执与请求不匹配或状态无效")
+	}
 	if err != nil {
 		op = control.Operation{ID: req.ID, Method: req.Method, State: "unknown"}
 		if ctx.Err() != nil {
 			return op, fmt.Errorf("操作 %s 结果待确认：%w", req.ID, err)
 		}
-	}
-	if op.ID != req.ID || op.Method != req.Method {
-		return control.Operation{}, errors.New("操作回执与请求不匹配")
 	}
 	if op.State == "unknown" || (wait && op.State == "running") {
 		result, getErr := a.Get(ctx, req.ID, wait)

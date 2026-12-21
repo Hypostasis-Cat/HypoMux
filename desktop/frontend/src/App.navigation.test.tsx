@@ -14,7 +14,7 @@ vi.mock("./platform/desktop", () => ({
 vi.mock("./platform/services", () => ({
   withServiceTimeout: <T,>(request: Promise<T>) => request,
   appServices: {
-    settings: { get: async () => ({ language: "en", weighted: false }) },
+    settings: { get: async () => ({ language: "en", weighted: false }), migrationStatus: async () => ({}) },
     adapters: { list: async () => [{
       id: "a", name: "Ethernet", description: "Wired", address: "192.0.2.1",
       selected: true, operational: true, weight: 1, kind: "ethernet",

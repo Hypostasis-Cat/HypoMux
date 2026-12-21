@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"testing"
 )
 
@@ -14,7 +15,7 @@ func TestTunPreflightUsesRememberedWFPCompatibilityMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	probedWFP := true
-	service.inspectPlatform = func(checkWFP bool) tunPlatformSnapshot {
+	service.inspectPlatform = func(_ context.Context, checkWFP bool) tunPlatformSnapshot {
 		probedWFP = checkWFP
 		return tunPlatformSnapshot{
 			PrivilegeBrokerAvailable: true,

@@ -308,6 +308,10 @@ func (s *Server) Endpoints() Endpoints {
 	return s.endpoints
 }
 
+// StartedAt is immutable for the lifetime of the registry. Returning the same
+// value as telemetry avoids computing a full snapshot just to acknowledge Start.
+func (s *Server) StartedAt() time.Time { return s.registry.startedAt }
+
 // UpdateDomainQuarantines applies a live quarantine change without restarting.
 func (s *Server) UpdateDomainQuarantines(update DomainQuarantineUpdate) {
 	s.health.updateDomainQuarantines(update)

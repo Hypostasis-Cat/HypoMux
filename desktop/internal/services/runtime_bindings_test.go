@@ -16,6 +16,12 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
 
+// Exercise the transaction synchronously with the simulated inventory.
+func (s *EngineService) refreshRuntimeBindings(ctx context.Context, actions runtimeBindingActions) error {
+	inventory, err := s.availableRuntimeAdapters()
+	return s.applyRuntimeBindings(ctx, actions, inventory, err)
+}
+
 func startTestRuntimeBindingMonitor(t *testing.T, service *EngineService) (tick, stop func()) {
 	t.Helper()
 	done, exited := make(chan struct{}), make(chan struct{})
@@ -402,6 +408,14 @@ func TestRuntimeBindingStopCancelsScanAndPreventsLateRestart(t *testing.T) {
 	}
 	tick()
 	service.cancelRuntimeBindingRefresh()
+	// Stop must be able to release listeners even while the Windows inventory
+	// call is stalled. The returning scan cannot act on its old generation.
+	select {
+	case service.lifecycleGate <- struct{}{}:
+		service.releaseLifecycle()
+	default:
+		t.Fatal("pending adapter scan blocked Stop")
+	}
 	releaseScan()
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

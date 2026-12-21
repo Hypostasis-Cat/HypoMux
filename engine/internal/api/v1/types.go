@@ -241,6 +241,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 
 type EngineStartResult struct {
 	State     engineRuntime.Snapshot `json:"state"`
+	StartedAt time.Time              `json:"started_at"`
 	Mode      string                 `json:"mode"`
 	Endpoints proxy.Endpoints        `json:"endpoints"`
 }

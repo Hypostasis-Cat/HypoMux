@@ -3,9 +3,54 @@ package observe
 import (
 	"context"
 	"errors"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+func TestSamplerTracksDemandWithoutMultiplyingReaders(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		s := New(EngineSnapshot{Phase: "stopped"})
+		var samples atomic.Int32
+		go s.Run(ctx, func() (EngineSnapshot, error) {
+			samples.Add(1)
+			return EngineSnapshot{Phase: "running", SampledAt: time.Now()}, nil
+		})
+		check := func(want int32) {
+			t.Helper()
+			synctest.Wait()
+			if got := samples.Load(); got != want {
+				t.Fatalf("samples=%d want %d", got, want)
+			}
+		}
+		check(1)
+		s.Read() // native tray reads should not enable foreground sampling
+		time.Sleep(time.Second)
+		check(1)
+		time.Sleep(time.Second)
+		check(2)
+		for i := 1; i <= 3; i++ {
+			for range 12 {
+				s.Wait(ctx, 0)
+			}
+			time.Sleep(time.Second)
+			check(2 + int32(i))
+		}
+		time.Sleep(time.Second)
+		check(5) // no fast ticks after the last subscription expires
+		time.Sleep(time.Second)
+		check(6)
+		history := s.Read().History
+		if len(history) != 6 || history[5].At.Sub(history[4].At) != 2*time.Second {
+			t.Fatal("lost background timeline continuity", history)
+		}
+		s.Refresh()
+		check(7) // lifecycle commits take priority over quiet periods
+	})
+}
 
 func TestLateSampleAndReadIsolation(t *testing.T) {
 	s := New(EngineSnapshot{})

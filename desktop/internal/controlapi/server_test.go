@@ -98,6 +98,48 @@ func TestCallAndCheckResponseIdentity(t *testing.T) {
 		t.Fatal("accepted a different agent")
 	}
 }
+func TestReplacementAgentCannotReturnOldResultOrClosingSignal(t *testing.T) {
+	for _, failed := range []bool{false, true} {
+		app := agentclient.Application{AgentID: "old", Client: testClient(t, func(_ context.Context, _ control.Peer, r control.Request) control.Response {
+			resp := control.Response{Version: control.Version, ID: r.ID, AgentID: "new"}
+			if failed {
+				resp.Error = control.Failure("closing", "other instance")
+			} else {
+				resp.Result = json.RawMessage("true")
+			}
+			return resp
+		})}
+		r, _ := control.NewRequest("agent.wait")
+		out, err := app.Invoke(t.Context(), r)
+		var detail *control.Error
+		if !errors.As(err, &detail) || detail.Code != "stale" || len(out) != 0 {
+			t.Errorf("replacement instance leaked a response %q %v", out, err)
+		}
+	}
+}
+
+func TestOperationQueryNeedsMatchingIdentityAndOutcome(t *testing.T) {
+	now := time.Now()
+	for _, result := range []control.Operation{
+		{ID: "mine", Method: "network.stop", State: "succeeded", Started: now, Finished: &now},
+		{ID: "mine", Method: "network.stop", State: "succeeded", Started: now, Result: json.RawMessage(`{"phase":"stopped"}`)},
+		{ID: "mine", Method: "network.stop", State: "succeeded", Started: now, Finished: &now, Result: json.RawMessage("null")},
+		{ID: "other", Method: "network.stop", State: "succeeded"},
+		{ID: "mine", Method: "network.stop", State: "failed"},
+		{ID: "mine", Method: "network.stop", State: "running"},
+		{ID: "mine", Method: "network.stop", State: "unknown"},
+		{ID: "mine", Method: "network.stop", State: "succeeded", Error: control.Failure("execution", "failed")},
+	} {
+		app := agentclient.Application{AgentID: "agent", Client: testClient(t, func(_ context.Context, _ control.Peer, r control.Request) control.Response {
+			raw, _ := json.Marshal(result)
+			return control.Response{ID: r.ID, AgentID: "agent", Version: control.Version, Result: raw}
+		})}
+		if _, err := app.Get(t.Context(), "mine", true); err == nil {
+			t.Errorf("accepted invalid terminal result %+v", result)
+		}
+	}
+}
+
 func TestDisconnectCancelsPendingApproval(t *testing.T) {
 	done := make(chan struct{})
 	entered := make(chan struct{})
@@ -141,7 +183,9 @@ func TestLostAcknowledgementLooksUpTheOriginalCommandOnce(t *testing.T) {
 			if len(r.Params) != 2 || string(r.Params[0]) != `"`+req.ID+`"` || string(r.Params[1]) != "true" {
 				t.Errorf("incorrect recovery %s", r.Params)
 			}
-			response.Result, _ = json.Marshal(control.Operation{ID: req.ID, Method: req.Method, State: "succeeded"})
+			now := time.Now()
+			response.Result, _ = json.Marshal(control.Operation{ID: req.ID, Method: req.Method, State: "succeeded",
+				Started: now, Finished: &now, Result: json.RawMessage(`{"phase":"running"}`)})
 		default:
 			t.Errorf("unexpected %s", r.Method)
 		}

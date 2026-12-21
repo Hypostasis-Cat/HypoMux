@@ -63,20 +63,13 @@ func (s *EngineService) restartForCompatibility(event compatibilityEvent, action
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
 	defer cancel()
-	if err := s.acquireLifecycle(ctx); err != nil {
-		return
-	}
-	defer s.releaseLifecycle()
-
 	cfg, revisions := s.settings.Read()
-	hotspotRevision := s.hotspotLifecycle.Revision()
 	s.mu.Lock()
 	candidate := s.compatibility
 	if s.runtimeGeneration != generation || s.recoveryIntent != intent || !s.runtimeBindingEnabled || s.closing || !candidate.accept(event, cfg) {
 		s.mu.Unlock()
 		return
 	}
-	session := s.hotspot
 	s.mu.Unlock()
 
 	// Do not spend a fallback or release a running TUN if the planned
@@ -85,12 +78,20 @@ func (s *EngineService) restartForCompatibility(event compatibilityEvent, action
 	if err == nil {
 		_, err = planForStart(cfg, available, true)
 	}
+	// OS enumeration and route discovery must not delay an interactive Stop.
+	// Check the session, saved plan and hotspot again when acquiring ownership.
+	if acquireErr := s.acquireLifecycle(ctx); acquireErr != nil {
+		return
+	}
+	defer s.releaseLifecycle()
 	if ctx.Err() != nil || !s.settings.Revisions().SamePlan(revisions, "tun") {
 		return
 	}
-	recovery := captureRecovery(session, hotspotRevision)
+	hotspotRevision := s.hotspotLifecycle.Revision()
 	s.mu.Lock()
-	if s.recoveryIntent != intent || s.runtimeGeneration != generation || !s.runtimeBindingEnabled || s.closing {
+	candidate = s.compatibility
+	if s.recoveryIntent != intent || s.runtimeGeneration != generation || !s.runtimeBindingEnabled || s.closing ||
+		s.transitionPhase != "" || s.runtimeBindingRecovery != nil || !candidate.accept(event, cfg) {
 		s.mu.Unlock()
 		return
 	}
@@ -101,7 +102,9 @@ func (s *EngineService) restartForCompatibility(event compatibilityEvent, action
 	}
 	candidate.cancel, candidate.notice = cancel, ""
 	s.compatibility = candidate
+	session := s.hotspot
 	s.mu.Unlock()
+	recovery := captureRecovery(session, hotspotRevision)
 
 	// Registry, disk, logging and Core calls must never hold the runtime lock.
 	category, label := "wfp_compatibility", "WFP"

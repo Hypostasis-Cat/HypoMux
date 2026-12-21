@@ -87,6 +87,12 @@ func TestCompatibilityRestartKeepsOwnedHotspotAndRespectsStop(t *testing.T) {
 				case "missing_exit":
 					return inventory[:1], nil
 				case "stop_during_scan":
+					select {
+					case s.lifecycleGate <- struct{}{}:
+						s.releaseLifecycle()
+					default:
+						t.Fatal("compatibility scan blocked a user stop")
+					}
 					s.cancelRuntimeBindingRefresh()
 				}
 				return inventory, nil

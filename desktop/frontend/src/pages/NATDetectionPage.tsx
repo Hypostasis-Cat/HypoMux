@@ -431,13 +431,16 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
         {engineBlocked && !running && (
           <div className="nat-engine-warning" role="status">
             <TriangleAlert size={17} />
-            <span>
+            {enginePhase === "waiting_network" ? <span>
+              <strong>{text("请先在首页取消等待", "Cancel the wait on Home first")}</strong>
+              <small>{text("网卡就绪后会自动启动聚合，可能影响 NAT 检测结果。", "Automatic startup when adapters are ready could affect NAT results.")}</small>
+            </span> : <span>
               <strong>{text("请先停止聚合再检测", "Stop aggregation before testing")}</strong>
               <small>{text(
                 "聚合会改变当前网络路径，无法保证结果属于所选物理网卡。停止后即可检测，现有配置不会被修改。",
                 "Aggregation changes the active network path, so the result cannot be attributed reliably to the selected physical adapter. Stop it to test; your configuration will not be changed.",
               )}</small>
-            </span>
+            </span>}
           </div>
         )}
         <div className="nat-control-fields">

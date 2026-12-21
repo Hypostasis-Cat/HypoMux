@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -182,6 +183,62 @@ func TestDownloadCallerDisconnectReleasesPipeWhileTransferContinues(t *testing.T
 	if id == "" || err != nil || calls.Load() != 1 || s.Progress().State != "ready" {
 		t.Fatal(id, err, calls.Load(), s.Progress())
 	}
+}
+
+func TestCheckReleasesDisconnectedWaitersButSharesTheVerifiedOffer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := New(nil, nil)
+		defer s.Close()
+		body, signature := signedManifestJSON(t, testManifest("65535.0.1", []byte("fixture")))
+		s.manifestPublicKey = testManifestPublicKey()
+		release := make(chan struct{})
+		var calls atomic.Int32
+		s.client = clientFor(func(req *http.Request) *http.Response {
+			if strings.HasSuffix(req.URL.Path, ".sig") {
+				return bytesResponse(req, http.StatusOK, signature)
+			}
+			calls.Add(1)
+			select {
+			case <-release:
+				return stringResponse(req, http.StatusOK, body)
+			case <-req.Context().Done():
+				return stringResponse(req, http.StatusRequestTimeout, "")
+			}
+		})
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		disconnected := make(chan error, 2)
+		for range 2 {
+			go func() { _, err := s.CheckContext(ctx); disconnected <- err }()
+			synctest.Wait()
+		}
+		remaining := make(chan error, 1)
+		go func() {
+			got, err := s.CheckContext(t.Context())
+			if err == nil && !got.Available {
+				err = errors.New("verified offer missing")
+			}
+			remaining <- err
+		}()
+		synctest.Wait()
+		cancel()
+		synctest.Wait()
+		if len(disconnected) != 2 || len(remaining) != 0 {
+			t.Fatal("closing the initiating UI failed to detach only its own waits")
+		}
+		for range 2 {
+			if err := <-disconnected; !errors.Is(err, context.Canceled) {
+				t.Fatal(err)
+			}
+		}
+		close(release)
+		if err := <-remaining; err != nil || calls.Load() != 2 {
+			t.Fatal("expected one check of each stable source", err, calls.Load())
+		}
+		if _, err := s.CheckContext(ctx); !errors.Is(err, context.Canceled) || calls.Load() != 2 {
+			t.Fatal("already disconnected caller started another check", err)
+		}
+	})
 }
 
 func TestChannelChangeCancelsOldWorkWithoutTryingAnotherMirror(t *testing.T) {

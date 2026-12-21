@@ -20,7 +20,7 @@ import (
 
 const tunPreflightPowerShellTimeout = 8 * time.Second
 
-func inspectTunPlatform(checkWFP bool) tunPlatformSnapshot {
+func inspectTunPlatform(ctx context.Context, checkWFP bool) tunPlatformSnapshot {
 	snapshot := tunPlatformSnapshot{
 		HostElevated:             windows.GetCurrentProcessToken().IsElevated(),
 		PrivilegeBrokerAvailable: engineclient.PrivilegedLaunchSupported(),
@@ -32,7 +32,7 @@ func inspectTunPlatform(checkWFP bool) tunPlatformSnapshot {
 	}
 	routes, routeErr := readNetworkRoutes()
 	snapshot.DefaultRouteAliases, snapshot.NetworkRisks = assessNetworkRoutes(routes)
-	_, extraRisks, extraError := inspectForeignNetworkState()
+	_, extraRisks, extraError := inspectForeignNetworkState(ctx)
 	snapshot.NetworkRisks = append(snapshot.NetworkRisks, extraRisks...)
 	if routeErr != nil {
 		snapshot.RouteScanError = routeErr.Error()
@@ -73,7 +73,7 @@ func probeWFPEngine() (bool, string) {
 // inspectForeignNetworkState collects all PowerShell-only network evidence in
 // one process. Starting Windows PowerShell dominated the read-only preflight;
 // the old implementation paid that cold-start cost twice on every check.
-func inspectForeignNetworkState() ([]string, []string, string) {
+func inspectForeignNetworkState(ctx context.Context) ([]string, []string, string) {
 	const script = `
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -120,7 +120,7 @@ try {
 }
 Write-InspectionSnapshot
 `
-	output, err := runPreflightPowerShell(script)
+	output, err := runPreflightPowerShell(ctx, script)
 	return decodeNetworkInspection(output, err)
 }
 
@@ -191,12 +191,15 @@ func decodeNetworkInspection(output []byte, inspectionErr error) ([]string, []st
 	return aliases, risks, strings.Join(errors, "；")
 }
 
-func runPreflightPowerShell(script string) ([]byte, error) {
+func runPreflightPowerShell(parent context.Context, script string) ([]byte, error) {
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
 	powerShell, err := resolveWindowsPowerShellExecutable()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), tunPreflightPowerShellTimeout)
+	ctx, cancel := context.WithTimeout(parent, tunPreflightPowerShellTimeout)
 	defer cancel()
 	command := exec.CommandContext(
 		ctx,
@@ -205,6 +208,9 @@ func runPreflightPowerShell(script string) ([]byte, error) {
 	)
 	configureBackgroundCommand(command)
 	output, err := command.Output()
+	if err := parent.Err(); err != nil {
+		return nil, err
+	}
 	if ctx.Err() != nil {
 		return output, fmt.Errorf("PowerShell 网络检查超过 %s：%w", tunPreflightPowerShellTimeout, ctx.Err())
 	}

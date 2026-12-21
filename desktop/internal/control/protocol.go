@@ -19,6 +19,7 @@ const (
 	// Logs and rule imports may be larger than a single control frame.
 	MaxMessage = 16 << 20
 	chunkSize  = 720 << 10
+	maxParams  = 16
 )
 
 type Role string
@@ -90,7 +91,7 @@ func (r Request) Validate() *Error {
 	if r.Version != Version {
 		return VersionError()
 	}
-	if r.ID == "" || len(r.ID) > 96 || r.Method == "" || len(r.Method) > 96 || len(r.AgentID) > 96 || len(r.Params) > 16 {
+	if r.ID == "" || len(r.ID) > 96 || r.Method == "" || len(r.Method) > 96 || len(r.AgentID) > 96 || len(r.Params) > maxParams {
 		return Failure("invalid", "无效的操作标识或参数")
 	}
 	return nil
@@ -190,19 +191,29 @@ func ReadMessage(r io.Reader, dst any) error {
 		if _, err := io.ReadFull(r, frame); err != nil {
 			return err
 		}
-		var part fragment
-		if err := json.Unmarshal(frame, &part); err != nil {
+		part, err := decodeEnvelope(frame, dst)
+		if err != nil {
 			return fmt.Errorf("invalid local frame: %w", err)
 		}
-		if part.Bytes == nil && i == 0 {
-			return json.Unmarshal(frame, dst)
+		if part == nil {
+			if i != 0 {
+				return errors.New("missing local continuation frame")
+			}
+			return nil
 		}
 		if len(part.Bytes) == 0 || len(part.Bytes) > chunkSize || len(data)+len(part.Bytes) > MaxMessage {
 			return ErrTooLarge
 		}
 		data = append(data, part.Bytes...)
 		if !part.More {
-			return json.Unmarshal(data, dst)
+			nested, err := decodeEnvelope(data, dst)
+			if err != nil {
+				return err
+			}
+			if nested != nil {
+				return errors.New("nested local fragments are not supported")
+			}
+			return nil
 		}
 	}
 	return ErrTooLarge

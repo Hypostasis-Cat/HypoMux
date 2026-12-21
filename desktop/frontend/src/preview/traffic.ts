@@ -48,11 +48,12 @@ export function createTraffic() {
   const created = Date.now();
   const params = new URLSearchParams(location.search);
   let failed = params.get("engine") === "failed";
+  let waiting = params.get("engine") === "waiting_network";
   const cause = params.get("cause");
   let binding: AgentView["snapshot"]["binding_refresh"] = params.get("engine") === "reconnecting"
     ? cause === "retry" || cause === "dns" || cause === "waiting" ? cause : "ipv6"
     : undefined;
-  const initial = !failed && !binding && params.get("engine") !== "stopped";
+  const initial = !waiting && !failed && !binding && params.get("engine") !== "stopped";
   let start = initial ? created - 1578000 : 0;
   let latest = created - 61000;
   let bytes = initial ? 18.6 * 1024 ** 3 : 0;
@@ -94,7 +95,7 @@ export function createTraffic() {
     const up = final?.upload_bps ?? 0;
     return { sequence: ++sequence, history: history.slice(), snapshot: {
       binding_refresh: binding,
-      phase: binding ? "starting" : failed ? "failed" : live ? "running" : "stopped",
+      phase: waiting ? "waiting_network" : binding ? "starting" : failed ? "failed" : live ? "running" : "stopped",
       cleanup_pending: failed && params.get("cleanup") === "pending",
       mode: settings.mode, strategy: settings.strategy, weighted: settings.weighted,
       active_proxy: activeProxy, started_at: start ? iso(start) : undefined, sampled_at: iso(now), core_connected: true, core_elevated: false,
@@ -110,6 +111,7 @@ export function createTraffic() {
   return {
     read, connections,
     setRunning(on: boolean) {
+      waiting = false;
       failed = false;
       binding = undefined;
       activeProxy = undefined;

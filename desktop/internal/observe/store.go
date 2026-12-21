@@ -16,6 +16,7 @@ type Point struct {
 }
 
 type View struct {
+	AgentID  string         `json:"agent_id,omitempty"`
 	Sequence uint64         `json:"sequence"`
 	Snapshot EngineSnapshot `json:"snapshot"`
 	History  []Point        `json:"history,omitempty"`
@@ -23,12 +24,23 @@ type View struct {
 
 const HistorySize = 60
 
+const (
+	foregroundInterval = time.Second
+	// The timeline treats gaps over 2.5s as missing observations. Keep
+	// history continuous across UI restarts while halving background RPCs.
+	backgroundTicks = 2
+	// A subscription is a sequence of one-shot long polls. Bridge the short
+	// gap between them without leaving a permanent registration on UI crash.
+	observerLease = 2 * foregroundInterval
+)
+
 type Store struct {
-	mu       sync.Mutex
-	revision uint64
-	view     View
-	changed  chan struct{}
-	wake     chan struct{}
+	mu            sync.Mutex
+	revision      uint64
+	view          View
+	changed       chan struct{}
+	wake          chan struct{}
+	observedUntil time.Time
 }
 
 func New(initial EngineSnapshot) *Store {
@@ -45,6 +57,7 @@ func (s *Store) Read() View {
 // without maintaining a per-client queue or losing operation results.
 func (s *Store) Wait(ctx context.Context, sequence uint64) View {
 	s.mu.Lock()
+	s.observedUntil = time.Now().Add(observerLease)
 	if s.view.Sequence != sequence {
 		v := s.view
 		s.mu.Unlock()
@@ -145,15 +158,27 @@ func (s *Store) sample(read func() (EngineSnapshot, error)) {
 }
 
 func (s *Store) Run(ctx context.Context, read func() (EngineSnapshot, error)) {
-	ticker := time.NewTicker(time.Second)
+	// Check demand on the fast clock. A new subscriber never triggers a
+	// second producer or a burst of RPCs, even when many clients reattach.
+	ticks := 0
+	ticker := time.NewTicker(foregroundInterval)
 	defer ticker.Stop()
+	s.sample(read)
 	for {
-		s.sample(read)
 		select {
 		case <-ctx.Done():
 			return
 		case <-s.wake:
-		case <-ticker.C:
+		case now := <-ticker.C:
+			ticks++
+			s.mu.Lock()
+			observed := now.Before(s.observedUntil)
+			s.mu.Unlock()
+			if !observed && ticks < backgroundTicks {
+				continue
+			}
 		}
+		ticks = 0
+		s.sample(read)
 	}
 }

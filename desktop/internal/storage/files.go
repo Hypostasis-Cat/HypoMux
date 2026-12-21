@@ -37,6 +37,12 @@ func WriteFile(path string, data []byte, permission os.FileMode) error {
 // WriteVerifiedFile rereads the flushed private file before making it visible.
 // Use this for settings and migration data that may be the only rollback copy.
 func WriteVerifiedFile(path string, data []byte, permission os.FileMode) error {
+	return WriteVerifiedFileIf(path, data, permission, nil)
+}
+
+// WriteVerifiedFileIf lets the single owner recheck the destination after
+// flushing the temporary file. A conflict leaves the destination intact.
+func WriteVerifiedFileIf(path string, data []byte, permission os.FileMode, check func() error) error {
 	return WriteFileWithRename(path, data, permission, func(temporary, final string) error {
 		actual, err := os.ReadFile(temporary)
 		if err != nil {
@@ -44,6 +50,11 @@ func WriteVerifiedFile(path string, data []byte, permission os.FileMode) error {
 		}
 		if !bytes.Equal(actual, data) {
 			return fmt.Errorf("read-back mismatch")
+		}
+		if check != nil {
+			if err := check(); err != nil {
+				return err
+			}
 		}
 		return replace(temporary, final)
 	})

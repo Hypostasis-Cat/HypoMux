@@ -21,8 +21,12 @@ func TestInstallerTransactionOrderAndLegacySafety(t *testing.T) {
 		t.Fatal("missing installer section")
 	}
 	section := script[start:end]
+	arm, stop := strings.Index(section, `StrCpy $HypoMuxSetupOperation "network-recovery"`), strings.Index(section, "Call StopCoreServiceForUpgrade")
+	if arm < 0 || stop <= arm || !strings.Contains(section[arm:stop], "Call RunSetupTransaction") {
+		t.Fatal("network recovery must be journaled before stopping the service")
+	}
 	previous := -1
-	for _, step := range []string{`Call EnsureWebViewRuntime`, `StrCpy $HypoMuxSetupOperation "begin"`, `Call CloseRunningHypoMux`, `Call StopCoreServiceForUpgrade`, `Call RecoverPreviousWailsInstallation`, `Call RecoverLegacyV22Network`, `Call RecoverWailsInstallations`, `Call StopCoreProcessesForUpgrade`, `StrCpy $HypoMuxSetupOperation "apply"`, `install-service --desktop`, `--core-service-self-test`, `!insertmacro HypoMuxWriteRegistration`, `StrCpy $HypoMuxSetupOperation "commit"`, `Call RemoveLegacyInstallations`, `Call RemovePreviousWailsInstallation`, `Call RemoveLegacyAutostartTask`, `Call RestoreAutostart`} {
+	for _, step := range []string{`Call EnsureWebViewRuntime`, `StrCpy $HypoMuxSetupOperation "begin"`, `Call CloseRunningHypoMux`, `StrCpy $HypoMuxSetupOperation "network-recovery"`, `Call StopCoreServiceForUpgrade`, `Call RecoverPreviousWailsInstallation`, `Call RecoverLegacyV22Network`, `Call RecoverWailsInstallations`, `Call StopCoreProcessesForUpgrade`, `StrCpy $HypoMuxSetupOperation "apply"`, `install-service --desktop`, `--core-service-self-test`, `!insertmacro HypoMuxWriteRegistration`, `StrCpy $HypoMuxSetupOperation "commit"`, `Call RemoveLegacyInstallations`, `Call RemovePreviousWailsInstallation`, `Call RemoveLegacyAutostartTask`} {
 		at := strings.Index(section, step)
 		if at <= previous {
 			t.Fatalf("unsafe/missing step %q at %d after %d", step, at, previous)
@@ -51,19 +55,20 @@ func TestInstallerMigratesRegisteredWailsInstallWhenDirectoryChanges(t *testing.
 	compareAt := strings.Index(script, `Call DetermineInstallPathChange`)
 	recoverAt := strings.Index(script, `Call RecoverPreviousWailsInstallation`)
 	copyAt := strings.Index(script, `StrCpy $HypoMuxSetupOperation "apply"`)
-	commitAt := strings.Index(script, `!insertmacro HypoMuxWriteRegistration`)
+	commitAt := strings.Index(script, `StrCpy $HypoMuxSetupOperation "commit"`)
 	removeAt := strings.Index(script, `Call RemovePreviousWailsInstallation`)
-	restoreAt := strings.Index(script, `Call RestoreAutostart`)
-	if captureAt < 0 || compareAt <= captureAt || recoverAt <= compareAt || copyAt <= recoverAt || commitAt <= copyAt || removeAt <= commitAt || restoreAt <= removeAt {
+	if strings.Contains(script, `WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run"`) {
+		t.Fatal("autostart must be verified as part of the native commit")
+	}
+	if captureAt < 0 || compareAt <= captureAt || recoverAt <= compareAt || copyAt <= recoverAt || commitAt <= copyAt || removeAt <= commitAt {
 		t.Fatalf(
-			"changed-directory migration order is unsafe: capture=%d compare=%d recover=%d copy=%d commit=%d remove=%d restore-autostart=%d",
+			"changed-directory migration order is unsafe: capture=%d compare=%d recover=%d copy=%d commit=%d remove=%d",
 			captureAt,
 			compareAt,
 			recoverAt,
 			copyAt,
 			commitAt,
 			removeAt,
-			restoreAt,
 		)
 	}
 	comparison, err := os.ReadFile("build/windows/nsis/compare-install-directories.ps1")
@@ -87,6 +92,31 @@ func TestInstallerMigratesRegisteredWailsInstallWhenDirectoryChanges(t *testing.
 	} {
 		if strings.Contains(script, unsafe) {
 			t.Fatalf("changed-directory migration recursively removes the previous path via %q", unsafe)
+		}
+	}
+}
+
+func TestUninstallRecoveryPrecedesRemoval(t *testing.T) {
+	b, err := os.ReadFile("build/windows/nsis/project.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := string(b)
+	if !strings.Contains(script, `--setup-transaction cancel-prepared`) {
+		t.Fatal("a blocked close must not stop another user's service during rollback")
+	}
+	_, section, ok := strings.Cut(script, `Section "uninstall"`)
+	if !ok {
+		t.Fatal("missing uninstall section")
+	}
+	for _, required := range []string{
+		`--setup-transaction close`, `Abort "$(RunningAppCloseFailed)"`, `Call un.RecoverNetwork`,
+		`Call un.RemoveLegacyAutostartTask`, `remove-service`, `Delete "$INSTDIR\hypomux-cli.exe"`,
+		`IfErrors unFilesFailed`, `!insertmacro wails.deleteUninstaller`,
+	} {
+		_, section, ok = strings.Cut(section, required)
+		if !ok {
+			t.Fatalf("missing or out of order: %s", required)
 		}
 	}
 }

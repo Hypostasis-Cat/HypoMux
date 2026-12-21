@@ -197,7 +197,11 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		})
 	}
 	if sample && s.blockedDomains != nil && settings.BlockedDomainBypass {
-		s.reconcileQuarantines(ctx, generation, quarantineToken, hello.Capabilities, telemetry)
+		if err := s.reconcileQuarantines(ctx, generation, quarantineToken, hello.Capabilities, telemetry); err != nil && snapshot.Reason == "" {
+			// Policy persistence is retried on the next sample. The traffic
+			// counters above remain valid and must not be marked as stale.
+			snapshot.Reason = "提示：域名隔离设置或记录同步失败，将自动重试。"
+		}
 	}
 	return snapshot, nil
 }

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -42,5 +43,29 @@ func TestInstallerMutexMatchesNSIS(t *testing.T) {
 	}
 	if !strings.Contains(string(raw), `t "`+Installer+`"`) {
 		t.Fatal("startup and installer use different mutex names")
+	}
+	for _, base := range []string{"$APPDATA", "$LOCALAPPDATA"} {
+		if !strings.Contains(string(raw), `IfFileExists "`+base+`\HypoMux\`+SetupMarker+`" recoverInterrupted`) {
+			t.Fatalf("setup does not reconcile a stale %s marker before reading registration", base)
+		}
+	}
+}
+
+func TestSetupMarkerSurvivesWithoutInstallerMutex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), SetupMarker)
+	if err := checkMarker(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkMarker(path); !errors.Is(err, ErrActive) {
+		t.Fatalf("pending installation allowed to start: %v", err)
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkMarker(path); err != nil {
+		t.Fatal(err)
 	}
 }

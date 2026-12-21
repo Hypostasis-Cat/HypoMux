@@ -36,7 +36,8 @@ func (s *Store) reload() error {
 			return fmt.Errorf("旧配置迁移未完成，原文件未修改；可修复下述配置，或备份并重命名此旧文件后使用默认设置启动：%w", migrationErr)
 		}
 		return s.commitProfileLocked(migrated, MigrationStatus{
-			LegacyFound: true, Applied: true, LegacyPath: legacyPath,
+			CloseBehaviorMigrated: true,
+			LegacyFound:           true, Applied: true, LegacyPath: legacyPath,
 			Message: "首次启动已迁移旧版网络配置与分流规则，原文件保持不变",
 		})
 	}
@@ -47,7 +48,7 @@ func (s *Store) reload() error {
 	if err != nil {
 		return err
 	}
-	var status MigrationStatus
+	status := MigrationStatus{CloseBehaviorMigrated: disk.CloseBehaviorMigrated}
 	if record := disk.Rollback; record != nil {
 		status.Applied = true
 		status.Message = "已迁移旧版配置，可回滚至迁移前的设置"
@@ -67,9 +68,7 @@ func (s *Store) reload() error {
 			return errors.New("无法识别迁移前备份位置")
 		}
 	}
-	if disk.Format == "" {
-		s.unversionedDigest = profileDigest(data)
-	}
+	s.diskDigest, s.unversioned = profileDigest(data), disk.Format == ""
 	s.settings, s.revisions, s.migration = disk.Profile, disk.Revisions, status
 	s.manualRevision, s.subscriptionRevision = disk.Revisions.Routing, disk.Revisions.Routing
 	return nil
@@ -92,12 +91,22 @@ func decodeProfile(data []byte) (profileFile, error) {
 	if err != nil {
 		return profileFile{}, fmt.Errorf("设置文件无效：%w", err)
 	}
+	if err := validateProfileFields(storedFields); err != nil {
+		return profileFile{}, fmt.Errorf("设置文件无效：%w", err)
+	}
 	// Earlier releases wrote the same flat fields without an envelope.
 	// Reject incomplete and future format markers before applying defaults.
 	_, hasFormat := storedFields["profile_format"]
 	_, hasVersion := storedFields["profile_version"]
 	if (hasFormat || hasVersion) && (disk.Format != profileFormat || disk.Version != profileVersion) {
 		return profileFile{}, fmt.Errorf("不支持的设置文件格式或版本：%q / %d", disk.Format, disk.Version)
+	}
+	// Early v1 profiles did not record the notice. A defaults rollback was
+	// used on first-launch migration. A manual import can also have no prior
+	// file, so current writers explicitly persist false in that case.
+	_, hasCloseNotice := storedFields["close_behavior_migrated"]
+	if !hasFormat || (!hasCloseNotice && disk.Rollback != nil && disk.Rollback.Backup == "defaults") {
+		disk.CloseBehaviorMigrated = true
 	}
 	// The option was introduced after proxy mode already took ownership by
 	// default. Preserve that behaviour for settings files written by older
@@ -180,4 +189,42 @@ func decodeProfile(data []byte) (profileFile, error) {
 	}
 	disk.Profile = loaded
 	return disk, nil
+}
+
+func validateProfileFields(fields map[string]json.RawMessage) error {
+	for _, name := range []string{"disable_external_control", "system_proxy_takeover", "autostart",
+		"auto_start_engine", "auto_connect_wifi", "close_to_tray", "strict_route", "force_tun_connectivity_bypass"} {
+		if string(fields[name]) == "null" {
+			return fmt.Errorf("字段 %s 不能为空", name)
+		}
+	}
+	for _, name := range []string{"revisions", "legacy_rollback", "wfp_compatibility_state", "adapter_weights"} {
+		raw := fields[name]
+		if raw == nil || (string(raw) == "null" && name != "revisions") {
+			continue
+		}
+		nested, err := jsonobject.Fields(raw)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		for key, value := range nested {
+			if string(value) == "null" && (name == "revisions" || name == "adapter_weights") {
+				return fmt.Errorf("%s.%s 不能为空", name, key)
+			}
+		}
+	}
+	// Rule.UnmarshalJSON already checks each manual rule. Subscriptions use
+	// plain structs, so reject duplicate keys before normalizing them too.
+	if raw := fields["rule_sets"]; raw != nil {
+		var sets []json.RawMessage
+		if err := json.Unmarshal(raw, &sets); err != nil {
+			return err
+		}
+		for i, set := range sets {
+			if _, err := jsonobject.Fields(set); err != nil {
+				return fmt.Errorf("rule_sets[%d]: %w", i, err)
+			}
+		}
+	}
+	return nil
 }

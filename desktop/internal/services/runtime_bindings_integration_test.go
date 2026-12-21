@@ -201,8 +201,26 @@ func startLoopbackProxy(t *testing.T, available *[]AdapterView) (*EngineService,
 	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	settings := config.New()
+	s := NewEngineService(settings, NewAdapterService(settings))
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	t.Cleanup(cancel)
+	t.Cleanup(s.Shutdown)
+	ConfigureLoopbackProxyForTest(t, s, available)
+	if _, err := s.StartContext(ctx, "proxy"); err != nil {
+		t.Fatal(err)
+	}
+	return s, ctx
+}
+
+// Share the loopback fixture with external-package Agent integration tests.
+// Only the test build can substitute an inventory for the live OS scan.
+func ConfigureLoopbackProxyForTest(t *testing.T, s *EngineService, available *[]AdapterView) {
+	t.Helper()
+	ensureRuntimeBindingTestCore(t)
+	settings := s.settings
 	next := settings.Get()
 	next.Mode, next.SystemProxyTakeover = "proxy", false
+	next.SelectedAdapterIDs = nil
 	var reservations []net.Listener
 	for range 2 {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
@@ -225,20 +243,12 @@ func startLoopbackProxy(t *testing.T, available *[]AdapterView) (*EngineService,
 	if _, err := settings.UpdateFields(next.Settings, []string{"http_port", "socks_port", "dns_policy", "system_proxy_takeover"}); err != nil {
 		t.Fatal(err)
 	}
-	s := NewEngineService(settings, NewAdapterService(settings))
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-	t.Cleanup(cancel)
-	t.Cleanup(s.Shutdown)
 	s.runtimeAdapters = func() ([]AdapterView, error) {
 		return settings.ApplyPreferences(*available), nil
 	}
 	for _, listener := range reservations {
 		_ = listener.Close()
 	}
-	if _, err := s.StartContext(ctx, "proxy"); err != nil {
-		t.Fatal(err)
-	}
-	return s, ctx
 }
 
 // The caller holds the lifecycle gate while replacing the OS inventory fixture.
@@ -259,7 +269,15 @@ func newRuntimeBindingLoopbackService(t *testing.T, available *[]AdapterView) (*
 		t.Helper()
 		held = false
 		s.releaseLifecycle()
-		s.scheduleRuntimeBindingRefresh()
+		// The inventory scan intentionally runs without the lifecycle gate.
+		// Wait for this scan and its transaction before editing the fixture.
+		if done := s.scheduleRuntimeBindingRefresh(); done != nil {
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
 		if err := s.acquireLifecycle(ctx); err != nil {
 			t.Fatal(err)
 		}

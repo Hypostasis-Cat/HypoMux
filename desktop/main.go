@@ -61,7 +61,11 @@ func main() {
 	}
 	silent := hasArgument(os.Args[1:], "--silent")
 	background := hasArgument(os.Args[1:], "--background")
-	if err := runAgent(silent, background); err != nil {
+	err := runAgent(silent, background)
+	for errors.Is(err, errRetryProfile) {
+		err = runAgent(false, false)
+	}
+	if err != nil {
 		log.Print(err)
 		if !silent && !background {
 			platform.ShowErrorMessage("HypoMux", err.Error())
@@ -121,13 +125,26 @@ func runAgent(silent, background bool) error {
 			quitRequests <- struct{}{}
 		}
 	}
-	var waiting atomic.Bool
-	cancelStartup := func() { cancelBoot(); waiting.Store(false) }
+	var a *agent.Agent
+	cancelStartup := func() {
+		cancelBoot()
+		if a != nil {
+			a.SetWaitingForNetwork(false)
+		}
+	}
 	show := func() error { return agentclient.LaunchSibling("hypomux-ui.exe", "--from-agent") }
-	a, err := agent.New(agent.Host{Show: show, Quit: quit, CancelBoot: cancelStartup, Approve: tray.Approve})
+	a, err = agent.New(agent.Host{Show: show, Quit: quit, CancelBoot: cancelStartup, Approve: tray.Approve})
 	if err != nil {
 		return err
 	}
+	if a.RepairRequired() {
+		return runProfileRepair(ctx, exit, listener, a, quitRequests, !silent && !background)
+	}
+	settings := a.Settings.Get()
+	autoStart := shouldAutoStartAcceleration(silent, settings, a.State().Snapshot)
+	// Publish before accepting commands. A Stop arriving during startup must
+	// never be followed by a late "waiting" state from the boot worker.
+	a.SetWaitingForNetwork(autoStart)
 	server := controlapi.Server{Listener: listener, Handler: a, Identify: controlapi.Identify}
 	fatal := make(chan error, 2)
 	serverDone := make(chan struct{})
@@ -135,15 +152,8 @@ func runAgent(silent, background bool) error {
 	go func() {
 		fatal <- tray.Run(ctx, tray.Actions{
 			Current: func() tray.Status {
-				snapshot := a.State().Snapshot
-				phase := snapshot.Phase
-				if snapshot.Stale {
-					phase = "unknown"
-				}
-				if waiting.Load() {
-					phase = "waiting_network"
-				}
-				return tray.Status{Phase: phase, Mode: snapshot.Mode, CleanupPending: snapshot.CleanupPending, English: a.Settings.Cached().Language == "en"}
+				prefs := a.Settings.Observation()
+				return tray.FromView(a.State(), prefs.SystemProxyTakeover, prefs.Language == "en")
 			},
 			Show: func() {
 				if err := show(); err != nil {
@@ -152,7 +162,7 @@ func runAgent(silent, background bool) error {
 			},
 			Command: func(start bool) {
 				cancelStartup()
-				if _, err := a.Command(ctx, start, a.Settings.Cached().Mode); err != nil {
+				if _, err := a.Command(ctx, start, a.Settings.Observation().Mode); err != nil {
 					platform.ShowErrorMessage("HypoMux", err.Error())
 				}
 			},
@@ -160,22 +170,31 @@ func runAgent(silent, background bool) error {
 			EndSession: endSession,
 		})
 	}()
-	settings := a.Settings.Get()
-	if shouldAutoStartAcceleration(silent, settings) {
-		waiting.Store(true)
+	if autoStart {
 		go func() {
-			defer waiting.Store(false)
+			defer a.SetWaitingForNetwork(false)
 			wait, stop := context.WithTimeout(boot, autoStartAdapterWaitTimeout)
 			defer stop()
 			wifi := startup.NewWiFiConnector()
 			err := runAutoStartAcceleration(wait, settings, func(ctx context.Context) error {
 				return waitForSelectedAdapters(ctx, settings.SelectedAdapterIDs, autoStartAdapterPollInterval, a.Adapters.List,
 					func(ctx context.Context) error {
-						return prepareBootWiFi(ctx, settings, a.Settings.Get(), wifi.TryConnect)
+						return prepareBootWiFi(ctx, settings.Settings, a.Settings.Current(), wifi.TryConnect)
 					})
 			}, func(mode string) (services.EngineSnapshot, error) {
+				// A preference may have changed during the final OS enumeration,
+				// including a scan that immediately found all adapters.
+				if !loginInputsMatch(settings.Settings, a.Settings.Current()) {
+					return services.EngineSnapshot{}, context.Canceled
+				}
 				return a.Command(boot, true, mode)
-			}, func(phase, mode string) { waiting.Store(phase == "waiting_network") })
+			}, func(phase, _ string) {
+				// The Agent projects the accepted start over the wait. Clearing
+				// before Command accepts it would briefly advertise an idle UI.
+				if phase != "starting" {
+					a.SetWaitingForNetwork(false)
+				}
+			})
 			if err != nil && !errors.Is(err, context.Canceled) {
 				a.Logs.RecordEvent("auto_start", "failed", map[string]any{"reason": err.Error()})
 			}
@@ -248,8 +267,14 @@ func runCoreServiceSelfTest(ctx context.Context) error {
 	return nil
 }
 
-func shouldAutoStartAcceleration(startSilent bool, settings config.Profile) bool {
-	return startSilent && settings.Autostart && settings.AutoStartEngine
+func shouldAutoStartAcceleration(startSilent bool, settings config.Profile, state services.EngineSnapshot) bool {
+	if !startSilent || !settings.Autostart || !settings.AutoStartEngine ||
+		state.Phase != "stopped" || state.CleanupPending || state.Stale {
+		return false
+	}
+	// A startup recovery notice means Windows settings were edited or the
+	// journal couldn't establish ownership. Leave takeover to a manual start.
+	return settings.Mode != "proxy" || !settings.SystemProxyTakeover || state.Reason == ""
 }
 
 const (
@@ -289,9 +314,18 @@ func runAutoStartAcceleration(
 
 // Re-read preferences while waiting: disabling startup or changing its inputs
 // cancels this boot attempt instead of starting an obsolete configuration.
-func prepareBootWiFi(ctx context.Context, expected, current config.Profile, connect func(context.Context, []string) error) error {
-	if !shouldAutoStartAcceleration(true, current) || current.Mode != expected.Mode || !slices.Equal(current.SelectedAdapterIDs, expected.SelectedAdapterIDs) {
+func loginInputsMatch(expected, current config.Settings) bool {
+	return current.Autostart && current.AutoStartEngine && current.Mode == expected.Mode &&
+		(current.Mode != "proxy" || current.SystemProxyTakeover == expected.SystemProxyTakeover) &&
+		slices.Equal(current.SelectedAdapterIDs, expected.SelectedAdapterIDs)
+}
+
+func prepareBootWiFi(ctx context.Context, expected, current config.Settings, connect func(context.Context, []string) error) error {
+	if !loginInputsMatch(expected, current) {
 		return context.Canceled
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if !current.AutoConnectWiFi {
 		return nil

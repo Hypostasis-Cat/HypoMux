@@ -9,10 +9,13 @@ import (
 func (s *EngineService) acquireLifecycle(ctx context.Context) error {
 	select {
 	case s.lifecycleGate <- struct{}{}:
-		return nil
+		if ctx.Err() == nil {
+			return nil
+		}
+		s.releaseLifecycle()
 	case <-ctx.Done():
-		return fmt.Errorf("等待 Core 生命周期操作超时：%w", ctx.Err())
 	}
+	return fmt.Errorf("等待 Core 生命周期操作已取消或超时：%w", ctx.Err())
 }
 
 func (s *EngineService) releaseLifecycle() {
@@ -56,7 +59,10 @@ func (s *EngineService) acquireIdle(ctx context.Context) (func(), error) {
 	release := s.releaseLifecycle
 	s.mu.Lock()
 	closing := s.closing
-	active := s.runtimeBindingEnabled || s.runtimeBindingRecovery != nil || s.recovery.pending != ""
+	// A slow TUN inspection lends its gate to Stop. It does not make the
+	// network available for an MTU, NAT, WFP or profile replacement job.
+	active := s.runtimeBindingEnabled || s.runtimeBindingRecovery != nil || s.recovery.pending != "" ||
+		s.transitionPhase != "" || s.preflightCancel != nil
 	s.mu.Unlock()
 	if closing {
 		release()

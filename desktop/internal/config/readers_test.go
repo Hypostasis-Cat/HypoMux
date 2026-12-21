@@ -36,11 +36,6 @@ func TestPreferenceReadsDoNotWaitForAutostartOrExposeUncommittedState(t *testing
 				},
 			}
 			s := Open(t.TempDir(), hooks)
-			if failWrite {
-				if err := os.Mkdir(s.ConfigPath(), 0700); err != nil {
-					t.Fatal(err)
-				}
-			}
 			before, version := s.Read()
 			done := make(chan error, 1)
 			go func() { _, err := s.SetAutostart(true); done <- err }()
@@ -48,6 +43,12 @@ func TestPreferenceReadsDoNotWaitForAutostartOrExposeUncommittedState(t *testing
 			case <-started:
 			case <-time.After(3 * time.Second):
 				t.Fatal("writer did not reach callback")
+			}
+			// Inject after the disk precheck so compensation is exercised.
+			if failWrite {
+				if err := os.Mkdir(s.ConfigPath(), 0700); err != nil {
+					t.Fatal(err)
+				}
 			}
 			read := make(chan bool, 1)
 			go func() {

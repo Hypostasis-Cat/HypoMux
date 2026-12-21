@@ -217,16 +217,20 @@ func (f *steamHTTPFramer) feed(data []byte, header func([]byte) (int64, bool, bo
 	return true
 }
 func (s *Server) newSteamObserver(session *connection) *steamHTTPObserver {
-	if session.cdnKey.port != "80" || !s.cdn.active() {
-		return nil
-	}
 	c := s.cdn
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if session.cdnGeneration != c.generation || c.observers >= 64 {
+	if session.cdnKey.port != "80" || c == nil {
 		return nil
 	}
+	c.mu.Lock()
+	if !c.enabled || c.ctx.Err() != nil || session.cdnGeneration != c.generation || c.observers >= 64 {
+		c.mu.Unlock()
+		return nil
+	}
+	// Reserve a slot in this generation before releasing the CDN lock.
+	// Closing an observer takes its own lock first, then the CDN lock.
+	ctx := c.ctx
 	c.observers++
+	c.mu.Unlock()
 	o := &steamHTTPObserver{s: s, session: session, idleFrom: time.Now()}
 	for _, a := range s.scheduler.snapshot().Adapters {
 		if a.Name == session.cdnKey.adapter {
@@ -234,26 +238,19 @@ func (s *Server) newSteamObserver(session *connection) *steamHTTPObserver {
 			break
 		}
 	}
-	o.timer = time.AfterFunc(5*time.Second, o.expire)
-	o.mu.Lock()
-	o.stopContext = context.AfterFunc(c.ctx, o.closeAfterContext)
-	o.mu.Unlock()
+	o.watch(ctx)
 	return o
 }
 
-// closeAfterContext bridges context cancellation to close. context.AfterFunc
-// invokes its function synchronously in the registering goroutine when the
-// context is already done, and newSteamObserver registers while holding
-// o.mu and cdn.mu — both of which close re-acquires non-reentrantly — so a
-// synchronous call would deadlock the engine's stop path. Detaching into a
-// goroutine keeps registration safe in that race; in the normal case the
-// AfterFunc goroutine merely spawns the closer one hop later.
-func (o *steamHTTPObserver) closeAfterContext() {
-	if o == nil {
-		return
-	}
-	go o.close()
+func (o *steamHTTPObserver) watch(ctx context.Context) {
+	// Even for an already cancelled context, AfterFunc runs close in its
+	// own goroutine. Publish both handles before either callback can run.
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	o.timer = time.AfterFunc(5*time.Second, o.expire)
+	o.stopContext = context.AfterFunc(ctx, o.close)
 }
+
 func (o *steamHTTPObserver) expire() {
 	o.mu.Lock()
 	defer o.mu.Unlock()

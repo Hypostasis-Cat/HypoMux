@@ -729,6 +729,9 @@ func TestServerStartsStopsAndReportsProxyTelemetry(t *testing.T) {
 		t.Fatalf("start event = %#v", messages[1])
 	}
 	telemetry := resultObject(t, messages[2])
+	if at, ok := start["started_at"].(string); !ok || at == "" || at != telemetry["started_at"] {
+		t.Fatalf("start time differs from telemetry: %v, %v", start["started_at"], telemetry["started_at"])
+	}
 	if _, ok := telemetry["adapters"].([]any); !ok {
 		t.Fatalf("telemetry adapters = %#v", telemetry["adapters"])
 	}

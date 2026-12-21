@@ -15,10 +15,11 @@ const (
 // Revisions never come from desktop request fields, even on a full migration.
 type profileFile struct {
 	Profile
-	Format    string          `json:"profile_format"`
-	Version   int             `json:"profile_version"`
-	Revisions Revisions       `json:"revisions"`
-	Rollback  *legacyRollback `json:"legacy_rollback,omitempty"`
+	Format                string          `json:"profile_format"`
+	Version               int             `json:"profile_version"`
+	Revisions             Revisions       `json:"revisions"`
+	Rollback              *legacyRollback `json:"legacy_rollback,omitempty"`
+	CloseBehaviorMigrated bool            `json:"close_behavior_migrated"`
 }
 
 type Revisions struct {
@@ -96,12 +97,23 @@ var ErrPlanChanged = errors.New("启动期间网络配置已更改，请按最�
 // CommitStart commits a new mode only once startup has succeeded. Other domains are merged
 // from the current record under the same lock that validates the read set.
 func (s *Store) CommitStart(expected Revisions, mode string) error {
+	return s.commitStart(expected, mode, false)
+}
+
+// An external operation can lose its authorization while waiting for a
+// concurrent settings commit. Recheck it at the same point as the plan.
+func (s *Store) CommitApprovedStart(expected Revisions, mode string) error {
+	return s.commitStart(expected, mode, true)
+}
+
+func (s *Store) commitStart(expected Revisions, mode string, external bool) error {
 	if mode != "proxy" && mode != "tun" {
 		return errors.New("无效的启动模式")
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	if !s.revisions.SamePlan(expected, mode) {
+	if !s.revisions.SamePlan(expected, mode) || (external &&
+		(s.settings.DisableExternalControl || expected.Automation != s.revisions.Automation || s.settings.Mode != mode)) {
 		return ErrPlanChanged
 	}
 	if s.settings.Mode == mode {

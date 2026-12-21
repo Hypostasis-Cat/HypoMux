@@ -33,6 +33,7 @@ type registryBackup struct {
 	Security string
 }
 type systemState struct {
+	Autostart   *autostartChange `json:",omitempty"`
 	Service     *mgr.Config
 	Running     bool
 	Recovery    []mgr.RecoveryAction
@@ -337,19 +338,7 @@ func (p windowsPlatform) Snapshot(root string) (json.RawMessage, error) {
 			return nil, e
 		}
 	}
-	hive := registry.CURRENT_USER
-	prefix := "HKCU\\"
-	if p.machine {
-		hive = registry.LOCAL_MACHINE
-		prefix = "HKLM\\"
-	}
-	keys := []string{}
-	for _, name := range uninstallNames {
-		keys = append(keys, uninstallBase+name)
-	}
-	if p.machine {
-		keys = append(keys, `SOFTWARE\HypoMux\CoreServicePolicy`)
-	}
+	hive, prefix, keys := p.registryKeys()
 	for i, path := range keys {
 		b := registryBackup{Key: prefix + path, File: fmt.Sprintf("registry-%d.reg", i)}
 		k, e := registry.OpenKey(hive, path, registry.READ|registry.WOW64_64KEY)
@@ -424,49 +413,18 @@ func (p windowsPlatform) Quiesce() error {
 	return errors.New("Core did not stop; files and recovery backups retained")
 }
 func (p windowsPlatform) Restore(root string, b json.RawMessage) error {
-	var state systemState
-	if e := json.Unmarshal(b, &state); e != nil {
-		return e
+	state, err := p.recoveryState(root, b)
+	if err != nil {
+		return err
 	}
-	// Check export integrity before importing privileged registry data.
+	if state.Autostart != nil {
+		if err := state.Autostart.restore(); err != nil {
+			return fmt.Errorf("restore HypoMux login command: %w", err)
+		}
+	}
+	hive, _, keys := p.registryKeys()
 	for i, k := range state.Registry {
-		if k.File != fmt.Sprintf("registry-%d.reg", i) {
-			return errors.New("invalid registry backup")
-		}
-		if k.Exists {
-			h, e := hashFile(filepath.Join(root, k.File))
-			if e != nil || h != k.Hash {
-				return errors.New("registry backup damaged")
-			}
-		}
-	}
-	for _, k := range state.Registry {
-		// The journal lives in an administrator-only directory, but constrain the
-		// key set as well so a malformed record cannot delete unrelated settings.
-		valid := false
-		prefixExpected := "HKCU\\"
-		if p.machine {
-			prefixExpected = "HKLM\\"
-		}
-		for _, n := range uninstallNames {
-			if k.Key == prefixExpected+uninstallBase+n {
-				valid = true
-			}
-		}
-		if k.Key == `HKLM\SOFTWARE\HypoMux\CoreServicePolicy` && p.machine {
-			valid = true
-		}
-		if !valid {
-			return errors.New("unexpected recovery registry key")
-		}
-		prefix, path, ok := strings.Cut(k.Key, "\\")
-		if !ok {
-			return errors.New("invalid registry key")
-		}
-		hive := registry.CURRENT_USER
-		if prefix == "HKLM" {
-			hive = registry.LOCAL_MACHINE
-		}
+		path := keys[i]
 		existing, e := registry.OpenKey(hive, path, registry.READ|registry.WOW64_64KEY)
 		if e == nil {
 			existing.Close()
@@ -537,7 +495,7 @@ func (p windowsPlatform) Restore(root string, b json.RawMessage) error {
 	if e = s.UpdateConfig(config); e != nil {
 		return e
 	}
-	if e = s.SetRecoveryActions(state.Recovery, state.ResetPeriod); e != nil {
+	if e = restoreServiceActions(s, state); e != nil {
 		return e
 	}
 	if state.Running {

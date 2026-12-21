@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -55,7 +56,7 @@ func TestPreflightEnvironmentAllowsStartButInvalidSourcesStillBlock(t *testing.T
 		}
 	}
 	platform.DefaultRouteAliases = []string{"Clash"}
-	s.inspectPlatform = func(bool) tunPlatformSnapshot { return platform }
+	s.inspectPlatform = func(context.Context, bool) tunPlatformSnapshot { return platform }
 	snapshot, _ = s.Preflight([]string{"ethernet"})
 	if !snapshot.Ready || !hasTunIssue(snapshot, "foreign_tun") {
 		t.Fatal("route overlap should be visible without vetoing startup")

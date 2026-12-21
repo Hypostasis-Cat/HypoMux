@@ -79,7 +79,9 @@ func TestLegacyMigrationRollbackRestoresNewSettings(t *testing.T) {
 	if _, err := service.MigrateLegacy(nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateFields(Settings{DisableExternalControl: true}, []string{"disable_external_control"}); err != nil {
+	if _, err := service.UpdateFields(Settings{DisableExternalControl: true, CloseToTray: false, Language: "en",
+		HideVirtualAdapters: false, UpdateChannel: "preview", AutoConnectWiFi: true},
+		[]string{"disable_external_control", "close_to_tray", "language", "hide_virtual_adapters", "update_channel", "auto_connect_wifi"}); err != nil {
 		t.Fatal(err)
 	}
 	service = New()
@@ -92,6 +94,9 @@ func TestLegacyMigrationRollbackRestoresNewSettings(t *testing.T) {
 	}
 	if restored.SOCKSPort != 14080 || restored.HTTPPort != 14081 || !restored.DisableExternalControl {
 		t.Fatalf("rollback did not restore current settings: %#v", restored)
+	}
+	if restored.CloseToTray || restored.Language != "en" || restored.HideVirtualAdapters || restored.UpdateChannel != "preview" || !restored.AutoConnectWiFi {
+		t.Fatal("migration rollback overwrote unrelated preferences saved after the import")
 	}
 	if New().MigrationStatus().Applied {
 		t.Fatal("rollback was offered again after restart")
@@ -163,6 +168,94 @@ func TestAutomaticMigrationPersistsEvenWithDefaultValues(t *testing.T) {
 	}
 	if New().MigrationStatus().Applied {
 		t.Fatal("metadata-only rollback was not persisted")
+	}
+}
+
+func TestManualNetworkImportPreservesClosePreferenceAndNotice(t *testing.T) {
+	for _, test := range []struct {
+		name, existing, legacy string
+		keepRunning, notice    bool
+	}{
+		{"no previous file", "", `{"close_to_tray":false,"http_port":12345}`, true, false},
+		{"keep background", `{"profile_format":"hypomux-profile","profile_version":1,"close_to_tray":true}`, `{"close_to_tray":false,"http_port":12345}`, true, false},
+		{"stop on close", `{"profile_format":"hypomux-profile","profile_version":1,"close_to_tray":false}`, `{"close_to_tray":true,"http_port":12345}`, false, false},
+		{"upgraded profile", `{"close_to_tray":false}`, `{"http_port":12345}`, false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			home, dir := t.TempDir(), t.TempDir()
+			t.Setenv("USERPROFILE", home)
+			t.Setenv("HOME", home)
+			if test.existing != "" {
+				if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(test.existing), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s := Open(dir, Autostart{})
+			check := func(port int, applied bool) {
+				t.Helper()
+				current, status := s.Cached(), s.MigrationStatus()
+				if s.StartupError() != nil || current.HTTPPort != port || current.CloseToTray != test.keepRunning ||
+					status.Applied != applied || status.CloseBehaviorMigrated != test.notice {
+					t.Fatal(s.StartupError(), current.HTTPPort, current.CloseToTray, status)
+				}
+			}
+			check(Defaults().HTTPPort, false)
+			// Introduce the legacy file after startup so this is a manual import.
+			legacy, err := legacyConfigPath()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(legacy, []byte(test.legacy), 0600); err != nil {
+				t.Fatal(err)
+			}
+			rev := s.Revisions().Preferences
+			if _, err := s.MigrateLegacy(nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			check(12345, true)
+			if s.Revisions().Preferences != rev {
+				t.Fatal("manual network import changed UI preferences")
+			}
+			s = Open(dir, Autostart{})
+			check(12345, true)
+			if _, err := s.RollbackLegacyMigration(nil, nil); err != nil {
+				t.Fatal(err)
+			}
+			check(Defaults().HTTPPort, false)
+			s = Open(dir, Autostart{})
+			check(Defaults().HTTPPort, false)
+		})
+	}
+}
+
+func TestFirstLaunchMigrationRetainsLegacyCloseBehavior(t *testing.T) {
+	home, dir := t.TempDir(), t.TempDir()
+	t.Setenv("USERPROFILE", home)
+	t.Setenv("HOME", home)
+	legacy := filepath.Join(home, ".hypomux", "config.json")
+	if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(legacy, []byte(`{"close_to_tray":false}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		s := Open(dir, Autostart{})
+		if s.StartupError() != nil || s.Cached().CloseToTray || !s.MigrationStatus().CloseBehaviorMigrated {
+			t.Fatal("first launch did not retain the old preference and notice", s.StartupError())
+		}
+	}
+	// A v1 file written before explicit notice metadata was introduced.
+	early := `{"profile_format":"hypomux-profile","profile_version":1,"close_to_tray":false,"legacy_rollback":{"backup":"defaults"}}`
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(early), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s := Open(dir, Autostart{})
+	if s.StartupError() != nil || s.Cached().CloseToTray || !s.MigrationStatus().CloseBehaviorMigrated {
+		t.Fatal("earlier automatic upgrade lost its notice", s.StartupError())
 	}
 }
 

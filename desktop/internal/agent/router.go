@@ -17,6 +17,27 @@ import (
 )
 
 type call func(context.Context, control.Peer, control.Request) (any, error)
+
+// Long polls get separate budgets so a slow UI cannot displace CLI observers
+// or consume the transport slots needed to submit a Stop.
+func boundedWait(limit int, run call) call {
+	return make(waitBudget, limit).wrap(run)
+}
+
+type waitBudget chan struct{}
+
+func (slots waitBudget) wrap(run call) call {
+	return func(ctx context.Context, peer control.Peer, req control.Request) (any, error) {
+		select {
+		case slots <- struct{}{}:
+			defer func() { <-slots }()
+			return run(ctx, peer, req)
+		default:
+			return nil, control.Failure("busy", "等待请求已达上限，请稍后重试")
+		}
+	}
+}
+
 type route struct {
 	run   call
 	roles []control.Role
@@ -79,7 +100,7 @@ func (r *Router) Handle(ctx context.Context, p control.Peer, req control.Request
 		if !errors.As(err, &out.Error) {
 			code := "execution"
 			switch {
-			case errors.Is(err, config.ErrRoutingChanged), errors.Is(err, config.ErrPlanChanged), errors.Is(err, update.ErrStale):
+			case errors.Is(err, config.ErrRoutingChanged), errors.Is(err, config.ErrPlanChanged), errors.Is(err, config.ErrProfileChanged), errors.Is(err, update.ErrStale):
 				code = "stale"
 			case errors.Is(err, update.ErrBusy):
 				code = "busy"

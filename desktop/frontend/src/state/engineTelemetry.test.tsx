@@ -4,7 +4,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useEngineState } from "./useEngineState";
 import { publishProxyPreferences } from "./systemProxyTakeover";
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), start: vi.fn(), stop: vi.fn(), preflight: vi.fn(), latest: vi.fn(), polls: [] as Array<() => Promise<void>> }));
+const mocks = vi.hoisted(() => ({
+  agentID: "first", settings: vi.fn(), snapshot: vi.fn(), start: vi.fn(), stop: vi.fn(),
+  preflight: vi.fn(), latest: vi.fn(), polls: [] as Array<() => Promise<void>>,
+}));
 vi.mock("../platform/runtime", () => ({ isDesktopRuntime: () => true }));
 vi.mock("../platform/serialPoll", () => ({ startSerialPoll: (task: () => Promise<void>) => { mocks.polls.push(task); return () => {}; } }));
 vi.mock("../platform/services", async importOriginal => ({
@@ -14,11 +17,11 @@ vi.mock("../platform/services", async importOriginal => ({
       snapshot: mocks.snapshot,
       start: mocks.start,
       stop: mocks.stop,
-      view: async () => ({ sequence: 1, snapshot: await mocks.snapshot() }),
-      wait: async () => ({ sequence: 2, snapshot: await mocks.snapshot() }),
+      view: async () => ({ agent_id: mocks.agentID, sequence: 1, snapshot: await mocks.snapshot() }),
+      wait: async () => ({ agent_id: mocks.agentID, sequence: 2, snapshot: await mocks.snapshot() }),
     },
     adapters: { list: async () => [{ id: "a", name: "Ethernet", selected: true, weight: 1 }] },
-    settings: { get: async () => ({ weighted: false, system_proxy_takeover: false, socks_port: 10800, http_port: 10801 }) },
+    settings: { get: mocks.settings },
     routing: { listProcesses: async () => [] },
     tun: { preflight: mocks.preflight },
     diagnostics: { latest: mocks.latest },
@@ -31,6 +34,8 @@ const snapshot = {
 };
 beforeEach(() => {
   vi.clearAllMocks(); mocks.polls = [];
+  mocks.agentID = "first";
+  mocks.settings.mockResolvedValue({ weighted: false, system_proxy_takeover: false, socks_port: 10800, http_port: 10801 });
   mocks.snapshot.mockResolvedValue(snapshot);
   mocks.latest.mockResolvedValue({ results: [] });
 });
@@ -66,6 +71,79 @@ it("reports the committed proxy until stopped, then shows the new saved preferen
   await act(async () => { await result.current.refreshTelemetry(); });
   expect(result.current.ports).toEqual({ http: 8120, socks: 8121 });
   expect(result.current.systemProxyTakeover).toBe(true);
+});
+
+it("keeps live scheduling when a settings read from before a CLI change arrives late", async () => {
+  let finish!: (value: object) => void;
+  mocks.settings.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  mocks.snapshot.mockResolvedValue({ ...snapshot, mode: "tun", weighted: true, strategy: "weighted" });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.strategy).toBe("weighted"));
+  await act(async () => {
+    finish({ mode: "proxy", weighted: false, strategy: "round-robin", http_port: 8081, socks_port: 8080 });
+  });
+  expect(result.current.mode).toBe("tun");
+  expect(result.current.strategy).toBe("weighted");
+  expect(result.current.weighted).toBe(true);
+  expect(result.current.ports.http).toBe(8081);
+});
+
+it("refreshes saved settings once on Agent replacement without replaying commands", async () => {
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "stopped" });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  mocks.agentID = "replacement";
+  mocks.settings.mockResolvedValue({ weighted: false, http_port: 9101, socks_port: 9100, system_proxy_takeover: true });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.ports).toEqual({ http: 9101, socks: 9100 });
+  expect(result.current.systemProxyTakeover).toBe(true);
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(mocks.stop).not.toHaveBeenCalled();
+});
+
+it("recovers saved ports after a failed first connection without waiting for another restart", async () => {
+  mocks.snapshot.mockRejectedValueOnce(new Error("not connected"));
+  mocks.settings.mockRejectedValueOnce(new Error("not connected"));
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.telemetryError).toBe("not connected"));
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "stopped" });
+  mocks.settings.mockResolvedValue({ weighted: false, http_port: 9301, socks_port: 9300, system_proxy_takeover: false });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.ports).toEqual({ http: 9301, socks: 9300 });
+  expect(result.current.systemProxyTakeover).toBe(false);
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+  expect(mocks.start).not.toHaveBeenCalled();
+});
+
+it("retries a failed inventory load on the slow poll, without retrying on every sample", async () => {
+  mocks.settings.mockRejectedValueOnce(new Error("inventory unavailable"));
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  mocks.settings.mockResolvedValue({ weighted: false, http_port: 9041, socks_port: 9040 });
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.settings).toHaveBeenCalledTimes(1);
+  await act(async () => { await mocks.polls[1](); });
+  expect(result.current.ports).toEqual({ http: 9041, socks: 9040 });
+  await act(async () => { await mocks.polls[1](); });
+  expect(mocks.settings).toHaveBeenCalledTimes(2);
+});
+
+it("keeps the saved startup mode if an outdated idle sample arrives later", async () => {
+  mocks.settings.mockResolvedValue({ mode: "proxy", weighted: true, strategy: "weighted" });
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "stopped", mode: "tun", weighted: false, stale: true });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.mode).toBe("proxy");
+  expect(result.current.strategy).toBe("weighted");
+  expect(result.current.telemetryError).not.toBe("");
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "stopped", mode: "tun", weighted: false });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.mode).toBe("tun");
+  expect(result.current.strategy).toBe("round-robin");
 });
 
 it("marks failed polls unavailable and restores live data after retry", async () => {
@@ -126,6 +204,38 @@ it("does not submit a cancelled start if preflight returns late", async () => {
   expect(result.current.phase).toBe("stopped");
   expect(mocks.start).not.toHaveBeenCalled();
   expect(mocks.stop).not.toHaveBeenCalled();
+});
+
+it("submits the exact TUN check the user confirmed, and never starts without one", async () => {
+  const stopped = { ...snapshot, phase: "stopped", mode: "tun" };
+  mocks.snapshot.mockResolvedValue(stopped);
+  const check = { ready: true, issues: [{ level: "warning" }] };
+  mocks.preflight.mockResolvedValueOnce(check).mockResolvedValueOnce({ ...check, confirmation_id: "checked" });
+  mocks.start.mockResolvedValue(stopped);
+  const confirm = vi.fn(async () => true);
+  const error = vi.fn();
+  const { result } = renderHook(() => useEngineState(error, confirm));
+  await waitFor(() => expect(result.current.mode).toBe("tun"));
+  await act(async () => result.current.toggleEngine());
+  expect(mocks.start).not.toHaveBeenCalled();
+  expect(error).toHaveBeenCalled();
+  await act(async () => result.current.toggleEngine());
+  expect(mocks.start).toHaveBeenCalledExactlyOnceWith("tun", "checked");
+});
+
+it("cancels a login wait via Stop without submitting another start or preflight", async () => {
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "waiting_network", mode: "tun" });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.phase).toBe("waiting_network"));
+  expect(result.current.transitioning).toBe(true);
+  const stopped = { ...snapshot, phase: "stopped", mode: "tun" };
+  mocks.snapshot.mockResolvedValue(stopped);
+  mocks.stop.mockResolvedValue(stopped);
+  await act(async () => result.current.toggleEngine());
+  expect(result.current.phase).toBe("stopped");
+  expect(mocks.stop).toHaveBeenCalledOnce();
+  expect(mocks.preflight).not.toHaveBeenCalled();
+  expect(mocks.start).not.toHaveBeenCalled();
 });
 
 it("sends Stop for an accepted start and ignores the superseded start's response", async () => {

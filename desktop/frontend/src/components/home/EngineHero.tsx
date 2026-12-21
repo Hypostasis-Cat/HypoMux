@@ -56,6 +56,7 @@ const bindingMessages = {
 } as const;
 
 const stateNames = {
+  waiting_network: ["等待网络", "Waiting for network"],
   stopped: ["未启动", "Stopped"], starting: ["正在连接", "Connecting"],
   running: ["运行中", "Running"], degraded: ["部分链路异常", "Degraded"],
   failed: ["连接失败", "Connection failed"], stopping: ["正在停止", "Stopping"],
@@ -70,10 +71,12 @@ export function EngineHero(props: Controls) {
   const [showHistory, setShowHistory] = useState(true);
   const panel = useId();
   const live = phase === "running" || phase === "degraded";
-  const starting = phase === "starting";
+  const waiting = phase === "waiting_network";
+  const starting = waiting || phase === "starting";
   const retry = phase === "failed" && props.cleanupPending;
   const recovery = starting && props.bindingRefresh && bindingMessages[props.bindingRefresh]?.[en ? 1 : 0];
-  const action = recovery ? (en ? "Cancel reconnection" : "取消重连") : starting ? (en ? "Cancel start" : "取消启动") : phase === "stopping" ? (en ? "Stopping" : "正在停止")
+  const action = waiting ? (en ? "Cancel wait" : "取消等待")
+    : recovery ? (en ? "Cancel reconnection" : "取消重连") : starting ? (en ? "Cancel start" : "取消启动") : phase === "stopping" ? (en ? "Stopping" : "正在停止")
     : retry ? (en ? "Retry network cleanup" : "重试恢复网络设置")
     : live ? (en ? "Stop network service" : "停止网络服务") : (en ? "Start network service" : "启动网络服务");
   const disabled = phase === "stopping" || (!live && !starting && !retry && (!selectedCount || stale || transitioning));
@@ -157,6 +160,7 @@ export function EngineHero(props: Controls) {
               {retry ? <ShieldAlert className="recovery-symbol" size={32} aria-hidden="true" /> : <NetworkStack links={links} />}
               <h2 key={retry ? "recovery" : ready} aria-live="polite">
                 {retry ? (en ? "Restore network settings before starting." : "请先恢复网络设置，再启动聚合") :
+                  waiting ? (en ? "Aggregation will start when the selected links are ready." : "所选网卡就绪后将自动启动聚合。") :
                   recovery || (starting ? (en ? "Connecting selected links…" : "正在接入所选链路…") :
                   phase === "stopping" ? (en ? "Stopping aggregation…" : "正在停止聚合…") : ready)}
               </h2>

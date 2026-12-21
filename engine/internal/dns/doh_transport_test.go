@@ -53,7 +53,9 @@ func newDoHFixture(t *testing.T, http2 bool, handler http.HandlerFunc) *dohFixtu
 	f.root, f.cancel = context.WithCancel(context.Background())
 	t.Cleanup(f.cancel)
 	var err error
-	f.resolver, err = New(f.root, Config{Policy: PolicyAliDNS, QueryTimeout: time.Second}, func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
+	// Leave room for a cold loopback TLS handshake on loaded race builders.
+	// Deadline and cancellation tests impose their own shorter request budgets.
+	f.resolver, err = New(f.root, Config{Policy: PolicyAliDNS, QueryTimeout: 5 * time.Second}, func(ctx context.Context, network, address string, binding Binding) (net.Conn, error) {
 		f.mu.Lock()
 		f.dials = append(f.dials, dohTestDial{binding: binding, network: network, address: address})
 		f.mu.Unlock()
@@ -232,7 +234,7 @@ func TestDoHPoolsAreIsolatedByBindingAndEndpoint(t *testing.T) {
 		}
 		for j := 0; j < 2; j++ {
 			if _, _, err := f.resolver.queryDoH(f.root, "isolation.example", dnsTypeA, item.binding, item.endpoint); err != nil {
-				t.Fatal(err)
+				t.Fatalf("pool %d request %d: %v", i, j, err)
 			}
 		}
 	}

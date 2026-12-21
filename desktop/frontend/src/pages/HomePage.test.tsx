@@ -339,6 +339,16 @@ describe("HomePage adapter interactions", () => {
     expect(screen.getByText(/Local proxy ports only; Windows system proxy is unchanged/)).not.toBeNull();
   });
 
+  it("offers cancellation of login startup even before a selected adapter is online", () => {
+    const state = { ...engineState(), phase: "waiting_network", transitioning: true, selected: [], visibleAdapters: [] };
+    mocks.useEngineState.mockReturnValue(state);
+    renderPage(<HomePage />);
+    expect(screen.getByText("Waiting for network")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Start network service" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel wait" }));
+    expect(state.toggleEngine).toHaveBeenCalledOnce();
+  });
+
   it("shows unavailable telemetry and retries instead of presenting zero traffic", () => {
     const refreshTelemetry = vi.fn();
     const state = { ...engineState(), phase: "running", telemetryError: "Core read timed out", refreshTelemetry };

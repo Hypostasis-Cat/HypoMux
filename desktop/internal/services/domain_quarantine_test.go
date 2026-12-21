@@ -3,6 +3,7 @@ package services
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -22,15 +23,34 @@ func (r *recordedEngineRequests) request(_ context.Context, method string, param
 func quarantineTelemetry(expiry *bool, expiresAt time.Time, domains ...string) telemetryResult {
 	var telemetry telemetryResult
 	for _, domain := range domains {
-		telemetry.DomainQuarantines = append(telemetry.DomainQuarantines, struct {
-			Adapter   string    `json:"adapter"`
-			Domain    string    `json:"domain"`
-			Evidence  int       `json:"evidence"`
-			ExpiresAt time.Time `json:"expires_at"`
-		}{Adapter: "WLAN", Domain: domain, ExpiresAt: expiresAt})
+		telemetry.DomainQuarantines = append(telemetry.DomainQuarantines, BlockedDomainEntry{Adapter: "WLAN", Domain: domain, ExpiresAt: expiresAt})
 	}
 	telemetry.DomainIsolationExpiry = expiry
 	return telemetry
+}
+
+func BenchmarkSteadyDomainMaintenance(b *testing.B) {
+	for _, count := range []int{0, 1000} {
+		b.Run(fmt.Sprintf("%d", count), func(b *testing.B) {
+			expiry := true
+			records := newBlockedDomainTestService(b, expiry)
+			domains := make([]string, count)
+			for i := range domains {
+				domains[i] = fmt.Sprintf("cdn-%04d.example.test", i)
+			}
+			sample := quarantineTelemetry(&expiry, records.now().Add(10*time.Minute), domains...)
+			sample.Adapters = []adapterTelemetry{{Name: "WLAN"}}
+			token := records.runtimeSampleToken()
+			syncDomainQuarantines(b.Context(), nil, records, nil, expiry, token, sample)
+			if got := len(records.entries["WLAN"]); got != count {
+				b.Fatalf("expected %d records, got %d", count, got)
+			}
+			b.ReportAllocs()
+			for b.Loop() {
+				syncDomainQuarantines(b.Context(), nil, records, nil, expiry, token, sample)
+			}
+		})
+	}
 }
 
 func TestSyncDomainQuarantinesPushesChangedPolicyAndSkipsSample(t *testing.T) {
@@ -131,7 +151,7 @@ func TestDomainMaintenanceSkipsBusyAndReplacedSessions(t *testing.T) {
 	records := newBlockedDomainTestService(t, false)
 	s := &EngineService{
 		settings: records.settings, blockedDomains: records, lifecycleGate: make(chan struct{}, 1),
-		runtimeGeneration: 3, runtimeBindingEnabled: true,
+		runtimeGeneration: 3, runtimeBindingEnabled: true, runtimeDomainIsolation: true,
 	}
 	token := records.runtimeSampleToken()
 	expires := records.now().Add(time.Hour)
@@ -143,6 +163,90 @@ func TestDomainMaintenanceSkipsBusyAndReplacedSessions(t *testing.T) {
 	requireBlockedDomainRecords(t, records, nil)
 	s.reconcileQuarantines(context.Background(), 3, token, nil, sample)
 	requireBlockedDomainRecords(t, records, map[string]time.Time{"WLAN/one.example.com": expires})
+}
+
+func TestDomainMaintenanceOnlyMirrorsParticipatingLinks(t *testing.T) {
+	records := newBlockedDomainTestService(t, true)
+	expiry := records.now().Add(15 * time.Minute)
+	syncBlockedDomains(t, records,
+		BlockedDomainEntry{Adapter: "WLAN", Domain: "a.test", ExpiresAt: expiry},
+		BlockedDomainEntry{Adapter: "Ethernet", Domain: "b.test", ExpiresAt: expiry},
+	)
+	s := &EngineService{
+		settings: records.settings, blockedDomains: records, lifecycleGate: make(chan struct{}, 1),
+		runtimeGeneration: 3, runtimeBindingEnabled: true,
+	}
+	// A session launched without isolation has no authority over saved
+	// records, even if the next-launch preference has since been enabled.
+	token := records.runtimeSampleToken()
+	telemetry := telemetryResult{Adapters: []adapterTelemetry{{Name: "WLAN"}}}
+	s.reconcileQuarantines(t.Context(), 3, token, nil, telemetry)
+	both := map[string]time.Time{"WLAN/a.test": expiry, "Ethernet/b.test": expiry}
+	requireBlockedDomainRecords(t, records, both)
+	s.runtimeDomainIsolation = true
+	s.reconcileQuarantines(t.Context(), 3, token, nil, telemetryResult{})
+	requireBlockedDomainRecords(t, records, both)
+	s.reconcileQuarantines(t.Context(), 3, token, nil, telemetry)
+	requireBlockedDomainRecords(t, records, map[string]time.Time{"Ethernet/b.test": expiry})
+	records.now = func() time.Time { return expiry }
+	s.reconcileQuarantines(t.Context(), 3, token, nil, telemetry)
+	requireBlockedDomainRecords(t, records, nil)
+}
+
+func TestDomainSyncCannotSkipExpiryOrMissingKeys(t *testing.T) {
+	records := newBlockedDomainTestService(t, true)
+	expires := records.now().Add(time.Minute)
+	items := []BlockedDomainEntry{
+		{Adapter: "WLAN", Domain: "a.test", ExpiresAt: expires},
+		{Adapter: "WLAN", Domain: "b.test", ExpiresAt: expires},
+	}
+	syncBlockedDomains(t, records, items...)
+	if !records.unchangedSample(items, true, records.now()) || records.unchangedSample(items, true, expires) {
+		t.Fatal("unchanged sample bypassed expiry")
+	}
+	// A repeated key has the same count as the prior sample but lost b.test.
+	dup := []BlockedDomainEntry{items[0], items[0]}
+	if err := records.ReplaceRuntime(dup); err != nil {
+		t.Fatal(err)
+	}
+	requireBlockedDomainRecords(t, records, map[string]time.Time{"WLAN/a.test": expires})
+	records.now = func() time.Time { return expires }
+	if err := records.ReplaceRuntime(items[:1]); err != nil || len(records.entries) != 0 {
+		t.Fatal("matching expired values were retained", err)
+	}
+}
+
+func TestDomainSyncReportsFailuresAndRetriesIdenticalSample(t *testing.T) {
+	records := newBlockedDomainTestService(t, true)
+	expires := records.now().Add(time.Minute)
+	token := records.runtimeSampleToken()
+	s := &EngineService{
+		settings: records.settings, blockedDomains: records, lifecycleGate: make(chan struct{}, 1),
+		runtimeGeneration: 3, runtimeBindingEnabled: true, runtimeDomainIsolation: true,
+	}
+	// A policy RPC failure must not trigger writes of the old sample.
+	expiry := false
+	sample := quarantineTelemetry(&expiry, expires, "save.test")
+	request := &recordedEngineRequests{err: errors.New("policy failed")}
+	err := syncDomainQuarantines(t.Context(), request.request, records, []string{domainQuarantineUpdateMethod}, true, token, sample)
+	if !errors.Is(err, request.err) || len(records.entries) != 0 {
+		t.Fatal(err)
+	}
+	// Policy changed while this now-obsolete sample was in flight.
+	if err := records.replaceRuntimeSample(token, sample.DomainQuarantines, nil, false); err != nil || len(records.entries) != 0 {
+		t.Fatal("sample published under a different policy", err)
+	}
+	expiry = true
+	path := records.path
+	records.path = t.TempDir()
+	if err := s.reconcileQuarantines(t.Context(), 3, token, nil, sample); err == nil || !s.domainSyncFailed || len(records.entries) != 0 {
+		t.Fatal("persistence failure hidden or failed save published", err)
+	}
+	records.path = path
+	if err := s.reconcileQuarantines(t.Context(), 3, token, nil, sample); err != nil || s.domainSyncFailed {
+		t.Fatal("failed sync was not retried", err)
+	}
+	requireBlockedDomainRecords(t, records, map[string]time.Time{"WLAN/save.test": expires})
 }
 
 func TestEvictDomainQuarantinesReportsBusyLifecycle(t *testing.T) {

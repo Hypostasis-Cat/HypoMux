@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -491,41 +492,21 @@ func TestSteamPromotionDiagnosticReasons(t *testing.T) {
 }
 
 func TestSteamObserverAfterFuncOnCancelledContextDoesNotDeadlock(t *testing.T) {
-	s, o := observerFixture(t)
-	// Reproduces the registration race: cancellation landing between the
-	// cdn.active() check and the AfterFunc call in newSteamObserver makes
-	// context.AfterFunc invoke the callback synchronously in this goroutine.
-	// Before the closeAfterContext hop, that callback re-acquired o.mu and
-	// cdn.mu already held here and deadlocked the stop path.
-	s.cdn.cancel()
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		// Hold the same locks newSteamObserver holds while registering, so the
-		// synchronous callback path is identical to the production race.
-		s.cdn.mu.Lock()
-		defer s.cdn.mu.Unlock()
-		o.mu.Lock()
-		defer o.mu.Unlock()
-		stop := context.AfterFunc(s.cdn.ctx, o.closeAfterContext)
-		stop()
-	}()
-	select {
-	case <-done:
-	case <-time.After(2 * time.Second):
-		t.Fatal("registering the stop hook on a cancelled context deadlocked")
-	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
-		o.mu.Lock()
-		stopped := o.stopped
-		o.mu.Unlock()
-		if stopped {
-			break
+	synctest.Test(t, func(t *testing.T) {
+		// Cancel after reserving a slot but before installing the callbacks.
+		// A fixture that already has a close hook would register it twice.
+		c := &steamCDN{observers: 1}
+		o := &steamHTTPObserver{s: &Server{cdn: c}}
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		o.watch(ctx)
+		synctest.Wait()
+		if !o.stopped || c.observers != 0 {
+			t.Fatalf("cancelled observer leaked: stopped=%v slots=%d", o.stopped, c.observers)
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("observer was not closed after cancellation")
+		o.close()
+		if c.observers != 0 {
+			t.Fatal("double close released the slot twice")
 		}
-		time.Sleep(time.Millisecond)
-	}
+	})
 }

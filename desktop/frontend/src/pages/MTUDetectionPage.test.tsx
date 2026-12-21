@@ -38,6 +38,11 @@ it("blocks testing while the network service is running", async () => {
   expect((screen.getByRole("button", { name: "检测推荐 MTU" }) as HTMLButtonElement).disabled).toBe(true);
   expect(api.detect).not.toHaveBeenCalled();
 });
+it("explains how to cancel a pending login start before testing", async () => {
+  render(<MTUDetectionPage {...props} enginePhase="waiting_network" />);
+  await screen.findByText(/请先在首页取消自动启动等待/);
+  expect(screen.getByRole("button", { name: "检测推荐 MTU" })).toHaveProperty("disabled", true);
+});
 it("invalidates the recommendation when the target changes", async () => {
   render(<MTUDetectionPage {...props} />);
   await waitFor(() => expect((screen.getByRole("button", { name: "检测推荐 MTU" }) as HTMLButtonElement).disabled).toBe(false));

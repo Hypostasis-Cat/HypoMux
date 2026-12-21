@@ -15,16 +15,30 @@ import (
 )
 
 func matchesInstallation(image string, dirs ...string) bool {
-	if !filepath.IsAbs(image) {
-		return false
-	}
 	switch strings.ToLower(filepath.Base(image)) {
 	case "hypomux.exe", "hypomux-ui.exe":
+		return sameDirectory(image, dirs...)
 	default:
 		return false
 	}
+}
+
+func sameDirectory(image string, dirs ...string) bool {
+	if !filepath.IsAbs(image) {
+		return false
+	}
 	for _, dir := range dirs {
-		if filepath.IsAbs(dir) && strings.EqualFold(filepath.Dir(image), filepath.Clean(dir)) {
+		if !filepath.IsAbs(dir) {
+			continue
+		}
+		if strings.EqualFold(filepath.Dir(image), filepath.Clean(dir)) {
+			return true
+		}
+		// The command line and the process table may use different spellings
+		// of the same local directory (for example, a short DOS path).
+		wanted, err := os.Stat(dir)
+		actual, imageErr := os.Stat(filepath.Dir(image))
+		if err == nil && imageErr == nil && os.SameFile(wanted, actual) {
 			return true
 		}
 	}
@@ -33,7 +47,7 @@ func matchesInstallation(image string, dirs ...string) bool {
 
 // Only ask windows in this interactive desktop and this installation to shut
 // down. The installer never launches an old binary to close it, and never uses
-// a process-name-wide kill. A locked binary still fails transaction preflight.
+// a process-name-wide kill. A separate check covers other desktops and users.
 func closeInstalledWindows(dirs ...string) error {
 	if len(dirs) == 0 || !filepath.IsAbs(dirs[0]) {
 		return errors.New("missing absolute install directory")
@@ -108,5 +122,55 @@ func closeInstalledWindows(dirs ...string) error {
 			return fmt.Errorf("HypoMux (PID %d) has not exited, please quit from its tray menu", t.pid)
 		}
 	}
+	return checkRemainingClients(dirs...)
+}
+
+// Window enumeration is confined to this interactive desktop. Never stop a
+// shared service or proceed with uninstall while an unobserved client still
+// owns this installation. In particular, never terminate another user's Agent.
+func checkRemainingClients(dirs ...string) error {
+	snapshot, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPPROCESS, 0)
+	if err != nil {
+		return err
+	}
+	defer windows.CloseHandle(snapshot)
+	var entry windows.ProcessEntry32
+	entry.Size = uint32(unsafe.Sizeof(entry))
+	for err = windows.Process32First(snapshot, &entry); err == nil; err = windows.Process32Next(snapshot, &entry) {
+		if entry.ProcessID == uint32(os.Getpid()) {
+			continue
+		}
+		name := windows.UTF16ToString(entry.ExeFile[:])
+		switch strings.ToLower(name) {
+		case "hypomux.exe", "hypomux-ui.exe", "hypomux-cli.exe":
+			image, err := runningImage(entry.ProcessID)
+			if errors.Is(err, windows.ERROR_INVALID_PARAMETER) {
+				continue // exited between snapshot and OpenProcess
+			}
+			if err != nil {
+				return fmt.Errorf("cannot confirm installation of %s (PID %d): %w", name, entry.ProcessID, err)
+			}
+			if sameDirectory(image, dirs...) {
+				return fmt.Errorf("%s (PID %d) is still running, close it in its Windows session and retry", name, entry.ProcessID)
+			}
+		}
+	}
+	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return err
+	}
 	return nil
+}
+
+func runningImage(pid uint32) (string, error) {
+	h, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)
+	if err != nil {
+		return "", err
+	}
+	defer windows.CloseHandle(h)
+	image := make([]uint16, 32768)
+	n := uint32(len(image))
+	if err := windows.QueryFullProcessImageName(h, 0, &image[0], &n); err != nil {
+		return "", err
+	}
+	return windows.UTF16ToString(image[:n]), nil
 }

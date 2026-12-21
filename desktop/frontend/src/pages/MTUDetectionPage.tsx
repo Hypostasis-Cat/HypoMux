@@ -22,7 +22,7 @@ export function MTUDetectionPage({ adapters, enginePhase, loading, preview, text
   const generation = useRef(0);
   const eligible = useMemo(() => adapters.filter(item => item.operational !== false && item.address), [adapters]);
   const detecting = busy === "detect" || busy === "cancel";
-  const blocked = !!enginePhase && ["starting", "running", "degraded", "stopping"].includes(enginePhase);
+  const blocked = !!enginePhase && ["waiting_network", "starting", "running", "degraded", "stopping"].includes(enginePhase);
   const selected = eligible.find(item => item.id === adapter);
   const source = selected?.address;
   const index = selected?.if_index;
@@ -112,7 +112,9 @@ export function MTUDetectionPage({ adapters, enginePhase, loading, preview, text
           <Description>{text("目标需要允许 ICMP 回应。", "The target must respond to ICMP.")}</Description>
         </TextField>
       </div>
-      {blocked && <p className="mtu-notice" role="status">{text("请先停止网络服务，再检测或修改 MTU，以避免流量接管影响结果。", "Stop the network service before testing or changing MTU.")}</p>}
+      {blocked && <p className="mtu-notice" role="status">{enginePhase === "waiting_network"
+        ? text("请先在首页取消自动启动等待，再检测或修改 MTU。", "Cancel the startup wait on Home before testing or changing MTU.")
+        : text("请先停止网络服务，再检测或修改 MTU，以避免流量接管影响结果。", "Stop the network service before testing or changing MTU.")}</p>}
       {preview && <p className="mtu-notice" role="status">{text("浏览器预览仅展示界面，检测与修改需在桌面客户端执行。", "Preview only. Use the desktop app to test or change MTU.")}</p>}
       {error && <p role="alert" className="mtu-notice mtu-error">{error}</p>}
       {message && <p className="mtu-notice mtu-success" role="status">{message}</p>}

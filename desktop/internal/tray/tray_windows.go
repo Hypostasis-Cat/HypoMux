@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -22,6 +23,23 @@ var (
 	destroyWindow = user32.NewProc("DestroyWindow")
 	notifyIcon    = shell32.NewProc("Shell_NotifyIconW")
 	wts           = windows.NewLazySystemDLL("wtsapi32.dll")
+)
+
+// NewCallback retains its argument for the lifetime of the process. Keep one
+// permanent dispatcher and detach all per-window state when leaving the loop,
+// including when the user repairs the profile and retries in this process.
+type windowHandler func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr
+
+var (
+	windowHandlers sync.Map // HWND -> windowHandler
+	trayWindowProc = windows.NewCallback(func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+		if proc, ok := windowHandlers.Load(hwnd); ok {
+			return proc.(windowHandler)(hwnd, msg, wp, lp)
+		}
+		// Creation and final destruction can precede or follow registration.
+		result, _, _ := defWindowProc.Call(hwnd, uintptr(msg), wp, lp)
+		return result
+	})
 )
 
 const (
@@ -81,7 +99,31 @@ func notify(hwnd, icon, op uintptr, text string) bool {
 	return ok != 0
 }
 
-func menu(hwnd uintptr, a Actions) {
+// Keyboard activation (Win+B, Menu) can leave the cursor on a different
+// monitor. Anchor to the actual notification icon whenever it is available.
+func trayAnchor(hwnd uintptr) (point, bool) {
+	var cursor point
+	getCursor.Call(uintptr(unsafe.Pointer(&cursor)))
+	id := struct {
+		size   uint32
+		window uintptr
+		id     uint32
+		guid   windows.GUID
+	}{window: hwnd, id: 1}
+	id.size = uint32(unsafe.Sizeof(id))
+	var r rect
+	getRect := shell32.NewProc("Shell_NotifyIconGetRect")
+	if getRect.Find() == nil {
+		result, _, _ := getRect.Call(uintptr(unsafe.Pointer(&id)), uintptr(unsafe.Pointer(&r)))
+		if result == 0 && r.right > r.left && r.bottom > r.top &&
+			(cursor.X < r.left || cursor.X >= r.right || cursor.Y < r.top || cursor.Y >= r.bottom) {
+			return point{(r.left + r.right) / 2, (r.top + r.bottom) / 2}, true
+		}
+	}
+	return cursor, false
+}
+
+func nativeMenu(ctx context.Context, hwnd uintptr, p point, a Actions) {
 	handle, _, _ := user32.NewProc("CreatePopupMenu").Call()
 	if handle == 0 {
 		return
@@ -91,31 +133,30 @@ func menu(hwnd uintptr, a Actions) {
 		user32.NewProc("AppendMenuW").Call(handle, flags, id, uintptr(unsafe.Pointer(wide(text))))
 	}
 	s := a.Current()
-	status, cmd, start, enabled := s.label()
+	status, cmd, _, enabled := s.label()
 	appendItem(1, 0, status)
+	if s.Phase != "repair" {
+		appendItem(1, 0, s.strategyLabel())
+	}
+	if s.live() {
+		appendItem(1, 0, s.rateLabel())
+	}
 	appendItem(0x800, 0, "")
-	appendItem(0, 1, s.text("打开 HypoMux", "Open HypoMux"))
 	var flags uintptr
 	if !enabled {
 		flags = 1
 	}
-	appendItem(flags, 2, cmd)
+	appendItem(flags, uintptr(primary), cmd)
+	if s.enabled(openApp) {
+		appendItem(0, uintptr(openApp), s.caption(openApp))
+	}
 	appendItem(0x800, 0, "")
-	appendItem(0, 3, s.text("停止并退出 HypoMux", "Stop and quit HypoMux"))
-	var p point
-	user32.NewProc("GetCursorPos").Call(uintptr(unsafe.Pointer(&p)))
-	user32.NewProc("SetForegroundWindow").Call(hwnd)
+	appendItem(0, uintptr(quitApp), s.quitLabel())
+	setForeground.Call(hwnd)
 	id, _, _ := activePopup.Call(handle, 0x100|2, uintptr(p.X), uintptr(p.Y), 0, hwnd, 0)
 	postMessage.Call(hwnd, 0, 0, 0)
-	switch id {
-	case 1:
-		go a.Show()
-	case 2:
-		if enabled {
-			go a.Command(start)
-		}
-	case 3:
-		go a.Quit()
+	if id != 0 && ctx.Err() == nil {
+		go a.invoke(s, itemID(id))
 	}
 }
 
@@ -123,9 +164,19 @@ func menu(hwnd uintptr, a Actions) {
 // logoff and session change messages. Tray callbacks never run network I/O
 // on the Windows message thread.
 func Run(ctx context.Context, a Actions) error {
+	return runWindow(ctx, a, notify)
+}
+
+func runWindow(ctx context.Context, a Actions, publish func(hwnd, icon, op uintptr, text string) bool) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
+	if dpiContext.Find() == nil {
+		if previous, _, _ := dpiContext.Call(^uintptr(3)); previous != 0 {
+			defer dpiContext.Call(previous)
+		}
+	}
 	instance, _, _ := windows.NewLazySystemDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
+	panel := popup{instance: instance}
 	exe, _ := os.Executable()
 	var icon uintptr
 	count, _, _ := shell32.NewProc("ExtractIconExW").Call(uintptr(unsafe.Pointer(wide(exe))), 0, 0, uintptr(unsafe.Pointer(&icon)), 1)
@@ -139,48 +190,58 @@ func Run(ctx context.Context, a Actions) error {
 	var last string
 	var added bool
 	refresh := func(hwnd uintptr) {
-		label, _, _, _ := a.Current().label()
+		current := a.Current()
+		panel.refresh(current)
+		label, _, _, _ := current.label()
 		if !added {
-			added = notify(hwnd, icon, 0, label)
+			added = publish(hwnd, icon, 0, label)
 		} else if label != last {
-			added = notify(hwnd, icon, 1, label)
+			added = publish(hwnd, icon, 1, label)
 		}
 		last = label
 	}
-	proc := windows.NewCallback(func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+	proc := func(hwnd uintptr, msg uint32, wp, lp uintptr) uintptr {
+		if result, handled := panel.handle(ctx, a, hwnd, msg, wp, lp); handled {
+			return result
+		}
 		switch msg {
 		case wmTray:
-			if lp == mouseLeftUp {
+			if ctx.Err() != nil {
+				return 0
+			}
+			if lp == mouseLeftUp || lp == 0x401 {
+				panel.hide()
 				go a.Show()
-			} else if lp == mouseRightUp {
-				menu(hwnd, a)
+			} else if lp == mouseRightUp || lp == wmContextMenu {
+				panel.open(ctx, a, lp == wmContextMenu)
 			}
 		case wmClose:
+			panel.hide()
 			if ctx.Err() == nil {
 				go a.Quit()
 			} else {
-				destroyWindow.Call(hwnd)
+				user32.NewProc("PostQuitMessage").Call(0)
 			}
 		case wmQueryEndSession:
 			return 1
 		case wmEndSession:
 			if wp != 0 {
+				panel.hide()
 				go a.endSession()
 			}
 		case wmSessionChange:
+			panel.hide()
 			// Console / remote disconnection and logoff are different from locking.
 			if wp == 2 || wp == 4 || wp == 6 {
 				go a.endSession()
 			}
 		case wmDestroy:
-			if added {
-				notify(hwnd, icon, 2, "")
-			}
 			user32.NewProc("PostQuitMessage").Call(0)
 		case wmTimer:
 			refresh(hwnd)
 		default:
 			if restart != 0 && uintptr(msg) == restart {
+				panel.hide()
 				added = false
 				refresh(hwnd)
 				return 0
@@ -189,22 +250,38 @@ func Run(ctx context.Context, a Actions) error {
 			return result
 		}
 		return 0
-	})
-	class := windowClass{Proc: proc, Instance: instance, Class: name}
+	}
+	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
+	class := windowClass{Style: 0x20000, Proc: trayWindowProc, Instance: instance, Class: name, Cursor: cursor}
 	ok, _, err := user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	if ok == 0 {
 		return fmt.Errorf("注册托盘窗口失败：%w", err)
 	}
 	defer user32.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(name)), instance)
-	hwnd, _, err := user32.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(name)), 0, 0, 0, 0, 0, 0, 0, instance, 0)
+	// WS_EX_TOOLWINDOW keeps the popup out of Alt+Tab. The inactive window
+	// still receives taskbar recreation, installer close and logoff messages.
+	hwnd, _, err := createWindow.Call(0x80, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(wide("HypoMux"))), 0x80000000|0x02000000, 0, 0, 0, 0, 0, 0, instance, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("创建托盘窗口失败：%w", err)
 	}
+	panel.window = hwnd
+	windowHandlers.Store(hwnd, windowHandler(proc))
+	defer func() {
+		if added {
+			publish(hwnd, icon, 2, "")
+		}
+		windowHandlers.Delete(hwnd)
+		destroyWindow.Call(hwnd)
+	}()
 	wts.NewProc("WTSRegisterSessionNotification").Call(hwnd, 0)
 	defer wts.NewProc("WTSUnRegisterSessionNotification").Call(hwnd)
 	user32.NewProc("SetTimer").Call(hwnd, 1, 1500, 0)
 	refresh(hwnd)
-	stop := context.AfterFunc(ctx, func() { postMessage.Call(hwnd, wmClose, 0, 0) })
+	stop := context.AfterFunc(ctx, func() {
+		// Also leave TrackPopupMenu's modal loop in accessibility mode.
+		postMessage.Call(hwnd, wmCancelMode, 0, 0)
+		postMessage.Call(hwnd, wmClose, 0, 0)
+	})
 	defer stop()
 	get := user32.NewProc("GetMessageW")
 	dispatch := user32.NewProc("DispatchMessageW")
@@ -217,7 +294,9 @@ func Run(ctx context.Context, a Actions) error {
 		if rc == 0 {
 			return nil
 		}
-		dispatch.Call(uintptr(unsafe.Pointer(&msg)))
+		if ctx.Err() != nil || !panel.filter(msg, a) {
+			dispatch.Call(uintptr(unsafe.Pointer(&msg)))
+		}
 	}
 }
 

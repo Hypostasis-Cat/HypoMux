@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -26,7 +27,7 @@ func testTunService(t *testing.T, platform tunPlatformSnapshot) *TunService {
 	return &TunService{
 		settings:        settings,
 		listAdapters:    func() ([]AdapterView, error) { return adapters, nil },
-		inspectPlatform: func(bool) tunPlatformSnapshot { return platform },
+		inspectPlatform: func(context.Context, bool) tunPlatformSnapshot { return platform },
 		resolveEngine:   func() (string, error) { return filepath.Join(t.TempDir(), "hypomux-engine.exe"), nil },
 		resolveSingBox:  func() (string, error) { return filepath.Join(t.TempDir(), "sing-box.exe"), nil },
 		now:             func() time.Time { return time.Date(2026, 7, 31, 11, 0, 0, 0, time.UTC) },
@@ -79,6 +80,85 @@ func TestTunPreflightCanBecomeReadyWithIndependentCore(t *testing.T) {
 	}
 }
 
+func TestConfirmedPreflightPinsOnlyTheDisplayedNetworkPlan(t *testing.T) {
+	service := testTunService(t, tunPlatformSnapshot{PrivilegeBrokerAvailable: true, WFPReady: true})
+	check, err := service.Preflight(nil)
+	if err != nil || !check.Ready || check.ConfirmationID == "" {
+		t.Fatal(check, err)
+	}
+	// Presentation and automation access are independent of a local check.
+	_, err = service.settings.UpdateFields(config.Settings{Language: "en", DisableExternalControl: true},
+		[]string{"language", "disable_external_control"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	approved, err := service.ConfirmedPlan(check.ConfirmationID)
+	if err != nil || approved.preflight == nil {
+		t.Fatal(err)
+	}
+	available, _ := service.listAdapters()
+	plan, err := planForStart(service.settings.Cached(), available, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := cloneTunPreflight(check)
+	fresh.CheckedAt = fresh.CheckedAt.Add(time.Minute)
+	fresh.ConfirmationID = ""
+	if !approved.preflight.confirms(plan, fresh) {
+		t.Fatal("identical reinspection invalidated the user's decision")
+	}
+	for _, change := range []string{"address", "dns", "bypass", "issues", "risk", "strict"} {
+		modified := plan
+		modified.bindings = append([]AdapterView(nil), plan.bindings...)
+		seen := cloneTunPreflight(fresh)
+		switch change {
+		case "address":
+			modified.bindings[0].Address = "192.168.10.101"
+		case "dns":
+			modified.dns.Adapter.ID = "other"
+		case "bypass":
+			modified.bypass.Adapter.ID = "other"
+		case "issues":
+			seen.Issues = append(seen.Issues, tunWarning("foreign_tun", "route", "changed"))
+		case "risk":
+			seen.NetworkRisks = append(seen.NetworkRisks, "changed")
+		case "strict":
+			seen.EffectiveStrictRoute = !seen.EffectiveStrictRoute
+		}
+		if approved.preflight.confirms(modified, seen) {
+			t.Errorf("accepted an unreviewed %s change", change)
+		}
+	}
+	next, err := service.Preflight(nil)
+	if err != nil || next.ConfirmationID == check.ConfirmationID {
+		t.Fatal("new preflight didn't issue a unique confirmation", err)
+	}
+	if _, err := service.ConfirmedPlan(check.ConfirmationID); !errors.Is(err, config.ErrPlanChanged) {
+		t.Fatal("superseded preflight remained usable", err)
+	}
+	for _, strict := range []bool{false, true} {
+		if _, err := service.settings.UpdateFields(config.Settings{StrictRoute: strict}, []string{"strict_route"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := service.ConfirmedPlan(next.ConfirmationID); !errors.Is(err, config.ErrPlanChanged) {
+		t.Fatal("configuration change and revert revived an obsolete decision", err)
+	}
+}
+
+func TestChangedPolicyDuringPreflightCannotProduceAConfirmation(t *testing.T) {
+	service := testTunService(t, tunPlatformSnapshot{})
+	service.inspectPlatform = func(context.Context, bool) tunPlatformSnapshot {
+		if _, err := service.settings.UpdateFields(config.Settings{StrictRoute: false}, []string{"strict_route"}); err != nil {
+			t.Fatal(err)
+		}
+		return tunPlatformSnapshot{PrivilegeBrokerAvailable: true, WFPReady: true}
+	}
+	if result, err := service.Preflight(nil); !errors.Is(err, config.ErrPlanChanged) || result.ConfirmationID != "" {
+		t.Fatal(result, err)
+	}
+}
+
 func TestTunPreflightIsReusedOnceForImmediateStartup(t *testing.T) {
 	service := testTunService(t, tunPlatformSnapshot{
 		PrivilegeBrokerAvailable: true,
@@ -87,7 +167,7 @@ func TestTunPreflightIsReusedOnceForImmediateStartup(t *testing.T) {
 	checkedAt := time.Date(2026, 7, 31, 11, 0, 0, 0, time.UTC)
 	service.now = func() time.Time { return checkedAt }
 	inspectionCalls := 0
-	service.inspectPlatform = func(bool) tunPlatformSnapshot {
+	service.inspectPlatform = func(context.Context, bool) tunPlatformSnapshot {
 		inspectionCalls++
 		return tunPlatformSnapshot{PrivilegeBrokerAvailable: true, WFPReady: true}
 	}

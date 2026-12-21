@@ -133,6 +133,9 @@ func (s *Store) updateLocked(next Profile) error {
 func (s *Store) SetAutostart(enabled bool) (Settings, error) {
 	s.writer.Lock()
 	defer s.writer.Unlock()
+	if err := s.checkDiskProfile(); err != nil {
+		return Settings{}, err
+	}
 	previousEnabled, err := s.autostartEnabled()
 	if err != nil {
 		return Settings{}, err

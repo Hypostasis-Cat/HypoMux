@@ -280,14 +280,32 @@ func TestShouldAutoStartAcceleration(t *testing.T) {
 	settings := config.Defaults()
 	settings.Autostart = true
 	settings.AutoStartEngine = true
-	if !shouldAutoStartAcceleration(true, settings) {
+	ready := services.EngineSnapshot{Phase: "stopped"}
+	if !shouldAutoStartAcceleration(true, settings, ready) {
 		t.Fatal("silent boot launch should start acceleration when both preferences are enabled")
 	}
-	if shouldAutoStartAcceleration(false, settings) {
+	if shouldAutoStartAcceleration(false, settings, ready) {
 		t.Fatal("normal interactive launch must not auto-start acceleration")
 	}
+	settings.Mode, settings.SystemProxyTakeover = "proxy", true
+	for _, state := range []services.EngineSnapshot{
+		{Phase: "stopped", Reason: "user changed proxy"}, {Phase: "stopped", Stale: true},
+		{Phase: "stopped", CleanupPending: true}, {Phase: "failed"},
+	} {
+		if shouldAutoStartAcceleration(true, settings, state) {
+			t.Fatal("automatic takeover ignored recovery status", state)
+		}
+	}
+	previous := settings.Settings
+	settings.SystemProxyTakeover = false
+	if loginInputsMatch(previous, settings.Settings) || loginInputsMatch(settings.Settings, previous) {
+		t.Fatal("automatic startup continued after changing takeover scope")
+	}
+	if !shouldAutoStartAcceleration(true, settings, services.EngineSnapshot{Phase: "stopped", Reason: "proxy notice"}) {
+		t.Fatal("a local listener doesn't change Windows proxy settings")
+	}
 	settings.Autostart = false
-	if shouldAutoStartAcceleration(true, settings) {
+	if shouldAutoStartAcceleration(true, settings, ready) {
 		t.Fatal("acceleration must not auto-start when launch at startup is disabled")
 	}
 }
@@ -337,7 +355,7 @@ func TestBootWiFiCancellationDoesNotContinueWaiting(t *testing.T) {
 }
 
 func TestPrepareBootWiFiHonorsLivePreferences(t *testing.T) {
-	expected := config.Defaults()
+	expected := config.Defaults().Settings
 	expected.Autostart, expected.AutoStartEngine = true, true
 	expected.SelectedAdapterIDs = []string{"WLAN"}
 	current := expected
@@ -357,6 +375,13 @@ func TestPrepareBootWiFiHonorsLivePreferences(t *testing.T) {
 	current.AutoStartEngine = false
 	if err := prepareBootWiFi(context.Background(), expected, current, connect); !errors.Is(err, context.Canceled) {
 		t.Fatal("startup continued after automatic acceleration was disabled")
+	}
+	current = expected
+	stopped, stop := context.WithCancel(t.Context())
+	stop()
+	current.AutoConnectWiFi = true
+	if err := prepareBootWiFi(stopped, expected, current, connect); !errors.Is(err, context.Canceled) || calls != 1 {
+		t.Fatal("cancelled login sent a Wi-Fi request")
 	}
 	current = expected
 	current.SelectedAdapterIDs = []string{"new-WLAN"}

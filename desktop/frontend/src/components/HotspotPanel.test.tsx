@@ -163,11 +163,20 @@ describe("HotspotPanel", () => {
     expect(mocks.start).not.toHaveBeenCalled();
   });
   it("renders Windows device details without claiming per-device throughput", async () => {
+    // Device data comes from status. Saving needs the independent credential
+    // request to finish, so control its completion instead of racing React.
+    let finishCredentials!: () => void;
+    mocks.sessionConfig.mockImplementationOnce(() => new Promise(resolve => {
+      finishCredentials = () => resolve({ ssid: running.ssid, password: "saved-pass", band: "auto" });
+    }));
     mocks.status.mockResolvedValue({ ...running, devices_available: true, devices: [{ mac: "AA:BB:CC:DD:EE:FF", hosts: ["test-phone"] }] });
     render(<HotspotPanel />);
     expect(await screen.findByText("test-phone")).toBeTruthy();
     expect(screen.getByText("AA:BB:CC:DD:EE:FF")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(false);
+    await waitFor(() => expect(mocks.sessionConfig).toHaveBeenCalledWith(running.session_id));
+    expect(screen.getByRole("button", { name: "Save settings" })).toHaveProperty("disabled", true);
+    await act(async () => { finishCredentials(); });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save settings" })).toHaveProperty("disabled", false));
   });
   it("saves while running without restarting the hotspot or hiding its QR", async () => {
     const config = { ssid: "My hotspot", password: "saved-pass", band: "auto" };
@@ -177,6 +186,7 @@ describe("HotspotPanel", () => {
     mocks.save.mockImplementation(() => new Promise<void>(resolve => { finishSave = resolve; }));
     render(<HotspotPanel />);
     await screen.findByText("Hotspot is on");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Scan to connect" })).toHaveProperty("disabled", false));
     fireEvent.click(screen.getByRole("button", { name: "Scan to connect" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
     expect(mocks.save).toHaveBeenCalledWith(config);
@@ -211,6 +221,7 @@ describe("HotspotPanel", () => {
       expect(screen.getByLabelText("Network name")).toBe(input);
       expect(animated.some(element => element.classList.contains("hotspot-settings-content"))).toBe(true);
       expect(animated.some(element => element.classList.contains("hotspot-connect-body"))).toBe(true);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Scan to connect" })).toHaveProperty("disabled", false));
       animated.length = 0;
       fireEvent.click(screen.getByRole("button", { name: "Scan to connect" }));
       expect(animated.map(element => element.className)).toEqual(["hotspot-connect-body"]);

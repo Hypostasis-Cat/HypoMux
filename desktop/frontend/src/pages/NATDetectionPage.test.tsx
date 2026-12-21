@@ -95,11 +95,14 @@ describe("NAT detection aggregation state", () => {
     expect(screen.getByRole("button", { name: "Start detection" })).toBeTruthy();
   });
 
-  it("uses the blocked two-row control layout and disables detection", async () => {
+  it.each([
+    ["running", "请先停止聚合再检测"],
+    ["waiting_network", "请先在首页取消等待"],
+  ] as const)("uses the blocked control layout and disables detection while %s", async (phase, message) => {
     const { container } = render(
       <NATDetectionPage
         adapters={[adapter]}
-        enginePhase="running"
+        enginePhase={phase}
         loading={false}
         preview
         text={(zh) => zh}
@@ -109,6 +112,6 @@ describe("NAT detection aggregation state", () => {
 
     expect(container.querySelector(".nat-control")?.classList.contains("is-engine-blocked")).toBe(true);
     expect(container.querySelector<HTMLButtonElement>(".nat-control-actions button")?.disabled).toBe(true);
-    expect(screen.getByRole("status").textContent).toContain("请先停止聚合再检测");
+    expect(screen.getByRole("status").textContent).toContain(message);
   });
 });

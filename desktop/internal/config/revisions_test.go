@@ -8,6 +8,29 @@ import (
 	"testing"
 )
 
+func TestApprovedCommitsRecheckRevocationWithoutBlockingLocalEdits(t *testing.T) {
+	s := Open(t.TempDir(), Autostart{})
+	start := s.Cached()
+	base := s.Revisions()
+	for _, disabled := range []bool{true, false} {
+		if _, err := s.UpdateFields(Settings{DisableExternalControl: disabled}, []string{"disable_external_control"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.CommitApprovedStart(base, start.Mode); !errors.Is(err, ErrPlanChanged) {
+			t.Fatal("revoked startup committed", disabled, err)
+		}
+		if err := s.CommitApprovedStrategy(base, "weighted"); !errors.Is(err, ErrPlanChanged) {
+			t.Fatal("revoked strategy committed", disabled, err)
+		}
+	}
+	if s.Revisions().Scheduling != base.Scheduling || s.Revisions().Network != base.Network {
+		t.Fatal("rejected external operation changed the plan")
+	}
+	if err := s.CommitStart(base, start.Mode); err != nil {
+		t.Fatal("local startup blocked by automation edit", err)
+	}
+}
+
 // Every new setting must participate in exactly one revision domain. Failing
 // closed here also prevents no-op elision from losing writes to future fields.
 func TestAllProfileFieldsHaveOneRevisionOwner(t *testing.T) {

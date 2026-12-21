@@ -115,18 +115,26 @@ func (c *Controller) idle() bool {
 		c.proxy == nil && !c.tunOwned && !c.exemption.owned()
 }
 
-func (c *Controller) Start(config proxy.Config) (proxy.Endpoints, error) {
+// StartResult belongs to a single run. Capture it before releasing the
+// lifecycle lock so a concurrent Stop cannot change an accepted reply.
+type StartResult struct {
+	State     engineRuntime.Snapshot
+	StartedAt time.Time
+	Endpoints proxy.Endpoints
+}
+
+func (c *Controller) Start(config proxy.Config) (StartResult, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if !c.idle() {
-		return proxy.Endpoints{}, ErrInvalidState
+		return StartResult{}, ErrInvalidState
 	}
 	mode := "proxy"
 	if len(config.Channels) != 0 {
 		mode = "tun_tcp_pool"
 	}
 	if _, err := c.runtime.Transition(engineRuntime.StateStarting, mode+" start requested"); err != nil {
-		return proxy.Endpoints{}, errors.Join(ErrInvalidState, err)
+		return StartResult{}, errors.Join(ErrInvalidState, err)
 	}
 	pool, err := proxy.New(config)
 	if err == nil {
@@ -139,11 +147,11 @@ func (c *Controller) Start(config proxy.Config) (proxy.Endpoints, error) {
 			c.mode = mode
 			c.adapters = mergeDNSBindings(nil, pool.InitialBindings())
 			_, _ = c.runtime.Transition(engineRuntime.StateRunning, mode+" listeners ready")
-			return endpoints, nil
+			return StartResult{State: c.Snapshot(), StartedAt: pool.StartedAt(), Endpoints: endpoints}, nil
 		}
 	}
 	_, _ = c.runtime.Transition(engineRuntime.StateFailed, "proxy start failed")
-	return proxy.Endpoints{}, err
+	return StartResult{}, err
 }
 
 // Stop is shared by explicit stops, shutdown and transport loss. Keep failed

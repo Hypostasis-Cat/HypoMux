@@ -15,15 +15,18 @@ Ed25519/Authenticode 验证、正式/预览渠道及卸载身份。旧客户端�
 1. 平台检查，解压辅助程序；在受保护的事务目录中恢复此前未完成的事务。
 2. 读取恢复后的注册项、选择目录、检查依赖；拒绝未知日志版本、损坏日志或目录链接。
 3. 解压完整新载荷，校验文件、记录摘要，将载荷及旧文件备份放入事务目录。Windows [暂存文件检查](../../desktop/internal/setup/payload_windows.go)在同一打开句柄上确认文件属性和链接数，再计算摘要。拒绝目录、重解析点和多硬链接文件。打开方式参见 [Microsoft 的 CreateFileW 说明](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)。
-4. 持久化服务配置、安装注册项和 Core 策略快照；事务进入 prepared。
-5. 关闭旧 UI、停止旧 Core、恢复软件拥有的网络状态；任一步失败进入恢复。
+4. 持久化服务配置、安装注册项和 Core 策略快照。写入 `staged` 日志后创建 `HypoMux\setup.pending`，机器安装使用 ProgramData，用户安装使用 LocalAppData。普通客户端只检查标记，无需读取受保护的备份。
+5. 请求同一安装目录的 Agent 和 UI 正常退出，再检查其他 Windows 会话及无窗口客户端。仍有占用时取消暂存。关闭完成后，`network-recovery` 先验证新载荷、旧备份、目标是否变化和[系统恢复数据](../../desktop/internal/setup/recovery_windows.go)，将日志更新为 `prepared` 后才允许停止旧 Core 和恢复网络状态。
 6. 事务进入 applying；替换桌面与受保护 Core 文件，设置受保护目录权限。
 7. 安装并启动 Core，等待服务就绪；写入卸载器、注册项和快捷方式。
-8. 验证载荷与服务，事务进入 committed；旧备份可清理。
+8. 验证载荷与服务。若用户原来启用了自启，先在日志中保存原命令与用户身份，再改写并回读自启项。失败时回滚，保留用户在事务期间独立做出的修改。
+9. 提交或回滚的完成状态落盘后清除维护标记。中断后重新运行安装程序或卸载程序会先执行恢复。若标记存在但日志缺失，停止并保留现场。
 
-事务日志原子写入并同步。prepared/applying 状态均可恢复，恢复可重复执行；
-回滚失败时保留备份与日志，不开始下一轮安装。无法恢复的原始环境错误必须明确报告，
-不能承诺磁盘损坏或管理员手动破坏后的无条件恢复。
+事务日志原子写入并同步。中断在 `staged` 时只取消暂存，不改动现有服务、程序或独立创建的目标。旧版和新版的 `prepared` 都可能已停止服务，按需执行完整恢复。`applying` 和 `rolling-back` 可以再次恢复。回滚前先核验恢复所需的全部备份、文件元数据、注册表和服务记录。回滚失败保留备份与日志，阻止下一轮安装。完成状态落盘后再清理对应副本及摘要匹配的注册表导出。磁盘损坏或人为破坏造成的不可恢复错误会留下诊断。
+
+## 卸载
+
+[卸载脚本](../../desktop/build/windows/nsis/project.nsi)先关闭相关客户端，检查 Core 和用户代理恢复命令的结果。机器安装使用受保护的 Core，用户安装使用应用目录中的 Core。如果对应文件缺失，卸载程序会在受保护的暂存目录解压自带的 Core 并运行恢复命令。解压失败、恢复失败或超时都会中止卸载，保留服务、程序和卸载入口供重试。测试覆盖[两种安装范围与恢复失败](../../desktop/installer_recovery_windows_test.go)、[事务中断](../../desktop/internal/setup/transaction_test.go)和[自启迁移](../../desktop/internal/setup/autostart_windows_test.go)。
 
 ## 迁移
 

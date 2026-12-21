@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isNATDetectionBlocked } from "./natDetectionPolicy";
 
 describe("NAT detection availability", () => {
-  it.each(["starting", "running", "degraded", "stopping"] as const)(
+  it.each(["waiting_network", "starting", "running", "degraded", "stopping"] as const)(
     "blocks direct-path detection while the engine is %s",
     (phase) => expect(isNATDetectionBlocked(phase)).toBe(true),
   );

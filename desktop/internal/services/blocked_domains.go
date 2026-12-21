@@ -1,9 +1,11 @@
 package services
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"sort"
@@ -12,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/jsonobject"
 )
 
 type BlockedDomainEntry struct {
@@ -42,6 +45,7 @@ type BlockedDomainService struct {
 	settings *config.Store
 	now      func() time.Time
 	entries  map[string]map[string]float64
+	loadErr  error // immutable after construction, checked before any edit or runtime eviction
 	// removals counts manual removals so a telemetry sample requested before
 	// one of them can be recognized and dropped instead of restoring the record.
 	removals uint64
@@ -57,7 +61,7 @@ func NewBlockedDomainService(settings *config.Store) *BlockedDomainService {
 		now:      time.Now,
 		entries:  map[string]map[string]float64{},
 	}
-	_ = service.load()
+	service.loadErr = service.load()
 	return service
 }
 
@@ -69,15 +73,19 @@ type expiryChange struct {
 }
 
 func (s *BlockedDomainService) List() (BlockedDomainSnapshot, error) {
+	if s.loadErr != nil {
+		return BlockedDomainSnapshot{}, s.loadErr
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	changes := s.enforceExpiryLocked()
+	preferences := s.settings.Observation()
+	changes := s.enforceExpiryLocked(preferences.BlockedDomainExpiry)
 	if len(changes) > 0 {
 		if err := s.saveLocked(); err != nil {
 			s.restoreExpiryLocked(changes)
+			return BlockedDomainSnapshot{}, err
 		}
 	}
-	preferences := s.settings.Cached()
 	snapshot := BlockedDomainSnapshot{
 		Enabled: preferences.BlockedDomainBypass, UseExpiry: preferences.BlockedDomainExpiry,
 		Entries: []BlockedDomainEntry{},
@@ -114,6 +122,9 @@ func (s *BlockedDomainService) Remove(adapter string, domain string) error {
 		"remove": []map[string]string{{"adapter": adapter, "domain": domain}},
 	}, func() {
 		if domains := s.entries[adapter]; domains != nil {
+			s.entries = maps.Clone(s.entries)
+			domains = maps.Clone(domains)
+			s.entries[adapter] = domains
 			delete(domains, domain)
 			if len(domains) == 0 {
 				delete(s.entries, adapter)
@@ -132,12 +143,20 @@ func (s *BlockedDomainService) Clear() error {
 // contain the removed records, and one taken earlier is dropped by the removals
 // count, so old telemetry cannot write them back.
 func (s *BlockedDomainService) commitRemoval(params map[string]any, remove func()) error {
+	if s.loadErr != nil {
+		return s.loadErr
+	}
 	commit := func() error {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.removals++
+		previous := s.entries
 		remove()
-		return s.saveLocked()
+		if err := s.saveLocked(); err != nil {
+			s.entries = previous
+			return err
+		}
+		return nil
 	}
 	if s.evictRuntime == nil {
 		return commit()
@@ -153,35 +172,81 @@ func (s *BlockedDomainService) runtimeSampleToken() uint64 {
 	return s.removals
 }
 
-func (s *BlockedDomainService) replaceRuntimeSample(token uint64, entries []BlockedDomainEntry) error {
+func (s *BlockedDomainService) replaceRuntimeSample(token uint64, entries []BlockedDomainEntry, observed map[string]bool, useExpiry bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if token != s.removals {
+	current := s.settings.Observation()
+	if token != s.removals || !current.BlockedDomainBypass || current.BlockedDomainExpiry != useExpiry {
 		return nil
 	}
-	return s.replaceRuntimeLocked(entries)
+	return s.replaceRuntimeLocked(entries, observed, useExpiry)
 }
 
 func (s *BlockedDomainService) ReplaceRuntime(entries []BlockedDomainEntry) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.replaceRuntimeLocked(entries)
+	return s.replaceRuntimeLocked(entries, nil, s.settings.Observation().BlockedDomainExpiry)
 }
 
-func (s *BlockedDomainService) replaceRuntimeLocked(entries []BlockedDomainEntry) error {
-	useExpiry := s.settings.Cached().BlockedDomainExpiry
-	now := s.now()
-	next := make(map[string]map[string]float64)
-	if !useExpiry {
-		// Runtime telemetry describes only the current engine run, not the
-		// lifetime of persisted records. Expiry under the old start-time
-		// settings, recovery, or an unselected adapter must not erase records
-		// while automatic expiry is disabled.
-		for adapter, domains := range s.entries {
-			next[adapter] = make(map[string]float64, len(domains))
-			for domain, expiry := range domains {
-				next[adapter][domain] = expiry
+// Core emits unique (adapter, domain) pairs in sorted order. On the common
+// unchanged sample prove exact equality without allocating a second map.
+// A partial, repeated, unsorted or expired set takes the normal merge path.
+func (s *BlockedDomainService) unchangedSample(entries []BlockedDomainEntry, useExpiry bool, now time.Time) bool {
+	count := 0
+	for _, domains := range s.entries {
+		count += len(domains)
+	}
+	if count != len(entries) {
+		return false
+	}
+	horizon := now.Add(blockedDomainPermanentHorizon).Unix()
+	for i, e := range entries {
+		if i > 0 {
+			prev := entries[i-1]
+			if prev.Adapter > e.Adapter || (prev.Adapter == e.Adapter && prev.Domain >= e.Domain) {
+				return false
 			}
+		}
+		deadline := e.ExpiresAt.Unix()
+		if e.ExpiresAt.IsZero() || (useExpiry && (deadline <= now.Unix() || deadline > horizon)) {
+			return false
+		}
+		if expiry, ok := s.entries[e.Adapter][e.Domain]; !ok || expiry != float64(deadline) {
+			return false
+		}
+	}
+	return true
+}
+
+func (s *BlockedDomainService) replaceRuntimeLocked(entries []BlockedDomainEntry, observed map[string]bool, useExpiry bool) error {
+	if s.loadErr != nil {
+		return s.loadErr
+	}
+	now := s.now()
+	if s.unchangedSample(entries, useExpiry, now) {
+		return nil
+	}
+	next := make(map[string]map[string]float64)
+	// A full replacement (nil scope) may mirror all links. A sample may
+	// mirror only the adapters it observed. A disconnected or unselected
+	// adapter keeps its records until their own deadlines.
+	for adapter, domains := range s.entries {
+		if useExpiry && (observed == nil || observed[adapter]) {
+			continue
+		}
+		for domain, expiry := range domains {
+			if useExpiry {
+				if expiry <= float64(now.Unix()) {
+					continue
+				}
+				if expiry > float64(now.Add(blockedDomainPermanentHorizon).Unix()) {
+					expiry = float64(now.Add(blockedDomainExpiryTTL).Unix())
+				}
+			}
+			if next[adapter] == nil {
+				next[adapter] = make(map[string]float64, len(domains))
+			}
+			next[adapter][domain] = expiry
 		}
 	}
 	for _, entry := range entries {
@@ -224,11 +289,13 @@ func (s *BlockedDomainService) replaceRuntimeLocked(entries []BlockedDomainEntry
 func (s *BlockedDomainService) load() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	data, err := os.ReadFile(s.path)
+	path := s.path
+	data, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		legacy, legacyErr := legacyBlockedDomainsPath()
 		if legacyErr == nil {
-			data, err = os.ReadFile(legacy)
+			path = legacy
+			data, err = os.ReadFile(path)
 		}
 	}
 	if errors.Is(err, os.ErrNotExist) {
@@ -237,36 +304,67 @@ func (s *BlockedDomainService) load() error {
 	if err != nil {
 		return fmt.Errorf("读取域名隔离记录失败：%w", err)
 	}
-	var raw map[string]json.RawMessage
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return fmt.Errorf("域名隔离记录格式无效：%w", err)
+	records, err := decodeDomainRecords(data, s.now())
+	if err != nil {
+		return fmt.Errorf("域名隔离记录格式无效，请备份并修复 %s 后重启后台：%w", path, err)
 	}
-	now := s.now().Add(30 * time.Minute).Unix()
+	// List persists any expiry changes on first use. Limiting permanent
+	// records only in memory would reset their deadline on every restart.
+	s.entries = records
+	return nil
+}
+
+func decodeDomainRecords(data []byte, now time.Time) (map[string]map[string]float64, error) {
+	raw, err := jsonobject.Fields(data)
+	if err != nil {
+		return nil, err
+	}
+	records := make(map[string]map[string]float64, len(raw))
+	legacyExpiry := float64(now.Add(blockedDomainExpiryTTL).Unix())
 	for adapter, payload := range raw {
-		var current map[string]float64
-		if json.Unmarshal(payload, &current) == nil {
-			s.entries[adapter] = current
-			continue
+		if strings.TrimSpace(adapter) == "" {
+			return nil, errors.New("隔离记录缺少网卡名称")
 		}
-		var legacy []string
-		if json.Unmarshal(payload, &legacy) == nil {
-			s.entries[adapter] = map[string]float64{}
+		current := make(map[string]float64)
+		records[adapter] = current
+		if bytes.HasPrefix(bytes.TrimSpace(payload), []byte("[")) {
+			var legacy []string
+			if err := json.Unmarshal(payload, &legacy); err != nil {
+				return nil, err
+			}
 			for _, domain := range legacy {
 				if normalized := normalizeDomain(domain); normalized != "" {
-					s.entries[adapter][normalized] = float64(now)
+					current[normalized] = legacyExpiry
+				} else {
+					return nil, errors.New("旧版隔离记录缺少域名")
 				}
 			}
+			continue
+		}
+		values, err := jsonobject.Fields(payload)
+		if err != nil {
+			return nil, err
+		}
+		for name, rawExpiry := range values {
+			domain := normalizeDomain(name)
+			if _, duplicate := current[domain]; domain == "" || duplicate {
+				return nil, errors.New("隔离记录中的域名为空或重复")
+			}
+			var expiry *float64
+			if err := json.Unmarshal(rawExpiry, &expiry); err != nil || expiry == nil || *expiry < 0 || *expiry >= 253402300800 {
+				return nil, errors.New("隔离记录的到期时间无效")
+			}
+			current[domain] = *expiry
 		}
 	}
-	s.enforceExpiryLocked()
-	return nil
+	return records, nil
 }
 
 // enforceExpiryLocked applies automatic expiry to the stored records: past
 // deadlines are removed, and records made permanent while expiry was disabled
 // get the normal lifetime from now on. It returns what it changed.
-func (s *BlockedDomainService) enforceExpiryLocked() []expiryChange {
-	if !s.settings.Cached().BlockedDomainExpiry {
+func (s *BlockedDomainService) enforceExpiryLocked(useExpiry bool) []expiryChange {
+	if !useExpiry {
 		return nil
 	}
 	current := s.now()

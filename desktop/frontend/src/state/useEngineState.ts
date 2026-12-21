@@ -19,7 +19,7 @@ import { PROXY_PREFERENCES_EVENT } from "./systemProxyTakeover";
 import type { ProxySettings } from "../platform/contracts";
 import { ADAPTER_VISIBILITY_EVENT, selectVisibleAdapters, visibleHomeAdapters } from "./adapterVisibility";
 
-export type EnginePhase = "stopped" | "starting" | "running" | "degraded" | "stopping" | "failed";
+export type EnginePhase = "stopped" | "waiting_network" | "starting" | "running" | "degraded" | "stopping" | "failed";
 export type EngineMode = "proxy" | "tun";
 export type AdapterHealth = "idle" | "healthy" | "unstable" | "cooldown" | "probing" | "failed";
 export type AdapterFeedback = {
@@ -111,7 +111,7 @@ function browserFixtureCount() {
 
 function browserFixturePhase(): EnginePhase {
   const value = new URLSearchParams(window.location.search).get("engine");
-  return value === "starting" || value === "running" || value === "degraded" || value === "stopping" || value === "failed"
+  return value === "waiting_network" || value === "starting" || value === "running" || value === "degraded" || value === "stopping" || value === "failed"
     ? value
     : "stopped";
 }
@@ -167,6 +167,7 @@ const previewTunPreflight = (selected: AdapterView[]): TunPreflightSnapshot => {
 
 export const phaseText: Record<EnginePhase, string> = {
   stopped: "核心待命",
+  waiting_network: "等待网络",
   starting: "正在建立聚合通道",
   running: "聚合引擎运行中",
   degraded: "聚合引擎降级运行",
@@ -217,12 +218,17 @@ export function useEngineState(
   const operationActive = useRef<{ stopping: boolean; submitted: boolean } | null>(null);
   const snapshotEpoch = useRef(0);
   const telemetryRequest = useRef(0);
+  const agentID = useRef<string | undefined>(undefined);
+  const missedFirstView = useRef(false);
+  const schedulingRevision = useRef(0);
   const inventoryRead = useRef(0);
+  const latestLoad = useRef(0);
+  const retryInventory = useRef(false);
   const diagnosticRead = useRef(0);
   const preferencesRevision = useRef(0);
   const rescan = useRef(false);
   const cleanupPending = phase === "failed" && snapshot.cleanup_pending === true;
-  const transition = phase === "starting" || phase === "stopping";
+  const transition = phase === "waiting_network" || phase === "starting" || phase === "stopping";
   const transitionRef = useRef(transition);
   const previewRef = useRef(preview);
   const onErrorRef = useRef(onError);
@@ -249,10 +255,10 @@ export function useEngineState(
   }, [adapters, adapterFeedback]);
 
   useEffect(() => {
-    if (phase === "starting" || phase === "stopping") {
+    if (transition) {
       setAdapterFeedback((current) => current?.status === "pending" ? current : null);
     }
-  }, [phase]);
+  }, [transition]);
 
   const applySnapshot = useCallback((
     next: EngineSnapshot,
@@ -265,18 +271,25 @@ export function useEngineState(
       requestEpoch !== snapshotEpoch.current ||
       (operationActive.current && !acceptDuringOperation)
     ) return;
-    const nextPhase = (["stopped", "starting", "running", "degraded", "stopping", "failed"].includes(next.phase)
+    const nextPhase = (Object.prototype.hasOwnProperty.call(phaseText, next.phase)
       ? next.phase
       : "failed") as EnginePhase;
     setSnapshot(next);
     setTelemetryError(next.stale ? next.reason || "Agent sample is stale" : "");
     setPhase(nextPhase);
-    if (next.mode === "proxy" || next.mode === "tun") {
-      setModeState(next.mode);
+    // A failed idle sample can be older than an acknowledged settings save.
+    // While running, the last known active session still owns its mode.
+    if (!next.stale || nextPhase === "running" || nextPhase === "degraded") {
+      if (next.mode === "proxy" || next.mode === "tun") {
+        modeRef.current = next.mode;
+        setModeState(next.mode);
+      }
+      ++schedulingRevision.current;
+      weightedRef.current = next.weighted;
+      setWeightedState(next.weighted);
+      const nextStrategy = next.strategy ?? (next.weighted ? "weighted" : "round-robin");
+      setStrategyState(nextStrategy); strategyRef.current = nextStrategy;
     }
-    setWeightedState(next.weighted);
-    const nextStrategy = next.strategy ?? (next.weighted ? "weighted" : "round-robin");
-    setStrategyState(nextStrategy); strategyRef.current = nextStrategy;
     setHistory(samples);
     const compatibilityNotice = next.reason?.startsWith("提示：") === true;
     if ((nextPhase === "failed" || nextPhase === "degraded" || compatibilityNotice) && next.reason && next.reason !== lastRuntimeFailure.current) {
@@ -293,12 +306,24 @@ export function useEngineState(
     try {
       const request = wait && sequence.current ? appServices.engine.wait(sequence.current) : appServices.engine.view();
       const view = await withServiceTimeout(request, 8_000, "读取聚合遥测 / Loading engine telemetry");
-      if (requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && mounted.current && !operationActive.current) {
+      if (requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && mounted.current &&
+          !operationActive.current && !adapterSaveQueue.isPending()) {
+        const reattached = missedFirstView.current || (view.agent_id && agentID.current && agentID.current !== view.agent_id);
+        missedFirstView.current = false;
+        agentID.current = view.agent_id;
         sequence.current = view.sequence;
         applySnapshot(view.snapshot, false, requestEpoch, view.history);
+        if (reattached) {
+          // Refresh saved ports, inventory and subscribed pages once. Pending
+          // routing drafts keep their existing conflict handling.
+          setAdapterFeedback(null);
+          setDiagnostics([]);
+          window.dispatchEvent(new CustomEvent("hypomux:config-changed"));
+        }
       }
     } catch (error) {
       if (mounted.current && requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && !operationActive.current) {
+        if (!agentID.current) missedFirstView.current = true;
         sequence.current = 0;
         setTelemetryError(error instanceof Error ? error.message : String(error));
       }
@@ -347,9 +372,12 @@ export function useEngineState(
     // process cannot hold the entire adapter list behind one spinner.
     const requestEpoch = snapshotEpoch.current;
     const inventory = ++inventoryRead.current;
+    latestLoad.current = inventory;
+    retryInventory.current = false;
     const evidence = ++diagnosticRead.current;
     const revision = adapterSaveQueue.currentRevision;
     const preferences = preferencesRevision.current;
+    const scheduling = schedulingRevision.current;
     // Diagnostics are optional evidence: their failure must not discard a
     // successful telemetry sample or leave the live throughput at zero.
     void refreshTelemetry();
@@ -372,11 +400,18 @@ export function useEngineState(
       adapterSaveQueue.acknowledgeReload(revision);
       setAdapters(nextAdapters ?? []);
       adaptersRef.current = nextAdapters ?? [];
-      if (settings.mode === "tun" || settings.mode === "proxy") setModeState(settings.mode);
-      setWeightedState(settings.weighted);
-      const savedStrategy = settings.strategy ?? (settings.weighted ? "weighted" : "round-robin");
-      setStrategyState(savedStrategy); strategyRef.current = savedStrategy;
-      weightedRef.current = settings.weighted;
+      // The independent view request can already reflect a later CLI change
+      // or a running session while the inventory is still being enumerated.
+      if (scheduling === schedulingRevision.current) {
+        if (settings.mode === "tun" || settings.mode === "proxy") {
+          modeRef.current = settings.mode;
+          setModeState(settings.mode);
+        }
+        setWeightedState(settings.weighted);
+        const savedStrategy = settings.strategy ?? (settings.weighted ? "weighted" : "round-robin");
+        setStrategyState(savedStrategy); strategyRef.current = savedStrategy;
+        weightedRef.current = settings.weighted;
+      }
       if (preferences === preferencesRevision.current) {
         setPorts({ socks: settings.socks_port, http: settings.http_port });
         setSystemProxyTakeover(settings.system_proxy_takeover);
@@ -384,11 +419,12 @@ export function useEngineState(
       setHideVirtualAdapters(settings.hide_virtual_adapters ?? true);
       setPreview(false);
     } catch (error) {
-      if (showError && mounted.current && requestEpoch === snapshotEpoch.current && inventory === inventoryRead.current) {
-        onErrorRef.current(error instanceof Error ? error.message : String(error), () => void load());
+      if (mounted.current && requestEpoch === snapshotEpoch.current && inventory === inventoryRead.current) {
+        retryInventory.current = true;
+        if (showError) onErrorRef.current(error instanceof Error ? error.message : String(error), () => void load());
       }
     } finally {
-      if (mounted.current) setLoading(false);
+      if (mounted.current && latestLoad.current === inventory) setLoading(false);
     }
     void runtimeTask;
   }, [applySnapshot, refreshTelemetry]);
@@ -412,6 +448,12 @@ export function useEngineState(
     }, () => nextPoll);
     const stopAdapterPoll = startSerialPoll(async () => {
       if (transitionRef.current || previewRef.current || egressPending.current || rescan.current || adapterSaveQueue.isPending()) return;
+      if (retryInventory.current) {
+        // Retry all failed startup reads at the inventory cadence, never on
+        // each telemetry tick and without repeating the first error notice.
+        await load(false);
+        return;
+      }
       const requestEpoch = snapshotEpoch.current;
       const inventory = inventoryRead.current;
       const next = await appServices.adapters.list();
@@ -605,7 +647,7 @@ export function useEngineState(
   const toggleEngine = useCallback(async () => {
     if (egressPending.current) return;
     const previous = operationActive.current;
-    const cancelStart = phase === "starting";
+    const cancelStart = phase === "waiting_network" || phase === "starting";
     if (phase === "stopping" || (previous && (!cancelStart || previous.stopping))) return;
     const operationEpoch = ++snapshotEpoch.current;
     const stopping = cancelStart || cleanupPending || phase === "running" || phase === "degraded";
@@ -626,6 +668,7 @@ export function useEngineState(
         await adapterSaveQueue.flush();
         if (!current()) return;
       }
+      let confirmationID: string | undefined;
       if (!stopping && mode === "tun") {
         let preflight: TunPreflightSnapshot;
         const selectedAdapters = adapters.filter((adapter) => adapter.selected);
@@ -643,6 +686,10 @@ export function useEngineState(
         if (!preflight.ready || !confirmed) {
           setPhase("stopped");
           return;
+        }
+        confirmationID = preflight.confirmation_id;
+        if (!preview && !confirmationID) {
+          throw new Error("TUN 预检结果无效，请重新检查 / Please run the TUN checks again");
         }
         if (
           isBrowserPreview() &&
@@ -670,7 +717,7 @@ export function useEngineState(
         }).catch(() => undefined);
       }
       const next = await withServiceTimeout(
-        stopping ? appServices.engine.stop() : appServices.engine.start(mode),
+        stopping ? appServices.engine.stop() : appServices.engine.start(mode, confirmationID),
         OPERATION_GUARD_MS,
         stopping ? "Stopping aggregation" : "Starting aggregation",
       );

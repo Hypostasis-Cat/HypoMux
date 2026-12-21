@@ -14,12 +14,13 @@ import (
 )
 
 type MigrationStatus struct {
-	LegacyFound bool   `json:"legacy_found"`
-	Applied     bool   `json:"applied"`
-	LegacyPath  string `json:"legacy_path"`
-	BackupPath  string `json:"backup_path,omitempty"`
-	Message     string `json:"message"`
-	record      *legacyRollback
+	CloseBehaviorMigrated bool   `json:"close_behavior_migrated,omitempty"`
+	LegacyFound           bool   `json:"legacy_found"`
+	Applied               bool   `json:"applied"`
+	LegacyPath            string `json:"legacy_path"`
+	BackupPath            string `json:"backup_path,omitempty"`
+	Message               string `json:"message"`
+	record                *legacyRollback
 }
 
 // Only the Agent chooses the backup location. A profile can refer to one of
@@ -74,11 +75,15 @@ func (s *Store) MigrateLegacy(inventory map[int]adapters.Metadata, cache Migrati
 		return Profile{}, err
 	}
 	status := MigrationStatus{
-		LegacyFound: true, Applied: true, LegacyPath: legacyPath,
+		CloseBehaviorMigrated: s.migration.CloseBehaviorMigrated,
+		LegacyFound:           true, Applied: true, LegacyPath: legacyPath,
 		Message: "旧版网络配置与分流规则已迁移，原文件保持不变",
 	}
 	current, readErr := os.ReadFile(s.path)
 	if readErr == nil {
+		if profileDigest(current) != s.diskDigest {
+			return Profile{}, ErrProfileChanged
+		}
 		// Never overwrite the rollback target of the last successful commit.
 		slot := backupSlotA
 		if filepath.Base(s.migration.BackupPath) == slot {
@@ -102,22 +107,27 @@ func (s *Store) MigrateLegacy(inventory map[int]adapters.Metadata, cache Migrati
 		if writeErr := storage.WriteVerifiedFile(status.BackupPath, current, 0o600); writeErr != nil {
 			return Profile{}, fmt.Errorf("备份新版配置失败：%w", writeErr)
 		}
-	} else if !errors.Is(readErr, os.ErrNotExist) || s.migration.Applied || s.revisions != (Revisions{}) {
+	} else if !errors.Is(readErr, os.ErrNotExist) || s.diskDigest != "" || s.migration.Applied || s.revisions != (Revisions{}) {
 		return Profile{}, fmt.Errorf("不能读取迁移前配置，迁移已取消：%w", readErr)
 	}
-	// Legacy network imports do not own registration, UI preferences, or
-	// the current user's update and automation choices.
-	migrated.Language = s.settings.Language
-	migrated.HideVirtualAdapters = s.settings.HideVirtualAdapters
-	migrated.UpdateChannel = s.settings.UpdateChannel
-	migrated.AutoConnectWiFi = s.settings.AutoConnectWiFi
-	migrated.Autostart, migrated.AutoStartEngine = s.settings.Autostart, s.settings.AutoStartEngine
-	migrated.DisableExternalControl = s.settings.DisableExternalControl
+	preserveLocalPreferences(&migrated, s.settings)
 	resolveAdapterAliases(&migrated, inventory)
 	if err := s.commitProfileLocked(migrated, status); err != nil {
 		return Profile{}, err
 	}
 	return Clone(s.settings), nil
+}
+
+// Import and rollback both replace network data. Neither may undo subsequent
+// changes to the UI, update channel, login preferences or external access.
+func preserveLocalPreferences(target *Profile, current Profile) {
+	target.CloseToTray = current.CloseToTray
+	target.Language = current.Language
+	target.HideVirtualAdapters = current.HideVirtualAdapters
+	target.UpdateChannel = current.UpdateChannel
+	target.AutoConnectWiFi = current.AutoConnectWiFi
+	target.Autostart, target.AutoStartEngine = current.Autostart, current.AutoStartEngine
+	target.DisableExternalControl = current.DisableExternalControl
 }
 
 func (s *Store) RollbackLegacyMigration(inventory map[int]adapters.Metadata, cache MigrationCache) (Profile, error) {
@@ -126,7 +136,11 @@ func (s *Store) RollbackLegacyMigration(inventory map[int]adapters.Metadata, cac
 	if !s.migration.Applied {
 		return Profile{}, errors.New("当前没有可回滚的旧配置迁移")
 	}
+	if err := s.checkDiskProfile(); err != nil {
+		return Profile{}, err
+	}
 	var restored Profile
+	var closeBehaviorMigrated bool
 	record := s.migration.record
 	if s.migration.BackupPath != "" {
 		data, err := os.ReadFile(s.migration.BackupPath)
@@ -141,14 +155,15 @@ func (s *Store) RollbackLegacyMigration(inventory map[int]adapters.Metadata, cac
 			return Profile{}, fmt.Errorf("迁移前备份格式无效：%w", err)
 		}
 		restored = disk.Profile
+		closeBehaviorMigrated = disk.CloseBehaviorMigrated
 	} else {
 		restored = Defaults()
 	}
-	restored.DisableExternalControl = s.settings.DisableExternalControl
-	restored.Autostart, restored.AutoStartEngine = s.settings.Autostart, s.settings.AutoStartEngine
+	preserveLocalPreferences(&restored, s.settings)
 	resolveAdapterAliases(&restored, inventory)
 	status := MigrationStatus{
-		LegacyFound: s.migration.LegacyFound, LegacyPath: s.migration.LegacyPath,
+		CloseBehaviorMigrated: closeBehaviorMigrated,
+		LegacyFound:           s.migration.LegacyFound, LegacyPath: s.migration.LegacyPath,
 		Message: "已回滚迁移结果，旧版配置文件未删除",
 	}
 	var undo func() error

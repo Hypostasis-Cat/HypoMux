@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -63,6 +64,9 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 		if err != nil {
 			return "", err
 		}
+		if app.AgentID != b.current().AgentID {
+			return "", control.Failure("stale", "后台已更换，请重新核对运行状态")
+		}
 		return string(op.Result), nil
 	}
 	if method == "routing.import" {
@@ -94,6 +98,11 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 	payload, err := app.Invoke(ctx, request)
 	if err != nil {
 		return "", err
+	}
+	// A response can be valid for the request's pinned instance but obsolete
+	// for the UI if Watch reconnected while the old connection was draining.
+	if app.AgentID != b.current().AgentID {
+		return "", control.Failure("stale", "后台已更换，请重新核对运行状态")
 	}
 	switch method {
 	case "routing.export", "diagnostics.export":
@@ -141,8 +150,25 @@ func (b *Bridge) save(method, content string) (string, error) {
 	return path, nil
 }
 
+// ShowRepairIfNeeded handles the native repair-only Agent before a new
+// WebView is created or an existing bridge is rebound. Keep the request
+// pinned to this handshake in case a healthy Agent replaces it meanwhile.
+func ShowRepairIfNeeded(parent context.Context, app agentclient.Application, hello control.Hello) (bool, error) {
+	if hello.Role != control.Desktop || !slices.Contains(hello.Methods, "agent.show") || slices.Contains(hello.Methods, "config.get") {
+		return false, nil
+	}
+	if app.AgentID == "" || app.AgentID != hello.AgentID {
+		return true, control.Failure("stale", "后台已更换，请重新连接")
+	}
+	ctx, cancel := context.WithTimeout(parent, 2*time.Second)
+	defer cancel()
+	request, _ := control.NewRequest("agent.show")
+	_, err := app.Invoke(ctx, request)
+	return true, err
+}
+
 // Watch detects an explicit background quit separately from an unexpected
-// disconnection. Only reads are retried. Never replay a mutation on reconnect.
+// disconnection. Never replay a network or configuration change on reconnect.
 func Watch(ctx context.Context, b *Bridge, quit func()) {
 	for ctx.Err() == nil {
 		app := b.current()
@@ -151,7 +177,7 @@ func Watch(ctx context.Context, b *Bridge, quit func()) {
 		result, err := app.Invoke(wait, r)
 		cancel()
 		var remote *control.Error
-		if string(result) == "true" || (errors.As(err, &remote) && remote.Code == "closing") {
+		if (err == nil && string(result) == "true") || (errors.As(err, &remote) && remote.Code == "closing") {
 			quit()
 			return
 		}
@@ -164,13 +190,22 @@ func Watch(ctx context.Context, b *Bridge, quit func()) {
 		case <-time.After(time.Second):
 		}
 		try, done := context.WithTimeout(ctx, 3*time.Second)
-		next, _, err := agentclient.Connect(try, app.Client)
+		next, hello, err := agentclient.Connect(try, app.Client)
 		done()
-		if err == nil {
-			b.mu.Lock()
-			b.app = next
-			b.mu.Unlock()
+		if err != nil {
+			continue
 		}
+		if repair, err := ShowRepairIfNeeded(ctx, next, hello); repair {
+			if err != nil {
+				// Keep the old UI until a fresh handshake succeeds.
+				continue
+			}
+			quit()
+			return
+		}
+		b.mu.Lock()
+		b.app = next
+		b.mu.Unlock()
 	}
 }
 

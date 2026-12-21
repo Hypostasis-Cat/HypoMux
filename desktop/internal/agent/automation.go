@@ -2,8 +2,10 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
@@ -13,6 +15,13 @@ import (
 )
 
 func external(role control.Role) bool { return role == control.CLI || role == control.MCP }
+
+func operationFailure(err error) error {
+	if errors.Is(err, config.ErrPlanChanged) || errors.Is(err, config.ErrProfileChanged) {
+		return control.Failure("stale", "操作期间网卡或配置已改变，请重新确认")
+	}
+	return err
+}
 
 // Public data is projected, never derived by trying to redact serialized
 // desktop responses. In particular do not disclose endpoints, command lines,
@@ -119,7 +128,7 @@ func (a *Agent) localCommand(ctx context.Context, submit submission) (control.Op
 	return submit()
 }
 
-func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string, expected config.Revisions, mode string, submit submission) (control.Operation, error) {
+func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string, expected config.Revisions, mode string, usesAdapters bool, submit func(services.ApprovedPlan) (control.Operation, error)) (control.Operation, error) {
 	if a.host.Approve == nil {
 		return control.Operation{}, control.Failure("approval_required", "没有可用的确认界面")
 	}
@@ -135,22 +144,62 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 	wait, cancel := context.WithTimeout(ctx, 45*time.Second)
 	a.cancelApproval = cancel
 	a.approvalMu.Unlock()
+	defer func() {
+		cancel()
+		a.approvalMu.Lock()
+		a.cancelApproval = nil
+		a.approvalMu.Unlock()
+	}()
 
+	// A stop must remain possible if enumeration fails or a link disappears.
+	// Never hold approvalMu during either OS scan: local stop can supersede us.
+	var consent services.AdapterConsent
+	if usesAdapters {
+		inventory, err := a.approvalInventory()
+		if err != nil {
+			return control.Operation{}, control.Failure("stale", "无法核对网卡，请刷新后重新申请")
+		}
+		consent = services.PinAdapterConsent(inventory)
+		var pool, exits []string
+		for _, link := range inventory {
+			if link.Selected {
+				pool = append(pool, fmt.Sprintf("%q", link.Name))
+			} else if link.Allowed {
+				exits = append(exits, fmt.Sprintf("%q", link.Name))
+			}
+		}
+		if len(pool) == 0 {
+			pool = []string{"无"}
+		}
+		action += "\n当前聚合网卡：" + strings.Join(pool, "、")
+		if len(exits) != 0 {
+			action += "\n其他允许出口：" + strings.Join(exits, "、")
+		}
+	}
+	if wait.Err() != nil || a.draining.Load() {
+		return control.Operation{}, control.Failure("denied", "请求已取消或确认已过期")
+	}
 	text := fmt.Sprintf("来源 %s · PID %d\n\n%s\n\n仅允许本次操作？", p.Role, p.PID, action)
 	approved := a.host.Approve(wait, text)
+	unchanged := true
+	if usesAdapters && approved && wait.Err() == nil {
+		inventory, err := a.approvalInventory()
+		unchanged = err == nil && consent.Matches(inventory)
+	}
 
 	a.approvalMu.Lock()
 	defer a.approvalMu.Unlock()
-	defer cancel()
-	a.cancelApproval = nil
 	if !approved || wait.Err() != nil || a.draining.Load() {
 		return control.Operation{}, control.Failure("denied", "用户未批准此次操作或确认已过期")
 	}
 	current := a.Settings.Revisions()
+	if !unchanged {
+		return control.Operation{}, control.Failure("stale", "确认期间网卡已改变或不可用，请重新申请")
+	}
 	if current.Automation != expected.Automation || !current.SamePlan(expected, mode) {
 		return control.Operation{}, control.Failure("stale", "确认期间设置已改变，请重新查询后再试")
 	}
-	return submit()
+	return submit(services.ApprovedPlan{Revisions: expected, Adapters: consent})
 }
 
 func (a *Agent) registerAutomation() {
@@ -158,8 +207,7 @@ func (a *Agent) registerAutomation() {
 	on("status", get(func() status { return publicView(a.State()) }), control.CLI, control.MCP)
 	// Reserve transport capacity for lifecycle requests even with many CLI
 	// observers. Clients see only the latest public projection, never history.
-	watchers := make(chan struct{}, 16)
-	on("status.wait", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+	on("status.wait", boundedWait(16, func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		if r.AgentID != a.router.id {
 			return nil, control.Failure("stale", "后台已更换，请重新查询")
 		}
@@ -167,16 +215,10 @@ func (a *Agent) registerAutomation() {
 		if err := params(r, &since); err != nil {
 			return nil, err
 		}
-		select {
-		case watchers <- struct{}{}:
-			defer func() { <-watchers }()
-		default:
-			return nil, control.Failure("busy", "流量订阅数量已达上限，请稍后重试")
-		}
 		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
 		return publicView(a.project(a.state.Wait(wait, since))), nil
-	}, control.CLI)
+	}), control.CLI)
 	on("links", zero(a.publicLinks), control.CLI, control.MCP)
 	on("scheduling.set", func(ctx context.Context, p control.Peer, r control.Request) (any, error) {
 		var strategy string
@@ -187,7 +229,7 @@ func (a *Agent) registerAutomation() {
 		if !slices.Contains([]string{"round-robin", "weighted", "adaptive-throughput", "latency-first"}, strategy) {
 			return nil, control.Failure("invalid", "不支持的调度策略")
 		}
-		settings, revision := a.Settings.Read()
+		settings, revision := a.Settings.ObserveWithRevisions()
 		if preview {
 			return map[string]any{"strategy": strategy, "current": a.State().Snapshot.Strategy, "requires_approval": true, "existing_connections": "retained"}, nil
 		}
@@ -197,10 +239,10 @@ func (a *Agent) registerAutomation() {
 		if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
 			return projectOperation(p.Role, prior), err
 		}
-		op, err := a.withApproval(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode, func() (control.Operation, error) {
+		op, err := a.withApproval(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode, true, func(plan services.ApprovedPlan) (control.Operation, error) {
 			return a.operations.Submit(p.Role, r, func(ctx context.Context) (any, error) {
-				if err := a.Engine.ApplyStrategy(ctx, strategy, revision); err != nil {
-					return nil, err
+				if err := a.Engine.ApplyStrategy(ctx, strategy, plan); err != nil {
+					return nil, operationFailure(err)
 				}
 				a.publishScheduling()
 				return map[string]string{"strategy": strategy}, nil

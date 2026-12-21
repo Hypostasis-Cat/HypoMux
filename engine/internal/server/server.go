@@ -384,7 +384,7 @@ func (s *Server) startProxy(request protocol.Request) protocol.Response {
 			nil,
 		)
 	}
-	endpoints, err := s.core.Start(params.ProxyConfig())
+	run, err := s.core.Start(params.ProxyConfig())
 	if errors.Is(err, control.ErrInvalidState) {
 		return protocol.Failure(request.ID, "invalid_state", err.Error(), nil)
 	}
@@ -392,9 +392,10 @@ func (s *Server) startProxy(request protocol.Request) protocol.Response {
 		return protocol.Failure(request.ID, "start_failed", "could not start proxy engine", map[string]any{"message": err.Error()})
 	}
 	return protocol.Result(request.ID, api.EngineStartResult{
-		State:     s.core.Snapshot(),
+		State:     run.State,
+		StartedAt: run.StartedAt,
 		Mode:      mode,
-		Endpoints: endpoints,
+		Endpoints: run.Endpoints,
 	})
 }
 

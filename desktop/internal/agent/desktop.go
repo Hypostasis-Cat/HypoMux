@@ -45,7 +45,10 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 	on("hotspot.stop", zero(engine.StopHotspot))
 	on("steam.status", zero(func() (services.SteamCDNStatus, error) { return engine.SteamCDNStatus(false) }))
 	on("steam.reset", zero(func() (services.SteamCDNStatus, error) { return engine.SteamCDNStatus(true) }))
-	on("steam.enable", one(engine.SetSteamCDNEnabled))
+	on("steam.enable", one(func(enabled bool) (config.Settings, error) {
+		current, err := engine.SetSteamCDNEnabled(enabled)
+		return current.Settings, err
+	}))
 	on("connections.list", zero(engine.Connections))
 	on("maintenance.wfp", zero(engine.RepairWFP))
 	on("routing.get", zero(routes.Snapshot))
@@ -80,11 +83,28 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 	on("nat.firewall", get(d.NATFirewallState))
 	on("nat.allow", zero(d.AllowNATFirewallTraffic))
 	on("tun.latest", get(tun.Latest))
-	on("tun.preflight", one(tun.Preflight))
+	on("tun.preflight", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
+		var ids []string
+		if err := params(r, &ids); err != nil {
+			return nil, err
+		}
+		return tun.PreflightContext(ctx, ids)
+	})
 	on("config.get", get(settings.Current))
 	on("config.patch", two(a.patchSettings))
-	on("config.autostart", one(settings.SetAutostart))
-	on("config.autoconnect", one(settings.SetAutoStartEngine))
+	loginPreference := func(save func(bool) (config.Settings, error)) call {
+		return one(func(enabled bool) (config.Settings, error) {
+			current, err := save(enabled)
+			if err == nil && !enabled && a.host.CancelBoot != nil {
+				// A scan already in flight must not start a session after this
+				// change, even if the preference is enabled again immediately.
+				a.host.CancelBoot()
+			}
+			return current, err
+		})
+	}
+	on("config.autostart", loginPreference(settings.SetAutostart))
+	on("config.autoconnect", loginPreference(settings.SetAutoStartEngine))
 	on("config.path", get(settings.ConfigPath))
 	on("config.migration", get(settings.MigrationStatus))
 	replaceProfile := func(rollback bool) call {

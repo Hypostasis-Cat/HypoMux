@@ -13,26 +13,32 @@ type engineRequest func(ctx context.Context, method string, params any, target a
 
 // Maintenance yields to interactive edits and never retries an old sample
 // after a stop/restart. The next sample will reconcile the current policy.
-func (s *EngineService) reconcileQuarantines(ctx context.Context, generation, token uint64, capabilities []string, telemetry telemetryResult) {
+func (s *EngineService) reconcileQuarantines(ctx context.Context, generation, token uint64, capabilities []string, telemetry telemetryResult) error {
 	select {
 	case s.lifecycleGate <- struct{}{}:
 		defer s.releaseLifecycle()
 	default:
-		return
+		return nil
 	}
 	s.mu.Lock()
-	active := !s.closing && s.runtimeBindingEnabled && generation == s.runtimeGeneration && s.transitionPhase == ""
+	active := !s.closing && s.runtimeBindingEnabled && s.runtimeDomainIsolation &&
+		generation == s.runtimeGeneration && s.transitionPhase == ""
 	s.mu.Unlock()
 	if !active || ctx.Err() != nil {
-		return
+		return nil
 	}
-	cfg := s.settings.Cached()
+	cfg := s.settings.Observation()
 	if !cfg.BlockedDomainBypass {
-		return
+		return nil
 	}
 	step, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	syncDomainQuarantines(step, s.client.Request, s.blockedDomains, capabilities, cfg.BlockedDomainExpiry, token, telemetry)
+	err := syncDomainQuarantines(step, s.client.Request, s.blockedDomains, capabilities, cfg.BlockedDomainExpiry, token, telemetry)
+	if err != nil && !s.domainSyncFailed && s.logs != nil {
+		s.logs.RecordEvent("domain_isolation", "sync_failed", map[string]any{"error": err.Error()})
+	}
+	s.domainSyncFailed = err != nil
+	return err
 }
 
 // syncDomainQuarantines brings a running engine and the stored records together
@@ -47,22 +53,20 @@ func syncDomainQuarantines(
 	useExpiry bool,
 	token uint64,
 	telemetry telemetryResult,
-) {
+) error {
 	if reported := telemetry.DomainIsolationExpiry; reported != nil && *reported != useExpiry {
 		if slices.Contains(capabilities, domainQuarantineUpdateMethod) {
 			var ignored struct{}
-			_ = request(ctx, domainQuarantineUpdateMethod, map[string]any{"expiry": useExpiry}, &ignored)
+			return request(ctx, domainQuarantineUpdateMethod, map[string]any{"expiry": useExpiry}, &ignored)
 		}
 		// This sample was produced under the old policy; the next one is not.
-		return
+		return nil
 	}
-	entries := make([]BlockedDomainEntry, 0, len(telemetry.DomainQuarantines))
-	for _, entry := range telemetry.DomainQuarantines {
-		entries = append(entries, BlockedDomainEntry{
-			Adapter: entry.Adapter, Domain: entry.Domain, ExpiresAt: entry.ExpiresAt,
-		})
+	observed := make(map[string]bool, len(telemetry.Adapters))
+	for _, adapter := range telemetry.Adapters {
+		observed[adapter.Name] = true
 	}
-	_ = records.replaceRuntimeSample(token, entries)
+	return records.replaceRuntimeSample(token, telemetry.DomainQuarantines, observed, useExpiry)
 }
 
 // evictDomainQuarantines removes records from a running engine, then runs

@@ -17,6 +17,9 @@ type Client struct {
 }
 
 func (c Client) Request(ctx context.Context, req control.Request) (control.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return control.Response{}, err
+	}
 	if err := req.Validate(); err != nil {
 		return control.Response{}, err
 	}
@@ -29,6 +32,11 @@ func (c Client) Request(ctx context.Context, req control.Request) (control.Respo
 	defer closeOnCancel()
 	if until, ok := ctx.Deadline(); ok {
 		_ = conn.SetDeadline(until)
+	}
+	// A completed pipe dial can race with cancellation. Closing the socket
+	// via AfterFunc alone does not prevent a first write from winning.
+	if err := ctx.Err(); err != nil {
+		return control.Response{}, err
 	}
 	if err := control.WriteMessage(conn, req); err != nil {
 		return control.Response{}, err
@@ -46,11 +54,11 @@ func (c Client) Request(ctx context.Context, req control.Request) (control.Respo
 	if resp.Version != control.Version {
 		return control.Response{}, control.VersionError()
 	}
+	if req.AgentID != "" && resp.AgentID != req.AgentID {
+		return control.Response{}, control.Failure("stale", "后台已重启，请重新读取状态")
+	}
 	if resp.Error != nil {
 		return resp, resp.Error
-	}
-	if req.AgentID != "" && resp.AgentID != req.AgentID {
-		return resp, control.Failure("stale", "后台已重启，请重新读取状态")
 	}
 	return resp, nil
 }

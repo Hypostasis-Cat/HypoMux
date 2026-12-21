@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"sync"
@@ -16,6 +17,8 @@ import (
 )
 
 func profileDigest(data []byte) string { return fmt.Sprintf("%x", sha256.Sum256(data)) }
+
+var ErrProfileChanged = errors.New("设置文件已在程序外发生变化，未覆盖文件。请核对配置后重新启动 HypoMux")
 
 // Store is the single profile owner. Writers serialize preparation and
 // persistence. Readers only take mu while copying the last durable version.
@@ -31,7 +34,8 @@ type Store struct {
 	revisions                            Revisions
 	migration                            MigrationStatus
 	loadErr                              error
-	unversionedDigest                    string
+	diskDigest                           string
+	unversioned                          bool
 	loadErrorPath                        string
 	setAutostart                         func(bool) error
 	autostartEnabled                     func() (bool, error)
@@ -69,8 +73,7 @@ func Open(directory string, hooks Autostart) *Store {
 }
 
 // StartupError reports a settings load failure without replacing the unreadable
-// file with defaults. The desktop entry point treats this as fatal so the user
-// can repair or back up the original configuration safely.
+// file with defaults. The Agent opens only the read-only repair surface.
 func (s *Store) StartupError() error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
@@ -163,20 +166,21 @@ func (s *Store) commitProfileLocked(next Profile, status MigrationStatus) error 
 		return err
 	}
 	versions := s.revisions.advance(s.settings, next)
-	if versions == s.revisions && status == s.migration {
-		if info, statErr := os.Stat(s.path); statErr == nil && info.Mode().IsRegular() {
-			return nil
-		}
+	if versions == s.revisions && status == s.migration && s.diskDigest != "" {
+		return s.checkDiskProfile()
 	}
-	if s.unversionedDigest != "" {
+	if s.unversioned {
 		if err := s.backupUnversioned(); err != nil {
 			return fmt.Errorf("保留旧版设置失败，未覆盖原文件：%w", err)
 		}
 	}
-	if err := writeSettingsFile(s.path, profileFile{Profile: next, Revisions: versions, Rollback: status.rollbackRecord()}); err != nil {
+	if err := s.writeSettingsFile(profileFile{
+		Profile: next, Revisions: versions, Rollback: status.rollbackRecord(),
+		CloseBehaviorMigrated: status.CloseBehaviorMigrated,
+	}); err != nil {
 		return err
 	}
-	s.unversionedDigest = ""
+	s.unversioned = false
 	s.mu.Lock()
 	if versions.Routing != s.revisions.Routing {
 		s.advanceEdits(next, versions.Routing)
@@ -195,10 +199,10 @@ func (s *Store) backupUnversioned() error {
 	if err != nil {
 		return err
 	}
-	if profileDigest(data) != s.unversionedDigest {
-		return errors.New("读取后配置已被更改，请重新打开程序")
+	if profileDigest(data) != s.diskDigest {
+		return ErrProfileChanged
 	}
-	backup := s.path + ".before-v1-" + s.unversionedDigest[:16]
+	backup := s.path + ".before-v1-" + s.diskDigest[:16]
 	existing, err := os.ReadFile(backup)
 	if errors.Is(err, os.ErrNotExist) {
 		return storage.WriteVerifiedFile(backup, data, 0600)
@@ -212,14 +216,43 @@ func (s *Store) backupUnversioned() error {
 	return nil
 }
 
-func writeSettingsFile(path string, settings profileFile) error {
+// The Agent serializes its own writers, but an editor or sync tool can still
+// create, replace or delete the file while the Agent remains resident. Check
+// the actual bytes, including when a revision number hasn't changed.
+func (s *Store) checkDiskProfile() error {
+	file, err := os.Open(s.path)
+	if errors.Is(err, os.ErrNotExist) {
+		if s.diskDigest == "" {
+			return nil
+		}
+		return ErrProfileChanged
+	}
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	if s.diskDigest == "" {
+		return ErrProfileChanged
+	}
+	h := sha256.New()
+	if _, err := io.Copy(h, file); err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", h.Sum(nil)) != s.diskDigest {
+		return ErrProfileChanged
+	}
+	return nil
+}
+
+func (s *Store) writeSettingsFile(settings profileFile) error {
 	settings.Format, settings.Version = profileFormat, profileVersion
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {
 		return fmt.Errorf("序列化设置失败：%w", err)
 	}
-	if err = storage.WriteVerifiedFile(path, data, 0o600); err != nil {
+	if err = storage.WriteVerifiedFileIf(s.path, data, 0o600, s.checkDiskProfile); err != nil {
 		return fmt.Errorf("提交设置失败：%w", err)
 	}
+	s.diskDigest = profileDigest(data)
 	return nil
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/maintenance"
 	"golang.org/x/sys/windows"
 )
 
@@ -93,7 +94,7 @@ func Run(args []string, out io.Writer) int {
 	}
 	defer windows.ReleaseMutex(mutex)
 	platform := windowsPlatform{machine: machine, coreBin: filepath.Join(appRoot, "Core", "bin")}
-	t := Transaction{Root: root, Platform: platform}
+	t := Transaction{Root: root, MarkerPath: filepath.Join(appRoot, maintenance.SetupMarker), Platform: platform}
 	switch args[0] {
 	case "recover":
 		e = t.Recover()
@@ -105,10 +106,15 @@ func Run(args []string, out io.Writer) int {
 		if e == nil {
 			e = t.Begin(items)
 		}
+	case "network-recovery":
+		e = t.armRecovery()
 	case "apply":
 		e = t.Apply()
 	case "commit":
+		t.BeforeCommit = t.migrateAutostart
 		e = t.Commit()
+	case "cancel-prepared":
+		e = t.cancelPrepared()
 	case "rollback":
 		e = t.Rollback()
 	case "cleanup-previous":
