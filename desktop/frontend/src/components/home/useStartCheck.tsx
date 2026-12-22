@@ -125,7 +125,7 @@ export function useStartCheck(notifyError: (message: string) => void) {
             </Button>
             {blockerCount > 0 ? (
               <Tooltip delay={250}>
-                <Tooltip.Trigger aria-label={text("存在必须先处理的阻断项", "Blocking issues must be resolved first")}>
+                <Tooltip.Trigger role="group" aria-label={text("存在必须先处理的阻断项", "Blocking issues must be resolved first")}>
                   <Button isDisabled size="sm">
                     {text("继续", "Continue")}
                   </Button>

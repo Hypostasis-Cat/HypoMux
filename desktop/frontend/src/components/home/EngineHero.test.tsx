@@ -61,13 +61,31 @@ describe("connection controls", () => {
     const plot = screen.getByRole("slider", { name: "Traffic history" });
     expect(plot.getAttribute("aria-valuetext")).toContain("3 KB/s");
     fireEvent.keyDown(plot, { key: "ArrowLeft" });
-    expect(plot.getAttribute("aria-valuetext")).toContain("2 KB/s");
+    expect(plot.getAttribute("aria-valuetext")).toContain("Download 2 KB/s · Upload 17 B/s");
+    fireEvent.pointerLeave(plot);
+    expect(plot.getAttribute("aria-valuenow")).toBe("1");
+    expect(container.querySelector(".plot-readout")).toBeTruthy();
+    fireEvent.keyDown(plot, { key: "Escape" });
+    expect(container.querySelector(".plot-readout")).toBeNull();
+    expect(plot.getAttribute("aria-valuenow")).toBe("2");
     fireEvent.keyDown(plot, { key: "Home" });
     expect(plot.getAttribute("aria-valuetext")).toContain("1 KB/s");
     fireEvent.keyDown(plot, { key: "End" });
     expect(plot.getAttribute("aria-valuenow")).toBe("2");
     fireEvent.click(screen.getByRole("button", { name: "Hide history" }));
     expect(screen.queryByRole("slider")).toBeNull();
+  });
+
+  it("keeps a touch reading visible after lift and dismisses it when a swipe is cancelled", () => {
+    const history = [1, 2, 3].map(n => ({ at: new Date(n * 1000).toISOString(), download_bps: n * 1024, upload_bps: 17, links: {} }));
+    const { container } = render(<EngineHero {...props} phase="running" history={history} />);
+    const plot = screen.getByRole("slider", { name: "Traffic history" });
+    vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(10, 0, 600, 90));
+    fireEvent.pointerDown(plot, { clientX: 600, pointerType: "touch" });
+    fireEvent.pointerLeave(plot, { pointerType: "touch" });
+    expect(container.querySelector(".plot-readout")?.textContent).toContain("2 KB/s");
+    fireEvent.pointerCancel(plot, { pointerType: "touch" });
+    expect(container.querySelector(".plot-readout")).toBeNull();
   });
 
   it.each([

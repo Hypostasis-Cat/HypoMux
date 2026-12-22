@@ -1,17 +1,42 @@
+import { createContext, useContext } from "react";
 import type { Transition } from "motion/react";
+import type { MotionMode } from "./appearance.types";
 
-/** Spring curves for shared layouts, panel transitions and responsive controls. */
+// Visual durations are in seconds for Motion. Native and DOM animations use ms.
 export const springs = {
-  snappy: { type: "spring", visualDuration: 0.18, bounce: 0 },
-  smooth: { type: "spring", visualDuration: 0.34, bounce: 0.12 },
-  gentle: { type: "spring", visualDuration: 0.48, bounce: 0.06 },
-  /** Gentle overshoot as an active control is released. */
-  release: { type: "spring", visualDuration: 0.34, bounce: 0.35 },
+  snappy: { type: "spring", visualDuration: 0.16, bounce: 0 },
+  smooth: { type: "spring", visualDuration: 0.24, bounce: 0.04 },
 } as const satisfies Record<string, Transition>;
 
-/** True when the app's motion preference or the OS asks for reduced motion. */
-export function prefersReducedMotion() {
-  const mode = document.documentElement.dataset.motion;
-  if (mode === "reduced" || mode === "off") return true;
-  return typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+export const motionTiming = {
+  launch: 380,
+  fade: 100,
+  content: 200,
+  noticeExit: 160,
+  detailsExit: 140,
+  windowExit: 180,
+} as const;
+
+const query = "(prefers-reduced-motion: reduce)";
+export const systemReducesMotion = () => typeof window !== "undefined" && !!window.matchMedia?.(query).matches;
+export function subscribeToMotionPreference(refresh: () => void) {
+  const media = window.matchMedia?.(query);
+  media?.addEventListener?.("change", refresh);
+  return () => media?.removeEventListener?.("change", refresh);
 }
+
+export function effectiveMotion(mode: string | undefined, systemReduced: boolean): MotionMode {
+  if (mode === "off") return "off";
+  return mode === "reduced" || systemReduced ? "reduced" : "standard";
+}
+
+export const MotionModeContext = createContext<MotionMode | null>(null);
+
+function documentMotion() {
+  return effectiveMotion(typeof document === "undefined" ? undefined : document.documentElement.dataset.motion, systemReducesMotion());
+}
+
+// One OS subscription for the entire window. Standalone controls and the
+// native close path can also read the current preference outside the provider.
+export const useMotionMode = () => useContext(MotionModeContext) ?? documentMotion();
+export const prefersReducedMotion = () => documentMotion() !== "standard";

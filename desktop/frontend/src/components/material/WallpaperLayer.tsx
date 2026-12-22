@@ -3,9 +3,20 @@ import { useI18n } from "../../i18n/i18n";
 import { useAppNotifications } from "../notifications/AppNotifications";
 import { useAppearance } from "../../theme/appearance.store";
 import { resolveWallpaperBackground } from "../../theme/wallpaper";
+import type { AppearanceSettings } from "../../theme/appearance.types";
+
+// Keep wallpaper below content, without overriding the HeroUI Surface or Card.
+export function WallpaperArtwork({ settings }: { settings: AppearanceSettings }) {
+  return (
+    <div className="wallpaper-layer" aria-hidden="true">
+      <div className="wallpaper-image" style={{ background: resolveWallpaperBackground(settings) }} />
+      <div className="wallpaper-overlay" />
+    </div>
+  );
+}
 
 export function WallpaperLayer() {
-  const { settings, nativeResult, backgroundUnavailable } = useAppearance();
+  const { settings, backgroundUnavailable } = useAppearance();
   const { notify } = useAppNotifications();
   const { locale } = useI18n();
   const reported = useRef(false);
@@ -21,14 +32,5 @@ export function WallpaperLayer() {
       dedupeKey: "appearance:unavailable",
     });
   }, [backgroundUnavailable, locale, notify]);
-  const useNativeMica = nativeResult.applied && !nativeResult.fallback && settings.backgroundSource === "system" && settings.material === "mica";
-  const background = resolveWallpaperBackground(settings);
-
-  return (
-    <div className={`wallpaper-layer${useNativeMica ? " is-native-mica" : ""}`} aria-hidden="true">
-      {!useNativeMica && <div className="wallpaper-image" style={{ background }} />}
-      <div className="wallpaper-overlay" />
-      <div className="wallpaper-noise" />
-    </div>
-  );
+  return <WallpaperArtwork settings={settings} />;
 }

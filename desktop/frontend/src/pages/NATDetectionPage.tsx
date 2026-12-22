@@ -2,6 +2,8 @@ import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
 import { Button, Chip, Input, Spinner } from "@heroui/react";
 import { Choice } from "../components/ui/Choice";
+import { IconAction } from "../components/ui/IconAction";
+import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { Check, CircleCheck, Globe, Play, Plus, RefreshCw, Square, Trash2, TriangleAlert, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -99,6 +101,10 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
   const [addingServer, setAddingServer] = useState(false);
   const [serverAddress, setServerAddress] = useState("");
   const [serverBusy, setServerBusy] = useState(false);
+  const [serverChange, setServerChange] = useState<"restore" | NATServerSnapshot["servers"][number] | null>(null);
+  const [changeError, setChangeError] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
+  const restoreAddFocus = useRef(false);
   const [firewallBusy, setFirewallBusy] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const active = usePageActive();
@@ -279,61 +285,78 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
     }
   }, [notify, preview, text]);
 
-  const addServer = useCallback(async () => {
-    if (!serverAddress.trim()) return;
+  const closeServerEditor = useCallback(() => {
+    restoreAddFocus.current = true;
+    setServerAddress("");
+    setAddingServer(false);
+  }, []);
+
+  useEffect(() => {
+    if (!addingServer && !serverBusy && restoreAddFocus.current) {
+      restoreAddFocus.current = false;
+      if (active) addButton.current?.focus();
+    }
+  }, [active, addingServer, serverBusy]);
+
+  const addServer = async () => {
+    const value = serverAddress.trim();
+    if (!value || serverBusy || running) return;
     setServerBusy(true);
     try {
       if (preview) {
-        const address = serverAddress.includes(":") ? serverAddress.trim() : `${serverAddress.trim()}:3478`;
+        const address = value.includes(":") ? value : `${value}:3478`;
         const id = `custom-${Date.now()}`;
         setServerSnapshot((current) => ({
           selected_id: id,
-          servers: [...current.servers, { id, name: serverAddress.trim(), address, built_in: false }],
+          servers: [...current.servers, { id, name: value, address, built_in: false }],
         }));
       } else {
-        const added = await appServices.diagnostics.addNATServer("", serverAddress);
+        const added = await appServices.diagnostics.addNATServer("", value);
         const custom = added.servers[added.servers.length - 1];
-        setServerSnapshot(custom ? await appServices.diagnostics.selectNATServer(custom.id) : added);
+        // Adding and selecting are separate writes. A selection failure must
+        // not leave a saved address in the editor ready for a duplicate add.
+        setServerSnapshot(added);
+        if (custom) {
+          try {
+            setServerSnapshot(await appServices.diagnostics.selectNATServer(custom.id));
+          } catch (error) {
+            closeServerEditor();
+            notify(text("服务器已保存，请手动选择", "Server saved. Select it manually."), String(error), "warning");
+            return;
+          }
+        }
       }
-      setServerAddress("");
-      setAddingServer(false);
+      closeServerEditor();
       notify(text("STUN 服务器已添加", "STUN server added"), text("新服务器已保存并设为当前选择。", "The new server was saved and selected."), "success");
     } catch (error) {
       notify(text("无法添加服务器", "Unable to add server"), error instanceof Error ? error.message : String(error));
     } finally {
       setServerBusy(false);
     }
-  }, [notify, preview, serverAddress, text]);
+  };
 
-  const removeServer = useCallback(async (id: string) => {
+  const confirmServerChange = async () => {
+    if (!serverChange || serverBusy || running) return;
     setServerBusy(true);
+    setChangeError("");
     try {
-      if (preview) {
-        setServerSnapshot((current) => ({
-          selected_id: current.selected_id === id ? "auto" : current.selected_id,
-          servers: current.servers.filter((server) => server.id !== id),
-        }));
+      if (serverChange === "restore") {
+        setServerSnapshot(preview ? previewServers() : await appServices.diagnostics.resetNATServers());
+        notify(text("已恢复内置服务器", "Built-in servers restored"), text("服务器列表与自动选择顺序已恢复。", "The server list and automatic order were restored."), "success");
       } else {
-        setServerSnapshot(await appServices.diagnostics.removeNATServer(id));
+        const { id } = serverChange;
+        setServerSnapshot(preview ? {
+          selected_id: "auto",
+          servers: serverSnapshot.servers.filter(server => server.id !== id),
+        } : await appServices.diagnostics.removeNATServer(id));
       }
+      setServerChange(null);
     } catch (error) {
-      notify(text("无法删除服务器", "Unable to remove server"), error instanceof Error ? error.message : String(error));
+      setChangeError(error instanceof Error ? error.message : String(error));
     } finally {
       setServerBusy(false);
     }
-  }, [notify, preview, text]);
-
-  const resetServers = useCallback(async () => {
-    setServerBusy(true);
-    try {
-      setServerSnapshot(preview ? previewServers() : await appServices.diagnostics.resetNATServers());
-      notify(text("已恢复内置服务器", "Built-in servers restored"), text("服务器列表与自动选择顺序已恢复。", "The server list and automatic order were restored."), "success");
-    } catch (error) {
-      notify(text("无法恢复服务器", "Unable to restore servers"), error instanceof Error ? error.message : String(error));
-    } finally {
-      setServerBusy(false);
-    }
-  }, [notify, preview, text]);
+  };
 
   const allowFirewallAndRetry = useCallback(async () => {
     setFirewallBusy(true);
@@ -458,24 +481,25 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
                   <Input
                     autoFocus
                     value={serverAddress}
-                    disabled={running || serverBusy}
+                    readOnly={serverBusy}
+                    disabled={running}
+                    spellCheck={false}
+                    autoComplete="off"
                     placeholder="stun.example.com:3478"
                     aria-label={text("新 STUN 服务器地址", "New STUN server address")}
                     onChange={event => setServerAddress(event.target.value)}
-                    onKeyDown={(event) => { if (event.key === "Enter") void addServer(); if (event.key === "Escape") setAddingServer(false); }} />
-                  <Button
-                    isDisabled={serverBusy || !serverAddress.trim()}
-                    aria-label={text("保存 STUN 服务器", "Save STUN server")}
-                    onPress={addServer}
-                    size="sm"
-                    isIconOnly><Check size={17} /></Button>
-                  <Button
-                    isDisabled={serverBusy}
-                    aria-label={text("取消添加", "Cancel adding")}
-                    onPress={() => { setAddingServer(false); setServerAddress(""); }}
-                    variant="ghost"
-                    size="sm"
-                    isIconOnly><X size={17} /></Button>
+                    onKeyDown={event => {
+                      if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229 || event.repeat || serverBusy) return;
+                      if (event.key === "Enter") { event.preventDefault(); void addServer(); }
+                      if (event.key === "Escape") { event.preventDefault(); closeServerEditor(); }
+                    }} />
+                  <IconAction label={text("保存 STUN 服务器", "Save STUN server")} variant="primary"
+                    isDisabled={running || !serverAddress.trim()} isPending={serverBusy} onPress={addServer}>
+                    {serverBusy ? <Spinner aria-hidden="true" size="sm" /> : <Check size={17} />}
+                  </IconAction>
+                  <IconAction label={text("取消添加", "Cancel adding")} isDisabled={serverBusy} onPress={closeServerEditor}>
+                    <X size={17} />
+                  </IconAction>
                 </div>
               ) : (
                 <div className="nat-stun-mode nat-stun-mode-select">
@@ -490,21 +514,19 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
                       ...serverSnapshot.servers.map(server => ({ id: server.id, label: server.name, description: server.address })),
                       { id: "restore-builtins", label: text("恢复内置服务器", "Restore built-in servers") },
                     ]}
-                    onChange={id => { if (id === "restore-builtins") void resetServers(); else void chooseServer(id); }} />
-                  <Button
-                    isDisabled={running || serverBusy}
-                    aria-label={text("添加 STUN 服务器", "Add STUN server")}
-                    onPress={() => setAddingServer(true)}
-                    variant="ghost"
-                    size="sm"
-                    isIconOnly><Plus size={17} /></Button>
-                  <Button
-                    isDisabled={running || serverBusy || serverSnapshot.selected_id === "auto" || !selectedServer}
-                    aria-label={text("删除当前 STUN 服务器", "Delete selected STUN server")}
-                    onPress={() => selectedServer && void removeServer(selectedServer.id)}
-                    variant="ghost"
-                    size="sm"
-                    isIconOnly><Trash2 size={17} /></Button>
+                    onChange={id => {
+                      if (id === "restore-builtins") { setChangeError(""); setServerChange("restore"); }
+                      else void chooseServer(id);
+                    }} />
+                  <IconAction ref={addButton} isDisabled={running || serverBusy}
+                    label={text("添加 STUN 服务器", "Add STUN server")} onPress={() => setAddingServer(true)}>
+                    <Plus size={17} />
+                  </IconAction>
+                  <IconAction isDisabled={running || serverBusy || !selectedServer}
+                    label={text("删除当前 STUN 服务器", "Delete selected STUN server")}
+                    onPress={() => { if (selectedServer) { setChangeError(""); setServerChange(selectedServer); } }}>
+                    <Trash2 size={17} />
+                  </IconAction>
                 </div>
               )}
             </div>
@@ -526,6 +548,15 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
           )}
         </div>
       </Panel>
+
+      <ConfirmAction isOpen={serverChange !== null} onCancel={() => setServerChange(null)} onConfirm={confirmServerChange}
+        pending={serverBusy} disabled={running} error={changeError} cancelLabel={text("取消", "Cancel")}
+        title={serverChange === "restore" ? text("恢复内置服务器？", "Restore built-in servers?") : text("删除 STUN 服务器？", "Delete STUN server?")}
+        confirmLabel={serverChange === "restore" ? text("确认恢复", "Restore") : text("确认删除", "Delete")}>
+        {serverChange === "restore"
+          ? text("当前列表将被内置服务器替换，所有自定义地址会被移除，并恢复自动选择。", "Replace the list with the built-in servers, remove all custom addresses and return to automatic selection.")
+          : text(`将移除 ${serverChange?.address ?? ""}，并切换到自动选择。`, `Remove ${serverChange?.address ?? ""} and return to automatic selection.`)}
+      </ConfirmAction>
 
       <div className="nat-content">
         {running ? (

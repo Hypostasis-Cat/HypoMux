@@ -1,50 +1,60 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { prefersReducedMotion } from "../../theme/motion";
+import { motionTiming, useMotionMode } from "../../theme/motion";
 
-// The first frame already contains the active workspace. Hand the mark to the
-// titlebar as soon as the WebView is visible, without a fixed splash delay.
+// Fade the background independently. The moving mark stays opaque until the
+// matching titlebar icon is revealed in the same frame.
 export function LaunchOverlay({ ready, onEnter }: { ready: boolean; onEnter: () => void }) {
   const [shown, setShown] = useState(true);
   const entered = useRef(false);
   const mark = useRef<HTMLImageElement>(null);
+  const backdrop = useRef<HTMLDivElement>(null);
   const layer = useRef<HTMLDivElement>(null);
+  const motion = useMotionMode();
+
   useLayoutEffect(() => {
+    if (!shown) return;
     document.documentElement.dataset.launching = "true";
     return () => { delete document.documentElement.dataset.launching; };
-  }, []);
+  }, [shown]);
+
   useEffect(() => {
     if (!ready || !shown) return;
     if (!entered.current) { entered.current = true; onEnter(); }
-    if (document.documentElement.dataset.motion === "off") {
-      delete document.documentElement.dataset.launching;
+    const icon = mark.current;
+    if (motion === "off" || !layer.current?.animate || !icon || !backdrop.current) {
       setShown(false);
       return;
     }
-    const icon = mark.current;
     const target = document.querySelector(".product-mark")?.getBoundingClientRect();
-    const fly = !!(icon && target?.width && !prefersReducedMotion() && typeof icon.animate === "function");
+    const from = icon.getBoundingClientRect();
     const animations: Animation[] = [];
-    if (fly && icon && target) {
-      const from = icon.getBoundingClientRect();
+    if (motion === "standard" && target?.width && from.width) {
       animations.push(icon.animate([
-        { transform: "translate(0, 0) scale(1)", opacity: 1 },
-        { transform: `translate(${target.x - from.x}px, ${target.y - from.y}px) scale(${target.width / from.width})`, opacity: 0.9 },
-      ], { duration: 420, easing: "cubic-bezier(.25,.8,.25,1)", fill: "forwards" }));
+        { transform: "translate(0, 0) scale(1)" },
+        { transform: `translate(${target.x - from.x}px, ${target.y - from.y}px) scale(${target.width / from.width})` },
+      ], { duration: motionTiming.launch, easing: "cubic-bezier(.28,.72,.16,1)", fill: "forwards" }));
+      animations.push(backdrop.current.animate([{ opacity: 1 }, { opacity: 0 }], {
+        delay: 45, duration: motionTiming.launch - 95, fill: "forwards", easing: "ease-out",
+      }));
+    } else {
+      animations.push(layer.current.animate([{ opacity: 1 }, { opacity: 0 }], {
+        duration: motionTiming.fade, fill: "forwards", easing: "ease-out",
+      }));
     }
-    if (layer.current?.animate) animations.push(layer.current.animate([{ opacity: 1 }, { opacity: 0 }], {
-      delay: fly ? 80 : 0, duration: fly ? 310 : 100, fill: "forwards", easing: "ease-out",
-    }));
-    const timer = window.setTimeout(() => {
-      delete document.documentElement.dataset.launching;
-      setShown(false);
-    }, fly ? 400 : 110);
+    let active = true;
+    const finish = () => { if (active) setShown(false); };
+    // A minimized WebView may suspend its animation timeline.
+    const fallback = window.setTimeout(finish, motionTiming.launch + 150);
+    void Promise.all(animations.map(animation => animation.finished)).then(finish, finish);
     return () => {
-      window.clearTimeout(timer);
+      active = false;
+      window.clearTimeout(fallback);
       animations.forEach(animation => animation.cancel());
     };
-  }, [ready, shown, onEnter]);
+  }, [ready, shown, onEnter, motion]);
   if (!shown) return null;
   return <div ref={layer} className="launch-overlay" aria-hidden="true">
+    <div ref={backdrop} className="launch-backdrop" />
     <img src="/brand.svg" ref={mark} className="launch-mark" alt="" />
   </div>;
 }

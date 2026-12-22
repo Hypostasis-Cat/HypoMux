@@ -13,6 +13,7 @@ import {
   type CSSProperties,
 } from "react";
 import { useI18n } from "../../i18n/i18n";
+import { motionTiming, useMotionMode } from "../../theme/motion";
 import {
   prepareNotificationMessage,
   type NotificationIntent,
@@ -58,9 +59,10 @@ type AppNotificationContextValue = {
 
 const AppNotificationContext = createContext<AppNotificationContextValue | null>(null);
 
-// Keep in sync with the island's leave animation in app.css.
-const ISLAND_EXIT_MS = 300;
-const DETAILS_EXIT_MS = 200;
+const exitDurations = {
+  "--hm-notice-exit": `${motionTiming.noticeExit}ms`,
+  "--hm-details-exit": `${motionTiming.detailsExit}ms`,
+} as CSSProperties;
 
 const notificationIcon = (intent: NotificationIntent): ReactNode => {
   if (intent === "success") return <CircleCheck size={17} />;
@@ -161,21 +163,16 @@ export function AppNotificationProvider({ children }: PropsWithChildren) {
   );
 }
 
-export function AppNotificationCenter({ wallpaperBackground }: { wallpaperBackground?: string }) {
+export function AppNotificationCenter() {
   const context = useContext(AppNotificationContext);
   if (!context) throw new Error("AppNotificationCenter must be used inside AppNotificationProvider");
 
-  return <AppNotificationViewport context={context} wallpaperBackground={wallpaperBackground} />;
+  return <AppNotificationViewport context={context} />;
 }
 
-function AppNotificationViewport({
-  context,
-  wallpaperBackground,
-}: {
-  context: AppNotificationContextValue;
-  wallpaperBackground?: string;
-}) {
+function AppNotificationViewport({ context }: { context: AppNotificationContextValue }) {
   const { locale } = useI18n();
+  const animate = useMotionMode() === "standard";
   const { notifications, detailsOpen, setDetailsOpen, setInteractionPaused, dismiss, clear, countdownPaused } = context;
   const active = notifications[0];
   const [rendered, setRendered] = useState<AppNotification | undefined>(active);
@@ -196,9 +193,10 @@ function AppNotificationViewport({
   useEffect(() => {
     if (detailsOpen) { setDetailsMounted(true); return; }
     if (!detailsMounted) return;
-    const timer = window.setTimeout(() => setDetailsMounted(false), DETAILS_EXIT_MS);
+    if (!animate) { setDetailsMounted(false); return; }
+    const timer = window.setTimeout(() => setDetailsMounted(false), motionTiming.detailsExit);
     return () => window.clearTimeout(timer);
-  }, [detailsMounted, detailsOpen]);
+  }, [detailsMounted, detailsOpen, animate]);
 
   useEffect(() => {
     setInteractionPaused(Boolean(active) && (hovered || focused));
@@ -215,19 +213,17 @@ function AppNotificationViewport({
       return;
     }
     if (!rendered) return;
-    const timer = window.setTimeout(() => setRendered(undefined), ISLAND_EXIT_MS);
+    if (!animate) { setRendered(undefined); return; }
+    const timer = window.setTimeout(() => setRendered(undefined), motionTiming.noticeExit);
     return () => window.clearTimeout(timer);
-  }, [active, rendered]);
+  }, [active, rendered, animate]);
 
-  const shown = active ?? rendered;
+  const shown = active ?? (animate ? rendered : undefined);
   if (!shown) return null;
   const isLeaving = !active;
-  const islandStyle = wallpaperBackground
-    ? { "--hm-wallpaper-background": wallpaperBackground } as CSSProperties
-    : undefined;
   const contentKey = `${shown.id}:${shown.occurrences}`;
   const stackDepth = Math.min(notifications.length - 1, 2);
-  const showDetails = Boolean(shown.detail) && (detailsOpen || detailsMounted);
+  const showDetails = Boolean(shown.detail) && (detailsOpen || (animate && detailsMounted));
   const regionClasses = [
     "global-notification-region",
     `is-${shown.intent}`,
@@ -238,9 +234,10 @@ function AppNotificationViewport({
   ].filter(Boolean).join(" ");
   return (
     <Surface
-      variant="transparent"
+      variant="default"
       className={regionClasses}
-      style={islandStyle}
+      inert={isLeaving}
+      style={exitDurations}
       role={shown.intent === "error" ? "alert" : "status"}
       aria-live={shown.intent === "error" ? "assertive" : "polite"}
       aria-atomic="true"
@@ -257,8 +254,6 @@ function AppNotificationViewport({
         else dismiss(shown.id);
       }}
     >
-      <span className="global-notification-stack" aria-hidden="true"><span /><span /></span>
-      <span className="global-notification-frost" aria-hidden="true" />
       <div className="global-notification-bar">
         <span key={`icon:${contentKey}`} className="global-notification-icon" aria-hidden="true">
           {shown.timeout > 0 && !isLeaving && (
@@ -326,7 +321,7 @@ function AppNotificationViewport({
           isIconOnly><X size={15} /></Button>
       </div>
       {showDetails && (
-        <div id="notification-details" className={`global-notification-details${detailsOpen ? "" : " is-closing"}`}>
+        <div id="notification-details" inert={!detailsOpen} className={`global-notification-details${detailsOpen ? "" : " is-closing"}`}>
           <div className="global-notification-details-clip">
             <div className="global-notification-details-content">
               <pre>{shown.detail}</pre>

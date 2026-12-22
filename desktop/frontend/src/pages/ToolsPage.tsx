@@ -175,7 +175,7 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
           <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
             <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError} />
             <Tooltip delay={450}>
-              <Tooltip.Trigger className="toolbox-status-text">{stateText}</Tooltip.Trigger>
+              <Tooltip.Trigger role="group" className="toolbox-status-text" aria-label={stateText}><span>{stateText}</span></Tooltip.Trigger>
               <Tooltip.Content>{error || stateText}</Tooltip.Content>
             </Tooltip>
             {error && <Button size="sm" onPress={() => setRevision(value => value + 1)} variant="ghost">{text("重试", "Retry")}</Button>}

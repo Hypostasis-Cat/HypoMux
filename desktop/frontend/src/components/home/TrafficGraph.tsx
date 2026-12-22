@@ -1,5 +1,5 @@
 import { ArrowDown, ArrowUp } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useId, useMemo, useState, type PointerEvent } from "react";
 import { useI18n } from "../../i18n/i18n";
 import type { TrafficPoint } from "../../platform/contracts";
 import { baseline, chartWidth, rateLabel, timeline, trace } from "./timeline";
@@ -14,13 +14,30 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
   const [cursor, setCursor] = useState<number | null>(null);
   const [pointer, setPointer] = useState<number | null>(null);
   const recent = visible[visible.length - 1];
-  const nearest = recent && pointer !== null ? visible.reduce((closest, item) =>
-    Math.abs(item.x - pointer) < Math.abs(closest.x - pointer) ? item : closest, recent) : undefined;
-  const active = nearest && pointer !== null && Math.abs(pointer - nearest.x) * seconds / chartWidth < 1.5 ? nearest.at : cursor;
+  const sampleAt = (x: number) => {
+    if (!recent) return null;
+    const nearest = visible.reduce((closest, item) =>
+      Math.abs(item.x - x) < Math.abs(closest.x - x) ? item : closest, recent);
+    return Math.abs(x - nearest.x) * seconds / chartWidth < 1.5 ? nearest.at : null;
+  };
+  const inspect = (event: PointerEvent<HTMLDivElement>) => {
+    if (!recent) return;
+    const bounds = event.currentTarget.getBoundingClientRect();
+    if (!bounds.width) return;
+    const x = Math.max(0, Math.min(1, (event.clientX - bounds.left) / bounds.width)) * chartWidth;
+    if (event.pointerType === "touch") {
+      setPointer(null);
+      setCursor(sampleAt(x));
+    } else {
+      setPointer(x);
+    }
+  };
+  const dismiss = () => { setCursor(null); setPointer(null); };
+  const active = pointer === null ? cursor : sampleAt(pointer);
   const hover = active === null ? -1 : visible.findIndex(item => item.at === active);
   const reading = visible[hover] ?? recent;
   const stamp = reading && new Date(reading.at).toLocaleTimeString(en ? "en-US" : "zh-CN", { hour12: false });
-  const value = reading && `${stamp} · ↓ ${rateLabel(reading.down)} · ↑ ${rateLabel(reading.up)}`;
+  const value = reading && `${stamp} · ${en ? "Download" : "下载"} ${rateLabel(reading.down)} · ${en ? "Upload" : "上传"} ${rateLabel(reading.up)}`;
   const position = reading && `${reading.x / chartWidth * 100}%`;
 
   return (
@@ -28,25 +45,22 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
       <div className="plot" role={reading ? "slider" : "img"} aria-label={en ? "Traffic history" : "网络速率历史"}
         tabIndex={reading ? 0 : undefined} aria-valuemin={reading && 0} aria-valuemax={reading && visible.length - 1}
         aria-valuenow={reading && (hover < 0 ? visible.length - 1 : hover)} aria-valuetext={value}
-        onPointerMove={event => {
-          if (!recent) return;
-          setCursor(null);
-          const bounds = event.currentTarget.getBoundingClientRect();
-          const x = (event.clientX - bounds.left) / bounds.width * chartWidth;
-          setPointer(x);
+        onPointerDown={inspect} onPointerMove={inspect}
+        onFocus={event => {
+          if (recent && event.currentTarget.matches(":focus-visible")) setCursor(current => current ?? recent.at);
         }}
-        onFocus={() => recent && setCursor(recent.at)}
-        onPointerLeave={() => { setPointer(null); setCursor(null); }}
-        onBlur={() => { setPointer(null); setCursor(null); }}
+        onPointerLeave={() => setPointer(null)}
+        onPointerCancel={dismiss}
+        onBlur={dismiss}
         onKeyDown={event => {
-          if (!recent) return;
-          setPointer(null);
+          if (!recent || event.nativeEvent.isComposing || event.altKey || event.ctrlKey || event.metaKey) return;
+          if (event.key === "Escape") { dismiss(); return; }
           const index = hover < 0 ? visible.length - 1 : hover;
           const positions: Record<string, number> = { Home: 0, End: visible.length - 1,
             ArrowLeft: index - 1, ArrowDown: index - 1, ArrowRight: index + 1, ArrowUp: index + 1 };
-          if (event.key === "Escape") setCursor(null);
           if (!Object.prototype.hasOwnProperty.call(positions, event.key)) return;
           event.preventDefault();
+          setPointer(null);
           setCursor(visible[Math.min(Math.max(positions[event.key], 0), visible.length - 1)].at);
         }}>
         <div className="chart-grid" aria-hidden="true">
@@ -75,7 +89,7 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
         {reading && <>
           {hover >= 0 && <>
             <div className="plot-guide" style={{ left: position }} />
-            <div className="plot-readout" data-left={reading.x > chartWidth * .66} style={{ left: position }} aria-hidden="true">
+            <div className="plot-readout" data-left={reading.x > chartWidth * .5} style={{ left: position }} aria-hidden="true">
               <time>{stamp}</time>
               <span><ArrowDown size={14} /> {rateLabel(reading.down)}</span>
               <span><ArrowUp size={14} /> {rateLabel(reading.up)}</span>

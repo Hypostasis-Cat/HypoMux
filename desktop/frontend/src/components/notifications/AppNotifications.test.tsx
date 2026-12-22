@@ -51,6 +51,30 @@ describe("AppNotificationCenter", () => {
   afterEach(() => {
     cleanup();
     vi.useRealTimers();
+    delete document.documentElement.dataset.motion;
+  });
+
+  it.each(["reduced", "off"])("removes dismissing content immediately in %s mode", mode => {
+    document.documentElement.dataset.motion = mode;
+    vi.useFakeTimers();
+    render(<AppNotificationProvider><AppNotificationCenter /><NotificationTrigger /></AppNotificationProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Trigger error" }));
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    expect(document.getElementById("notification-details")).not.toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Hide" }));
+    expect(document.getElementById("notification-details")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    expect(document.querySelector(".global-notification-region")).toBeNull();
+  });
+
+  it("does not let a stale exit timer remove a replacement notice", () => {
+    renderTimed();
+    fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
+    act(() => vi.advanceTimersByTime(60));
+    fireEvent.click(screen.getByRole("button", { name: "Save B" }));
+    act(() => vi.advanceTimersByTime(180));
+    expect(screen.getByRole("status").textContent).toContain("Saved B");
+    expect(screen.getByRole("status").classList.contains("is-leaving")).toBe(false);
   });
 
   it("shows a concise in-flow error and keeps diagnostics behind details", () => {
@@ -65,6 +89,8 @@ describe("AppNotificationCenter", () => {
 
     const alert = screen.getByRole("alert");
     expect(alert.classList.contains("global-notification-region")).toBe(true);
+    expect(alert.classList.contains("surface--default")).toBe(true);
+    expect(alert.querySelector(".global-notification-frost")).toBeNull();
     expect(alert.textContent).toContain("The operation timed out. Please try again.");
     expect(alert.textContent).toContain("HM-E1001");
     expect(alert.textContent).not.toContain("msftconnecttest");
@@ -89,7 +115,7 @@ describe("AppNotificationCenter", () => {
     fireEvent.click(screen.getByRole("button", { name: "Dismiss notification" }));
 
     expect(screen.getByRole("alert").classList.contains("is-leaving")).toBe(true);
-    act(() => vi.advanceTimersByTime(299));
+    act(() => vi.advanceTimersByTime(159));
     expect(screen.getByRole("alert")).toBeTruthy();
     act(() => vi.advanceTimersByTime(1));
     expect(screen.queryByRole("alert")).toBeNull();
@@ -192,7 +218,7 @@ describe("AppNotificationCenter", () => {
     const details = document.getElementById("notification-details");
     expect(details?.classList.contains("is-closing")).toBe(true);
     expect(screen.getByRole("alert").classList.contains("is-expanded")).toBe(false);
-    act(() => vi.advanceTimersByTime(200));
+    act(() => vi.advanceTimersByTime(140));
     expect(document.getElementById("notification-details")).toBeNull();
   });
 

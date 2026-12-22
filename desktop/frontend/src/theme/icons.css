@@ -21,17 +21,7 @@
   --symbol-green: #58dba4;
 }
 
-.compact-navigation .lucide-layers { color: var(--symbol-blue); }
-.compact-navigation .lucide-activity { color: var(--symbol-teal); }
-.compact-navigation .lucide-waypoints { color: var(--symbol-violet); }
-.compact-navigation .lucide-layout-grid { color: var(--symbol-cyan); }
-.compact-navigation .lucide-gauge { color: var(--symbol-amber); }
-.compact-navigation .lucide-settings-2 { color: var(--symbol-indigo); }
-.compact-navigation .lucide-info { color: var(--symbol-blue); }
-
-.titlebar .sidebar-toggle, .window-minimise .lucide { color: var(--symbol-indigo); }
-.window-zoom .lucide { color: var(--symbol-teal); }
-.window-close:not(:hover, :active) .lucide { color: var(--symbol-coral); }
+.titlebar .lucide, .nav-destination .lucide { color: inherit; }
 
 /* Keep HeroUI's selected indicators and filled buttons legible on custom accents. */
 :where(.button--secondary, .button--ghost, .button--tertiary, .hm-segment, .tabs__tab, .local-art,

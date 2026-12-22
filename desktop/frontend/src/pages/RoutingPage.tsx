@@ -1,14 +1,16 @@
-import { Panel, DialogBackdrop, ConfirmationBackdrop } from "../components/ui/Surfaces";
+import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
+import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { RuleTable, type DraftRule } from "./routing/RuleTable";
+import { ProcessPicker } from "./routing/ProcessPicker";
 import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { AlertDialog, Button, Checkbox, Chip, Dropdown, Input, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea } from "@heroui/react";
+import { Button, Checkbox, Chip, Description, Dropdown, FieldError, Input, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea, TextField, Tooltip } from "@heroui/react";
 import { Notice } from "../components/ui/Notice";
 import { Choice } from "../components/ui/Choice";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { AppWindow, ArrowDown, ArrowUp, CircleCheck, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
-import { appServices, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot, type RunningProcess } from "../platform/services";
+import { appServices, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot } from "../platform/services";
 import { RuleSetsPanel } from "../components/RuleSetsPanel";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useI18n } from "../i18n/i18n";
@@ -86,20 +88,6 @@ const browserRoutingFixture = (): RoutingSnapshot | null => {
   };
 };
 
-const browserProcessFixture = (): RunningProcess[] | null => {
-  if (!import.meta.env.DEV || isDesktopRuntime()) return null;
-  return [
-    "ApplicationFrameHost.exe",
-    "ChatGPT.exe",
-    "cmd.exe",
-    "codex.exe",
-    "conhost.exe",
-    "explorer.exe",
-    "steam.exe",
-    "WindowsTerminal.exe",
-  ].map((name) => ({ name }));
-};
-
 export function RoutingPage() {
   const [ruleView, setRuleView] = useState<"manual" | "sets">("manual");
   const pageActive = usePageActive();
@@ -135,11 +123,9 @@ export function RoutingPage() {
   const [reloadOpen, setReloadOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [processOpen, setProcessOpen] = useState(false);
-  const [processes, setProcesses] = useState<RunningProcess[]>([]);
-  const [processSearch, setProcessSearch] = useState("");
-  const [processLoading, setProcessLoading] = useState(false);
   const [importPreview, setImportPreview] = useState<RoutingDraft | null>(null);
   const [importPreviewOpen, setImportPreviewOpen] = useState(false);
+  const [importError, setImportError] = useState("");
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchType, setBatchType] = useState<MatchType>("domain");
   const [batchOutbound, setBatchOutbound] = useState("aggregation");
@@ -451,29 +437,11 @@ export function RoutingPage() {
     }
   }, [activeType, applyRules, newOutbound, newValue, notify, text]);
 
-  const openProcesses = useCallback(async () => {
-    setProcessOpen(true);
-    setProcessLoading(true);
-    setProcessSearch("");
-    try {
-      setProcesses((await appServices.routing.listProcessChoices()) ?? []);
-    } catch (error) {
-      const fixture = browserProcessFixture();
-      if (fixture) {
-        setProcesses(fixture);
-      } else {
-        notify(text("无法读取进程", "Unable to list processes"), error instanceof Error ? error.message : String(error), "error");
-        setProcesses([]);
-      }
-    } finally {
-      setProcessLoading(false);
-    }
-  }, [notify, text]);
-
   const importRules = useCallback(async () => {
     try {
       const preview = await appServices.routing.importRules();
       if (!preview) return;
+      setImportError("");
       setImportPreview(preview);
       setImportPreviewOpen(true);
     } catch (error) {
@@ -485,6 +453,7 @@ export function RoutingPage() {
     if (!importPreview || saveQueue.current!.isPending()) return;
     // Keep the existing draft until the Agent commits the replacement.
     // A failed import must not schedule a second write of the old rules.
+    setImportError("");
     const imported = makeDrafts(importPreview.rules ?? []);
     setSaving(true);
     const queue = saveQueue.current!;
@@ -510,7 +479,7 @@ export function RoutingPage() {
       );
     } catch (error) {
       if (queue.isCurrent(handle.revision) && importedEditRevision === editRevision.current) {
-        notify(text("导入失败", "Import failed"), error instanceof Error ? error.message : String(error), "error");
+        setImportError(error instanceof Error ? error.message : String(error));
       }
     } finally {
       if (queue.isCurrent(handle.revision)) setSaving(false);
@@ -694,16 +663,12 @@ export function RoutingPage() {
     ip: rules.filter((rule) => rule.match_type === "ip").length,
   }), [rules]);
 
-  const filteredProcesses = useMemo(() => {
-    const keyword = processSearch.trim().toLowerCase();
-    return processes.filter((process) => !keyword || process.name.toLowerCase().includes(keyword));
-  }, [processSearch, processes]);
-
+  const overBatchLimit = batchValueCount > ROUTING_BATCH_MAX_VALUES;
   // Keep focus on the primary action throughout validation and conflict resolution.
   const batchCount = batchPreview ? batchPreview.add_count + (replaceBatchConflicts ? batchPreview.conflict_count : 0) : 0;
   const cannotSubmitBatch = saving || batchApplying || (batchPreview
     ? batchPreview.invalid_count > 0 || batchCount === 0
-    : batchChecking || !batchText.trim());
+    : batchChecking || !batchValueCount || overBatchLimit);
   return (
     <main className={`routing-page${ruleView === "sets" ? " routing-page-sets" : ""}`}>
       <PageHeader
@@ -802,10 +767,11 @@ export function RoutingPage() {
               <SearchField.Group>
                 <SearchField.SearchIcon />
                 <SearchField.Input
-              ref={filterRef}
-              aria-keyshortcuts="Control+f"
-              spellCheck={false}
-              placeholder={text("搜索规则", "Search rules")} />
+                  ref={filterRef}
+                  aria-keyshortcuts="Control+f"
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={text("搜索规则", "Search rules")} />
                 <SearchField.ClearButton aria-label={text("清除筛选", "Clear filter")} />
               </SearchField.Group>
             </SearchField>
@@ -840,18 +806,22 @@ export function RoutingPage() {
                 </Dropdown.Menu>
               </Dropdown.Popover>
             </Dropdown>
-            <Button
-              ref={composeButtonRef}
-              className="routing-compose"
-              aria-expanded={composing}
-              aria-controls="rule-composer"
-              aria-keyshortcuts="Control+n"
-              aria-label={composing ? text("收起新建规则", "Close rule editor") : text("新建规则", "New rule")}
-              onPress={() => setComposing(!composing)}
-              variant={composing ? "secondary" : "primary"}
-              size="sm"><Plus size={17} />
-              <span>{composing ? text("收起编辑", "Close editor") : text("新建规则", "New rule")}</span>
-            </Button>
+            <Tooltip delay={390} closeDelay={0}>
+              <Button
+                ref={composeButtonRef}
+                className="routing-compose"
+                aria-expanded={composing}
+                aria-controls="rule-composer"
+                aria-keyshortcuts="Control+n"
+                aria-label={composing ? text("收起新建规则", "Close rule editor") : text("新建规则", "New rule")}
+                onPress={() => setComposing(!composing)}
+                variant={composing ? "secondary" : "primary"}
+                size="sm">
+                <Plus size={17} />
+                <span>{composing ? text("收起编辑", "Close editor") : text("新建规则", "New rule")}</span>
+              </Button>
+              <Tooltip.Content>{composing ? text("收起编辑", "Close editor") : text("新建规则", "New rule")}</Tooltip.Content>
+            </Tooltip>
           </div>
         </div>
         <div id="rule-composer" className="routing-composer" aria-hidden={!composing}
@@ -881,7 +851,7 @@ export function RoutingPage() {
               <Button
                 className="routing-process-button"
                 aria-label={t("routing_select_process")}
-                onPress={() => void openProcesses()}
+                onPress={() => setProcessOpen(true)}
                 variant="secondary"
                 size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
@@ -903,7 +873,7 @@ export function RoutingPage() {
                 ? text("没有符合条件的规则", "No matching rules")
                 : text(`还没有${matchLabels[activeType]}`, `No ${matchLabels[activeType].toLowerCase()} yet`)}</strong>
               {filter
-                ? <Button onPress={() => setFilter("")} variant="ghost" size="sm">{text("清除筛选", "Clear filter")}</Button>
+                ? <Button onPress={() => { setFilter(""); filterRef.current?.focus(); }} variant="secondary" size="sm">{text("清除筛选", "Clear filter")}</Button>
                 : <>
                   <span>{activeType === "process" ? text("为指定应用选择网络出口。", "Choose how an application connects.")
                     : activeType === "domain" ? text("让指定域名使用单独的出口。", "Route traffic for a domain through a specific egress.")
@@ -943,100 +913,38 @@ export function RoutingPage() {
         }).catch((error) => notify(text("无法刷新生效状态", "Unable to refresh apply status"), String(error), "warning"));
       }} outbounds={egressOptions} />}
 
-      <ConfirmationBackdrop isOpen={reloadOpen} onOpenChange={setReloadOpen}>
-        <AlertDialog.Container>
-          <AlertDialog.Dialog>
-            <AlertDialog.Header>
-              <AlertDialog.Icon status="warning" />
-              <AlertDialog.Heading>{text("放弃未保存的编辑？", "Discard unsaved edits?")}</AlertDialog.Heading>
-            </AlertDialog.Header>
-            <AlertDialog.Body>{text("重新载入将用已保存的规则替换当前编辑。", "Reloading replaces your edits with the saved rules.")}</AlertDialog.Body>
-            <AlertDialog.Footer>
-              <Button size="sm" variant="secondary" onPress={() => setReloadOpen(false)}>{t("routing_dialog_cancel")}</Button>
-              <Button size="sm" variant="danger" onPress={() => { setReloadOpen(false); void load(); }}>{text("重新载入", "Reload")}</Button>
-            </AlertDialog.Footer>
-          </AlertDialog.Dialog>
-        </AlertDialog.Container>
-      </ConfirmationBackdrop>
+      <ConfirmAction isOpen={reloadOpen} title={text("放弃未保存的编辑？", "Discard unsaved edits?")}
+        cancelLabel={t("routing_dialog_cancel")} confirmLabel={text("重新载入", "Reload")}
+        onCancel={() => setReloadOpen(false)} onConfirm={() => { setReloadOpen(false); void load(); }}>
+        {text("重新载入将用已保存的规则替换当前编辑。", "Reloading replaces your edits with the saved rules.")}
+      </ConfirmAction>
 
-      <DialogBackdrop isOpen={deleteOpen} onOpenChange={open => setDeleteOpen(open)}>
-        <Modal.Container size="md" placement="center">
-          <Modal.Dialog>
+      <ConfirmAction isOpen={deleteOpen} title={text("删除选中的规则？", "Delete selected rules?")}
+        cancelLabel={t("routing_dialog_cancel")} confirmLabel={text("确认删除", "Delete")}
+        onCancel={() => setDeleteOpen(false)} disabled={selected.size === 0}
+        onConfirm={() => {
+          selected.forEach((id) => {
+            const timer = validationTimers.current.get(String(id));
+            if (timer !== undefined) window.clearTimeout(timer);
+            validationTimers.current.delete(String(id));
+          });
+          applyRules(rulesRef.current.filter((rule) => !selected.has(rule.id)).map((rule) => ({ ...rule, dirty: true })), true);
+          setSelected(new Set());
+          setDeleteOpen(false);
+        }}>
+        {text(
+          `将删除 ${selected.size} 条规则。保存后不能从当前列表恢复。`,
+          `${selected.size} ${selected.size === 1 ? "rule" : "rules"} will be deleted. This cannot be undone after saving.`,
+        )}
+      </ConfirmAction>
 
-            <Modal.Header><Modal.Heading>{text("删除选中的规则？", "Delete selected rules?")}</Modal.Heading></Modal.Header>
-            <Modal.Body>{text(
-              `将删除 ${selected.size} 条规则。保存后不能从当前列表恢复。`,
-              `${selected.size} rules will be deleted and cannot be restored from this list after saving.`,
-            )}</Modal.Body>
-            <Modal.Footer>
-              <Button onPress={() => setDeleteOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
-              <Button
-                onPress={() => {
-                selected.forEach((id) => {
-                  const timer = validationTimers.current.get(String(id));
-                  if (timer !== undefined) window.clearTimeout(timer);
-                  validationTimers.current.delete(String(id));
-                });
-                applyRules(rulesRef.current.filter((rule) => !selected.has(rule.id)).map((rule) => ({ ...rule, dirty: true })), true);
-                setSelected(new Set());
-                setDeleteOpen(false);
-              }}
-                size="sm">{text("确认删除", "Delete")}</Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </DialogBackdrop>
-
-      <DialogBackdrop isOpen={processOpen} onOpenChange={open => setProcessOpen(open)}>
+      <DialogBackdrop isOpen={processOpen} onOpenChange={setProcessOpen}>
         <Modal.Container size="lg" placement="center">
-          <Modal.Dialog className="process-dialog">
-
-            <Modal.Header><Modal.Heading>{t("routing_process_dialog_title")}</Modal.Heading></Modal.Header>
-            <Modal.Body>
-              <SearchField className="hm-search"
-                aria-label={text("搜索运行中进程", "Search running processes")}
-                autoFocus
-                value={processSearch}
-                onChange={input => setProcessSearch(input)}>
-                <SearchField.Group>
-                  <SearchField.SearchIcon />
-                  <SearchField.Input placeholder={t("routing_process_search_placeholder")} />
-                  <SearchField.ClearButton />
-                </SearchField.Group>
-              </SearchField>
-              <div className="process-list">
-                {processLoading ? <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("routing_process_loading")}</span> : filteredProcesses.length === 0
-                  ? <span>{t("routing_process_empty")}</span>
-                  : filteredProcesses.map((process) => (
-                    <Button variant="ghost" key={process.name} onClick={event => {
-                      setNewValue(process.name);
-                      if (event.detail !== 2) return;
-                      setActiveType("process");
-                      setProcessOpen(false);
-                      void addRule(process.name, "process");
-                    }} className={newValue === process.name ? "is-selected" : ""}>
-                      <span className="process-icon" aria-hidden="true">
-                        {process.icon
-                          ? <img src={process.icon} alt="" />
-                          : <AppWindow size={17} />}
-                      </span>
-                      <span className="process-name">{process.name}</span>
-                    </Button>
-                  ))}
-              </div>
-            </Modal.Body>
-            <Modal.Footer>
-              <Button onPress={() => setProcessOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
-              <Button
-                isDisabled={!newValue}
-                onPress={() => {
-                setActiveType("process");
-                setProcessOpen(false);
-                void addRule(newValue, "process");
-              }}
-                size="sm">{text("添加进程规则", "Add process rule")}</Button>
-            </Modal.Footer>
-          </Modal.Dialog>
+          <ProcessPicker initialValue={newValue} onCancel={() => setProcessOpen(false)} onConfirm={name => {
+            setProcessOpen(false);
+            setNewValue(name);
+            void addRule(name, "process");
+          }} />
         </Modal.Container>
       </DialogBackdrop>
 
@@ -1046,11 +954,6 @@ export function RoutingPage() {
 
             <Modal.Header><Modal.Heading className="routing-batch-title">{text("批量添加分流规则", "Batch add routing rules")}</Modal.Heading></Modal.Header>
             <Modal.Body>
-              <div className="routing-batch-intro">
-                <span>{batchType === "process"
-                  ? text("每行输入一个进程名，名称中的空格与标点会完整保留。", "Enter one process per line; spaces and punctuation are preserved.")
-                  : text("每行输入一项，也支持逗号、分号或空格分隔。", "Enter one value per line, or separate values with commas, semicolons, or spaces.")}</span>
-              </div>
               <div className="routing-batch-controls">
                 <Choice label={text("规则类型", "Rule type")} caption={text("规则类型", "Rule type")} value={batchType}
                   disabled={batchApplying}
@@ -1063,34 +966,29 @@ export function RoutingPage() {
                   disabled={batchApplying} value={batchOutbound} items={egressOptions}
                   onChange={id => { setBatchOutbound(id); invalidateBatch(); }} />
               </div>
-              <label className="routing-batch-editor">
-                <span className="routing-batch-editor-heading">
-                  <span>{text("匹配值", "Match values")}</span>
-                  <small className={batchValueCount > ROUTING_BATCH_MAX_VALUES ? "is-over-limit" : ""}>{text(
+              <TextField className="routing-batch-editor" isDisabled={batchApplying} isInvalid={overBatchLimit}
+                validationBehavior="aria" value={batchText} onChange={value => { setBatchText(value); invalidateBatch(); }}>
+                <div className="routing-batch-editor-heading">
+                  <Label>{text("匹配值", "Match values")}</Label>
+                  <small className={overBatchLimit ? "is-over-limit" : ""}>{text(
                     `已识别 ${batchValueCount} 项`,
                     `${batchValueCount} ${batchValueCount === 1 ? "value" : "values"}`,
                   )}</small>
-                </span>
-                <TextArea
-                  autoFocus
-                  disabled={batchApplying}
-                  value={batchText}
+                </div>
+                <TextArea autoFocus spellCheck={false}
                   placeholder={batchType === "domain"
                     ? "example.com\ncdn.example.com"
                     : batchType === "ip"
                       ? "192.0.2.10\n198.51.100.0/24"
-                      : "browser.exe\ngame.exe"}
-                  onChange={event => {
-                    setBatchText(event.target.value);
-                    invalidateBatch();
-                  }} />
-                <small className="routing-batch-helper">{batchType === "process"
-                  ? text("进程名中的空格和标点会保留；请使用换行或 Tab 分隔。", "Spaces and punctuation in process names are preserved; use line breaks or tabs as separators.")
-                  : text("域名和 IP 也可使用空格或 Tab 分隔；单次最多 2000 条。", "Domains and IPs may also be separated by spaces or tabs; up to 2,000 values per batch.")}</small>
-              </label>
+                      : "browser.exe\ngame.exe"} />
+                <Description className="routing-batch-helper">{batchType === "process"
+                  ? text("每行一个进程名，也可用 Tab 分隔。名称中的空格和标点会保留。", "Use a new line or tab for each process. Spaces and punctuation in names are preserved.")
+                  : text("每行输入一项，也可用逗号、分号、空格或 Tab 分隔。", "Separate entries with line breaks, commas, semicolons, spaces or tabs.")}</Description>
+                <FieldError>{text(`每次最多 ${ROUTING_BATCH_MAX_VALUES} 项，请拆分后再预览。`, `Split the list into batches of up to ${ROUTING_BATCH_MAX_VALUES} values.`)}</FieldError>
+              </TextField>
               {batchPreview && (
                 <div className="routing-batch-preview">
-                  <div className="routing-batch-summary">
+                  <div className="routing-batch-summary" role="status">
                     <Chip color="success" variant="soft" size="sm">{text(`新增 ${batchPreview.add_count}`, `${batchPreview.add_count} new`)}</Chip>
                     <Chip color="default" variant="soft" size="sm">{text(`重复 ${batchPreview.duplicate_count}`, `${batchPreview.duplicate_count} duplicates`)}</Chip>
                     <Chip color="warning" variant="soft" size="sm">{text(`冲突 ${batchPreview.conflict_count}`, `${batchPreview.conflict_count} conflicts`)}</Chip>
@@ -1131,7 +1029,7 @@ export function RoutingPage() {
               <Button isDisabled={batchApplying} onPress={closeBatch} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
               {batchPreview ? (
                 <Button
-                  aria-disabled={cannotSubmitBatch}
+                  aria-disabled={cannotSubmitBatch} isPending={batchApplying}
                   onPress={cannotSubmitBatch ? undefined : () => void confirmBatch()}
                   size="sm">{batchApplying ? <Spinner aria-hidden="true" size="sm" /> : <Plus size={17} />}{text(
                     `添加 ${batchCount} 条规则`,
@@ -1139,7 +1037,7 @@ export function RoutingPage() {
                   )}</Button>
               ) : (
                 <Button
-                  aria-disabled={cannotSubmitBatch}
+                  aria-disabled={cannotSubmitBatch} isPending={batchChecking}
                   onPress={cannotSubmitBatch ? undefined : () => void previewBatch()}
                   size="sm">{batchChecking ? <Spinner aria-hidden="true" size="sm" /> : <CircleCheck size={15} />}{text(batchValueCount > 0 ? `预览 ${batchValueCount} 条` : "检查并预览", batchValueCount > 0 ? `Preview ${batchValueCount}` : "Check and preview")}</Button>
               )}
@@ -1148,24 +1046,15 @@ export function RoutingPage() {
         </Modal.Container>
       </DialogBackdrop>
 
-      <DialogBackdrop isOpen={importPreviewOpen} onOpenChange={open => !open && !saving && setImportPreviewOpen(false)}>
-        <Modal.Container size="md" placement="center">
-          <Modal.Dialog>
-
-            <Modal.Header><Modal.Heading>{text("替换当前分流规则？", "Replace current routing rules?")}</Modal.Heading></Modal.Header>
-            <Modal.Body>
-              {text(
-                `文件已通过格式、版本和全部规则校验。确认后将用 ${importPreview?.rules?.length ?? 0} 条规则原子替换当前 ${rules.length} 条规则。`,
-                `The file passed format, version, and rule validation. Confirm to atomically replace the current ${rules.length} rules with ${importPreview?.rules?.length ?? 0} imported rules.`,
-              )}
-            </Modal.Body>
-            <Modal.Footer>
-              <Button isDisabled={saving} onPress={() => setImportPreviewOpen(false)} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
-              <Button isDisabled={saving} onPress={() => void confirmImport()} size="sm">{text("确认导入", "Import and replace")}</Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </DialogBackdrop>
+      <ConfirmAction isOpen={importPreviewOpen} title={text("替换当前分流规则？", "Replace current routing rules?")}
+        cancelLabel={t("routing_dialog_cancel")} confirmLabel={text("确认导入", "Import and replace")}
+        pending={saving} disabled={revisionMissing} error={importError}
+        onCancel={() => setImportPreviewOpen(false)} onConfirm={() => void confirmImport()}>
+        {text(
+          `文件已通过校验。导入后，当前的 ${rules.length} 条规则将全部替换为文件中的 ${importPreview?.rules?.length ?? 0} 条规则。`,
+          `The file passed validation. Importing it will replace all current rules (${rules.length}) with those in the file (${importPreview?.rules?.length ?? 0}).`,
+        )}
+      </ConfirmAction>
     </main>
   );
 }

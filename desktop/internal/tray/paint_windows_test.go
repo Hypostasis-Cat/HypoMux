@@ -97,6 +97,12 @@ func TestNativeTrayRendering(t *testing.T) {
 	dark.Mode = "dark"
 	purple := pref
 	purple.AccentPreset = "purple"
+	purple.UploadColor, purple.BaseChroma, purple.Radius = "#008484", 16, 16
+	wisteria := purple
+	wisteria.Mode = "dark"
+	graphite := dark
+	graphite.AccentPreset, graphite.UploadColor = "graphite", "#00808A"
+	graphite.BaseChroma, graphite.Radius, graphite.FormRadius = 8, 10, 8
 	custom := dark
 	custom.AccentPreset = "cyan"
 	custom.UploadColor = "#878bff"
@@ -123,6 +129,11 @@ func TestNativeTrayRendering(t *testing.T) {
 		{"purple", purple, Status{Phase: "stopped", Mode: "tun"}, 96, 0, 0},
 		{"purple-hidpi", purple, Status{Phase: "stopped", Mode: "tun"}, 192, 0, 0},
 		{"purple-live", purple, live, 120, 0, 0},
+		{"wisteria-live", wisteria, live, 120, 0, 0},
+		{"graphite", graphite, Status{Phase: "stopped", Mode: "tun"}, 120, 0, 0},
+		{"graphite-hover", graphite, Status{Phase: "stopped", Mode: "tun"}, 120, 0, primary},
+		{"graphite-live", graphite, live, 120, 0, 0},
+		{"graphite-hidpi", graphite, live, 192, openApp, 0},
 		{"running", pref, live, 96, 0, 0},
 		{"dark", dark, live, 120, 0, 0},
 		{"dark-hidpi", dark, live, 192, 0, 0},
@@ -149,6 +160,15 @@ func TestNativeTrayRendering(t *testing.T) {
 				id := itemID(i)
 				if !face.paintRow(c, id, itemState{focus: tc.focus == id, hover: tc.hover == id}) {
 					t.Fatalf("painting row %d failed", id)
+				}
+			}
+			if tc.status.Phase == "stopped" && !tc.status.CleanupPending {
+				r := l.bounds(primary)
+				// Sample clear of the edge, icon and centered label.
+				v := c.pixels.RGBAAt(r.left+l.px(14), (r.top+r.bottom)/2)
+				got := rgb(v.R) | rgb(v.G)<<8 | rgb(v.B)<<16
+				if want := face.palette.startFill(tc.hover == primary, false); got != want {
+					t.Fatalf("start background #%06x, want #%06x", got, want)
 				}
 			}
 			img := image.NewRGBA(c.pixels.Rect)

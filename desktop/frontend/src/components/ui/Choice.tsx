@@ -37,7 +37,7 @@ export function Choice({ label, items, value, onChange, className = "", disabled
             <ListBox.Item key={id} id={id} textValue={label} isDisabled={disabled}>
               <div>
                 <Label>{label}</Label>
-                {description && <small>{description}</small>}
+                {description && <Description>{description}</Description>}
               </div>
               <ListBox.ItemIndicator />
             </ListBox.Item>

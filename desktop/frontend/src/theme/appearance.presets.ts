@@ -1,10 +1,15 @@
 import type { AccentPreset, AppearanceSettings } from "./appearance.types";
 
 export const accentColours: Record<Exclude<AccentPreset, "custom">, string> = {
-  system: "#0F6CBD",
   hypomux: "#1674f5",
-  cyan: "#087E8B",
   purple: "#7455C3",
+  jade: "#097863",
+  clay: "#B74E30",
+  camellia: "#AF3969",
+  graphite: "#424E63",
+  // Resolve retired accent IDs without changing a saved profile on launch.
+  system: "#0F6CBD",
+  cyan: "#087E8B",
   orange: "#B95C18",
   green: "#2E7D59",
   rose: "#d63675",
@@ -14,7 +19,6 @@ export const defaultAppearance: AppearanceSettings = {
   schemaVersion: 3,
   presetId: "aqua",
   mode: "light",
-  material: "mica",
   accentPreset: "hypomux",
   customAccent: "#1677D2",
   uploadColor: "#9055ed",
@@ -39,8 +43,6 @@ export const defaultAppearance: AppearanceSettings = {
   backgroundBlur: 0,
   backgroundScale: "cover",
   backgroundAlignment: "center",
-  panelOpacity: 50,
-  panelBlur: 20,
   density: "standard",
   radius: 14,
   motion: "standard",

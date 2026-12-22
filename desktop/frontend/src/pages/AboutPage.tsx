@@ -1,6 +1,6 @@
 import { Panel } from "../components/ui/Surfaces";
-import { Chip, Link } from "@heroui/react";
-import { ChevronRight, CodeXml, FileBadge, Globe, Heart, ShieldCheck, type LucideIcon } from "lucide-react";
+import { Chip, Disclosure, Link } from "@heroui/react";
+import { CodeXml, FileBadge, Globe, Heart, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { designPreviewEnabled } from "../preview/enabled";
 import { desktopPlatform } from "../platform/desktop";
@@ -97,10 +97,20 @@ export function AboutPage() {
         </Panel>
       </div>
 
-      <details className="font-licenses">
-        <summary><ChevronRight size={14} aria-hidden="true" />{text("字体许可", "Font licenses")}</summary>
-        <pre>{notoLicense.trim()}{"\n\n"}{interLicense.trim()}</pre>
-      </details>
+      <Disclosure className="font-licenses">
+        <Disclosure.Heading level={2}>
+          <Disclosure.Trigger>
+            <Disclosure.Indicator />{text("字体许可", "Font licenses")}
+          </Disclosure.Trigger>
+        </Disclosure.Heading>
+        <Disclosure.Content>
+          <Disclosure.Body>
+            <pre data-copyable tabIndex={0} role="region" aria-label={text("字体许可全文", "Full font licenses")}>
+              {notoLicense.trim()}{"\n\n"}{interLicense.trim()}
+            </pre>
+          </Disclosure.Body>
+        </Disclosure.Content>
+      </Disclosure>
     </main>
   );
 }

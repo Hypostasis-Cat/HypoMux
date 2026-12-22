@@ -6,6 +6,7 @@ import { Choice } from "./ui/Choice";
 import { Smartphone, Wifi } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
+import { motionTiming, useMotionMode } from "../theme/motion";
 import { appServices, type HotspotAdapter, type HotspotConfig, type HotspotStatus } from "../platform/services";
 import { hotspotDraft } from "./hotspotDraft";
 import { QRCodeSVG } from "qrcode.react";
@@ -14,18 +15,19 @@ import { isHotspotStartCancelable, isHotspotStartCanceled, runHotspotOperation, 
 
 // Keep inputs mounted and animate only changed content, never the card shell.
 function useContentTransition(state: string) {
+  const motion = useMotionMode();
   const ref = useRef<HTMLDivElement>(null);
   const previous = useRef(state);
   useLayoutEffect(() => {
     if (previous.current === state) return;
     previous.current = state;
-    if (!ref.current?.animate || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
+    if (motion !== "standard" || !ref.current?.animate) return;
     const animation = ref.current.animate(
-      [{ opacity: 0.35, transform: "translateY(5px)" }, { opacity: 1, transform: "translateY(0)" }],
-      { duration: 220, easing: "cubic-bezier(0.2, 0, 0, 1)" },
+      [{ opacity: 0.45, transform: "translateY(4px)" }, { opacity: 1, transform: "translateY(0)" }],
+      { duration: motionTiming.content, easing: "cubic-bezier(.22,.8,.22,1)" },
     );
     return () => animation.cancel();
-  }, [state]);
+  }, [state, motion]);
   return ref;
 }
 

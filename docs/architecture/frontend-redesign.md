@@ -20,6 +20,23 @@
 | 工具与诊断 | Steam 下载优选、聚合热点、链路体检、NAT 和 MTU 检测 |
 | 设置 | 语言、外观、网络与 DNS、配置文件、保存结果和外部工具授权 |
 
+## 组件与交互
+
+桌面前端优先使用 `@heroui/react`。相同操作先查[通用组件](../../desktop/frontend/src/components/ui/)，避免各页面分别定义一套间距、焦点和禁用样式。
+
+[窗口框架](../../desktop/frontend/src/components/shell/AppShell.tsx)用一个 HeroUI `Surface` 包裹标题栏、侧栏和工作区。页面切换只更新内容，背景图放在窗口表面与内容之间。[材质选项](../../desktop/frontend/src/theme/appearance.types.ts)取自组件的 `variant` 类型。窗口与卡片分别使用 `Surface` 与 `Card`，弹窗与确认框共用 `Modal.Backdrop` 和 `AlertDialog.Backdrop` 都支持的遮罩。原生窗口接口仅同步明暗模式和强调色。
+
+检查外观迁移时，分别载入开关为开、关和缺失的旧配置，核对配色、图片与已选材质。切换窗口表面时保留草稿、滚动位置与焦点。在设置页选择透明卡片时，确认预览底色与实际页面一致。
+
+| 场景 | 现有组件和检查项 |
+| --- | --- |
+| 面板和弹窗 | `Panel`、`DialogBackdrop` 读取外观设置。浅色、深色、透明材质下都要能分辨边界和选中项。 |
+| 选择、开关和图标操作 | `Choice`、`Segments`、`Toggle`、`IconAction`。切换语言后保留选项 ID，只有图标时提供可读名称。 |
+| 需要确认的操作 | `ConfirmAction` 默认聚焦取消。检查 Esc 返回原控件、等待时不能重复提交、失败后可在原处重试。 |
+| 列表与编辑 | `useListShortcuts` 只响应当前列表。输入法选词、下拉菜单和弹窗优先处理按键。检查清空搜索、无结果和焦点返回。 |
+
+在 `desktop/frontend` 运行 [`node qa/hero-usage.mjs`](../../desktop/frontend/qa/hero-usage.mjs) 可列出直接使用的 HeroUI 组件及原生控件位置。已检出官网时也会检查主题目录，解析 Vue 模板需要安装官网依赖。清单按源码统计，共享封装只在定义处计数。复查原生元素时保留 Markdown 表格、文件下载、搜索结果链接等必要语义，官网的 Vue 控件使用 `@heroui/styles`。
+
 ## 验证方法
 
 从 `desktop/frontend` 启动 `pnpm run dev`，打开 `/?fixture=design&engine=running&adapters=10`。在第 3 张网卡等待确认时切换第 4 张，检查其余开关的颜色和可操作性。全选后展开详情、滚到末行再刷新，检查已选数量和焦点位置。可把网卡数改成 0 或 32 覆盖空列表和长列表。浏览器预览中的模拟会话随整页重载重置。

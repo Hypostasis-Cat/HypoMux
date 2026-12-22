@@ -51,7 +51,7 @@ it("can repair a lost asset when retrying after a failed metadata edit", async (
   await appearancePersistence.load();
   await appearancePersistence.save(local);
   host.save.mockRejectedValueOnce(new Error("image missing"));
-  const edit = { ...local, panelBlur: 21 };
+  const edit = { ...local, backgroundBlur: 21 };
   await expect(appearancePersistence.save(edit)).rejects.toThrow("image missing");
   expect(JSON.parse(host.save.mock.calls[1][0])).not.toHaveProperty("localBackgroundUrl");
   await appearancePersistence.save(edit);

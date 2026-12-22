@@ -4,9 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RoutingPage, reconcileSavedDrafts } from "./RoutingPage";
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), save: vi.fn(), validate: vi.fn(), importRules: vi.fn(), previewBatch: vi.fn(), notify: vi.fn(), translate: (key: string) => key }));
+const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), save: vi.fn(), validate: vi.fn(), listProcesses: vi.fn(), importRules: vi.fn(), previewBatch: vi.fn(), notify: vi.fn(), translate: (key: string) => key }));
 vi.mock("../platform/services", () => ({ appServices: {
-  routing: { snapshot: mocks.snapshot, save: mocks.save, validate: mocks.validate, importRules: mocks.importRules, previewBatch: mocks.previewBatch },
+  routing: { snapshot: mocks.snapshot, save: mocks.save, validate: mocks.validate, listProcessChoices: mocks.listProcesses, importRules: mocks.importRules, previewBatch: mocks.previewBatch },
   engine: { snapshot: async () => ({ phase: "stopped", mode: "tun" }) },
 } }));
 vi.mock("../components/notifications/AppNotifications", () => ({ useAppNotifications: () => ({ notify: mocks.notify }) }));
@@ -31,6 +31,68 @@ beforeEach(() => {
   mocks.save.mockImplementation(async (rules) => ({ revision: "r2", rules, outbounds, restart_required: false }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+it("keeps a chosen process local until confirmed and never submits a filtered-out selection", async () => {
+  mocks.listProcesses.mockResolvedValue([{ name: "app.exe" }, { name: "other.exe" }]);
+  renderPage();
+  await screen.findByDisplayValue("browser.exe");
+  compose();
+  const original = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(original, { target: { value: "draft.exe" } });
+  const open = screen.getByRole("button", { name: "routing_select_process" });
+  fireEvent.click(open);
+  const picker = within(await screen.findByRole("dialog"));
+  const add = picker.getByRole("button", { name: "Add process rule" });
+  expect(add).toHaveProperty("disabled", true);
+  fireEvent.click(await picker.findByRole("option", { name: "app.exe" }));
+  await waitFor(() => expect(add).toHaveProperty("disabled", false));
+  fireEvent.change(picker.getByRole("searchbox"), { target: { value: "other" } });
+  expect(add).toHaveProperty("disabled", true);
+  fireEvent.click(picker.getByRole("button", { name: "routing_dialog_cancel" }));
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(original).toHaveProperty("value", "draft.exe");
+  expect(mocks.validate).not.toHaveBeenCalled();
+
+  fireEvent.click(open);
+  const again = within(await screen.findByRole("dialog"));
+  fireEvent.click(await again.findByRole("option", { name: "other.exe" }));
+  fireEvent.click(again.getByRole("button", { name: "Add process rule" }));
+  await screen.findByDisplayValue("other.exe");
+  expect(mocks.validate).toHaveBeenCalledTimes(1);
+  expect(mocks.validate).toHaveBeenCalledWith(expect.objectContaining({ value: "other.exe", match_type: "process" }), expect.anything());
+});
+
+it("shows an inline limit before sending an oversized batch for preview", async () => {
+  renderPage();
+  await screen.findByDisplayValue("browser.exe");
+  chooseAction(/Batch add/);
+  const dialog = within(await screen.findByRole("dialog"));
+  const input = dialog.getByRole("textbox", { name: "Match values" });
+  fireEvent.change(input, { target: { value: "test.exe\n".repeat(2001) } });
+  expect(input.getAttribute("aria-invalid")).toBe("true");
+  expect(dialog.getByText(/Split the list/)).toBeTruthy();
+  fireEvent.click(dialog.getByRole("button", { name: "Preview 2001" }));
+  expect(mocks.previewBatch).not.toHaveBeenCalled();
+  fireEvent.change(input, { target: { value: "test.exe" } });
+  expect(dialog.queryByText(/Split the list/)).toBeNull();
+});
+
+it("keeps a process selected through both clicks of a double-click and adds it once", async () => {
+  mocks.listProcesses.mockResolvedValue([{ name: "app.exe" }]);
+  renderPage();
+  await screen.findByDisplayValue("browser.exe");
+  compose();
+  fireEvent.click(screen.getByRole("button", { name: "routing_select_process" }));
+  const option = await screen.findByRole("option", { name: "app.exe" });
+  fireEvent.click(option);
+  fireEvent.click(option);
+  expect(option.getAttribute("aria-selected")).toBe("true");
+  expect(mocks.validate).not.toHaveBeenCalled();
+  fireEvent.doubleClick(option);
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  expect(mocks.validate).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("textbox", { name: "Match value: app.exe" })).toHaveProperty("value", "app.exe");
+});
 
 it.each([
   { isComposing: true, keyCode: 13 },
@@ -260,6 +322,7 @@ it("ignores a canceled file picker without offering to replace the rules", async
   chooseAction(/Import backup/);
   await waitFor(() => expect(mocks.importRules).toHaveBeenCalledOnce());
   expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.queryByRole("alertdialog")).toBeNull();
   expect(mocks.save).not.toHaveBeenCalled();
   expect(mocks.notify).not.toHaveBeenCalled();
 });
@@ -271,9 +334,10 @@ it("keeps the original rules and revision after a failed import without another 
   renderPage();
   await screen.findByDisplayValue("keep.exe");
   chooseAction(/Import backup/);
-  const dialog = within(await screen.findByRole("dialog"));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "Replace current routing rules?" }));
   fireEvent.click(dialog.getByRole("button", { name: "Import and replace" }));
-  await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ title: "Import failed" })));
+  expect((await dialog.findByRole("alert")).textContent).toContain("write failed");
+  expect(mocks.notify).not.toHaveBeenCalledWith(expect.objectContaining({ title: "Import failed" }));
   expect(mocks.save).toHaveBeenCalledWith([], ["ip", "domain", "process"], "original");
   fireEvent.click(dialog.getByRole("button", { name: "routing_dialog_cancel" }));
   await screen.findByDisplayValue("keep.exe");

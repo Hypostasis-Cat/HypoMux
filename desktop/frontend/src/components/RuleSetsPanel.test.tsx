@@ -109,7 +109,7 @@ describe("RuleSetsPanel", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: /删除/ })).toBeTruthy());
     fireEvent.click(screen.getByRole("button", { name: /删除/ }));
     expect(appServices.ruleSets.save).not.toHaveBeenCalled();
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("alertdialog");
     fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
     await waitFor(() => expect(appServices.ruleSets.save).toHaveBeenCalled());
     expect((vi.mocked(appServices.ruleSets.save).mock.calls[0][0] as RuleSet[]).length).toBe(0);
@@ -148,9 +148,9 @@ describe("RuleSetsPanel", () => {
     vi.mocked(appServices.ruleSets.save).mockRejectedValue(new Error("磁盘写入失败"));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
     await screen.findByText("Error: 磁盘写入失败");
-    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("alertdialog")).toBeTruthy();
     expect(screen.getAllByText("Steam").length).toBeGreaterThan(0);
   });
 
@@ -189,9 +189,9 @@ describe("RuleSetsPanel", () => {
     vi.mocked(appServices.ruleSets.save).mockRejectedValueOnce(new Error("订阅已更改"));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确认删除" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "确认删除" }));
     await screen.findByText("Renamed");
-    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
     expect(appServices.ruleSets.save).toHaveBeenCalledTimes(1);
     expect(screen.getByText(/订阅已更改/)).toBeTruthy();
   });
@@ -273,7 +273,7 @@ describe("RuleSetsPanel contents", () => {
     vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     renderPanel();
     fireEvent.click(await screen.findByRole("button", { name: "删除" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(screen.getByRole("alertdialog")).getByRole("button", { name: "取消" }));
     expect(appServices.ruleSets.save).not.toHaveBeenCalled();
   });
 });

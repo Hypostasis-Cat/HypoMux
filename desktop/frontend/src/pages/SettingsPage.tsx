@@ -1,5 +1,8 @@
-import { DialogBackdrop } from "../components/ui/Surfaces";
-import { Button, Modal } from "@heroui/react";
+import { ConfirmAction } from "../components/ui/ConfirmAction";
+import { Button, Spinner } from "@heroui/react";
+import { useEffect, useEffectEvent } from "react";
+import { usePageActive } from "../components/shell/PageActivity";
+import { overlayOwnsKeyboard } from "../components/shell/useListShortcuts";
 import { RefreshCw, Save } from "lucide-react";
 import { SettingsNavigation } from "./SettingsNavigation";
 import { usePreferences } from "./preferences/usePreferences";
@@ -22,9 +25,23 @@ export function SettingsPage(props: Parameters<typeof usePreferences>[0]) {
   const {
     settingsPageRef, category, selectCategory, networkDirty, loading, saving, loadFailed,
     setLoadRevision, saveNetwork, t, text, migrationDialogOpen, setMigrationDialogOpen,
-    migrationDialog, migrationDisabled, runMigrationAction,
+    migrationDialog, migrationDisabled, migrationError, runMigrationAction,
   } = panel;
   const Panel = panels[category];
+  const active = usePageActive();
+  const canSave = !loading && !loadFailed && !saving && networkDirty;
+  const saveShortcut = useEffectEvent((event: KeyboardEvent) => {
+    if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "s" ||
+      event.defaultPrevented || event.isComposing || event.keyCode === 229 || overlayOwnsKeyboard()) return;
+    event.preventDefault();
+    if (canSave && !event.repeat) void saveNetwork();
+  });
+  useEffect(() => {
+    if (!active || category !== "network") return;
+    const handle = (event: KeyboardEvent) => saveShortcut(event);
+    window.addEventListener("keydown", handle);
+    return () => window.removeEventListener("keydown", handle);
+  }, [active, category]);
   const styleError = category === "appearance" && !!state.appearance.appearancePersistenceError;
   const styleState = category === "appearance" && state.appearance.persistenceState;
   const status = styleError ? text("外观读写失败，当前更改尚未保存", "Could not load or save appearance")
@@ -50,39 +67,33 @@ export function SettingsPage(props: Parameters<typeof usePreferences>[0]) {
         {networkDirty && category !== "network" && (
           <Button size="sm" variant="ghost" onPress={() => selectCategory("network")}>{text("去保存", "Review changes")}</Button>
         )}
-        {category === "network" && <Button size="sm" isDisabled={loading || loadFailed || saving || !networkDirty}
-          onPress={() => void saveNetwork()}><Save size={16} />{saving ? text("正在保存…", "Saving…") : text("保存端口与 DNS", "Save ports and DNS")}</Button>}
+        {category === "network" && <Button className="save-network" size="sm" isDisabled={!canSave && !saving} isPending={saving}
+          aria-keyshortcuts="Control+s" onPress={() => void saveNetwork()}>
+          {saving ? <Spinner aria-hidden="true" size="sm" /> : <Save size={16} />}{text("保存端口与 DNS", "Save ports and DNS")}
+        </Button>}
         {loadFailed && <Button size="sm" variant="ghost"
           onPress={() => setLoadRevision(value => value + 1)}><RefreshCw size={16} />{text("重试", "Retry")}</Button>}
       </footer>
-      <DialogBackdrop isOpen={migrationDialogOpen} onOpenChange={setMigrationDialogOpen}>
-        <Modal.Container placement="center">
-          <Modal.Dialog>
-            <Modal.Header><Modal.Heading>{migrationDialog === "migrate"
-              ? text("迁移 HypoMux v2.x 配置？", "Migrate HypoMux v2.x settings?")
-              : text("回滚旧配置迁移？", "Roll back the legacy migration?")}</Modal.Heading></Modal.Header>
-            <Modal.Body>
-              {migrationDialog === "migrate"
-                ? text(
-                  "将导入网卡选择、端口、运行模式、DNS、DoH、分流规则、WFP 偏好和域名隔离设置。当前新版配置会先备份，旧版文件不会被修改或删除。",
-                  "Adapter selection, ports, run mode, DNS, DoH, split rules, WFP preferences, and domain-isolation settings will be imported. Current settings are backed up first; legacy files are never modified or deleted.",
-                )
-                : text(
-                  "将恢复迁移前的新版配置；若迁移前没有新版配置，则恢复默认值。旧版文件不会被修改或删除。",
-                  "Settings from before migration will be restored. If no new configuration existed, defaults are restored. Legacy files are never modified or deleted.",
-                )}
-            </Modal.Body>
-            <Modal.Footer>
-              <Button variant="secondary" onPress={() => setMigrationDialogOpen(false)}>{t("routing_dialog_cancel")}</Button>
-              <Button isDisabled={migrationDisabled} onPress={runMigrationAction}>
-                {migrationDialog === "migrate"
-                  ? text("确认迁移", "Confirm migration")
-                  : text("确认回滚", "Confirm rollback")}
-              </Button>
-            </Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </DialogBackdrop>
+      <ConfirmAction isOpen={migrationDialogOpen} disabled={migrationDisabled} pending={saving} error={migrationError}
+        variant={migrationDialog === "migrate" ? "primary" : "danger"}
+        title={migrationDialog === "migrate"
+          ? text("迁移 HypoMux v2.x 配置？", "Migrate HypoMux v2.x settings?")
+          : text("回滚旧配置迁移？", "Roll back the legacy migration?")}
+        cancelLabel={t("routing_dialog_cancel")}
+        confirmLabel={migrationDialog === "migrate"
+          ? text("确认迁移", "Confirm migration")
+          : text("确认回滚", "Confirm rollback")}
+        onCancel={() => setMigrationDialogOpen(false)} onConfirm={runMigrationAction}>
+        {migrationDialog === "migrate"
+          ? text(
+            "将导入网卡选择、端口、运行模式、DNS、DoH、分流规则、WFP 偏好和域名隔离设置。当前新版配置会先备份，旧版文件不会被修改或删除。",
+            "Adapter selection, ports, run mode, DNS, DoH, split rules, WFP preferences, and domain-isolation settings will be imported. Current settings are backed up first. Legacy files are left intact.",
+          )
+          : text(
+            "将恢复迁移前的新版配置。若迁移前没有新版配置，则恢复默认值。旧版文件不会被修改或删除。",
+            "Settings from before migration will be restored. If no new configuration existed, defaults are restored. Legacy files are left intact.",
+          )}
+      </ConfirmAction>
     </main>
   );
 }

@@ -5,6 +5,7 @@ import { PageActivity } from "./PageActivity";
 import { useCardGlowField } from "../material/useCardGlowField";
 import { CompactNavigation, type AppPage } from "./CompactNavigation";
 import { TitleBar } from "./TitleBar";
+import { overlayOwnsKeyboard } from "./useListShortcuts";
 import { useI18n } from "../../i18n/i18n";
 
 const sidebarKey = "hypomux.sidebar";
@@ -66,22 +67,18 @@ function useSidebar() {
   const dismiss = useCallback(() => setNarrowOpen(false), []);
   useEffect(() => {
     if (!narrow || !narrowOpen) return;
-    const outside = (event: Event) => {
-      if (event.target instanceof Element && !event.target.closest(".sidebar, .sidebar-toggle")) dismiss();
-    };
+    // Reflowing on pointerdown or focus would move a control before it can
+    // receive its click. Escape belongs to the rail only while it has focus.
     const escape = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || event.defaultPrevented) return;
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || event.keyCode === 229 ||
+        !(event.target instanceof Element) || !event.target.closest(".sidebar, .sidebar-toggle") || overlayOwnsKeyboard()) return;
+      event.preventDefault();
       dismiss();
-      document.querySelector<HTMLButtonElement>(".sidebar-toggle")?.focus();
+      document.querySelector<HTMLButtonElement>(".sidebar-toggle")?.focus({ preventScroll: true });
     };
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("focusin", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("focusin", outside);
-      document.removeEventListener("keydown", escape);
-    };
+    // The caption tooltip can otherwise consume the same Escape first.
+    document.addEventListener("keydown", escape, true);
+    return () => document.removeEventListener("keydown", escape, true);
   }, [narrow, narrowOpen, dismiss]);
 
   const collapsed = narrow ? !narrowOpen : preference === "compact";
@@ -112,7 +109,7 @@ function WindowChrome({ page, onPageChange }: { page: AppPage; onPageChange: (pa
   }, [dismiss, onPageChange]);
   return (
     <>
-      <TitleBar page={page} onAbout={() => onPageChange("about")} collapsed={collapsed} onToggle={toggle} />
+      <TitleBar page={page} onAbout={() => navigate("about")} collapsed={collapsed} onToggle={toggle} />
       <aside className="sidebar" data-collapsed={collapsed}>
         <CompactNavigation collapsed={collapsed} page={page} onPageChange={navigate} />
       </aside>
@@ -125,6 +122,7 @@ export function AppShell({
   onPageChange,
   pageDirection,
   animatePage,
+  wallpaper,
   persistentPage,
   persistentChildren,
   renderPage,
@@ -134,6 +132,7 @@ export function AppShell({
   onPageChange: (page: AppPage) => void;
   pageDirection: "forward" | "backward";
   animatePage: boolean;
+  wallpaper?: ReactNode;
   persistentPage?: AppPage;
   persistentChildren?: ReactNode;
   renderPage?: (page: AppPage) => ReactNode;
@@ -154,13 +153,14 @@ export function AppShell({
   useEffect(() => { setVisited(current => current.includes(page) ? current : [...current, page]); }, [page]);
 
   return (
-    <div className="app-shell" data-page={page}>
+    <Surface variant={workspaceSurface} className="app-shell" data-page={page}>
+      {wallpaper}
       <Link className="skip-to-content" href="#page-content" onClick={(event) => {
         event.preventDefault();
         document.getElementById("page-content")?.focus();
       }}>{locale === "en" ? "Skip to content" : "跳转到页面内容"}</Link>
       <WindowChrome page={page} onPageChange={onPageChange} />
-      <Surface variant={workspaceSurface} id="page-content" className="page-viewport" tabIndex={-1}>
+      <div id="page-content" className="page-viewport" tabIndex={-1}>
         {persistentPage && persistentChildren ? (
           <div
             className={`page-transition-layer${page === persistentPage && animatePage ? " is-entering" : ""}`}
@@ -183,7 +183,7 @@ export function AppShell({
             {children}
           </div>
         ) : null}
-      </Surface>
-    </div>
+      </div>
+    </Surface>
   );
 }

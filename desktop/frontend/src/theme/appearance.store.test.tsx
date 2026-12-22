@@ -16,27 +16,60 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
-it("previews slider changes immediately but coalesces saves without rebuilding theme or native material", async () => {
+it("previews slider changes immediately and coalesces saves without changing the native theme", async () => {
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
   await act(async () => { vi.advanceTimersByTime(300); });
   mocks.save.mockClear(); mocks.native.mockClear();
   const theme = appearance.fluentTheme;
-  act(() => appearance.update({ panelOpacity: 55 }));
+  act(() => appearance.update({ chartFill: 55 }));
   act(() => { vi.advanceTimersByTime(200); });
-  act(() => appearance.update({ panelOpacity: 70, panelBlur: 24 }));
-  expect(document.documentElement.style.getPropertyValue("--hm-panel-opacity")).toBe("0.7");
+  act(() => appearance.update({ chartFill: 70, radius: 16 }));
+  expect(document.documentElement.style.getPropertyValue("--hm-chart-fill")).toBe("0.7");
   expect(appearance.fluentTheme).toBe(theme);
   expect(mocks.native).not.toHaveBeenCalled();
   expect(mocks.save).not.toHaveBeenCalled();
   await act(async () => { vi.advanceTimersByTime(300); });
   expect(mocks.save).toHaveBeenCalledTimes(1);
-  expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ panelOpacity: 70, panelBlur: 24 }));
+  expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ chartFill: 70, radius: 16 }));
 });
+
+it.each([false, true, "false", undefined])("retires the old window switch (%s) but keeps valid HeroUI choices and photos", async glassWindow => {
+  const legacy = { glassWindow, material: "solid", panelBlur: 18, panelOpacity: 64 };
+  const supported = { workspaceSurface: "secondary", cardSurface: "tertiary", dialogBackdrop: "transparent",
+    accentPreset: "purple", backgroundSource: "builtin", builtinBackground: "soft-bloom" };
+  mocks.load.mockResolvedValue({ ...legacy, ...supported });
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  const root = document.documentElement;
+  expect(appearance.settings).toMatchObject(supported);
+  for (const key of Object.keys(legacy)) expect(appearance.settings).not.toHaveProperty(key);
+  expect(root.hasAttribute("data-glass")).toBe(false);
+  expect(root.hasAttribute("data-material")).toBe(false);
+  expect(mocks.save).not.toHaveBeenCalled();
+  expect(mocks.native).toHaveBeenCalledWith({ accent: expect.any(String), mode: "light" });
+  mocks.native.mockClear();
+  act(() => appearance.update({ workspaceSurface: "transparent" }));
+  expect(mocks.native).not.toHaveBeenCalled();
+  await act(async () => { await appearance.flushPersistence(); });
+  const profile = mocks.save.mock.calls[0][0];
+  for (const key of Object.keys(legacy)) expect(profile).not.toHaveProperty(key);
+  expect(profile).toMatchObject({ ...supported, workspaceSurface: "transparent" });
+  cleanup();
+  mocks.load.mockResolvedValue(profile);
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.settings).toEqual(profile);
+});
+
+it("rejects unsupported surface variants without resetting the rest of the profile", async () => {
+  mocks.load.mockResolvedValue({ workspaceSurface: "mica", cardSurface: "acrylic", dialogBackdrop: "solid", radius: 20 });
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.settings).toMatchObject({ workspaceSurface: "default", cardSurface: "default", dialogBackdrop: "blur", radius: 20 });
+});
+
 it("moves the stored legacy 10px radius default to Fluent's 8px card radius", async () => {
   mocks.load.mockResolvedValue({ schemaVersion: 2, radius: 10, presetId: "fluent-solid", material: "solid" });
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
   expect(appearance.settings.presetId).toBe("fluent-solid");
-  expect(appearance.settings.material).toBe("solid");
+  expect(appearance.settings).not.toHaveProperty("material");
   expect(appearance.settings.radius).toBe(8);
   expect(appearance.settings.schemaVersion).toBe(3);
   cleanup();
@@ -67,10 +100,10 @@ it("shows a recoverable photo warning once and never saves it as a preference", 
 
 it("flushes the most recent pending appearance when leaving the document", async () => {
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
-  act(() => appearance.update({ panelOpacity: 61 }));
+  act(() => appearance.update({ chartFill: 61 }));
   await act(async () => { window.dispatchEvent(new Event("pagehide")); });
   expect(mocks.save).toHaveBeenCalledTimes(1);
-  expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ panelOpacity: 61 }));
+  expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ chartFill: 61 }));
   await act(async () => { vi.advanceTimersByTime(300); });
   expect(mocks.save).toHaveBeenCalledTimes(1);
 });
@@ -104,12 +137,12 @@ it("merges edits into a slow loading profile before acknowledging a native close
   });
   expect(mocks.save).not.toHaveBeenCalled();
   await act(async () => {
-    load({ schemaVersion: 3, radius: 18, mode: "dark", panelOpacity: 65 });
+    load({ schemaVersion: 3, radius: 18, mode: "dark", chartFill: 65 });
     await closing;
     vi.advanceTimersByTime(500);
   });
   expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-    radius: 18, mode: "dark", panelOpacity: 65, backgroundSource: "builtin", builtinBackground: "soft-bloom",
+    radius: 18, mode: "dark", chartFill: 65, backgroundSource: "builtin", builtinBackground: "soft-bloom",
   }));
   expect(appearance.persistenceState).toBe("saved");
 });
@@ -117,12 +150,12 @@ it("merges edits into a slow loading profile before acknowledging a native close
 it("flushes same-turn edits without waiting for a render or scheduling a duplicate", async () => {
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
   await act(async () => {
-    appearance.update({ panelOpacity: 41 });
+    appearance.update({ chartFill: 41 });
     appearance.update({ radius: 16 });
     await appearance.flushPersistence();
   });
   await act(async () => { vi.advanceTimersByTime(500); });
-  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ panelOpacity: 41, radius: 16 }));
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chartFill: 41, radius: 16 }));
 });
 
 it("never flushes over a failed initial read and retries with the original user edits", async () => {
@@ -131,7 +164,7 @@ it("never flushes over a failed initial read and retries with the original user 
     mocks.load.mockRejectedValueOnce(new Error("profile unavailable"));
     await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
     await act(async () => {
-      appearance.update({ panelOpacity: 68 });
+      appearance.update({ chartFill: 68 });
       await appearance.flushPersistence();
     });
     expect(mocks.save).not.toHaveBeenCalled();
@@ -139,7 +172,7 @@ it("never flushes over a failed initial read and retries with the original user 
     mocks.load.mockResolvedValueOnce({ mode: "dark", radius: 12 });
     await act(async () => { appearance.retryPersistence(); });
     await act(async () => { await appearance.flushPersistence(); });
-    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "dark", radius: 12, panelOpacity: 68 }));
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "dark", radius: 12, chartFill: 68 }));
   } finally {
     log.mockRestore();
   }

@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useMotionMode } from "../../theme/motion";
 
 const REFLECTION_RADIUS = 210;
 const FADE_CLEANUP_DELAY = 320;
@@ -16,9 +17,11 @@ const clearCardLight = (card: HTMLElement) => {
  * visible cards inside the reflection radius.
  */
 export function useCardGlowField() {
+  const motion = useMotionMode();
   useEffect(() => {
+    if (motion !== "standard") return;
     const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
-    const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const forcedColors = window.matchMedia("(forced-colors: active)");
     if (!finePointer.matches) return;
 
     let frame = 0;
@@ -62,7 +65,7 @@ export function useCardGlowField() {
       }
 
       const nextLitCards = new Set<HTMLElement>();
-      const cards = document.querySelectorAll<HTMLElement>(".hm-card");
+      const cards = document.querySelectorAll<HTMLElement>(".hm-card:not([inert] *, [hidden] *)");
 
       // Read every rectangle before updating styles to avoid repeated layout
       // work as the pointer crosses multiple translucent surfaces.
@@ -103,8 +106,8 @@ export function useCardGlowField() {
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      if (document.documentElement.dataset.glow === "false" || reducedMotion.matches || ["reduced", "off"].includes(document.documentElement.dataset.motion ?? "")) {
-        if (litCards.size) clear();
+      if (document.documentElement.dataset.glow === "false" || forcedColors.matches) {
+        if (sourceCard || litCards.size) clear();
         return;
       }
       if (event.pointerType && event.pointerType !== "mouse" && event.pointerType !== "pen") return;
@@ -140,5 +143,5 @@ export function useCardGlowField() {
       fadeTimers.clear();
       cardsToReset.forEach(clearCardLight);
     };
-  }, []);
+  }, [motion]);
 }

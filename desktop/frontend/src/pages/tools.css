@@ -7,7 +7,7 @@
   height: auto;
   overflow: visible;
   gap: var(--page-gap);
-  padding: var(--page-top) var(--window-gutter) 24px;
+  padding: var(--page-top) var(--scroll-gutter) 24px;
 }
 .tool-view > * { flex: none; }
 .toolbox-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(12px, 1.85cqw, 24px); }
@@ -81,6 +81,13 @@
 .toolbox-tile-status { grid-area: 2 / 1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-muted); font-size: 12px; }
 .toolbox-tile-status > :is(.toolbox-status-text, .button) { position: relative; z-index: 1; }
 .toolbox-status-text {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 28px;
+  border-radius: 5px;
+}
+.toolbox-status-text > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;

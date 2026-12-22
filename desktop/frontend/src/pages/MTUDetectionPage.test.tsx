@@ -19,6 +19,12 @@ it("requires confirmation before changing MTU and preserves a recovery action", 
   await screen.findByText(/推荐从 1500 调整为 1492/);
   fireEvent.click(screen.getByRole("button", { name: "应用推荐值" }));
   expect(api.apply).not.toHaveBeenCalled();
+  const dialog = await screen.findByRole("alertdialog", { name: "应用推荐 MTU", description: /1500 → 1492 字节/ });
+  await waitFor(() => expect(document.activeElement).toBe(screen.getByRole("button", { name: "取消" })));
+  fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+  await waitFor(() => expect(dialog.isConnected).toBe(false));
+  expect(api.apply).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "应用推荐值" }));
   fireEvent.click(screen.getByRole("button", { name: "确认修改" }));
   await screen.findByText("已应用推荐 MTU。");
   expect(api.apply).toHaveBeenCalledWith("Ethernet");

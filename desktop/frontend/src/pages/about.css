@@ -34,7 +34,10 @@
   filter: drop-shadow(0 8px 12px color-mix(in srgb, var(--symbol-blue) 15%, transparent));
   transition: transform var(--hm-motion-page) var(--hm-spring-release);
 }
-.about-logo:hover { transform: rotate(-5deg) scale(1.06); }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .about-logo:hover { transform: rotate(-5deg) scale(1.06); }
+  [data-motion="standard"] .project-link:hover .project-symbol { transform: scale(1.07); }
+}
 .about-brand { min-width: 0; }
 .about-name { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 13px; margin-bottom: 7px; }
 .about-name h1 { margin: 0; font: 710 clamp(26px, 3.2cqw, 38px)/1.18 var(--display-font); letter-spacing: -.045em; }
@@ -52,13 +55,22 @@
 .about-update.button { padding-inline: 17px; font-weight: 600; min-width: 9.75em; }
 .about-update.button:lang(en) { min-width: 13.75em; }
 .about-update.button:is([data-pending], [aria-busy="true"]) { opacity: 1; cursor: progress; }
-.font-licenses { color: var(--ink-muted); font-size: 12px; }
-.font-licenses summary { display: flex; align-items: center; gap: 6px; width: fit-content; padding: 4px 0; cursor: pointer; }
-.font-licenses summary svg { transition: transform var(--hm-transition-fast); }
-.font-licenses[open] summary svg { transform: rotate(90deg); }
-.font-licenses summary:hover { color: var(--focus-blue); }
+.font-licenses { flex: none; min-width: 0; color: var(--ink-muted); font-size: 12px; }
+.font-licenses .disclosure__trigger {
+  display: inline-flex;
+  align-items: center;
+  height: 32px;
+  padding-inline: 8px 12px;
+  gap: 6px;
+  border-radius: var(--field-radius);
+  font: 530 13px/1.5 var(--ui-font);
+  transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast);
+}
+.font-licenses .disclosure__trigger:is(:hover, [aria-expanded=true]) { color: var(--focus-blue); background: var(--wash); }
+.font-licenses .disclosure__indicator { width: 15px; height: 15px; }
+.font-licenses .disclosure__body { padding: 8px 0 0; }
 .font-licenses pre {
-  margin-top: 8px;
+  outline-offset: -2px;
   border-radius: var(--field-radius);
   background: var(--wash);
   padding: 14px 18px;
@@ -104,7 +116,6 @@
   background: color-mix(in srgb, currentColor 10%, transparent);
   transition: transform var(--hm-motion-page) var(--hm-spring-release);
 }
-.project-link:hover .project-symbol { transform: scale(1.07); }
 .project-support:hover .lucide-heart { fill: currentColor; }
 .project-link .link__icon { margin-left: auto; color: var(--resource-color); opacity: .85; }
 .about-information { display: grid; grid-template-columns: 1.24fr 1fr; align-items: stretch; gap: var(--about-gap); }

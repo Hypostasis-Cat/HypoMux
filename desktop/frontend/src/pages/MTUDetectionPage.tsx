@@ -1,5 +1,6 @@
-import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
-import { Button, Chip, Description, Input, Label, Modal, Spinner, TextField } from "@heroui/react";
+import { Panel } from "../components/ui/Surfaces";
+import { ConfirmAction } from "../components/ui/ConfirmAction";
+import { Button, Chip, Description, Input, Label, Spinner, TextField } from "@heroui/react";
 import { Choice } from "../components/ui/Choice";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { appServices, type AdapterView, type MTUInfo, type MTUResult } from "../platform/services";
@@ -167,13 +168,12 @@ export function MTUDetectionPage({ adapters, enginePhase, loading, preview, text
       </div>
       <p className="mtu-change-note">{text("修改仅作用于所选网卡的 IPv4，可能短暂影响连接；重启后恢复系统配置。原值会保存在本机，重开应用后仍可恢复。", "Changes affect IPv4 on the selected adapter and may briefly interrupt connections. System configuration returns after reboot. The original value is saved locally for restoration after reopening the app.")}</p>
     </Panel>
-    <DialogBackdrop isOpen={!!confirm} onOpenChange={open => { if (!open) setConfirm(undefined); }}>
-      <Modal.Container size="md" placement="center">
-        <Modal.Dialog><Modal.Header><Modal.Heading>{confirm === "restore" ? text("恢复原 MTU", "Restore original MTU") : text("应用推荐 MTU", "Apply recommended MTU")}</Modal.Heading></Modal.Header>
-        <Modal.Body>{selected?.name}: {info?.current} → {confirm === "restore" ? info?.original : result?.recommended} bytes<p>{text("连接可能短暂中断。Windows 可能请求管理员授权。", "Connections may briefly drop. Windows may request administrator permission.")}</p></Modal.Body>
-        <Modal.Footer><Button onPress={() => setConfirm(undefined)} variant="secondary" size="sm">{text("取消", "Cancel")}</Button><Button onPress={() => { if (confirm) void run(confirm); }} size="sm">{text("确认修改", "Confirm change")}</Button></Modal.Footer>
-        </Modal.Dialog>
-      </Modal.Container>
-    </DialogBackdrop>
+    <ConfirmAction isOpen={!!confirm} variant="primary" disabled={!!busy || blocked || preview || !info}
+      title={confirm === "restore" ? text("恢复原 MTU", "Restore original MTU") : text("应用推荐 MTU", "Apply recommended MTU")}
+      cancelLabel={text("取消", "Cancel")} confirmLabel={text("确认修改", "Confirm change")}
+      onCancel={() => setConfirm(undefined)} onConfirm={() => { if (confirm) void run(confirm); }}>
+      <p><strong>{selected?.name}</strong> · {info?.current} → {confirm === "restore" ? info?.original : result?.recommended} {text("字节", "bytes")}</p>
+      <p>{text("连接可能短暂中断。Windows 可能请求管理员授权。", "Connections may briefly drop. Windows may request administrator permission.")}</p>
+    </ConfirmAction>
   </section>;
 }

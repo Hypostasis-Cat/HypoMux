@@ -5,14 +5,15 @@
   color: var(--ink);
 }
 .app-shell {
-  --workspace-radius: calc(var(--hm-radius) + 4px);
-  --frame-tint: color-mix(in srgb, var(--background) var(--workspace-strength), transparent);
   isolation: isolate;
   grid-template: var(--chrome-height) minmax(0, 1fr) / auto minmax(0, 1fr);
   color: var(--ink);
   font-family: var(--ui-font);
   overflow: hidden;
 }
+/* Keep a saving window readable if the final native write takes longer. */
+@keyframes hm-window-close { to { opacity: .86; transform: translateY(2px); } }
+.window-closing #root { animation: hm-window-close var(--hm-window-exit) ease-out forwards; }
 
 .titlebar {
   --wails-draggable: drag;
@@ -20,7 +21,7 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  padding-left: 23px;
+  padding-left: 21px;
   z-index: 2;
   touch-action: none;
   user-select: none;
@@ -44,6 +45,7 @@
   font: inherit;
   transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast);
 }
+/* The caption stays under the pointer even if the rail reverses mid-flight. */
 .titlebar .app-identity { gap: 10px; color: var(--ink); }
 .app-identity strong { font: 690 16px/1.2 var(--display-font); letter-spacing: -.04em; }
 .product-mark {
@@ -51,9 +53,11 @@
   height: 26px;
   transition: transform var(--hm-motion-page) var(--hm-spring-release), opacity var(--hm-transition-fast);
 }
-.app-identity:hover .product-mark { transform: rotate(-6deg) scale(1.08); }
-.app-identity:active .product-mark { transform: scale(.92); }
-.titlebar .sidebar-toggle { width: 30px; height: 30px; border-radius: 9px; color: var(--ink-muted); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .app-identity:hover .product-mark { transform: rotate(-5deg) scale(1.06); }
+  [data-motion="standard"] .app-identity:active .product-mark { transform: scale(.95); }
+}
+.titlebar .sidebar-toggle { width: 30px; height: 30px; border-radius: 9px; color: var(--ink-secondary); }
 .titlebar-actions { display: flex; margin-left: auto; height: 100%; }
 .titlebar-actions .window-zoom svg { width: 13px; height: 13px; }
 .titlebar-actions button { width: 46px; height: 100%; cursor: default; }
@@ -64,33 +68,24 @@
 .page-viewport {
   grid-area: 2 / 2;
   container: workspace / inline-size;
-  border: solid var(--hairline);
-  border-width: 1px 0 0 1px;
-  border-radius: var(--workspace-radius) 0 0;
+  background: transparent;
 }
-[data-background-source]:not([data-background-source="system"]) :is(.titlebar, .sidebar) {
-  background: var(--frame-tint);
-}
-/* Fill the notch outside the rounded workspace, including while the rail moves. */
-[data-background-source]:not([data-background-source="system"]) .app-shell::before {
+/* Only the workspace splits into columns. The caption remains one drag strip. */
+.app-shell::after {
   content: "";
-  grid-area: 2 / 2;
-  width: var(--workspace-radius);
-  height: var(--workspace-radius);
+  grid-area: 2 / 1 / 3 / 2;
+  justify-self: end;
+  width: 1px;
+  background: var(--hairline);
   pointer-events: none;
-  z-index: -1;
-  background: var(--frame-tint);
-  mask-image: radial-gradient(circle at right bottom, transparent calc(var(--workspace-radius) - 1px), black var(--workspace-radius));
 }
-[data-background-source="local"] :is(.titlebar, .sidebar),
-[data-background-source="local"] .app-shell::before { backdrop-filter: blur(16px); }
 .sidebar {
   grid-area: 2 / 1;
   --nav-width: clamp(178px, 17vw, 212px);
   --nav-inset: 11px;
   width: var(--nav-width);
   contain: layout paint;
-  transition: width var(--hm-motion-normal) cubic-bezier(.22, .74, .2, 1);
+  transition: width var(--hm-transition-rail);
   overflow: hidden auto;
   scrollbar-width: none;
   user-select: none;
@@ -140,7 +135,8 @@
   justify-content: start;
   padding-inline: 13px;
   gap: 11px;
-  overflow: hidden;
+  /* Clip at the rail edge so the highlight can travel between rows. */
+  overflow: visible;
   scale: 1;
   border-radius: clamp(8px, var(--hm-radius), 15px);
   color: var(--ink-secondary);
@@ -162,26 +158,19 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: color-mix(in srgb, var(--hm-accent) 10%, var(--surface));
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hm-accent) 9%, transparent);
+  background: color-mix(in srgb, var(--hm-accent) 11%, transparent);
 }
-.nav-lens::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block: 29%;
-  width: 3px;
-  border-radius: 0 8px 8px 0;
-  background: var(--focus-blue);
+.nav-destination[aria-current] {
+  color: color-mix(in srgb, var(--focus-blue) 60%, var(--ink));
+  font-weight: 660;
 }
-.nav-destination[aria-current] { color: var(--focus-blue); font-weight: 660; }
 .nav-destination[aria-current] .lucide { stroke-width: 2.15; }
 .nav-destination:not([aria-current]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
 .nav-destination:hover .lucide { stroke-width: 2.15; filter: saturate(1.22); }
 .nav-destination:active .lucide { stroke-width: 2.35; }
 .nav-name, .nav-caption {
   flex: none;
-  transition: opacity var(--hm-motion-fast) ease-out 55ms, transform var(--hm-transition-normal);
+  transition: opacity var(--hm-motion-fast) ease-out 45ms, transform var(--hm-transition-rail);
 }
 .sidebar[data-collapsed="true"] :is(.nav-name, .nav-caption) {
   opacity: 0;
@@ -192,12 +181,15 @@
 .nav-shortcut {
   pointer-events: none;
   position: absolute;
-  right: 13px;
+  right: 11px;
+  padding: 0;
   color: var(--ink-muted);
   opacity: 0;
   font: 500 11px/1 var(--ui-font);
   transition: opacity var(--hm-transition-fast);
 }
+.chrome-tooltip { display: inline-flex; align-items: center; gap: 10px; }
+.chrome-tooltip .kbd { font: 540 11px/1 var(--ui-font); height: 20px; padding-inline: 6px; border-radius: 6px; }
 .sidebar[data-collapsed="false"] :lang(zh).nav-destination:is(:hover, :focus-visible) .nav-shortcut { opacity: 1; }
 .nav-theme-slot {
   position: relative;
@@ -253,26 +245,13 @@
 .nav-theme .lucide { transition: transform var(--hm-motion-page) var(--hm-spring-release); }
 .compact-navigation .lucide-sun { color: var(--symbol-amber); }
 .compact-navigation .lucide-moon { color: var(--symbol-violet); }
-.nav-theme:hover .lucide { transform: scale(1.14); }
-.nav-theme:hover .lucide-sun { transform: rotate(24deg) scale(1.14); }
-.skip-to-content { position: absolute; z-index: 12; top: -100px; left: 10px; padding: 6px 12px; background: var(--frost); border-radius: 8px; }
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .nav-theme:hover .lucide { transform: scale(1.09); }
+  [data-motion="standard"] .nav-theme:hover .lucide-sun { transform: rotate(18deg) scale(1.09); }
+}
+.skip-to-content { position: absolute; z-index: 12; top: -100px; left: 10px; padding: 6px 12px; background: var(--overlay); border-radius: 8px; }
 .skip-to-content:focus { top: 6px; }
 
-@media (width < 940px) {
-  .titlebar { padding-left: 18px; }
-  /* A temporary menu can open over the content without crossing page breakpoints. */
-  .app-shell { grid-template-columns: 68px minmax(0, 1fr); }
-  .app-shell .sidebar[data-collapsed] {
-    position: relative;
-    z-index: 1;
-    background: var(--chrome);
-    justify-self: start;
-  }
-  .sidebar[data-collapsed="false"] {
-    border-top-right-radius: var(--hm-radius);
-    box-shadow: 6px 0 32px rgb(10 27 56 / 14%), 0 0 0 1px var(--hairline);
-  }
-}
 @media (height < 600px) {
   .compact-navigation { gap: 11px; padding-block: 8px; }
   .nav-track, .nav-utilities { gap: 3px; }
@@ -286,4 +265,5 @@
   .nav-caption { display: none; }
   .nav-track + .nav-track::before { display: none; }
 }
-.caption-preview { color: var(--ink-muted); font-size: 12px; pointer-events: none; }
+.caption-preview { margin-left: auto; margin-right: 8px; color: var(--ink-muted); font-size: 12px; pointer-events: none; }
+.caption-preview + .titlebar-actions { margin-left: 0; }

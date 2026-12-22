@@ -3,6 +3,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
+import { SurfaceProvider } from "../ui/Surfaces";
+import { defaultAppearance } from "../../theme/appearance.presets";
+import { surfaceVariants, type SurfaceStyle } from "../../theme/appearance.types";
 import { usePageActive } from "./PageActivity";
 import type { AppPage } from "./CompactNavigation";
 
@@ -27,6 +30,32 @@ function DraftPage({ page }: { page: AppPage }) {
     <input aria-label={`${page} draft`} value={draft} onChange={event => setDraft(event.target.value)} />
   </div>;
 }
+
+it("changes the HeroUI surface for the whole window without remounting the focused page", () => {
+  const shell = (workspaceSurface: SurfaceStyle) => (
+    <SurfaceProvider settings={{ ...defaultAppearance, workspaceSurface }}>
+      <AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false}
+        wallpaper={<div data-testid="wallpaper" />} renderPage={item => <DraftPage page={item} />} />
+    </SurfaceProvider>
+  );
+  const { container, rerender } = render(shell("default"));
+  const windowSurface = container.querySelector(".app-shell")!;
+  const draft = screen.getByRole<HTMLInputElement>("textbox", { name: "routing draft" });
+  fireEvent.change(draft, { target: { value: "unfinished.exe" } });
+  draft.focus();
+  screen.getByTestId("routing").scrollTop = 128;
+  for (const variant of [...surfaceVariants, "default"] as const) {
+    rerender(shell(variant));
+    expect(container.querySelector(".app-shell")).toBe(windowSurface);
+    expect(windowSurface.classList.contains("surface--" + variant)).toBe(true);
+    for (const selector of [".sidebar-toggle", ".sidebar", "#page-content", "[data-testid=wallpaper]"]) {
+      expect(container.querySelector(selector)?.closest("[data-slot=surface]")).toBe(windowSurface);
+    }
+    expect(document.activeElement).toBe(draft);
+    expect(draft.value).toBe("unfinished.exe");
+    expect(screen.getByTestId("routing").scrollTop).toBe(128);
+  }
+});
 
 it("mounts pages on demand and preserves drafts, scroll and DOM identity across navigation", () => {
   const shell = (page: AppPage) => <AppShell page={page} onPageChange={() => {}} pageDirection="forward" animatePage renderPage={item => <DraftPage page={item} />} />;
@@ -109,7 +138,7 @@ it("retains each desktop navigation button and does not rerender workspaces on c
   expect(screen.getByRole("button", { name: "Menu" }).getAttribute("aria-expanded")).toBe("false");
 });
 
-it("dismisses the narrow menu without overwriting the desktop preference", () => {
+it("keeps a narrow workspace still during presses and preserves the desktop preference", () => {
   vi.stubGlobal("innerWidth", 640);
   localStorage.setItem("hypomux.sidebar", "expanded");
   const navigate = vi.fn();
@@ -125,9 +154,23 @@ it("dismisses the narrow menu without overwriting the desktop preference", () =>
   expect(expanded()).toBe("false");
   expect(document.activeElement).toBe(menu);
   fireEvent.click(menu);
-  fireEvent.pointerDown(screen.getByRole("button", { name: "Content" }));
-  expect(expanded()).toBe("false");
-  fireEvent.click(menu);
+  const content = screen.getByRole("button", { name: "Content" });
+  fireEvent.pointerDown(content);
+  content.focus();
+  fireEvent.keyDown(content, { key: "Escape" });
+  expect(expanded()).toBe("true");
+  expect(document.activeElement).toBe(content);
+  fireEvent.keyDown(menu, { key: "Escape", isComposing: true });
+  expect(expanded()).toBe("true");
+  const dialog = document.createElement("dialog");
+  dialog.open = true;
+  document.body.appendChild(dialog);
+  try {
+    fireEvent.keyDown(menu, { key: "Escape" });
+    expect(expanded()).toBe("true");
+  } finally {
+    dialog.remove();
+  }
   fireEvent.click(screen.getByRole("button", { name: "About" }));
   expect(navigate).toHaveBeenCalledWith("about");
   expect(expanded()).toBe("false");

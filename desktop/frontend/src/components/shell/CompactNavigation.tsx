@@ -1,11 +1,11 @@
-import { ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
+import { Kbd, ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
 import { Activity, Gauge, Info, Layers, LayoutGrid, Monitor, Moon, Settings2, Sun, Waypoints, type LucideIcon } from "lucide-react";
-import { m } from "motion/react";
+import { SelectionHighlight } from "../ui/SelectionHighlight";
 import { memo, useEffect, useId } from "react";
 import { useI18n } from "../../i18n/i18n";
 import { useAppearance } from "../../theme/appearance.store";
-import { springs } from "../../theme/motion";
 import { ChromeButton } from "./ChromeButton";
+import { overlayOwnsKeyboard } from "./useListShortcuts";
 
 export type AppPage = "home" | "tools" | "routing" | "health" | "connections" | "settings" | "blocked-domains" | "about" | "appearance";
 
@@ -58,8 +58,7 @@ function ThemeControl({ collapsed }: { collapsed: boolean }) {
           {choices.map(([key, label, Icon]) => (
             <Tooltip key={key} delay={340} closeDelay={0}>
               <ToggleButton id={key} isIconOnly aria-label={label} className="nav-theme">
-                {selected === key && <m.span className="nav-theme-indicator" layoutId={id}
-                  transition={springs.snappy} aria-hidden="true" />}
+                {selected === key && <SelectionHighlight className="nav-theme-indicator" id={id} />}
                 <Icon size={17} aria-hidden="true" />
               </ToggleButton>
               <Tooltip.Content>{label}</Tooltip.Content>
@@ -87,19 +86,19 @@ const NavGroup = memo(function NavGroup({ items, caption, current, markerId, onP
 }) {
   const en = useI18n().locale === "en";
   const marker = (
-    <m.span className="nav-lens" layout="position" layoutId={markerId} layoutDependency={current} aria-hidden="true" transition={springs.smooth} />
+    <SelectionHighlight className="nav-lens" id={markerId} destination={current} />
   );
 
   function destination([id, zh, english, Icon, shortcut]: Destination) {
     const label = en ? english : zh;
     return (
-      <ChromeButton key={id} className="nav-destination" placement="right" title={label + "   Ctrl+" + shortcut}
+      <ChromeButton key={id} className="nav-destination" placement="right" title={label} shortcut={shortcut}
         aria-label={label} aria-keyshortcuts={"Control+" + shortcut}
         aria-current={current === id ? "page" : undefined} onPress={() => onPageChange(id)}>
         {current === id && marker}
         <Icon size={20} aria-hidden="true" />
         <span className="nav-name">{label}</span>
-        <span className="nav-shortcut" aria-hidden="true">Ctrl {shortcut}</span>
+        <Kbd className="nav-shortcut" variant="light" aria-hidden="true"><Kbd.Content>Ctrl+{shortcut}</Kbd.Content></Kbd>
       </ChromeButton>
     );
   }
@@ -120,10 +119,10 @@ export function CompactNavigation({ page, onPageChange, collapsed = false }: Nav
 
   useEffect(() => {
     const jump = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.altKey || event.shiftKey ||
-        !(event.ctrlKey || event.metaKey) || document.querySelector('[aria-modal="true"], dialog[open]')) return;
+      if (event.defaultPrevented || event.isComposing || event.keyCode === 229 || event.altKey || event.shiftKey ||
+        !(event.ctrlKey || event.metaKey)) return;
       const id = destinations.find(item => item[4] === event.key)?.[0];
-      if (id) {
+      if (id && !overlayOwnsKeyboard()) {
         event.preventDefault();
         onPageChange(id);
       }

@@ -1,10 +1,5 @@
 /* The document and the Wails window share the same appearance settings. */
 :root {
-  --hm-panel-opacity: 0.5;
-  --hm-panel-blur: 20px;
-  --hm-window-base: #f6f8fb;
-  --hm-solid-chrome: #f8f9fb;
-  --hm-system-background: var(--chrome);
   --hm-accent: #1674f5;
   --hm-radius: 14px;
   --hm-caption-close: #ce3744;
@@ -33,14 +28,10 @@
 
 [data-appearance="light"] {
   color-scheme: light;
-  --hm-window-base: #fff;
-  --hm-solid-chrome: #f8f9fb;
 }
 
 [data-appearance="dark"] {
   color-scheme: dark;
-  --hm-window-base: #202228;
-  --hm-solid-chrome: #17191e;
   --hm-danger: #ff8a9e;
   --hm-warning: #ffc469;
   --hm-success: #56d8ac;
@@ -54,86 +45,11 @@
     linear-gradient(140deg, #202c43, #342a3f);
 }
 
-.wallpaper-layer, .wallpaper-layer > div {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  overflow: hidden;
-}
-
-.wallpaper-layer { background: var(--chrome); }
-.wallpaper-layer.is-native-mica { background: transparent; }
-:is([data-background-source="local"], [data-background-source="builtin"]) .wallpaper-layer .wallpaper-image {
-  background-size: var(--hm-wallpaper-size) !important;
-  background-position: var(--hm-bg-position) !important;
-  filter: brightness(var(--hm-bg-brightness)) contrast(var(--hm-bg-contrast)) saturate(var(--hm-bg-saturation)) blur(var(--hm-bg-blur));
-  transform: scale(var(--wallpaper-bleed, 1));
-}
-[data-background-source="local"] .wallpaper-layer .wallpaper-image { background-repeat: no-repeat !important; }
-:root[data-background-source]:not([data-background-source="system"]) .wallpaper-overlay {
-  background: var(--chrome);
-  opacity: var(--hm-bg-overlay);
-}
-.wallpaper-noise {
-  opacity: .035;
-  background-size: 3px 3px;
-  background-image: radial-gradient(circle, var(--ink) .6px, transparent .9px);
-}
-[data-material="solid"][data-background-source="system"] .app-shell {
-  background: var(--hm-window-base);
-  --chrome: var(--hm-solid-chrome);
-}
-[data-material="solid"][data-background-source="system"] .wallpaper-noise { opacity: 0; }
-[data-material="mica"][data-background-source="system"] .app-shell { background: color-mix(in srgb, var(--chrome) 72%, transparent); }
-
-/* Apply the same surface tint over the full wallpaper and the small preview.
-   Native system material keeps HeroUI's original opaque surfaces. */
-:root {
-  --workspace-color: var(--surface);
-  --workspace-strength: 26%;
-  --workspace-tint: color-mix(in srgb, var(--workspace-color) var(--workspace-strength), transparent);
-}
 :root[data-background-source]:not([data-background-source="system"]) {
   --ink-secondary: color-mix(in srgb, var(--ink) 86%, var(--surface));
   --ink-muted: color-mix(in srgb, var(--ink) 81%, var(--surface));
 }
-:root[data-workspace="secondary"] { --workspace-color: var(--surface-secondary); }
-:root[data-workspace="tertiary"] { --workspace-color: var(--surface-tertiary); }
-:root[data-workspace="transparent"] { --workspace-color: transparent; }
-:root[data-background-source]:not([data-background-source="system"]) .page-viewport {
-  background-color: var(--workspace-tint);
-}
-.demo-wallpaper::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background: var(--workspace-tint);
-}
-/* Keep the wallpaper blur below unpositioned content after page transitions end. */
-:root[data-background-source="local"]:not([data-workspace="transparent"]) .page-viewport {
-  isolation: isolate;
-}
-:root[data-background-source="local"]:not([data-workspace="transparent"]) .page-viewport::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  backdrop-filter: blur(4px);
-}
-:root[data-background-source="local"]:not([data-workspace="transparent"]) .demo-wallpaper::after {
-  backdrop-filter: blur(4px);
-}
 .card.hm-card { min-width: 0; }
-.hm-card.card--default { --panel-color: var(--surface); }
-.hm-card.card--secondary { --panel-color: var(--surface-secondary); }
-.hm-card.card--tertiary { --panel-color: var(--surface-tertiary); }
-:root[data-background-source]:not([data-background-source="system"]) .card.hm-card:not(.card--transparent) {
-  background-color: color-mix(in srgb, var(--panel-color) calc(100% * var(--hm-panel-opacity)), transparent);
-}
-:is([data-background-source="local"], [data-background-source="builtin"]) .card.hm-card:not(.card--transparent) {
-  backdrop-filter: blur(var(--hm-panel-blur));
-}
 :root[data-field-outline="true"] {
   --field-border-width: 1px;
   --field-border: var(--border-secondary);

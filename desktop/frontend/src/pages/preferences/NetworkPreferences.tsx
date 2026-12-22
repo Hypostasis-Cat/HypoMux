@@ -1,4 +1,4 @@
-import { Button, Input } from "@heroui/react";
+import { Button, Input, Label } from "@heroui/react";
 import { ProxyChainDialog } from "../../components/ProxyChainDialog";
 import { SettingsAddressList } from "../SettingsAddressList";
 import type { Preferences } from "./usePreferences";
@@ -120,9 +120,11 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
           <div className="port-controls">
             {(["socks_port", "http_port"] as const).map(key => (
               <div className="settings-port-field" key={key}>
-                <label>{key === "socks_port" ? "SOCKS5" : "HTTP"}
+                <Label isInvalid={networkValidationAttempted && Boolean(portErrors[key])}>
+                  {key === "socks_port" ? "SOCKS5" : "HTTP"}
                   <Input
                     autoComplete="off"
+                    inputMode="numeric"
                     disabled={loading || loadFailed}
                     type="number"
                     min={1}
@@ -133,8 +135,8 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
                     aria-invalid={networkValidationAttempted && Boolean(portErrors[key])}
                     aria-describedby={networkValidationAttempted && portErrors[key] ? `${key}-error` : undefined}
                     onChange={event => setNetworkDraft(current => ({ ...current, [key]: event.target.value }))} />
-                </label>
-                {networkValidationAttempted && portErrors[key] && <span id={`${key}-error`} className="settings-address-error">{portErrors[key]}</span>}
+                </Label>
+                {networkValidationAttempted && portErrors[key] && <span id={`${key}-error`} className="settings-address-error" aria-live="polite">{portErrors[key]}</span>}
               </div>
             ))}
           </div>

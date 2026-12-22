@@ -65,12 +65,12 @@ it("does not overwrite the boot hint or a native profile when reading it fails",
     await act(async () => { vi.advanceTimersByTime(400); });
     expect(current.persistenceError).toBe("unavailable");
     expect(localStorage.getItem("hypomux.appearance.mode")).toBe("dark");
-    act(() => current.update({ panelOpacity: 75 }));
+    act(() => current.update({ chartFill: 75 }));
     await act(async () => { vi.advanceTimersByTime(500); });
     expect(host.save).not.toHaveBeenCalled();
     host.load.mockResolvedValue({ ...defaultAppearance, mode: "dark", backgroundSource: "builtin" });
     await act(async () => current.retryPersistence());
-    expect(current.settings).toMatchObject({ mode: "dark", backgroundSource: "builtin", panelOpacity: 75 });
+    expect(current.settings).toMatchObject({ mode: "dark", backgroundSource: "builtin", chartFill: 75 });
     await act(async () => { vi.advanceTimersByTime(350); });
     expect(host.save).toHaveBeenCalledExactlyOnceWith(current.settings);
     expect(current.persistenceError).toBeUndefined();

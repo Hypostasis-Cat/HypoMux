@@ -6,6 +6,36 @@
 :is(.button, .toggle-button) { gap: 7px; font: 520 13px/1.35 var(--ui-font); }
 .button:not(.plain, .power-control, .button--icon-only) { white-space: nowrap; }
 .button--sm { min-height: 32px; }
+/* HeroUI supplies the pressed state for mouse, touch, pen and keyboard.
+   A quick press should change colour immediately, then ease back on release. */
+.button {
+  transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast),
+    box-shadow var(--hm-transition-fast), transform var(--hm-motion-normal) var(--hm-spring-release);
+}
+.button:is(:active, [data-pressed="true"]:not([aria-expanded="true"])) {
+  transition-duration: var(--hm-motion-instant);
+  transition-timing-function: ease-out;
+}
+/* Retain the colour response without a single-frame size jump. */
+:is(.button, .toggle-button):is(:active, [data-pressed]) { transform: none; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .button:where(:not(.plain, .power-control, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) { transform: scale(.985); }
+}
+.button--primary {
+  --button-bg: var(--hm-primary, var(--accent));
+  --button-bg-hover: color-mix(in srgb, var(--button-bg) 91%, var(--hm-primary-shade, black));
+  --button-bg-pressed: color-mix(in srgb, var(--button-bg) 84%, var(--hm-primary-shade, black));
+}
+.button--primary:enabled, .switch[data-selected] .switch__control {
+  box-shadow: inset 0 0 0 1px var(--hm-accent-edge, transparent);
+}
+.button--danger {
+  --button-bg: var(--hm-danger);
+  --button-bg-hover: color-mix(in srgb, var(--hm-danger) 90%, var(--ink));
+  --button-bg-pressed: color-mix(in srgb, var(--hm-danger) 84%, var(--ink));
+  --button-fg: white;
+}
+:root[data-appearance="dark"] .button--danger { --button-fg: #290810; }
 .button.plain { min-height: 0; }
 /* A row shares edges with its neighbours. Scaling the whole hit area on
    press moves those edges and resamples the text in WebView2. */
@@ -20,7 +50,25 @@
 .button[aria-disabled="true"] { pointer-events: none; }
 .button.inline-link { display: inline; height: auto; padding: 0; color: var(--focus-blue); font: inherit; text-decoration: underline; }
 .button.inline-link:hover { background: transparent; }
-.tooltip__content { max-width: min(390px, 80vw); font: 12px/1.55 var(--ui-font); overflow-wrap: anywhere; }
+.tooltip { max-width: min(390px, 80vw); font: 12px/1.55 var(--ui-font); overflow-wrap: anywhere; }
+
+/* Keep HeroUI in charge of focus, placement and mount/unmount. Let the
+   backdrop and container finish together so the exit never cuts off. */
+@keyframes hm-dialog-in { from { opacity: .45; transform: translateY(5px) scale(.987); } }
+@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(3px) scale(.993); } }
+@media (prefers-reduced-motion: no-preference) {
+  :is(.modal__container, .alert-dialog__container)[data-entering="true"]:not([data-exiting="true"]) {
+    animation: hm-dialog-in var(--hm-transition-normal);
+  }
+  :is(.modal__container, .alert-dialog__container)[data-exiting="true"] {
+    animation: hm-dialog-out var(--hm-motion-fast) ease-in;
+  }
+  :is(.modal__backdrop, .alert-dialog__backdrop)[data-exiting="true"] { animation-duration: var(--hm-motion-fast); }
+  :is(.select__popover, .color-picker__popover, .dropdown__popover, .tooltip)[data-entering="true"]:not([data-exiting="true"]) {
+    animation-duration: var(--hm-motion-fast);
+    animation-timing-function: var(--hm-spring-snappy);
+  }
+}
 :is(.input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
 :where(.input, .search-field__group) { height: 35px; }
 .textarea { line-height: 1.65; resize: vertical; }
@@ -30,6 +78,20 @@
 :where(.input, .textarea)[aria-invalid="true"] { outline: 1px solid var(--hm-danger); outline-offset: -1px; }
 :where(.switch__content, .checkbox__content) .label { font-size: 13px; white-space: nowrap; }
 :where(.switch__content, .checkbox__content) { gap: 8px; }
+/* A bare checkbox has no label to distinguish it from the table surface.
+   Keep the outline visible even when text-field borders are turned off. */
+.checkbox__content { min-height: 28px; }
+.checkbox__control { width: 17px; height: 17px; border-radius: clamp(3px, calc(var(--field-radius) * .42), 6px); }
+.checkbox__control::before { border-radius: inherit; }
+.checkbox:not([data-selected], [data-indeterminate], [data-invalid]) .checkbox__control {
+  border: 1px solid color-mix(in srgb, var(--ink-secondary) 78%, transparent);
+}
+.checkbox:not([data-disabled], [data-readonly], [data-selected], [data-indeterminate], [data-invalid])
+  .checkbox__content:is(:hover, [data-hovered]) .checkbox__control {
+  border-color: var(--focus-blue);
+  background: color-mix(in srgb, var(--focus-blue) 10%, var(--field-background));
+}
+.checkbox:has(input:focus-visible) .checkbox__control { outline: 2px solid var(--focus-blue); outline-offset: 3px; }
 .switch__content { min-height: 26px; }
 .switch__content:has(.visually-hidden) { gap: 0; }
 .switch {
@@ -51,6 +113,7 @@
 .switch:not([data-selected]) .switch__thumb { box-shadow: 0 1px 3px rgb(29 40 58 / 20%); }
 /* HeroUI dims the whole disabled switch. Keep its thumb legible in dark themes. */
 .switch:is([data-disabled], [data-readonly]) .switch__thumb { background-color: white; opacity: 1; }
+.switch:is([data-disabled], [data-readonly])[data-selected] .switch__thumb { background-color: var(--accent-foreground); }
 .hm-input-row {
   display: flex;
   gap: 5px;
@@ -84,11 +147,17 @@
 }
 .hm-search .search-field__group:focus-within .search-field__search-icon { color: var(--focus-blue); }
 .hm-search .search-field__clear-button { width: 24px; height: 24px; margin-inline-end: 6px; }
+.hm-search[data-empty="true"] .search-field__clear-button { position: absolute; inset-inline-end: 0; visibility: hidden; }
 .hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
 .hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
 .hm-choice-popover .list-box-item { min-height: 34px; }
 .hm-choice-popover .list-box-item > div { min-width: 0; overflow-wrap: anywhere; }
 .hm-choice-popover .list-box-item .label { line-height: 1.45; }
+.hm-card .table-root .table__cell { background-color: transparent; }
+.hm-card .table-root .table__row { transition: background-color var(--hm-transition-fast); }
+.hm-card .table-root .table__row:is(:hover, [data-hovered="true"]) { background-color: color-mix(in srgb, var(--ink) 4%, transparent); }
+.hm-card .table-root .table__row.is-selected { background-color: color-mix(in srgb, var(--focus-blue) 9%, transparent); }
+.hm-card .table-root .table__row.is-selected:hover { background-color: color-mix(in srgb, var(--focus-blue) 13%, transparent); }
 :where(.dropdown__menu, .menu-item, .list-box-item) { font-size: 13px; }
 .menu-item { gap: 9px; }
 .menu-item .lucide { width: 16px; height: 16px; color: var(--symbol, var(--symbol-blue)); }
@@ -142,19 +211,24 @@
 .alert--danger { --notice-hue: var(--hm-danger); }
 .alert--warning { --notice-hue: var(--hm-warning); }
 .alert--success { --notice-hue: var(--hm-success); }
-.alert .alert__indicator { width: 17px; height: 17px; margin-top: 2px; color: var(--notice-hue, var(--focus-blue)); }
+.alert .alert__indicator { flex: none; width: 17px; height: 17px; padding: 0; margin-top: 2px; color: var(--notice-hue, var(--focus-blue)); }
+.alert .alert__indicator svg { width: 100%; height: 100%; }
 .alert__content { min-width: 0; overflow-wrap: anywhere; }
 .chip { flex: none; white-space: nowrap; font-size: 12px; }
 .modal__dialog, .alert-dialog__dialog { font-family: var(--ui-font); color: var(--ink); border: 1px solid var(--rim); }
-.modal__container { padding: clamp(12px, 3vh, 28px); }
-.modal__dialog { min-width: 0; max-height: calc(100dvh - clamp(24px, 6vh, 56px)); border-radius: calc(8px + var(--hm-radius)); }
-.modal__dialog .modal__body { min-height: 0; overflow-y: auto; font-size: 13px; color: var(--ink-secondary); line-height: 1.65; overflow-wrap: anywhere; }
-.modal__dialog .modal__heading { color: var(--ink); font: 640 19px/1.4 var(--display-font); }
-.modal__dialog .modal__footer { gap: 9px; flex-wrap: wrap; }
-.modal__body p + p { margin-top: 10px; }
+.modal__container, .alert-dialog__container { padding: clamp(12px, 3vh, 28px); }
+.modal__dialog, .alert-dialog__dialog { min-width: 0; max-height: calc(100dvh - clamp(24px, 6vh, 56px)); border-radius: calc(8px + var(--hm-radius)); }
+.modal__dialog .modal__body, .alert-dialog__dialog .alert-dialog__body { min-height: 0; overflow-y: auto; font-size: 13px; color: var(--ink-secondary); line-height: 1.65; overflow-wrap: anywhere; }
+.modal__dialog .modal__heading, .alert-dialog__dialog .alert-dialog__heading { color: var(--ink); font: 640 19px/1.4 var(--display-font); }
+.modal__dialog .modal__footer, .alert-dialog__dialog .alert-dialog__footer { gap: 9px; flex-wrap: wrap; }
+.alert-dialog__body > .alert { margin-top: 12px; text-align: start; }
+.confirm-action.button { display: grid; grid-template-areas: "label"; place-items: center; }
+.confirm-action.button > * { grid-area: label; }
+.confirm-action.button:has(.spinner) > span:first-child { opacity: 0; }
+:is(.modal__body, .alert-dialog__body) p + p { margin-top: 10px; }
 .modal__heading:focus { outline: none; }
 
 @media (height < 560px) {
-  .modal__dialog { padding: 17px 19px; }
-  .modal__dialog .modal__body, .modal__dialog .modal__footer { margin-top: 12px; }
+  .modal__dialog, .alert-dialog__dialog { padding: 17px 19px; }
+  .modal__dialog :is(.modal__body, .modal__footer), .alert-dialog__dialog :is(.alert-dialog__body, .alert-dialog__footer) { margin-top: 12px; }
 }

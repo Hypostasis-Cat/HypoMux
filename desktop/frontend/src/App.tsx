@@ -14,6 +14,7 @@ import "./pages/routing/rules.css";
 import "./pages/preferences/preferences.css";
 import "./components/home/home.css";
 import "./theme/icons.css";
+import "./theme/window-background.css";
 import { SurfaceProvider } from "./components/ui/Surfaces";
 import { WallpaperLayer } from "./components/material/WallpaperLayer";
 import { AppShell } from "./components/shell/AppShell";
@@ -28,7 +29,6 @@ import { AppearanceProvider, useAppearance } from "./theme/appearance.store";
 import { MotionProvider } from "./theme/MotionProvider";
 import { LanguageProvider, useI18n } from "./i18n/i18n";
 import { desktopPlatform } from "./platform/desktop";
-import { resolveWallpaperBackground } from "./theme/wallpaper";
 import { AppNotificationCenter, AppNotificationProvider } from "./components/notifications/AppNotifications";
 
 const AppearanceLab = lazy(() => import("./pages/AppearanceLab").then((module) => ({ default: module.AppearanceLab })));
@@ -160,9 +160,9 @@ function HypoMuxWindow() {
         <AppNotificationProvider>
           {NotificationPreview && <Suspense fallback={null}><NotificationPreview /></Suspense>}
           <LaunchOverlay ready={startupRevealed} onEnter={enterWindow} />
-          <WallpaperLayer />
-          <AppNotificationCenter wallpaperBackground={resolveWallpaperBackground(settings)} />
+          <AppNotificationCenter />
           <AppShell
+            wallpaper={<WallpaperLayer />}
             page={page}
             onPageChange={navigate}
             pageDirection={pageDirection}

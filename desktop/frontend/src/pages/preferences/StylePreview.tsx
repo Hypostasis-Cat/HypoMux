@@ -5,7 +5,7 @@ import { TrafficGraph } from "../../components/home/TrafficGraph";
 import { Choice } from "../../components/ui/Choice";
 import { Panel } from "../../components/ui/Surfaces";
 import { Toggle } from "../../components/ui/Toggle";
-import { resolveWallpaperBackground } from "../../theme/wallpaper";
+import { WallpaperArtwork } from "../../components/material/WallpaperLayer";
 import type { StyleModel } from "./ThemeFields";
 
 export type PreviewView = "overview" | "controls";
@@ -115,14 +115,10 @@ function Controls({ text }: { text: StyleModel["text"] }) {
 
 export function StylePreview({ model, view }: { model: StyleModel; view: PreviewView }) {
   const { text, appearance } = model;
-  const custom = appearance.backgroundSource !== "system";
   return (
     <Surface variant={appearance.workspaceSurface} className="builder-stage" role="region"
       aria-label={text("交互预览，仅使用示例数据", "Interactive preview with sample data")}>
-      {custom && <div className="demo-wallpaper wallpaper-layer" aria-hidden="true">
-        <div className="wallpaper-image" style={{ background: resolveWallpaperBackground(appearance) }} />
-        <div className="wallpaper-overlay" />
-      </div>}
+      <WallpaperArtwork settings={appearance} />
       <div className="builder-demo" key={view} data-view={view}>
         {view === "overview" ? <Overview text={text} /> : <Controls text={text} />}
       </div>

@@ -149,12 +149,32 @@ func TestTrayReadsBoundedDesktopAppearance(t *testing.T) {
 	}
 }
 
+func TestGraphiteUsesSilverControlsOnlyInDarkMode(t *testing.T) {
+	p := defaultAppearance()
+	p.AccentPreset, p.Mode = "graphite", "system"
+	if dark := p.colors(true); dark.paper != 0x121315 || dark.accent != 0xd3dce9 || dark.onAccent != 0x08111f {
+		t.Fatalf("dark graphite controls: %+v", dark)
+	}
+	if light := p.colors(false); light.accent != 0x424e63 || light.onAccent != 0xffffff {
+		t.Fatalf("light graphite controls: %+v", light)
+	}
+	p.AccentPreset, p.CustomAccent = "custom", "#424e63"
+	if custom := p.colors(true); custom.accent != 0x424e63 {
+		t.Fatalf("custom swatch was replaced: %+v", custom)
+	}
+}
+
 func TestTrayThemeContrast(t *testing.T) {
 	for _, mode := range []string{"light", "dark"} {
-		for _, accent := range []string{"hypomux", "cyan", "system", "purple", "green", "orange", "rose", "custom", "other"} {
+		for _, accent := range []string{"hypomux", "purple", "jade", "clay", "camellia", "graphite", "cyan", "system", "green", "orange", "rose", "custom", "other"} {
 			for _, color := range []string{"#000000", "#FFFFFF", "#787878", "#FEFF00", "#172838", "invalid"} {
 				theme := appearance{Mode: mode, AccentPreset: accent, CustomAccent: color, UploadColor: color, BaseChroma: 100}
 				p := theme.colors(false)
+				for _, fill := range []rgb{p.startFill(false, false), p.startFill(true, false), p.startFill(true, true)} {
+					if contrast(fill, p.onAccent) < 4.5 {
+						t.Fatalf("start label contrast for %s/%s against #%06x", mode, accent, fill)
+					}
+				}
 				minimum := 3.25
 				if p.dark {
 					minimum = 4.6

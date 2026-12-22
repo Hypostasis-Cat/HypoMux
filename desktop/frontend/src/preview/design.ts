@@ -14,8 +14,10 @@ export function installDesignPreview() {
   const en = localStorage.getItem("hypomux.language") === "en";
   let links = newAdapters(en);
   const traffic = createTraffic();
+  const tunPreview = new URLSearchParams(location.search).get("tun") === "1";
   let settings: CompleteAppSettings = {
-    ...emptySettings, mode: "proxy", strategy: "adaptive-throughput", language: en ? "en" : "zh",
+    ...emptySettings, language: en ? "en" : "zh",
+    mode: tunPreview ? "tun" : "proxy", strategy: tunPreview ? "round-robin" : "adaptive-throughput",
     selected_adapter_ids: links.filter(link => link.selected).map(link => link.id),
   };
   const read = () => traffic.read(links, settings);
@@ -171,7 +173,7 @@ export function installDesignPreview() {
       restore: async id => { mtuValues.delete(id); return mtuInfo(id); },
     },
     tun: { preflight: async ids => ({
-      ready: true, selected_adapter_ids: ids, checked_at: new Date().toISOString(), host_elevated: false,
+      ready: true, confirmation_id: "design-preview", selected_adapter_ids: ids, checked_at: new Date().toISOString(), host_elevated: false,
       privilege_broker_available: true, engine_available: true, sing_box_available: true, wfp_ready: true,
       strict_route_requested: true, effective_strict_route: true, shared_gateway_risks: [], network_risks: [], issues: [],
     }) },

@@ -1,12 +1,16 @@
 import type { ComponentProps } from "react";
-import type { Modal, Surface } from "@heroui/react";
+import type { AlertDialog, Card, Modal, Surface } from "@heroui/react";
 
-export type SurfaceStyle = NonNullable<ComponentProps<typeof Surface>["variant"]>;
-export type BackdropStyle = NonNullable<ComponentProps<typeof Modal.Backdrop>["variant"]>;
+// Settings must be supported by both consumers, including confirmation dialogs.
+export type SurfaceStyle = NonNullable<ComponentProps<typeof Surface>["variant"] & ComponentProps<typeof Card>["variant"]>;
+export type BackdropStyle = NonNullable<ComponentProps<typeof Modal.Backdrop>["variant"] & ComponentProps<typeof AlertDialog.Backdrop>["variant"]>;
+export const surfaceVariants = ["default", "secondary", "tertiary", "transparent"] as const satisfies readonly SurfaceStyle[];
+export const backdropVariants = ["opaque", "blur", "transparent"] as const satisfies readonly BackdropStyle[];
 export type AppearanceMode = "system" | "light" | "dark";
 export type ResolvedAppearance = "light" | "dark";
-export type WindowMaterial = "mica" | "solid";
-export type AccentPreset = "system" | "hypomux" | "cyan" | "purple" | "orange" | "green" | "rose" | "custom";
+export type AccentPreset =
+  | "hypomux" | "purple" | "jade" | "clay" | "camellia" | "graphite" | "custom"
+  | "system" | "cyan" | "orange" | "green" | "rose"; // Saved profiles from earlier versions.
 export type BackgroundSource = "system" | "builtin" | "local" | "solid" | "gradient";
 export type BackgroundScale = "cover" | "contain" | "fill";
 export type BackgroundAlignment = "center" | "top" | "bottom" | "left" | "right";
@@ -19,7 +23,6 @@ export type AppearanceSettings = {
   // Opaque identifier preserved when reading and writing older desktop profiles.
   presetId: string;
   mode: AppearanceMode;
-  material: WindowMaterial;
   accentPreset: AccentPreset;
   customAccent: string;
   uploadColor: string;
@@ -45,8 +48,6 @@ export type AppearanceSettings = {
   backgroundBlur: number;
   backgroundScale: BackgroundScale;
   backgroundAlignment: BackgroundAlignment;
-  panelOpacity: number;
-  panelBlur: number;
   density: InterfaceDensity;
   radius: number;
   motion: MotionMode;

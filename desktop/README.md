@@ -25,6 +25,14 @@ HypoMux 的 Windows 桌面客户端使用 Wails v3、React、TypeScript、Vite �
 
 菜单随主界面使用浅色、深色或系统主题，每次打开时读取已保存的强调色、上传色、圆角和密度。用方向键、Tab 或 Shift+Tab 移动焦点，Enter 或空格执行操作，Esc 关闭。系统开启高对比度、报告读屏模式或屏幕空间不足时使用 Windows 标准菜单。菜单和配置修复入口均可在没有 WebView2 时使用。
 
+## 外观与材质
+
+标题栏、侧栏和内容区共用一个窗口背景。默认浅色使用纯白，深色使用纯黑窗口和炭灰卡片。想要银灰与青色的速率曲线，可以在「设置 → 外观 → 主题」选择「石墨」，再切到深色。其余内置主题有晴空、紫藤、青竹、赤陶和山茶，切换主题会保留明暗偏好、材质和背景。
+
+「设置 → 外观 → 材质」提供三种快速搭配。「简洁」使用默认底色，「突出卡片」改变窗口亮度以衬托卡片，「融入背景」让窗口内的背景透出来。也可以分别选择窗口和卡片底色。浅色模式下可选默认、稍暗、更暗、透明，深色模式下对应默认、稍亮、更亮、透明。
+
+点击「预览弹窗」可对比遮暗、模糊或透明。更改会自动保存，可以撤销和重做。「恢复材质」仅重置窗口、卡片和弹窗。表单描边、悬停光效和完整、减少、关闭三档动效均位于「布局与动效」。系统开启减少动态效果时会暂停位移、回弹与悬停光效，保留原有偏好。
+
 ## 版本与更新
 
 在「关于」页打开「更新日志」可离线查看当前版本的说明。构建时从仓库的 `.github/release-notes/v<版本>.md` 和对应的 `.en.md` 读取中英文内容。检查到新版本后，窗口会显示该版本随更新清单提供的说明。缺少说明时可转到对应发布页。检查失败不会影响查看本机日志。
@@ -92,6 +100,7 @@ pnpm run build
 | `/?fixture=design&adapters=10&engine=running` | 10 张模拟网卡，可连续切换、全选和展开详情。网卡数量支持 0–32 |
 | `/?fixture=design&adapters=0&engine=failed&cleanup=pending` | 恢复未完成。无可用网卡时仍能重试，成功后回到未启动 |
 | `/?fixture=design&page=settings&settingsCategory=appearance` | 主题、材质、背景、布局与动效 |
+| `/?fixture=design&adapters=2&tun=1&mode=dark&preset=graphite&engine=running` | 深色石墨主题，双网卡与模拟实时图表 |
 | `/?fixture=design&page=about&update=available` | 检查更新、阅读长日志、下载进度和校验。可将 `available` 换成 `current`、`empty`、`error`、`download-error` 或 `install-error`。仅模拟流程，不访问更新服务器或执行安装 |
 | `/?fixture=design&notification=toast` | HeroUI Toast 的顶部堆叠、悬停展开和状态更新 |
 
@@ -119,7 +128,13 @@ pnpm run build
 
 上述命令从 `desktop` 目录执行，覆盖正式 Go 包并排除本机临时构建目录。Engine 测试与构建在仓库根目录的 `engine/` 模块执行。多网卡联调使用回环地址，不会为测试自动切换系统代理。测试条件和覆盖范围见[首轮验证](../docs/validation/agent-desktop-2026-12-21.md)、[配置、分流、更新与恢复复测](../docs/validation/backend-completion-2026-12-21.md)和[重构复查](../docs/validation/refactor-audit-2026-12-21.md)。
 
-在装有 Edge 和 `playwright-core` 的 Windows 开发机上，可从 `desktop/frontend` 执行 `node qa/desktop-interactions.mjs`。脚本使用临时浏览器配置和模拟数据，验证网卡位置、搜索焦点、工具箱点击、文本选区及日志滚动。如依赖位于项目外，可将 `PLAYWRIGHT_CORE` 指向该包的绝对目录。设置 `HYPOMUX_QA_DIR` 可保存浏览器截图。运行 Go 托盘测试前将 `HYPOMUX_TRAY_RENDER_DIR` 指向已有目录，可保存各主题和缩放比例的原生菜单渲染结果。
+在装有 Edge 的 Windows 开发机上，从 `desktop/frontend` 执行 `node qa/desktop-interactions.mjs`。脚本从当前目录或 `website` 查找 `playwright-core`，也可用 `PLAYWRIGHT_CORE` 指向该包的绝对目录。测试使用临时浏览器配置、本地模拟数据和禁用下载的页面，覆盖网卡开关与权重、双栈详情、进程选择、确认框焦点、DNS 校验、工具箱与日志滚动。窗口尺寸为 1120×800、960×680 和 640×480，最小窗口使用触控模拟。
+
+如需完全离线检查，先用 `node qa/desktop-interactions.mjs --build-fixture` 将测试版写入仓库的 `.cache/desktop-fixture/`，再运行 `node qa/desktop-interactions.mjs --offline`。测试版含模拟数据，与 Wails 发布目录隔离。修改前端后需要重新生成测试版。
+
+只检查外观可在生成测试版后运行 `node qa/desktop-interactions.mjs --appearance`。它离线检查 640 至 1440 像素窗口的侧栏、工具栏与表格对齐，以及六套主题、调色器、卡片实际底色、弹窗预览、深色图表和减少动态效果。完整回归还会检查旧配置升级、材质重载和模拟 TUN 启停。
+
+加上 `--visual` 可将交互截图保存到仓库的 `.cache/desktop-ui/`，也可用 `HYPOMUX_QA_DIR` 指定输出目录。运行 Go 托盘测试前将 `HYPOMUX_TRAY_RENDER_DIR` 指向已有目录，可保存各主题和缩放比例的原生菜单渲染结果。
 
 本地联调请同时重建 Agent、UI 和 Core。桌面 TUN 启动依赖同一后台发出的预检编号，混用旧界面时需要更新界面并重新预检。修改 `settings.json` 前请退出后台，避免与正在进行的保存冲突。详见[本机控制协议](../protocol/control/README.md)。
 
