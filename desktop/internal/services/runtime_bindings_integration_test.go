@@ -361,16 +361,9 @@ func startReboundIPv6Core(t *testing.T, settings *config.Store, inventory *Adapt
 	t.Cleanup(service.Shutdown)
 	var mu sync.RWMutex
 	observed := stale
-	changedScan := make(chan struct{}, 1)
 	service.runtimeAdapters = func() ([]AdapterView, error) {
 		mu.RLock()
 		defer mu.RUnlock()
-		if observed.SourceIPv6 == current.SourceIPv6 {
-			select {
-			case changedScan <- struct{}{}:
-			default:
-			}
-		}
 		return []AdapterView{observed.Clone()}, nil
 	}
 	for _, listener := range reservations {
@@ -422,24 +415,24 @@ func startReboundIPv6Core(t *testing.T, settings *config.Store, inventory *Adapt
 	mu.Lock()
 	observed = current
 	mu.Unlock()
-	// No Snapshot or other frontend call: the backend's real timer must
-	// detect the change even when no window is polling engine state.
-	select {
-	case <-changedScan:
-	case <-ctx.Done():
-		t.Fatal("backend did not detect the new binding without UI polling", ctx.Err())
+	// The monitor scans outside the lifecycle gate. Taking the gate when
+	// the scan sees the change can prevent that very refresh from running.
+	// Wait for Core to close the old client during stop, without UI polling.
+	deadline, _ := ctx.Deadline()
+	if err := oldClient.SetReadDeadline(deadline); err != nil {
+		t.Fatal(err)
 	}
+	if n, err := oldClient.Read(method[:]); n != 0 || err == nil {
+		t.Fatal("old client survived binding recovery")
+	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
+		t.Fatal("automatic binding recovery did not close the old client")
+	}
+	// Stop and restart share the gate. Wait for the new binding to commit.
 	if err := service.acquireLifecycle(ctx); err != nil {
 		t.Fatal(err)
 	}
 	service.releaseLifecycle()
 	assertBinding(current)
-	_ = oldClient.SetReadDeadline(time.Now().Add(time.Second))
-	if _, err := oldClient.Read(method[:]); err == nil {
-		t.Fatal("old client survived binding recovery")
-	} else if timeout, ok := err.(net.Error); ok && timeout.Timeout() {
-		t.Fatal("old client was not closed")
-	}
 	service.mu.Lock()
 	baseline, notice, enabled := adapters.Clone(service.runtimeBindings), service.runtimeBindingNotice, service.runtimeBindingEnabled
 	service.mu.Unlock()
