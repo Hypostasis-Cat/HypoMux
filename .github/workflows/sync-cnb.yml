@@ -49,7 +49,8 @@ jobs:
 
           # Fetch live main even on a rerun of an older event. Never check out repository code.
           git init --bare --quiet
-          git fetch --no-tags "$SOURCE" "$REF"
+          # Include annotated tags so Git recognizes commits CNB already has from releases.
+          git fetch --tags "$SOURCE" "$REF"
           expected="$(git rev-parse FETCH_HEAD)"
 
           # Scope credentials to this push. A normal push rejects divergent history.
@@ -60,7 +61,7 @@ jobs:
                   echo "password=$CNB_TOKEN"
                 fi
               }; f' \
-              push --no-follow-tags "$TARGET" "$expected:$REF"
+              push --progress --no-follow-tags "$TARGET" "$expected:$REF"
 
           actual="$(git ls-remote --exit-code --refs "$TARGET" "$REF" | cut -f1)"
           if [[ "$actual" != "$expected" ]]; then
