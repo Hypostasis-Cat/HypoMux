@@ -74,6 +74,11 @@ func TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialSignedInstaller(t *
 	if err := verifyDownloadedInstallerAuthenticity(installer); err != nil {
 		t.Fatalf("official signed installer rejected: %v", err)
 	}
+	if uninstaller := os.Getenv("HYPOMUX_SIGNED_UNINSTALLER_TEST"); uninstaller != "" {
+		if err := verifyDownloadedInstallerAuthenticity(uninstaller); err != nil {
+			t.Fatalf("embedded signed uninstaller rejected: %v", err)
+		}
+	}
 }
 
 func TestIsRevokedCertificateErrorOnlyAcceptsDefinitiveRevocation(t *testing.T) {

@@ -161,9 +161,14 @@ LangString UninstallFilesFailed ${LANG_SIMPCHINESE} "部分文件仍被占用。
 !define WAILS_ARCHITECTURE_NOT_SUPPORTED "$(WailsArchitectureNotSupported)"
 !define WAILS_INSTALL_WEBVIEW_DETAILPRINT "$(WailsWebViewInstall)"
 
-## The following two statements can be used to sign the installer and the uninstaller. The path to the binaries are provided in %1
-#!uninstfinalize 'signtool --file "%1"'
-#!finalize 'signtool --file "%1"'
+; SignPath runs outside makensis. Export only after the recovery binaries
+; have been signed, then embed the returned executable in the final pass.
+!ifdef HYPOMUX_EXPORT_UNINSTALLER
+    !ifdef HYPOMUX_SIGNED_UNINSTALLER
+        !error "Cannot export and embed the uninstaller in the same pass"
+    !endif
+    !uninstfinalize 'copy /B /Y "%1" "${HYPOMUX_EXPORT_UNINSTALLER}" >nul' = 0
+!endif
 
 Name "${INFO_PRODUCTNAME}"
 !ifndef HYPOMUX_INSTALLER_OUTFILE
@@ -871,7 +876,13 @@ Function EnsureWebViewRuntime
 FunctionEnd
 
 !macro HypoMuxWriteRegistration
-    WriteUninstaller "$INSTDIR\uninstall.exe"
+    !ifdef HYPOMUX_SIGNED_UNINSTALLER
+        SetOutPath "$INSTDIR"
+        IfErrors registrationFailed
+        File /oname=uninstall.exe "${HYPOMUX_SIGNED_UNINSTALLER}"
+    !else
+        WriteUninstaller "$INSTDIR\uninstall.exe"
+    !endif
     IfErrors registrationFailed
     WriteRegStr SHELL_CONTEXT "${UNINST_KEY}" "Publisher" "${INFO_COMPANYNAME}"
     WriteRegStr SHELL_CONTEXT "${UNINST_KEY}" "DisplayName" "${INFO_PRODUCTNAME}"
