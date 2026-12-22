@@ -3,8 +3,14 @@ name: Build Desktop
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'README_EN.md'
   pull_request:
     branches: [main]
+    paths-ignore:
+      - 'README.md'
+      - 'README_EN.md'
   workflow_dispatch:
     inputs:
       signing_mode:
