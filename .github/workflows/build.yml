@@ -840,3 +840,34 @@ jobs:
             -input ../channel-verify/cnb-latest.json \
             -output ../channel-verify/cnb-latest.json.sig \
             -verify-public-key "${public_key}"
+
+  discord:
+    name: Announce verified release on Discord
+    needs: release
+    if: >-
+      github.repository == 'Hypostasis-Cat/HypoMux' &&
+      github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' &&
+      github.ref_type == 'tag' && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # A Discord outage must not invalidate an already verified release.
+    continue-on-error: true
+    concurrency:
+      group: discord-release-${{ github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Send bilingual notes once per tag
+        env:
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+        run: node .github/scripts/discord-release.mjs --send

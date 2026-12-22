@@ -1,0 +1,35 @@
+name: Preview Discord release notice
+
+# A manual run can only check the destination and render an existing release.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published version to preview without posting (e.g. v3.0.0-beta.2)'
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  statuses: read
+
+jobs:
+  preview:
+    if: github.repository == 'Hypostasis-Cat/HypoMux' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node --test .github/scripts/discord-release.test.mjs
+      - name: Check the webhook and preview the card without sending
+        env:
+          PREVIEW_TAG: ${{ inputs.tag }}
+          GH_TOKEN: ${{ github.token }}
+          DISCORD_RELEASES_WEBHOOK: ${{ secrets.DISCORD_RELEASES_WEBHOOK }}
+        run: node .github/scripts/discord-release.mjs --preview
