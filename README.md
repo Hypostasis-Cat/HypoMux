@@ -15,7 +15,7 @@
 
 HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam 游戏或使用 IDM 时，它可以把多个连接分配到有线网络、Wi-Fi 和手机热点上，同时利用多条线路的带宽。单条 TCP 连接仍受所在链路的速度限制。
 
-[官网](https://hypomux.com/) · [使用文档](https://hypomux.com/docs/) · [常见问题](https://hypomux.com/faq/) · 商务合作 [business@hypomux.com](mailto:business@hypomux.com)
+[官网](https://hypomux.com/) · [使用文档](https://hypomux.com/docs/) · [常见问题](https://hypomux.com/faq/) · [Ko-fi 赞助](https://ko-fi.com/hypomux) · 商务合作 [business@hypomux.com](mailto:business@hypomux.com)
 
 ## 下载
 
@@ -139,7 +139,7 @@ Windows 代码签名服务由 [SignPath.io](https://signpath.io/) 免费提供�
 
 ## 支持项目
 
-HypoMux 由在校学生在业余时间独立开发和维护，核心功能永久免费。如果它帮到了你，欢迎扫码赞赏，感谢[赞助墙](https://hypomux.com/sponsor/wall/)上的每一位支持者。赞赏属于无偿赠予，不等同于商业定制，也不影响项目的开发方向。
+HypoMux 由在校学生在业余时间独立开发和维护，核心功能永久免费。如果它帮到了你，欢迎[通过 Ko-fi 请我喝杯咖啡](https://ko-fi.com/hypomux)，也可以用微信或支付宝扫码赞赏。感谢[赞助墙](https://hypomux.com/sponsor/wall/)上的每一位支持者。赞赏属于无偿赠予，不等同于商业定制，也不影响项目的开发方向。
 
 <div align="center">
   <table>

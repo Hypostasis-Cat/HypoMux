@@ -15,7 +15,7 @@
 
 HypoMux is an open-source Windows tool that distributes connections across network adapters. Steam and IDM downloads can use Ethernet, Wi-Fi, and a mobile hotspot at the same time. Each TCP connection is still limited by the speed of its own link.
 
-[Website](https://hypomux.com/en/) · [Documentation](https://hypomux.com/en/docs/) · [FAQ](https://hypomux.com/en/faq/) · Business inquiries [business@hypomux.com](mailto:business@hypomux.com)
+[Website](https://hypomux.com/en/) · [Documentation](https://hypomux.com/en/docs/) · [FAQ](https://hypomux.com/en/faq/) · [Support on Ko-fi](https://ko-fi.com/hypomux) · Business inquiries [business@hypomux.com](mailto:business@hypomux.com)
 
 ## Download
 
@@ -139,7 +139,7 @@ Free code signing provided by [SignPath.io](https://signpath.io/), certificate b
 
 ## Support the project
 
-HypoMux is developed and maintained by a student in their spare time, and its core features remain free. If it has helped you, you can support it with a donation by scanning a code below. Thank you to everyone on the [Supporter Wall](https://hypomux.com/en/sponsor/wall/). Donations are voluntary gifts: they are not commercial customization and do not influence the project's direction.
+I develop and maintain HypoMux in my spare time as a student. Its core features will always be free. If HypoMux has helped you, you can [buy me a coffee on Ko-fi](https://ko-fi.com/hypomux) or scan a WeChat Pay or Alipay code below. Thank you to everyone on the [Supporter Wall](https://hypomux.com/en/sponsor/wall/). Donations are voluntary and do not include custom work or influence the project's direction.
 
 <div align="center">
   <table>
