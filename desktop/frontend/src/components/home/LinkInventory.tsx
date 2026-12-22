@@ -4,11 +4,14 @@ import { Button, Spinner } from "@heroui/react";
 import { Check, ChevronsDownUp, ChevronsUpDown, ListChecks, LockKeyhole, RefreshCw } from "lucide-react";
 import type { AppPage } from "../shell/CompactNavigation";
 import type { useEngineState } from "../../state/useEngineState";
+import type { TrafficPoint } from "../../platform/contracts";
 import { useI18n } from "../../i18n/i18n";
 import { NetworkAdapterItem, hasLinkIssue } from "./NetworkAdapterItem";
 
-export function LinkInventory({ engine, onNavigate }: {
+export function LinkInventory({ engine, history, showNIC, onNavigate }: {
   engine: ReturnType<typeof useEngineState>;
+  history: TrafficPoint[];
+  showNIC: boolean;
   onNavigate?: (page: AppPage, adapterName?: string) => void;
 }) {
   const { locale, t } = useI18n();
@@ -99,9 +102,13 @@ export function LinkInventory({ engine, onNavigate }: {
           </div>
         ) : engine.visibleAdapters.map((adapter) => (
           <NetworkAdapterItem
-            history={engine.history}
+            history={history}
             key={adapter.id}
-            adapter={adapter}
+            adapter={showNIC ? {
+              ...adapter,
+              downloadBPS: adapter.selected ? engine.nic?.links[adapter.id]?.download_bps ?? NaN : NaN,
+              uploadBPS: adapter.selected ? engine.nic?.links[adapter.id]?.upload_bps ?? NaN : NaN,
+            } : adapter}
             expanded={expanded.has(adapter.id)}
             onToggleDetails={() => toggleDetails(adapter.id)}
             telemetryUnavailable={Boolean(engine.telemetryError)}

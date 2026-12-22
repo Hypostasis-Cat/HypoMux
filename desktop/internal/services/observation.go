@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"slices"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 )
 
 var errStaleRuntimeSample = errors.New("网络会话已切换，丢弃之前的状态")
@@ -129,7 +131,19 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	if logCDN {
 		s.lastCDNLog = time.Now()
 	}
+	// The acknowledged pool is replaced, never mutated. It excludes retired
+	// links and the extra DNS / routing bindings retained by the Core.
+	pool := s.runtimePool
 	s.mu.Unlock()
+	var nic map[string]observe.NICCounters
+	var nicAt time.Time
+	if sample && len(pool) > 0 {
+		nic = make(map[string]observe.NICCounters, len(pool))
+		for _, adapter := range pool {
+			nic[adapter.ID] = readNICCounters(adapter)
+		}
+		nicAt = time.Now()
+	}
 	if logCDN {
 		telemetry.SteamCDN.CoreVersion, telemetry.SteamCDN.CoreCommit = hello.EngineVersion, hello.Commit
 		telemetry.SteamCDN.ConfiguredMode = settings.Mode
@@ -166,6 +180,9 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		snapshot.Adapters = append(snapshot.Adapters, runtime)
 	}
 	s.throughput.Update(&snapshot, telemetry.Total.BytesDown, telemetry.Total.BytesUp)
+	if sample {
+		snapshot.NIC = s.throughput.UpdateNIC(nicAt, nic)
+	}
 	performanceNow := time.Now()
 	shouldLogPerformance := sample && shouldRecordPerformance(
 		performanceNow,

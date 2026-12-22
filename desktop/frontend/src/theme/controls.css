@@ -93,6 +93,36 @@
 .menu-item { gap: 9px; }
 .menu-item .lucide { width: 16px; height: 16px; color: var(--symbol, var(--symbol-blue)); }
 
+.hm-segments {
+  position: relative;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  min-width: 0;
+  border: 0;
+  border-radius: 28px;
+  background: var(--surface-secondary);
+  isolation: isolate;
+}
+.hm-segments .hm-segment {
+  flex: 1;
+  position: relative;
+  border: none;
+  box-shadow: none;
+  border-radius: inherit;
+  overflow: visible;
+  height: 30px;
+  min-width: max-content;
+  padding: 0 12px;
+  gap: 6px;
+  font: 510 13px/1.35 var(--ui-font);
+  color: var(--ink-secondary);
+  background: transparent;
+  isolation: isolate;
+}
+.hm-segments .hm-segment:is([data-selected], :hover) { color: var(--foreground); }
+.hm-segment-highlight { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: var(--surface-shadow); background: var(--segment); z-index: -1; }
+
 .tabs .tabs__tab { white-space: nowrap; width: auto; flex: 1 0 auto; gap: 6px; font: 510 13px/1.3 var(--ui-font); }
 .tabs .tabs__list { width: max-content; }
 .tabs .tabs__list-container { min-width: 0; max-width: 100%; scrollbar-width: none; }

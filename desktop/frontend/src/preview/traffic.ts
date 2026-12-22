@@ -1,6 +1,7 @@
 import type { AdapterView, AgentView, CompleteAppSettings, DiagnosticSnapshot, TrafficPoint } from "../platform/contracts";
 import { createConnectionPreview } from "../pages/connectionPreview";
 import { previewAdapterCount } from "./adapterCount";
+import { previewNIC } from "./nicRates";
 
 const mb = 1024 ** 2;
 const iso = (at: number) => new Date(at).toISOString();
@@ -83,8 +84,8 @@ export function createTraffic() {
       const sum = distribution.reduce((sum, val) => sum + val, 0);
       const down = mb * selected.length / 2 * (96 + 27 * Math.cos(.21 * t) + 14 * Math.sin(.54 * t) + 7 * Math.cos(1.74 * t) + 4 * Math.sin(2.61 * t));
       const up = mb * selected.length / 2 * (25 + 6 * Math.sin(.3 * t) + 3 * Math.cos(.93 * t) + 1.3 * Math.cos(1.7 * t));
-      const points = selected.map((link, i) => [link.id, down * distribution[i] / sum]);
-      history.push({ at: iso(at), download_bps: down, upload_bps: up, links: Object.fromEntries(points) });
+      const points = Object.fromEntries(selected.map((link, i) => [link.id, down * distribution[i] / sum]));
+      history.push({ at: iso(at), download_bps: down, upload_bps: up, links: points, nic: previewNIC(points, up, t) });
       if (at > created) bytes += down + up;
       latest = at;
     }
@@ -99,7 +100,7 @@ export function createTraffic() {
       cleanup_pending: failed && params.get("cleanup") === "pending",
       mode: settings.mode, strategy: settings.strategy, weighted: settings.weighted,
       active_proxy: activeProxy, started_at: start ? iso(start) : undefined, sampled_at: iso(now), core_connected: true, core_elevated: false,
-      download_bps: current, upload_bps: up, connections: active.length, session_bytes: bytes,
+      download_bps: current, upload_bps: up, connections: active.length, session_bytes: bytes, nic: final?.nic,
       adapters: live ? selected.map(link => {
         const share = (final?.links[link.id] ?? 0) / (current || 1);
         return { id: link.id, download_bps: share * current, upload_bps: share * up,

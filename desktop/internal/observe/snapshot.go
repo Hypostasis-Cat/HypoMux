@@ -2,6 +2,19 @@ package observe
 
 import "time"
 
+// Rate is measured in bytes per second. Missing readings are distinct from idle links.
+type Rate struct {
+	Download float64 `json:"download_bps"`
+	Upload   float64 `json:"upload_bps"`
+}
+
+// NICRates is immutable after publication. Only a complete set of selected
+// interfaces has a total, but an individual link can still have a valid rate.
+type NICRates struct {
+	Total *Rate           `json:"total,omitempty"`
+	Links map[string]Rate `json:"links"`
+}
+
 type AdapterRuntime struct {
 	ID          string              `json:"id"`
 	DownloadBPS float64             `json:"download_bps"`
@@ -45,6 +58,7 @@ type EngineSnapshot struct {
 	CoreElevated     bool             `json:"core_elevated"`
 	DownloadBPS      float64          `json:"download_bps"`
 	UploadBPS        float64          `json:"upload_bps"`
+	NIC              *NICRates        `json:"nic,omitempty"`
 	Connections      int              `json:"connections"`
 	SessionBytes     int64            `json:"session_bytes"`
 	TCPProfile       string           `json:"tcp_profile,omitempty"`

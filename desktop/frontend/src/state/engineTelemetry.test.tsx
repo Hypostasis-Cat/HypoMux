@@ -51,6 +51,16 @@ it("loads manual-proxy throughput even when optional diagnostics fail", async ()
   expect(result.current.telemetryError).toBe("");
 });
 
+it("exposes NIC traffic separately from the runtime shared with active connections", async () => {
+  const total = { download_bps: 47250000, upload_bps: 1100000 };
+  const nic = { total, links: { a: total } };
+  mocks.snapshot.mockResolvedValue({ ...snapshot, nic });
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.nic).toEqual(nic));
+  expect(result.current.totalDownload).toBe(4096);
+  expect(result.current.adapters[0].downloadBPS).toBe(4096);
+});
+
 it("does not credit a replacement adapter with traffic keyed by a former alias", async () => {
   mocks.snapshot.mockResolvedValue({ ...snapshot, adapters: [{ ...snapshot.adapters[0], id: "Ethernet" }] });
   const { result } = renderHook(() => useEngineState(vi.fn()));
