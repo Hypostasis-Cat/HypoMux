@@ -13,109 +13,54 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
-HypoMux 是一款面向 Windows 的开源多网卡聚合与分流工具。它把多连接下载任务分配到多张活动网卡，让有线网络、Wi-Fi、手机热点或 USB 网络共享能够同时承担流量。
+HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam 游戏或使用 IDM 时，它可以把多个连接分配到有线网络、Wi-Fi 和手机热点上，同时利用多条线路的带宽。单条 TCP 连接仍受所在链路的速度限制。
 
-HypoMux 聚合的是多个独立连接，而不是把单条 TCP 连接拆成多路。因此，它尤其适合 Steam、IDM、游戏平台更新器、浏览器大文件下载等高并发场景；单连接任务的速度仍受该连接本身限制。
-
-官方网站与使用文档：[https://hypomux.com](https://hypomux.com)
+[官网](https://hypomux.com/) · [使用文档](https://hypomux.com/docs/) · [常见问题](https://hypomux.com/faq/) · 商务合作 [business@hypomux.com](mailto:business@hypomux.com)
 
 ## 下载
 
-> **Windows 安装包：**[GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [腾讯 CNB Release](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
->
-> 下载最新版 `HypoMux_Setup_*.exe`。签名与发布方式见[代码签名政策（Code signing policy）](#赞助方)。
+**Windows 10 / 11**　[GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [腾讯 CNB 镜像](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
+
+下载最新版 `HypoMux_Setup_*.exe`，安装前确认[数字签名](#赞助方)的发布者为 **SignPath Foundation**。
 
 ## 界面预览
 
 <p align="center">
-  <img src="assets/ui_idle_2.5.png" alt="HypoMux 默认桌面界面" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
+  <img src="assets/ui_idle_2.5.png" alt="HypoMux 默认桌面界面" width="49%">
+  <img src="assets/paper_dark.png" alt="HypoMux 深色自定义主题" width="49%">
 </p>
-
-<p align="center">
-  <img src="assets/paper_dark.png" alt="HypoMux 深色自定义主题" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
-</p>
-
-## 核心功能
-
-- **系统代理模式**：启动本地 HTTP/HTTPS 与 SOCKS5 服务；默认接管 Windows 系统代理，也可关闭接管、仅向手动配置的应用提供本地端口。
-- **虚拟网卡模式**：通过 Wintun 与 sing-box 接管更广泛的系统流量，并结合 WFP、DNS 和路由规则完成精细分流。
-- **多网卡连接调度**：为每个新连接选择出站网卡，并使用源地址绑定与 `IP_UNICAST_IF` 将套接字固定到真实物理链路。
-- **高级路由规则**：按进程、域名、IP/CIDR 指定聚合、直连、以太网、Wi-Fi 或某张具体网卡。
-- **单网卡受限域名处理**：记录特定链路不可访问的域名，避免后续连接继续分配到该链路。
-- **加密 DNS**：支持 DoH 与自定义 DoT（`tls://域名[:端口]`，在“设置 → 网络与 DNS”配置）。校验服务器证书，DoT 查询失败不会降级为明文 DNS。
-- **实时状态与诊断**：展示每张网卡的速率、连接数和聚合吞吐，并提供丢包、延迟、抖动、DNS、网关及源地址绑定检查。
-- **最小权限架构**：界面不以管理员身份常驻；正式安装后，仅独立 Core 服务持有必要的网络管理权限。
-
-### 两种运行模式如何选择
-
-| 模式 | 覆盖范围 | 权限与兼容性 | 推荐场景 |
-| --- | --- | --- | --- |
-| 系统代理 | 遵循 Windows 系统代理的应用，或手动填写本地 HTTP/SOCKS5 端口的应用 | 更轻量；可关闭系统代理接管；不创建虚拟网卡 | IDM、浏览器、Steam 等代理感知型下载 |
-| 虚拟网卡 | 更广泛的 TCP/UDP 与非代理感知流量 | 需要 Core 服务、Wintun/WFP；不能与其他 TUN 同时接管默认路由 | 游戏平台下载、WeGame、复杂分流和全局接管 |
 
 ## 快速开始
 
-1. 让电脑同时连接至少两条可用网络，例如有线宽带 + Wi-Fi，或宽带 + 手机 USB/热点共享。
-2. 启动 HypoMux，在首页刷新并勾选要加入聚合池的活动网卡。
-3. 先运行“网络体检”，确认各链路具有有效 IPv4、网关、DNS 和源地址绑定能力。
-4. 选择系统代理或虚拟网卡模式。低延迟游戏、语音和会议程序可先加入直连规则。
-5. 开启聚合引擎，再启动下载任务。若 Steam 已经运行，按界面提示重启 Steam 以完整应用代理设置。
-6. 使用完毕后点击“停止聚合”或在托盘退出后台。默认关窗后聚合继续运行。若恢复未完成，可在首页或托盘重试。
+1. 同时连接至少两条可用网络，例如有线宽带和手机 USB 网络共享。
+2. 在首页刷新并勾选要聚合的网卡，运行「网络体检」确认各条线路可用。
+3. 按下表选择模式，开启聚合后再开始下载。如果 Steam 已在运行，按提示重启它。
+4. 用完后点击「停止聚合」或从托盘退出。默认情况下，关闭窗口后聚合仍会继续。
 
-## 与 Clash 等代理软件联动
+| 运行模式 | 适用场景 |
+| --- | --- |
+| 系统代理 | 适合 Steam、IDM 和浏览器等支持代理的应用。可使用 Windows 系统代理，也可手动配置 HTTP 或 SOCKS5 端口。 |
+| 虚拟网卡 | 适合 WeGame 等不读取系统代理的应用。通过 Core 服务和虚拟网卡处理更广泛的 TCP/UDP 流量。 |
 
-想同时使用 Clash/Mihomo 和多网卡聚合时，推荐联动模式：Clash 继续负责系统代理、TUN、节点和分流规则，它连接节点的每条连接再交给 HypoMux 分配到不同网卡，两者不会争抢系统代理或默认路由，也不会互相回环。
+## 核心功能
 
-1. 在“设置 → 网络 → 本地代理”中点击“配置联动”，按提示关闭“管理 Windows 系统代理”，然后以系统代理模式启动聚合。
-2. 复制生成的扩展脚本：Clash Verge Rev 放入“全局扩展脚本”，Mihomo Party / Clash Nyanpasu 新建 JavaScript 覆写；手写配置可改用生成的 Mihomo YAML。
-3. 脚本为每个节点和订阅加上 `dialer-proxy`，指向隐藏的回退组：HypoMux 运行时走其 SOCKS5 端口（支持 TCP 与 UDP，Hysteria2、TUIC 等节点同样适用），停止后约 30 秒内自动回落为直连节点。
-4. 规则里的 `DIRECT` 默认也一起聚合，不需要时可在对话框中取消勾选。局域网、私有地址，以及按进程、来源、入站指定的直连保持真正直连。
-
-其他客户端（只有节点流量参与聚合，规则里的直连流量不参与）：
-
-- **sing-box**（含 GUI.for.SingBox 等）：在同一对话框复制 sing-box 出站，给每个节点出站加 `"detour": "hypomux"`。没有自动回落，HypoMux 停止时需先去掉 detour。
-- **v2rayN、Hiddify、NekoBox 等**：支持“前置代理 / 链式代理”时，把 SOCKS5 `127.0.0.1:10800` 设为前置；否则使用下面的 TUN 方案。
-
-**HypoMux 使用 TUN 模式时**：两个 TUN 不能同时接管默认路由，请关闭代理软件的 TUN，只保留它的系统代理，再在联动对话框中点击“让代理内核参与聚合”。HypoMux 会为正在运行的 Mihomo、FlClash、Xray/V2Ray、Hiddify、NekoBox 内核添加“多卡聚合”进程规则，已有指向其他出口的同名规则不会被覆盖。sing-box 内核与 HypoMux 自带内核同名，无法这样区分，请改用 detour 方案。
-
-## 第三方代理与游戏加速器兼容
-
-HypoMux 会识别 UU、迅游、雷神、奇游，以及 Clash/Mihomo、v2rayN、Hiddify、Shadowsocks、Proxifier 等常见进程，并建立直连旁路以避免回环。仍需注意：
-
-- 两个程序不应同时争用 Windows“系统代理”开关。使用 HypoMux 系统代理模式时，请关闭另一个程序的系统代理接管。
-- 如果第三方程序创建了 TUN/VPN 虚拟网卡并接管默认路由，请先关闭它，再启动 HypoMux 虚拟网卡模式。HypoMux 会在修改系统网络前检测并阻止此类冲突。
-
-更多说明见[分流规则文档](https://hypomux.com/docs/routing#第三方代理与加速器)。
-
-## 工作原理
-
-```text
-应用连接
-   │
-   ├─ 系统代理：HTTP/HTTPS 10801 · SOCKS5 10800
-   └─ 虚拟网卡：Wintun + sing-box + WFP/DNS/路由规则
-                         │
-                  hypomux-engine.exe
-                         │
-              按连接选择聚合/直连/指定网卡
-               ┌─────────┼─────────┐
-             网卡 1     网卡 2     网卡 3
-               └─────────┴─────────┘
-                     合并吞吐
-```
+- **多网卡调度**　为每条连接选择网卡，避开无法访问目标域名的线路。
+- **[分流规则](https://hypomux.com/docs/routing)**　按进程、域名或 IP/CIDR 选择多卡聚合、直连或指定网卡。
+- **网络诊断**　实时查看各网卡速率、连接数和总吞吐量，检查延迟、抖动、丢包与 DNS。
+- **加密 DNS**　支持 DoH 和自定义 DoT。DoT 查询失败时不会降级为明文 DNS。
 
 ## 使用须知
 
-HypoMux 仅可在本人拥有或已获授权的设备与网络上使用，不得用于绕过未经授权的访问控制、安全措施或平台限制。
+- 多条线路仍各自使用原有的公网 IP。聚合不保证降低延迟，竞技游戏、语音和会议建议设为直连。
+- 避免多个程序同时接管系统代理或通过虚拟网卡接管默认路由。详见[兼容性说明](https://hypomux.com/docs/routing#第三方代理与加速器)。
+- 桌面界面无需常驻管理员权限，Core 服务在本机处理网络流量。停止聚合时，HypoMux 会尝试恢复接管的网络设置，保留其他程序对系统代理的更改。若恢复失败，可在首页或托盘重试。
+- HypoMux 不读取游戏内存、不注入 DLL，也不修改游戏私有协议数据包。使用时请遵守游戏平台和反作弊规则。
+- 仅在自有或获授权的设备与网络上使用，不得绕过访问控制、安全措施或平台限制。
 
-- **系统设置**：运行时可能调整 Windows 系统代理和路由相关设置，需要加速的流量会经过本机核心进行分流与代理。停止时会尝试恢复本次接管的设置。若系统代理已被其他程序修改，HypoMux 会保留新值并提示。
-- **适用范围**：多网卡聚合是**连接级负载分配**，不会让单条 TCP 连接突破其原有链路速度，也不会把多条线路变成具有单一公网 IP 的链路。
-- **延迟**：聚合侧重吞吐量，不保证降低延迟。竞技游戏、语音和视频会议建议使用直连规则或暂时停止聚合。
-- **游戏与反作弊**：HypoMux 不读取游戏内存、不注入 DLL，也不修改游戏私有协议数据包；但第三方平台和反作弊规则各不相同，用户仍应遵守相应服务条款。
+<details>
+<summary>查看 IDM、Steam 和 WeGame 下载实测</summary>
 
-## 实测效果
-
-以下截图来自早期版本的真实多网卡、多连接测试，实际速度取决于每条线路、下载源、并发数、磁盘和 CPU，不能视为性能保证。
+截图来自早期版本，实际速度取决于网络线路、下载源、并发数、磁盘和 CPU。
 
 | IDM 多线程下载 | Steam 游戏更新 |
 | --- | --- |
@@ -125,9 +70,12 @@ HypoMux 仅可在本人拥有或已获授权的设备与网络上使用，不得
 | --- | --- |
 | <img src="assets/screenshot_2.0_wegame.png" alt="WeGame 多网卡并发下载" width="420"> | <img src="assets/screenshot_taskmgr.png" alt="任务管理器多网卡吞吐" width="300"> |
 
-## 开发与构建
+</details>
 
-推荐环境：Windows 10/11、Go 1.26、Node.js 22、pnpm 10、Wails v3 CLI `v3.0.0`。构建安装包还需要 NSIS；仓库根目录 `bin/` 必须包含官方运行时文件 `sing-box.exe` 和 `wintun.dll`。
+<details>
+<summary>开发环境与构建命令</summary>
+
+建议使用 Windows 10/11、Go 1.26、Node.js 22、pnpm 10 和 Wails v3 CLI `v3.0.0`。打包还需要 NSIS、`bin/sing-box.exe` 和 `bin/wintun.dll`。
 
 当前随附 sing-box **1.14.4**（保留 gVisor 支持），来源与 SHA-256 校验信息见 [运行时说明](bin/README.md)。
 
@@ -148,9 +96,12 @@ wails3 task windows:package
 
 完整发布流程以 [`.github/workflows/build.yml`](.github/workflows/build.yml) 为准。
 
+</details>
+
 ## 致谢
 
-HypoMux 建立在这些优秀的开源项目之上：
+<details>
+<summary>开源依赖与用途</summary>
 
 | 项目 | 在 HypoMux 中的用途 |
 | --- | --- |
@@ -162,6 +113,8 @@ HypoMux 建立在这些优秀的开源项目之上：
 | [pion/stun](https://github.com/pion/stun) | STUN 与 NAT 检测 |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows 命名管道通信 |
 | [NSIS](https://nsis.sourceforge.io/) | Windows 安装程序 |
+
+</details>
 
 感谢所有为本项目贡献代码的开发者，欢迎提交 Pull Request：
 

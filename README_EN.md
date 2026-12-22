@@ -13,109 +13,54 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
-HypoMux is an open-source multi-adapter aggregation and split-routing utility for Windows. It distributes multi-connection download workloads across active network adapters, allowing Ethernet, Wi-Fi, mobile hotspots, and USB tethering to carry traffic at the same time.
+HypoMux is an open-source Windows tool that distributes connections across network adapters. Steam and IDM downloads can use Ethernet, Wi-Fi, and a mobile hotspot at the same time. Each TCP connection is still limited by the speed of its own link.
 
-HypoMux balances independent connections; it does not split one TCP connection across multiple paths. It works best with highly concurrent workloads such as Steam updates, IDM downloads, game launchers, and large browser downloads. A single-connection transfer remains limited by that connection.
-
-Website and documentation: [https://hypomux.com](https://hypomux.com)
+[Website](https://hypomux.com/en/) · [Documentation](https://hypomux.com/en/docs/) · [FAQ](https://hypomux.com/en/faq/) · Business inquiries [business@hypomux.com](mailto:business@hypomux.com)
 
 ## Download
 
-> **Windows installer:** [GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [Tencent CNB Release](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
->
-> Download the latest `HypoMux_Setup_*.exe`. See the [Code signing policy](#sponsors) for how releases are signed and published.
+**Windows 10 / 11** · [GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [Tencent CNB mirror](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
+
+Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature](#sponsors) lists **SignPath Foundation** as the publisher.
 
 ## UI preview
 
 <p align="center">
-  <img src="assets/ui_idle_2.5.png" alt="HypoMux default desktop interface" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
+  <img src="assets/ui_idle_2.5.png" alt="Default HypoMux desktop interface" width="49%">
+  <img src="assets/paper_dark.png" alt="Custom dark theme in HypoMux" width="49%">
 </p>
-
-<p align="center">
-  <img src="assets/paper_dark.png" alt="HypoMux custom dark theme" width="850" style="border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.15);">
-</p>
-
-## Core features
-
-- **System Proxy mode**: Starts local HTTP/HTTPS and SOCKS5 services. It manages the Windows system proxy by default, or can leave Windows unchanged and expose only the local ports to manually configured apps.
-- **Virtual NIC mode**: Uses Wintun and sing-box to capture a broader range of system traffic, with WFP, DNS, and routing rules for precise split tunneling.
-- **Per-connection adapter scheduling**: Selects an outbound adapter for each new connection, combining source-address binding with `IP_UNICAST_IF` to pin sockets to physical links.
-- **Advanced routing rules**: Route by process, domain, IP/CIDR, aggregation, direct connection, Ethernet, Wi-Fi, or one specific adapter.
-- **Per-adapter blocked-domain handling**: Remembers domains unavailable through a particular link so later connections are not assigned to it again.
-- **Encrypted DNS**: Supports DoH and custom DoT (`tls://hostname[:port]`, configured in Settings → Network & DNS). Server certificates are verified; failed DoT queries never downgrade to plaintext DNS.
-- **Live telemetry and diagnostics**: Shows adapter throughput, connection counts, and combined speed, with packet-loss, latency, jitter, DNS, gateway, and source-binding checks.
-- **Least-privilege architecture**: The UI does not stay elevated. After a normal installation, only the independent Core service has the network-management permissions it needs.
-
-### Choosing a mode
-
-| Mode | Coverage | Privileges and compatibility | Recommended use |
-| --- | --- | --- | --- |
-| System Proxy | Applications that honor the Windows system proxy or are configured with the local HTTP/SOCKS5 ports | Lightweight; optional system-proxy management; no virtual adapter | IDM, browsers, Steam, and other proxy-aware downloads |
-| Virtual NIC | Broader TCP/UDP and non-proxy-aware traffic | Requires the Core service and Wintun/WFP; cannot share the default route with another TUN | Game-launcher downloads, WeGame, advanced split routing, and broader capture |
 
 ## Quick start
 
-1. Connect the PC to at least two working networks, such as Ethernet + Wi-Fi or broadband + USB/mobile tethering.
-2. Start HypoMux, refresh the Home page, and select the active adapters to include in the pool.
-3. Run Network Health first and verify that every link has a valid IPv4 address, gateway, DNS, and working source binding.
-4. Choose System Proxy or Virtual NIC mode. Add games, voice chat, and meeting applications to direct rules when latency matters.
-5. Enable the aggregation engine, then start the download. If Steam was already running, restart it when prompted so the proxy change takes full effect.
-6. Stop aggregation or quit the Agent from the tray. Closing the window keeps aggregation running by default. If cleanup fails, retry from Home or the tray.
+1. Connect to at least two networks, such as Ethernet and a phone using USB tethering.
+2. Refresh the adapter list on Home, select the adapters to use, and run **Network Health** to check each link.
+3. Choose a mode below and enable aggregation before starting the download. Restart Steam if prompted.
+4. Stop aggregation or quit the Agent from the system tray when done. Closing the window keeps aggregation running by default.
 
-## Using HypoMux with Clash and other proxy clients
+| Mode | When to use it |
+| --- | --- |
+| System Proxy | For proxy-aware apps such as Steam, IDM, and browsers. Use the Windows system proxy or configure the local HTTP or SOCKS5 port in an app. |
+| Virtual NIC | For apps such as WeGame that ignore the system proxy. The Core service and a virtual adapter handle a wider range of TCP and UDP traffic. |
 
-To use Clash/Mihomo together with multi-NIC aggregation, use chain mode: Clash keeps the system proxy, its TUN, nodes and rules, and hands every node connection to HypoMux, which spreads them across adapters. The two apps do not compete for the system proxy or the default route, and no loop is formed.
+## Core features
 
-1. Open Settings → Network → Local proxy, choose **Set up** next to the Clash option, turn off Windows system proxy management as prompted, and start aggregation in System Proxy mode.
-2. Copy the generated extend script into Clash Verge Rev's Global Extend Script, or create a JavaScript override in Mihomo Party / Clash Nyanpasu. Hand-written configurations can use the generated Mihomo YAML instead.
-3. The script adds `dialer-proxy` to every node and provider, pointing at a hidden fallback group. While HypoMux runs, nodes are reached through its SOCKS5 port (TCP and UDP, so Hysteria2 and TUIC nodes work too); when it stops, Clash falls back to connecting nodes directly within about 30 seconds.
-4. `DIRECT` rule targets are aggregated too by default; clear the option in the dialog if you do not want this. LAN and private addresses, and direct rules pinned by process, source or inbound, stay truly direct.
-
-Other clients (only node traffic is aggregated; traffic their rules send direct is not):
-
-- **sing-box** (including GUI.for.SingBox): copy the sing-box outbound from the same dialog and set `"detour": "hypomux"` on every node outbound. There is no automatic fallback, so remove the detour while HypoMux is stopped.
-- **v2rayN, Hiddify, NekoBox and others**: if the client supports an upstream or chained proxy, set SOCKS5 `127.0.0.1:10800` as the first hop; otherwise use the TUN option below.
-
-**When HypoMux uses TUN mode**: two TUNs cannot both own the default route, so turn off the client's TUN and keep only its system proxy, then choose **Aggregate proxy cores** in the chain dialog. HypoMux adds aggregation process rules for running Mihomo, FlClash, Xray/V2Ray, Hiddify and NekoBox cores; existing rules that point those processes elsewhere are left untouched. sing-box cores share their name with HypoMux's own core and cannot be told apart, so use the detour option for them.
-
-## Compatibility with third-party proxies and game accelerators
-
-HypoMux detects common process families such as UU, Xunyou, Leigod, Qiyou, Clash/Mihomo, v2rayN, Hiddify, Shadowsocks, and Proxifier, and bypasses them to avoid proxy loops. Keep in mind:
-
-- Two applications should not compete for the Windows system-proxy switch. Disable the other application's system-proxy takeover before enabling HypoMux System Proxy mode.
-- If another product creates a TUN/VPN adapter and owns the default route, close it before starting HypoMux Virtual NIC mode. HypoMux detects this conflict and blocks startup before changing the system network.
-
-See the [routing documentation](https://hypomux.com/en/docs/routing#third-party-proxies-and-accelerators) for more.
-
-## How it works
-
-```text
-Application connections
-   │
-   ├─ System Proxy: HTTP/HTTPS 10801 · SOCKS5 10800
-   └─ Virtual NIC: Wintun + sing-box + WFP/DNS/routing rules
-                              │
-                       hypomux-engine.exe
-                              │
-                 Aggregation / direct / adapter route
-                    ┌─────────┼─────────┐
-                  NIC 1     NIC 2     NIC 3
-                    └─────────┴─────────┘
-                       Combined throughput
-```
+- **Adapter scheduling** distributes connections across adapters and skips links that cannot reach a given domain.
+- **[Routing rules](https://hypomux.com/en/docs/routing)** let you choose aggregation, a direct connection, or a specific adapter by process, domain, IP address, or CIDR range.
+- **Network diagnostics** show per-adapter speeds, connection counts, and total throughput. Check latency, jitter, packet loss, and DNS.
+- **Encrypted DNS** supports DoH and custom DoT servers. Failed DoT queries never fall back to plaintext DNS.
 
 ## Usage notes
 
-Use HypoMux only on devices and network connections you own or are authorized to manage. It is not intended to bypass unauthorized access controls, security measures, or platform restrictions.
+- Each link keeps its own public IP. Aggregation does not guarantee lower latency. Use direct routing for competitive games, voice chat, and meetings.
+- Avoid letting two apps control the system proxy or claim the default route through virtual adapters at the same time. See [compatibility notes](https://hypomux.com/en/docs/routing#third-party-proxies-and-accelerators).
+- The desktop interface runs without elevated privileges. The Core service processes traffic locally. When stopped, it tries to restore the network settings it managed and preserves changes other apps made to the system proxy. Retry from Home or the tray if needed.
+- HypoMux does not read game memory, inject DLLs, or alter private game protocol packets. Follow each platform’s terms and anti-cheat rules.
+- Use only devices and networks you own or have permission to manage. Do not bypass access controls, security measures, or platform restrictions.
 
-- **System changes**: While active, HypoMux may adjust Windows system proxy and routing-related settings, and accelerated traffic is processed locally by its core. When stopped, HypoMux attempts to restore the settings it claimed. It preserves and reports external changes to the system proxy.
-- **Scope**: Multi-adapter aggregation is **connection-level load distribution**. It cannot make one TCP connection exceed its original path speed, nor does it turn several providers into one bonded link with a single public IP.
-- **Latency**: Aggregation targets throughput, not lower latency. Use direct rules or stop aggregation for competitive games, voice chat, and video meetings.
-- **Games and anti-cheat**: HypoMux does not read game memory, inject DLLs, or modify private game-protocol packets. Platform and anti-cheat policies vary, so users must still follow the applicable terms of service.
+<details>
+<summary>Download tests with IDM, Steam, and WeGame</summary>
 
-## Real-world results
-
-These images are real multi-adapter, multi-connection tests captured with earlier builds. Actual results depend on each link, the download source, concurrency, storage, and CPU, and are not a performance guarantee.
+Screenshots from earlier versions. Speeds vary with the network links, download source, connection count, disk, and CPU.
 
 | IDM multi-threaded download | Steam game update |
 | --- | --- |
@@ -125,9 +70,12 @@ These images are real multi-adapter, multi-connection tests captured with earlie
 | --- | --- |
 | <img src="assets/screenshot_2.0_wegame.png" alt="WeGame multi-adapter download" width="420"> | <img src="assets/screenshot_taskmgr.png" alt="Multi-adapter throughput in Task Manager" width="300"> |
 
-## Development and building
+</details>
 
-Recommended environment: Windows 10/11, Go 1.26, Node.js 22, pnpm 10, and Wails v3 CLI `v3.0.0`. NSIS is also required to package the installer. The repository's `bin/` directory must contain the official runtime files `sing-box.exe` and `wintun.dll`.
+<details>
+<summary>Development and build instructions</summary>
+
+Use Windows 10/11, Go 1.26, Node.js 22, pnpm 10, and Wails v3 CLI `v3.0.0`. Packaging also requires NSIS, `bin/sing-box.exe`, and `bin/wintun.dll`.
 
 The bundled sing-box version is **1.14.4**, including gVisor support. See the [runtime notes](bin/README.md) for its source and SHA-256 checksums.
 
@@ -148,9 +96,12 @@ wails3 task windows:package
 
 See [`.github/workflows/build.yml`](.github/workflows/build.yml) for the complete release pipeline.
 
+</details>
+
 ## Acknowledgments
 
-HypoMux is built on these excellent open-source projects:
+<details>
+<summary>Open-source dependencies</summary>
 
 | Project | Role in HypoMux |
 | --- | --- |
@@ -162,6 +113,8 @@ HypoMux is built on these excellent open-source projects:
 | [pion/stun](https://github.com/pion/stun) | STUN and NAT detection |
 | [go-winio](https://github.com/microsoft/go-winio) | Windows named-pipe communication |
 | [NSIS](https://nsis.sourceforge.io/) | Windows installer |
+
+</details>
 
 Thanks to everyone who has contributed code to this project. Pull requests are welcome:
 
