@@ -329,7 +329,7 @@ jobs:
           output-artifact-directory: signed-core
           skip-decompress: true
 
-      - name: Repackage signed executables
+      - name: Export uninstaller with signed recovery executables
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         shell: pwsh
         run: |
@@ -337,8 +337,43 @@ jobs:
           Copy-Item signed-ui\hypomux-ui-unsigned.exe desktop\bin\hypomux-ui.exe -Force
           Copy-Item signed-cli\hypomux-cli-unsigned.exe desktop\bin\hypomux-cli.exe -Force
           Copy-Item signed-core\hypomux-engine-unsigned.exe desktop\bin\hypomux-engine.exe -Force
+          $output = Join-Path $PWD 'signing-input\HypoMux-uninstaller-unsigned.exe'
           Push-Location desktop\build\windows\nsis
-          & $env:MAKENSIS "-DARG_WAILS_AMD64_BINARY=..\..\..\bin\hypomux.exe" project.nsi
+          & $env:MAKENSIS "-DARG_WAILS_AMD64_BINARY=..\..\..\bin\hypomux.exe" "-DHYPOMUX_EXPORT_UNINSTALLER=$output" project.nsi
+          if ($LASTEXITCODE -ne 0) { throw "Uninstaller export failed with exit code $LASTEXITCODE." }
+          Pop-Location
+
+      - name: Upload uninstaller for SignPath
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        id: upload-uninstaller
+        uses: actions/upload-artifact@v7
+        with:
+          path: signing-input/HypoMux-uninstaller-unsigned.exe
+          archive: false
+          if-no-files-found: error
+
+      - name: Sign uninstaller
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        uses: signpath/github-action-submit-signing-request@v2
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: 4463263d-e740-4262-ae16-7eac788453ea
+          project-slug: HypoMux
+          signing-policy-slug: ${{ inputs.signing_mode == 'test' && 'test-signing' || 'release-signing' }}
+          github-artifact-id: ${{ steps.upload-uninstaller.outputs.artifact-id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 3600
+          output-artifact-directory: signed-uninstaller
+          skip-decompress: true
+
+      - name: Repackage signed executables
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        shell: pwsh
+        run: |
+          $uninstaller = (Resolve-Path 'signed-uninstaller\HypoMux-uninstaller-unsigned.exe').Path
+          Push-Location desktop\build\windows\nsis
+          & $env:MAKENSIS "-DARG_WAILS_AMD64_BINARY=..\..\..\bin\hypomux.exe" "-DHYPOMUX_SIGNED_UNINSTALLER=$uninstaller" project.nsi
           if ($LASTEXITCODE -ne 0) {
             throw "Signed installer repackaging failed with exit code $LASTEXITCODE."
           }
@@ -378,11 +413,22 @@ jobs:
         shell: pwsh
         run: Copy-Item signed-installer\HypoMux-amd64-installer-unsigned.exe "${{ env.INSTALLER_PATH }}" -Force
 
+      - name: Verify embedded uninstaller matches SignPath output
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
+        shell: pwsh
+        run: |
+          $expected = Get-FileHash 'signed-uninstaller\HypoMux-uninstaller-unsigned.exe' -Algorithm SHA256
+          7z e "${{ env.INSTALLER_PATH }}" -overify-uninstaller -y -r uninstall.exe
+          if ($LASTEXITCODE -ne 0) { throw "Could not extract the embedded uninstaller." }
+          $actual = Get-FileHash 'verify-uninstaller\uninstall.exe' -Algorithm SHA256
+          if ($actual.Hash -ne $expected.Hash) { throw "Embedded uninstaller differs from SignPath output." }
+
       - name: Verify production installer trust policy
         if: github.event_name == 'workflow_dispatch' && (inputs.signing_mode == 'production' || inputs.signing_mode == 'publish')
         shell: pwsh
         run: |
           $env:HYPOMUX_SIGNED_INSTALLER_TEST = (Resolve-Path "${{ env.INSTALLER_PATH }}").Path
+          $env:HYPOMUX_SIGNED_UNINSTALLER_TEST = (Resolve-Path 'verify-uninstaller\uninstall.exe').Path
           go -C desktop test ./internal/update -run TestVerifyDownloadedInstallerAuthenticityAcceptsOfficialSignedInstaller -count=1 -v
 
       - name: Resolve build artifact name
