@@ -4,6 +4,7 @@ package tray
 
 import (
 	"image"
+	"image/draw"
 	"math"
 	"time"
 )
@@ -45,19 +46,40 @@ func (m *menuFace) font(size, weight int, number bool) fontKey {
 	return fontKey{name, size, weight}
 }
 
-func (m *menuFace) cornerRadius() int {
-	return int(math.Round(min(m.theme.Radius, 20)))
-}
-
 func (m *menuFace) paintFrame(c *canvas) {
 	p := m.palette
-	c.fill(p.line.mix(p.ink, .055))
-	c.roundRect(c.pixels.Rect.Inset(1), max(0, float64(m.cornerRadius())*c.scale-1), p.paper)
+	card := c.pixels.Rect.Inset(c.px(trayGutter))
+	radius := min(m.theme.Radius, 20) * c.scale
+	clear(c.pixels.Pix)
+	c.shadow(card, radius)
+	c.roundRect(card, radius, p.line.mix(p.ink, .08))
+	c.roundRect(card.Inset(1), max(0, radius-1), p.paper)
 	if m.status.enabled(openApp) {
 		r := m.layout.bounds(openApp)
 		x, y := c.pixels.Rect.Dx()/2, (r.top+r.bottom)/2
-		c.roundRect(image.Rect(x, y-c.px(7), x+1, y+c.px(7)), 0, p.line)
+		c.roundRect(image.Rect(x, y-c.px(6), x+1, y+c.px(6)), 0, p.line)
 	}
+}
+
+// Compose the same row for the layered popup and for offscreen previews.
+// GDI text fallback can zero the alpha channel. Restore it only inside the
+// opaque content rows, never on the rounded outline or shadow.
+func (m *menuFace) paintRow(frame *canvas, id itemID, state itemState) bool {
+	r := m.layout.bounds(id)
+	if r.h() == 0 {
+		return true
+	}
+	row := newCanvas(r.w(), r.h(), m.layout.scale)
+	if row == nil {
+		return false
+	}
+	defer row.close()
+	m.paint(row, id, state)
+	for i := 3; i < len(row.pixels.Pix); i += 4 {
+		row.pixels.Pix[i] = 255
+	}
+	draw.Draw(frame.pixels, image.Rect(r.left, r.top, r.right, r.bottom), row.pixels, image.Point{}, draw.Src)
+	return true
 }
 
 func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
@@ -68,69 +90,65 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 		return
 	}
 	w, h := r.w(), r.h()
-	name, ink, icon, bg := "open", p.ink, p.secondary, p.paper
-	radius := min(m.theme.FormRadius, 12)
+	name, ink, bg := "open", p.secondary, p.paper
+	radius := min(m.theme.FormRadius, 9)
 	switch id {
 	case primary:
-		name, bg, ink, radius = "power", p.accent, p.onAccent, m.theme.FormRadius
+		name, ink = "power", p.focus
+		radius = min(m.theme.FormRadius, 10)
 		switch {
 		case !s.enabled(id):
-			bg, ink = p.wash, p.secondary
+			ink = p.secondary
 		case s.Phase == "repair":
 			name = "repair"
 		case s.CleanupPending:
 			name = "retry"
 		case s.Phase == "starting" || s.Phase == "waiting_network":
-			name, bg, ink = "cancel", p.paper.mix(p.accent, .11), p.focus
+			name = "cancel"
 		case s.Phase != "stopped":
-			bg, ink = p.paper.mix(p.danger, .10), p.danger
+			ink = p.danger
 		}
-		if s.enabled(id) && (state.hover || state.pressed) {
-			amount := .07
-			if state.pressed {
-				amount = .14
-			}
-			if bg == p.accent {
-				bg = bg.mix(0, amount)
-			} else {
-				bg = bg.mix(ink, amount)
-			}
-		}
-		ink = ink.readable(bg, 4.5)
-		icon = ink
 	case openApp:
 		if state.hover || state.pressed {
-			icon, ink = p.focus, p.focus
+			ink = p.focus
 		}
 	case quitApp:
-		name, ink = "exit", p.secondary
+		name = "exit"
 		if state.hover || state.pressed {
-			icon, ink = p.danger, p.danger
+			ink = p.danger
 		}
 	}
-	if id != primary && (state.hover || state.pressed) {
-		bg = p.paper.mix(p.focus, .07)
-		if id == quitApp {
-			bg = p.paper.mix(p.danger, .09)
+	if !s.enabled(id) {
+		bg = p.wash
+	} else if id == primary && state.pressed && s.Phase == "stopped" && !s.CleanupPending {
+		bg, ink = p.accent, p.onAccent
+	} else if id == primary || state.hover || state.pressed {
+		tint := .08
+		if id == primary && state.hover {
+			tint = .14
 		}
 		if state.pressed {
-			bg = bg.mix(ink, .07)
+			tint += .08
 		}
-		ink = ink.readable(bg, 4.5)
+		bg = p.paper.mix(ink, tint)
 	}
 	if state.focus {
 		c.round(0, 0, w, h, radius, p.focus)
 		c.round(2, 2, w-4, h-4, max(radius-2, 0), p.paper)
 		c.round(3, 3, w-6, h-6, max(radius-3, 0), bg)
+	} else if id == primary && s.enabled(id) && !state.pressed {
+		c.round(0, 0, w, h, radius, bg.mix(ink, .12))
+		c.roundRect(c.pixels.Rect.Inset(1), max(0, radius*c.scale-1), bg)
 	} else if bg != p.paper {
 		c.round(0, 0, w, h, radius, bg)
 	}
+	ink = ink.readable(bg, 4.5)
 	label := s.caption(id)
 	f := m.font(13, 450, false)
 	size, gap := 16, 7
 	switch id {
 	case primary:
-		f, size, gap = m.font(14, 600, false), 17, 8
+		f, size, gap = m.font(14, 600, false), 18, 8
 	case quitApp:
 		label = s.text("停止并退出", "Stop and quit")
 		if s.Phase == "repair" || (s.Phase == "stopped" && !s.CleanupPending) {
@@ -139,83 +157,82 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 	}
 	width := c.text(label, f, ink, 0, 0, 0, 0)
 	x := max(6, (w-width-size-gap)/2)
-	c.icon(x, (h-size)/2, size, name, icon)
+	c.icon(x, (h-size)/2, size, name, ink)
 	x += size + gap
 	c.text(label, f, ink, x, 0, w-x-5, h)
 }
 
 func (m *menuFace) drawHeading(c *canvas) {
 	s, p, w := m.status, m.palette, m.layout.rows[heading].w()
-	c.brand(2, 2, 30)
-	name := fontKey{menuLatin, 17, 600}
+	const pad = 5
+	c.brand(3, 2, 25)
+	name := fontKey{menuLatin, 16, 600}
 	if m.theme.FontFamily == "serif" {
 		name.name = "Georgia"
 	}
-	c.text("HypoMux", name, p.ink, 41, 0, 122, 34)
+	c.text("HypoMux", name, p.ink, 36, 0, 116, 28)
 
 	chip := s.phaseLabel()
 	f := m.font(12, 600, false)
 	tone := p.status(s)
-	bg := p.paper.mix(tone, .095)
+	bg := p.paper.mix(tone, .075)
 	color := tone.readable(bg, 4.5)
-	size := c.text(chip, f, color, 0, 0, 0, 0) + 34
-	x := w - 2 - size
-	c.round(x, 5, size, 24, 12, bg)
-	c.round(x+10, 14, 6, 6, 3, tone)
-	c.text(chip, f, color, x+22, 5, size-28, 24)
+	size := c.text(chip, f, color, 0, 0, 0, 0) + 30
+	x := w - 3 - size
+	c.round(x, 3, size, 22, 11, bg)
+	c.round(x+9, 11, 6, 6, 3, tone)
+	c.text(chip, f, color, x+20, 3, size-26, 22)
 
-	radius := min(m.theme.Radius, 14)
+	// Keep the divider one physical pixel even at fractional display scales.
+	y := c.px(trayHeader)
+	c.roundRect(image.Rect(c.px(pad), y, c.px(w-pad), y+1), 0, p.line)
 	if s.Phase == "repair" {
-		c.round(0, 46, w, 38, radius, p.paper.mix(p.warning, .085))
-		c.icon(12, 57, 16, "repair", p.warning)
-		c.text(s.text("请先修复配置文件，再启动聚合。", "Repair the configuration before starting."), m.font(13, 450, false), p.ink, 36, 46, w-44, 38)
+		c.icon(pad, trayHeader+19, 18, "repair", p.warning)
+		c.text(s.text("请先修复配置文件，再启动聚合。", "Repair the configuration before starting."), m.font(13, 450, false), p.ink, pad+26, trayHeader, w-2*pad-26, 56)
 		return
 	}
-	height := 62
-	if s.live() {
-		height += 90
-	}
-	c.round(0, 46, w, height, radius, p.wash)
-	c.round(w/2, 59, 1, height-26, 0, p.line.mix(p.secondary, .065))
+
 	mode := s.modeLabel()
 	if s.Mode == "tun" {
 		mode = s.text("虚拟网卡 TUN", "Virtual NIC · TUN")
 	}
-	info := func(x int, icon, label, value string, tone rgb) {
-		c.icon(x, 57, 15, icon, tone)
-		c.text(label, m.font(12, 450, false), p.secondary, x+20, 55, w/2-42, 19)
-		f := m.font(14, 600, false)
-		if c.text(value, f, p.ink, 0, 0, 0, 0) > w/2-25 {
-			f.size--
-		}
-		c.text(value, f, p.ink, x, 76, w/2-22, 23)
+	info := func(y int, icon, label, value string, tone rgb) {
+		c.icon(pad, y-8, 16, icon, tone)
+		c.text(label, m.font(13, 450, false), p.secondary, pad+24, y-12, 92, 24)
+		f := m.font(13, 600, false)
+		width := c.text(value, f, p.ink, 0, 0, 0, 0)
+		c.text(value, f, p.ink, w-pad-width, y-12, width+2, 24)
 	}
-	info(15, "mode", s.text("聚合模式", "Mode"), mode, p.download)
-	info(w/2+15, "strategy", s.text("调度策略", "Strategy"), s.strategyLabel(), p.upload)
-	if !s.live() {
-		return
+	info(trayHeader+22, "mode", s.text("聚合模式", "Mode"), mode, p.download)
+	info(trayHeader+53, "strategy", s.text("调度策略", "Strategy"), s.strategyLabel(), p.upload)
+	if s.live() {
+		m.drawRates(c, trayHeader+trayInfoHeight, w)
 	}
-	c.round(15, 108, w-30, 1, 0, p.line.mix(p.secondary, .065))
+}
+
+func (m *menuFace) drawRates(c *canvas, top, w int) {
+	s, p := m.status, m.palette
+	c.round(0, top, w, trayRatesHeight-12, min(m.theme.Radius, 10), p.wash)
 	for i, down := range []bool{true, false} {
-		left := 15 + i*w/2
+		left := 12 + i*w/2
 		tone, label, icon, bps := p.download, s.text("下载", "Download"), "down", s.Download
 		if !down {
 			tone, label, icon, bps = p.upload, s.text("上传", "Upload"), "up", s.Upload
 		}
-		c.icon(left, 120, 15, icon, tone)
-		c.text(label, m.font(12, 450, false), p.secondary, left+20, 118, 100, 19)
+		c.icon(left, top+9, 15, icon, tone)
+		c.text(label, m.font(12, 450, false), p.secondary, left+20, top+7, 100, 19)
 		num, unit := rate(bps)
 		number, suffix := m.font(21, 600, true), fontKey{menuLatin, 12, 450}
-		width, available := c.text(num, number, p.ink, 0, 0, 0, 0), w/2-30
+		width, available := c.text(num, number, p.ink, 0, 0, 0, 0), w/2-24
 		units := c.text(unit, suffix, p.secondary, 0, 0, 0, 0)
 		for width+units+5 > available && number.size > 16 {
 			number.size--
 			width = c.text(num, number, p.ink, 0, 0, 0, 0)
 		}
 		width = min(width, available-units-5)
-		c.text(num, number, p.ink, left, 136, width+2, 28)
-		c.text(unit, suffix, p.secondary, left+width+5, 143, units+3, 20)
-		m.trace(c, left, 167, available, 20, down, tone)
+		c.text(num, number, p.ink, left, top+24, width+2, 28)
+		c.text(unit, suffix, p.secondary, left+width+5, top+31, units+3, 20)
+		m.trace(c, left, top+55, available, 20, down, tone)
 	}
 }
 

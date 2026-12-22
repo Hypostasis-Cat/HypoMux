@@ -9,6 +9,7 @@ import (
 	"math"
 	"unsafe"
 
+	xdraw "golang.org/x/image/draw"
 	"golang.org/x/image/font"
 	"golang.org/x/image/vector"
 	"golang.org/x/sys/windows"
@@ -25,7 +26,6 @@ var (
 	setBackgroundMode = gdi.NewProc("SetBkMode")
 	setTextColor      = gdi.NewProc("SetTextColor")
 	drawText          = user32.NewProc("DrawTextW")
-	bitBlt            = gdi.NewProc("BitBlt")
 	flushGDI          = gdi.NewProc("GdiFlush")
 )
 
@@ -43,9 +43,8 @@ type fontKey struct {
 	size, weight int
 }
 
-// A single top-down, opaque DIB per owner-draw operation. The native GDI
-// text and antialiased vector paths share these pixels. Never keep a DC,
-// bitmap or selected font alive between menu openings.
+// A top-down DIB in premultiplied BGRA. The popup retains its composed
+// frame only while open. Temporary row canvases also support GDI text.
 type canvas struct {
 	dc, bitmap, original uintptr
 	pixels               *image.RGBA // Windows DIBs use B,G,R,A byte order.
@@ -93,11 +92,6 @@ func (c *canvas) close() {
 	}
 }
 
-func (c *canvas) blit(dc uintptr, x, y int) bool {
-	ok, _, _ := bitBlt.Call(dc, uintptr(x), uintptr(y), uintptr(c.pixels.Rect.Dx()), uintptr(c.pixels.Rect.Dy()), c.dc, 0, 0, 0x00cc0020)
-	return ok != 0
-}
-
 func (v rgb) brush() *image.Uniform {
 	return image.NewUniform(color.RGBA{R: byte(v), G: byte(v >> 8), B: byte(v >> 16), A: 255})
 }
@@ -110,6 +104,27 @@ func (c *canvas) px(x int) int { return int(math.Round(float64(x) * c.scale)) }
 
 func (c *canvas) fill(v rgb) {
 	draw.Draw(c.pixels, c.pixels.Rect, v.brush(), image.Point{}, draw.Src)
+}
+
+// Shadow opacity follows the distance to a rounded rectangle. Paint once
+// per open, skipping the opaque center. Both falloffs reach zero inside
+// the gutter, so the outermost pixels stay transparent to mouse input.
+func (c *canvas) shadow(card image.Rectangle, radius float64) {
+	cx, cy := float64(card.Min.X+card.Max.X)/2, float64(card.Min.Y+card.Max.Y)/2
+	rx, ry := float64(card.Dx())/2-radius, float64(card.Dy())/2-radius
+	inner := card.Inset(int(math.Ceil(radius)) + 1)
+	for y := 0; y < c.pixels.Rect.Dy(); y++ {
+		dy := max(0, math.Abs(float64(y)+.5-cy-2*c.scale)-ry)
+		for x := 0; x < c.pixels.Rect.Dx(); x++ {
+			if x == inner.Min.X && y >= inner.Min.Y && y < inner.Max.Y {
+				x = inner.Max.X
+			}
+			dx := max(0, math.Abs(float64(x)+.5-cx)-rx)
+			d := max(0, (math.Sqrt(dx*dx+dy*dy)-radius)/c.scale+2)
+			ambient, contact := max(0, 1-d/12), max(0, 1-d/4)
+			c.pixels.Pix[c.pixels.PixOffset(x, y)+3] = byte(math.Round(42*ambient*ambient + 10*contact*contact))
+		}
+	}
 }
 
 func (c *canvas) round(x, y, w, h int, radius float64, v rgb) {
@@ -171,15 +186,29 @@ func (p pen) line(coords ...float64) {
 }
 
 func (p pen) arc(x, y, r, from, to float64) {
-	at := func(angle float64) (float64, float64) {
+	// A single outline avoids stacking round line caps on every pixel of
+	// the small power and slider icons. Only the two open ends need caps.
+	const steps = 40
+	point := func(i int, offset float64) (float32, float32) {
+		angle := from + (to-from)*float64(i)/steps
 		s, c := math.Sincos(angle * math.Pi / 180)
-		return x + c*r, y + s*r
+		radius := r*p.scale + offset
+		return float32(x*p.scale + c*radius), float32(y*p.scale + s*radius)
 	}
-	u, v := at(from)
-	for i := 1; i <= 28; i++ {
-		a, b := at(from + (to-from)*float64(i)/28)
-		p.line(u, v, a, b)
-		u, v = a, b
+	p.z.MoveTo(point(0, p.width/2))
+	for i := 1; i <= steps; i++ {
+		p.z.LineTo(point(i, p.width/2))
+	}
+	for i := steps; i >= 0; i-- {
+		p.z.LineTo(point(i, -p.width/2))
+	}
+	p.z.ClosePath()
+	if to-from < 360 {
+		for _, angle := range []float64{from, to} {
+			s, c := math.Sincos(angle * math.Pi / 180)
+			u, v := x+c*r, y+s*r
+			p.line(u, v, u, v)
+		}
 	}
 }
 
@@ -188,8 +217,12 @@ func (c *canvas) icon(x, y, size int, name string, v rgb) {
 	if r.Empty() {
 		return
 	}
-	c.raster.Reset(r.Dx(), r.Dy())
-	unit := float64(min(r.Dx(), r.Dy())) / 24
+	// Resolve tiny stroke joins at a higher resolution before compositing.
+	// Only the icons are downsampled. Text stays on its native pixel grid.
+	const samples = 3
+	glyph := image.NewRGBA(image.Rect(0, 0, r.Dx()*samples, r.Dy()*samples))
+	c.raster.Reset(glyph.Rect.Dx(), glyph.Rect.Dy())
+	unit := float64(min(glyph.Rect.Dx(), glyph.Rect.Dy())) / 24
 	p := pen{&c.raster, unit, 2 * unit}
 	switch name {
 	case "power":
@@ -234,7 +267,8 @@ func (c *canvas) icon(x, y, size int, name string, v rgb) {
 		p.line(12, 7, 12, 12)
 		p.line(12, 16, 12, 16)
 	}
-	c.raster.Draw(c.pixels, r, v.brush(), image.Point{})
+	c.raster.Draw(glyph, glyph.Rect, v.brush(), image.Point{})
+	xdraw.CatmullRom.Scale(c.pixels, r, glyph, glyph.Rect, draw.Over, nil)
 }
 
 // DrawText performs CJK shaping and font fallback. Return logical width to

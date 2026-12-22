@@ -24,7 +24,8 @@ func TestTrayEmbeddedAssets(t *testing.T) {
 		face := menuFace{status: s, theme: defaultAppearance()}
 		for _, dpi := range []int{96, 120, 144, 168, 192} {
 			c := &canvas{scale: float64(dpi) / 96}
-			width := layout(s, face.theme, dpi, box{0, 0, 1920, 1080}).rows[heading].w()
+			l := layout(s, face.theme, dpi, box{0, 0, 1920, 1080})
+			width := l.rows[heading].w()
 			check := func(text string, key fontKey, limit int) {
 				t.Helper()
 				actual, ok := c.menuText(text, key, 0, 0, 0, 0, 0)
@@ -32,16 +33,20 @@ func TestTrayEmbeddedAssets(t *testing.T) {
 					t.Fatalf("%q at %d DPI: available=%t width=%d limit=%d", text, dpi, ok, actual, limit)
 				}
 			}
-			check("HypoMux", fontKey{menuLatin, 17, 600}, 122)
+			check("HypoMux", fontKey{menuLatin, 16, 600}, 116)
 			check("128.6", face.font(21, 600, true), 80)
 			for _, phase := range []string{"repair", "stopped", "running", "degraded", "starting", "stopping", "waiting_network", "failed", "unknown"} {
 				s.Phase = phase
-				check(s.phaseLabel(), face.font(12, 600, false), width-169)
+				// Leave room for the title and the status dot plus padding.
+				check(s.phaseLabel(), face.font(12, 600, false), width-36-116-33)
 				check(s.caption(primary), face.font(14, 600, false), width-48)
 			}
+			check(s.caption(openApp), face.font(13, 450, false), l.rows[openApp].w()-35)
+			check(s.text("停止并退出", "Stop and quit"), face.font(13, 450, false), l.rows[quitApp].w()-35)
+			check(s.text("虚拟网卡 TUN", "Virtual NIC · TUN"), face.font(13, 600, false), width-138)
 			for _, strategy := range []string{"weighted", "adaptive-throughput", "latency-first", "round-robin", "unknown"} {
 				s.Strategy = strategy
-				check(s.strategyLabel(), face.font(13, 600, false), width/2-22)
+				check(s.strategyLabel(), face.font(13, 600, false), width-138)
 			}
 			for _, label := range []string{"聚合模式", "调度策略", "下载", "上传", "打开主界面", "停止并退出"} {
 				if !english {
@@ -51,6 +56,35 @@ func TestTrayEmbeddedAssets(t *testing.T) {
 			for _, f := range c.faces {
 				f.Close()
 			}
+		}
+	}
+}
+
+func checkFrame(t *testing.T, c *canvas, l menuLayout) {
+	t.Helper()
+	img := c.pixels
+	g := l.px(trayGutter)
+	card := img.Rect.Inset(g)
+	mid := card.Dx()/2 + g
+	if img.RGBAAt(mid, 0).A != 0 || img.RGBAAt(mid, g-1).A == 0 || img.RGBAAt(mid, g).A != 255 {
+		t.Fatal("missing shadow, clipped gutter or translucent card border")
+	}
+	// Reject binary clipping even when the shadow itself has partial alpha.
+	for _, corner := range []struct{ x, y, sx, sy int }{
+		{card.Min.X, card.Min.Y, 1, 1}, {card.Max.X - 1, card.Min.Y, -1, 1},
+		{card.Min.X, card.Max.Y - 1, 1, -1}, {card.Max.X - 1, card.Max.Y - 1, -1, -1},
+	} {
+		partial := 0
+		for dx := range l.px(14) {
+			for dy := range l.px(14) {
+				v := img.RGBAAt(corner.x+dx*corner.sx, corner.y+dy*corner.sy)
+				if v.A > 64 && v.A < 248 {
+					partial++
+				}
+			}
+		}
+		if partial < 4 {
+			t.Fatalf("aliased corner at %d,%d: %d partially covered pixels", corner.x, corner.y, partial)
 		}
 	}
 }
@@ -82,14 +116,22 @@ func TestNativeTrayRendering(t *testing.T) {
 		focus, hover itemID
 	}{
 		{"idle", pref, Status{Phase: "stopped", Mode: "proxy", SystemProxyTakeover: true}, 96, 0, 0},
+		{"tun", pref, Status{Phase: "stopped", Mode: "tun"}, 96, 0, 0},
+		{"tun-hidpi", pref, Status{Phase: "stopped", Mode: "tun"}, 192, 0, 0},
+		{"tun-dark", dark, Status{Phase: "stopped", Mode: "tun"}, 96, 0, 0},
+		{"tun-hover", pref, Status{Phase: "stopped", Mode: "tun"}, 120, 0, primary},
 		{"purple", purple, Status{Phase: "stopped", Mode: "tun"}, 96, 0, 0},
 		{"purple-hidpi", purple, Status{Phase: "stopped", Mode: "tun"}, 192, 0, 0},
 		{"purple-live", purple, live, 120, 0, 0},
 		{"running", pref, live, 96, 0, 0},
 		{"dark", dark, live, 120, 0, 0},
+		{"dark-hidpi", dark, live, 192, 0, 0},
 		{"english", custom, en, 144, openApp, 0},
 		{"waiting", pref, Status{Phase: "waiting_network", Mode: "proxy", English: true, Strategy: "weighted"}, 96, 0, openApp},
 		{"repair", dark, Status{Phase: "repair"}, 144, 0, quitApp},
+		{"repair-en", pref, Status{Phase: "repair", English: true}, 96, 0, 0},
+		{"degraded", pref, Status{Phase: "degraded", Mode: "tun", Strategy: "weighted"}, 168, 0, quitApp},
+		{"stopping", dark, Status{Phase: "stopping", Mode: "tun"}, 96, quitApp, 0},
 		{"recovery", pref, Status{Phase: "failed", Mode: "tun", CleanupPending: true, English: true}, 120, primary, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -103,41 +145,23 @@ func TestNativeTrayRendering(t *testing.T) {
 			}
 			defer c.close()
 			face.paintFrame(c)
-			for id := range l.rows {
-				r := l.bounds(itemID(id))
-				if r.h() == 0 {
-					continue
-				}
-				row := newCanvas(r.w(), r.h(), l.scale)
-				if row == nil {
-					t.Fatal("cannot allocate menu item")
-				}
-				face.paint(row, itemID(id), itemState{focus: tc.focus == itemID(id), hover: tc.hover == itemID(id)})
-				copied := row.blit(c.dc, r.left, r.top)
-				flushGDI.Call()
-				row.close()
-				if !copied {
-					t.Fatalf("copying row %d failed", id)
+			for i := range l.rows {
+				id := itemID(i)
+				if !face.paintRow(c, id, itemState{focus: tc.focus == id, hover: tc.hover == id}) {
+					t.Fatalf("painting row %d failed", id)
 				}
 			}
 			img := image.NewRGBA(c.pixels.Rect)
+			checkFrame(t, c, l)
 			var ink int
-			clip := face.windowRegion()
-			if clip != 0 {
-				defer deleteObject.Call(clip)
-			}
-			inside := gdi.NewProc("PtInRegion")
-			radius := l.px(face.cornerRadius()) + 1
 			for y := 0; y < img.Rect.Dy(); y++ {
 				for x := 0; x < img.Rect.Dx(); x++ {
-					if clip != 0 && min(x, img.Rect.Dx()-1-x) < radius && min(y, img.Rect.Dy()-1-y) < radius {
-						if hit, _, _ := inside.Call(clip, uintptr(x), uintptr(y)); hit == 0 {
-							continue
-						}
-					}
 					v := c.pixels.RGBAAt(x, y)
-					img.SetRGBA(x, y, color.RGBA{R: v.B, G: v.G, B: v.R, A: 255})
-					if rgb(v.R)|rgb(v.G)<<8|rgb(v.B)<<16 != face.palette.paper {
+					if v.R > v.A || v.G > v.A || v.B > v.A {
+						t.Fatalf("non-premultiplied pixel at %d,%d: %+v", x, y, v)
+					}
+					img.SetRGBA(x, y, color.RGBA{R: v.B, G: v.G, B: v.R, A: v.A})
+					if v.A == 255 && rgb(v.R)|rgb(v.G)<<8|rgb(v.B)<<16 != face.palette.paper {
 						ink++
 					}
 				}

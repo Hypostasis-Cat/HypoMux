@@ -4,6 +4,7 @@ package tray
 
 import (
 	"context"
+	"image/color"
 	"runtime"
 	"sync/atomic"
 	"testing"
@@ -144,7 +145,7 @@ func TestHiddenTrayControls(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer user32.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(class.Class)), instance)
-	window, _, err := createWindow.Call(0x8000080, uintptr(unsafe.Pointer(class.Class)), 0, 0x82000000, 0, 0, 0, 0, 0, 0, instance, 0)
+	window, _, err := createWindow.Call(trayExStyle|0x8000000, uintptr(unsafe.Pointer(class.Class)), 0, 0x82000000, 0, 0, 0, 0, 0, 0, instance, 0)
 	if window == 0 {
 		t.Fatal(err)
 	}
@@ -152,6 +153,7 @@ func TestHiddenTrayControls(t *testing.T) {
 	windowHandlers.Store(window, windowHandler(proc))
 	defer windowHandlers.Delete(window)
 	p.window = window
+	defer p.hide()
 	work := box{0, 0, 1920, 1080}
 	send := user32.NewProc("SendMessageW")
 	prepare := func(s Status) {
@@ -204,32 +206,21 @@ func TestHiddenTrayControls(t *testing.T) {
 	}
 	idle := Status{Phase: "stopped", Mode: "proxy"}
 	prepare(idle)
-	checkCorners := func(rounded bool) {
-		t.Helper()
-		probe, _, _ := gdi.NewProc("CreateRectRgn").Call(0, 0, 1, 1)
-		if probe == 0 {
-			t.Fatal("could not allocate region probe")
-		}
-		defer deleteObject.Call(probe)
-		kind, _, _ := user32.NewProc("GetWindowRgn").Call(window, probe)
-		if !rounded {
-			if kind != 0 {
-				t.Fatal("square theme retained a previous region")
-			}
-			return
-		}
-		corner, _, _ := gdi.NewProc("PtInRegion").Call(probe, 0, 0)
-		center, _, _ := gdi.NewProc("PtInRegion").Call(probe, 50, 50)
-		if kind == 0 || corner != 0 || center == 0 {
-			t.Fatal("popup has no usable rounded clip")
-		}
+	checkFrame(t, p.frame, p.layout)
+	shadow := p.layout.px(trayGutter) - 1
+	send.Call(window, wmLeftDown, 0, uintptr(shadow|80<<16))
+	if p.visible || p.frame != nil {
+		t.Fatal("shadow click left the popup or its bitmap alive")
 	}
-	checkCorners(true)
-	p.theme.Radius = 0
-	p.setCorners()
-	checkCorners(false)
 	prepare(idle)
-	checkCorners(true)
+	p.theme.Radius = 0
+	p.paintFrame(p.frame)
+	g := p.layout.px(trayGutter)
+	if p.frame.pixels.RGBAAt(g, g).A != 255 {
+		t.Fatal("square theme retained a previous rounded corner")
+	}
+	prepare(idle)
+	checkFrame(t, p.frame, p.layout)
 	children := p.children
 	c := newCanvas(512, 512, 1.25)
 	if c == nil {
@@ -238,7 +229,9 @@ func TestHiddenTrayControls(t *testing.T) {
 	defer c.close()
 	render := func() {
 		t.Helper()
-		p.drawBackground(c.dc)
+		if !p.redraw(heading, itemCount) {
+			t.Fatal("UpdateLayeredWindow failed")
+		}
 		for i, h := range children {
 			before := drawn[i]
 			send.Call(h, 0x0318, c.dc, 0x0c) // WM_PRINTCLIENT, PRF_CLIENT | PRF_ERASEBKGND
@@ -249,6 +242,27 @@ func TestHiddenTrayControls(t *testing.T) {
 		}
 	}
 	render()
+	// The native button is the input target even though all visible pixels
+	// come from the parent layer. Exercise press and release without clicking.
+	button := p.layout.bounds(primary)
+	sample := func() color.RGBA {
+		t.Helper()
+		if p.frame == nil {
+			t.Fatal("button repaint lost the surface")
+		}
+		return p.frame.pixels.RGBAAt(button.left+20, (button.top+button.bottom)/2)
+	}
+	startColor := sample()
+	send.Call(children[primary], 0xf3, 1, 0) // BM_SETSTATE
+	send.Call(children[primary], 0x0318, c.dc, 0x0c)
+	if p.pressed != primary || sample() == startColor {
+		t.Fatal("native press did not change the composed button")
+	}
+	send.Call(children[primary], 0xf3, 0, 0)
+	send.Call(children[primary], 0x0318, c.dc, 0x0c)
+	if p.pressed != heading || sample() != startColor {
+		t.Fatal("button remained pressed after release")
+	}
 	gdiObjects := func() uintptr {
 		n, _, _ := user32.NewProc("GetGuiResources").Call(^uintptr(0), 0)
 		return n

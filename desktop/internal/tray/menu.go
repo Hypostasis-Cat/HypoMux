@@ -114,10 +114,18 @@ func (l menuLayout) bounds(id itemID) box {
 	return box{l.px(r.left), l.px(r.top), l.px(r.right), l.px(r.bottom)}
 }
 
+const (
+	trayGutter      = 12 // transparent space for the shadow, outside the card
+	trayTop         = 12
+	trayHeader      = 40
+	trayInfoHeight  = 76
+	trayRatesHeight = 96
+)
+
 func layout(s Status, pref appearance, dpi int, work box) menuLayout {
-	width := 320
+	width := 304
 	if s.English {
-		width = 356
+		width = 344
 	}
 	row := 40
 	switch pref.Density {
@@ -127,24 +135,26 @@ func layout(s Status, pref appearance, dpi int, work box) menuLayout {
 		row = 46
 	}
 	// Inset every child so the parent can paint an uninterrupted frame.
-	const inset = 14
-	head := 132
+	width += 2 * trayGutter
+	const inset = trayGutter + 14
+	const top = trayGutter + trayTop
+	head := top + trayHeader + trayInfoHeight
 	if s.live() {
-		head += 90
+		head += trayRatesHeight
 	} else if s.Phase == "repair" {
-		head = 108
+		head = top + trayHeader + 56
 	}
 	l := menuLayout{width: width}
-	l.rows[heading] = box{inset, 12, width - inset, head}
+	l.rows[heading] = box{inset, top, width - inset, head}
 	l.rows[primary] = box{inset, head, width - inset, head + row}
-	y := head + row + 8
-	bottom := y + row - 2
+	y := head + row + 6
+	bottom := y + row - 4
 	l.rows[quitApp] = box{inset, y, width - inset, bottom}
 	if s.enabled(openApp) {
 		l.rows[openApp] = box{inset, y, width/2 - 6, bottom}
 		l.rows[quitApp].left = width/2 + 6
 	}
-	l.height = bottom + 10
+	l.height = bottom + 8 + trayGutter
 	l.scale = min(float64(dpi)/96, float64(work.w()-12)/float64(width), float64(work.h()-12)/float64(l.height))
 	return l
 }
@@ -159,7 +169,7 @@ func (l menuLayout) position(work box, x, y int) box {
 	} else {
 		y += gap
 	}
-	x = max(work.left+6, min(x-w+l.px(22), work.right-w-6))
+	x = max(work.left+6, min(x-w+l.px(22+trayGutter), work.right-w-6))
 	y = max(work.top+6, min(y, work.bottom-h-6))
 	return box{x, y, x + w, y + h}
 }
