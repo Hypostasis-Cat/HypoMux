@@ -14,7 +14,9 @@ func unsupportedAppearance() platform.NativeAppearanceResult {
 
 func systemDark() bool { return false }
 
-func setNativeMaterial(_ unsafe.Pointer, _ string) platform.NativeAppearanceResult {
+func supportsBackdrop() bool { return false }
+
+func (d *DesktopHost) applyMaterial(_ string, _ int) platform.NativeAppearanceResult {
 	return unsupportedAppearance()
 }
 

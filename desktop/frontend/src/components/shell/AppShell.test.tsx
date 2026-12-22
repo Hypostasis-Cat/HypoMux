@@ -3,9 +3,6 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
-import { SurfaceProvider } from "../ui/Surfaces";
-import { defaultAppearance } from "../../theme/appearance.presets";
-import { surfaceVariants, type SurfaceStyle } from "../../theme/appearance.types";
 import { usePageActive } from "./PageActivity";
 import type { AppPage } from "./CompactNavigation";
 
@@ -31,12 +28,10 @@ function DraftPage({ page }: { page: AppPage }) {
   </div>;
 }
 
-it("changes the HeroUI surface for the whole window without remounting the focused page", () => {
-  const shell = (workspaceSurface: SurfaceStyle) => (
-    <SurfaceProvider settings={{ ...defaultAppearance, workspaceSurface }}>
-      <AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false}
-        wallpaper={<div data-testid="wallpaper" />} renderPage={item => <DraftPage page={item} />} />
-    </SurfaceProvider>
+it("keeps the caption, rail and focused page in the same HeroUI surface when its wallpaper changes", () => {
+  const shell = (image: string) => (
+    <AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false}
+      wallpaper={<div data-testid="wallpaper" data-image={image} />} renderPage={item => <DraftPage page={item} />} />
   );
   const { container, rerender } = render(shell("default"));
   const windowSurface = container.querySelector(".app-shell")!;
@@ -44,10 +39,10 @@ it("changes the HeroUI surface for the whole window without remounting the focus
   fireEvent.change(draft, { target: { value: "unfinished.exe" } });
   draft.focus();
   screen.getByTestId("routing").scrollTop = 128;
-  for (const variant of [...surfaceVariants, "default"] as const) {
-    rerender(shell(variant));
+  for (const image of ["local", "builtin", "default"]) {
+    rerender(shell(image));
     expect(container.querySelector(".app-shell")).toBe(windowSurface);
-    expect(windowSurface.classList.contains("surface--" + variant)).toBe(true);
+    expect(screen.getByTestId("wallpaper").dataset.image).toBe(image);
     for (const selector of [".sidebar-toggle", ".sidebar", "#page-content", "[data-testid=wallpaper]"]) {
       expect(container.querySelector(selector)?.closest("[data-slot=surface]")).toBe(windowSurface);
     }

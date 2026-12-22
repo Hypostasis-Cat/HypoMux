@@ -1,11 +1,6 @@
-import type { ComponentProps } from "react";
-import type { AlertDialog, Card, Modal, Surface } from "@heroui/react";
-
-// Settings must be supported by both consumers, including confirmation dialogs.
-export type SurfaceStyle = NonNullable<ComponentProps<typeof Surface>["variant"] & ComponentProps<typeof Card>["variant"]>;
-export type BackdropStyle = NonNullable<ComponentProps<typeof Modal.Backdrop>["variant"] & ComponentProps<typeof AlertDialog.Backdrop>["variant"]>;
-export const surfaceVariants = ["default", "secondary", "tertiary", "transparent"] as const satisfies readonly SurfaceStyle[];
-export const backdropVariants = ["opaque", "blur", "transparent"] as const satisfies readonly BackdropStyle[];
+export const interfaceStyles = ["default", "mica", "acrylic", "glass"] as const;
+export type InterfaceStyle = typeof interfaceStyles[number];
+export type WindowMaterial = "solid" | "mica" | "acrylic";
 export type AppearanceMode = "system" | "light" | "dark";
 export type ResolvedAppearance = "light" | "dark";
 export type AccentPreset =
@@ -30,14 +25,15 @@ export type AppearanceSettings = {
   fontFamily: InterfaceFont;
   formRadius: number;
   cardGlow: boolean;
-  cardSurface: SurfaceStyle;
-  workspaceSurface: SurfaceStyle;
-  dialogBackdrop: BackdropStyle;
+  interfaceStyle: InterfaceStyle;
+  glassTransparency: number;
+  acrylicBlur: number;
+  glassBlur: number;
   fieldOutline: boolean;
   monospaceNumbers: boolean;
   chartFill: number;
   backgroundSource: BackgroundSource;
-  builtinBackground: "soft-dots" | "soft-bloom";
+  builtinBackground: "dawn" | "soft-dots" | "soft-bloom";
   localBackgroundUrl?: string;
   solidBackground: string;
   gradientBackground: string;
@@ -61,5 +57,6 @@ export interface AppearancePersistence {
 export type NativeAppearanceResult = {
   applied: boolean;
   fallback: boolean;
+  fixedBlur?: boolean;
   reason?: string;
 };

@@ -27,11 +27,18 @@ HypoMux 的 Windows 桌面客户端使用 Wails v3、React、TypeScript、Vite �
 
 ## 外观与材质
 
-标题栏、侧栏和内容区共用一个窗口背景。默认浅色使用纯白，深色使用纯黑窗口和炭灰卡片。想要银灰与青色的速率曲线，可以在「设置 → 外观 → 主题」选择「石墨」，再切到深色。其余内置主题有晴空、紫藤、青竹、赤陶和山茶，切换主题会保留明暗偏好、材质和背景。
+新配置默认使用白色不透明背景，升级时保留已保存的外观。在「设置 → 外观」切换界面风格，标题栏、侧栏和内容区共用同一层背景。
 
-「设置 → 外观 → 材质」提供三种快速搭配。「简洁」使用默认底色，「突出卡片」改变窗口亮度以衬托卡片，「融入背景」让窗口内的背景透出来。也可以分别选择窗口和卡片底色。浅色模式下可选默认、稍暗、更暗、透明，深色模式下对应默认、稍亮、更亮、透明。
+| 界面风格 | 背景来自哪里 |
+| --- | --- |
+| 不透明 | 使用实色卡片，窗口内可以选背景或本地图片。 |
+| 云母 | Windows 根据桌面壁纸取色。优先使用取色更明显的 [Mica Alt](https://learn.microsoft.com/zh-cn/windows/apps/design/style/mica)，窗口失去焦点时颜色会变淡。 |
+| 亚克力 | 显示窗口后方的内容。模糊程度设为 0 px 时使用 Windows 自带的亚克力，1–96 px 时可额外模糊背景。如果系统只支持标准亚克力，界面会提示模糊程度由系统控制。 |
+| 高斯模糊 | 模糊应用内的背景，可调范围为 1–48 px。选择「晨曦」或本地图片可观察透色效果。 |
 
-点击「预览弹窗」可对比遮暗、模糊或透明。更改会自动保存，可以撤销和重做。「恢复材质」仅重置窗口、卡片和弹窗。表单描边、悬停光效和完整、减少、关闭三档动效均位于「布局与动效」。系统开启减少动态效果时会暂停位移、回弹与悬停光效，保留原有偏好。
+后三种风格共用一个透明度滑块，初始值为 80%。调到 0% 时底色完全遮住背景，100% 时透色最强。亚克力和应用内高斯模糊分别记住模糊程度。Windows 11 22H2 及更高版本支持这两种原生材质。若系统不接受原生材质请求，应用会保留选择，显示提示并提供应用内背景。高对比度或减少透明度时，界面优先使用实色。
+
+「配色」提供晴空、紫藤、青竹、赤陶、山茶、石墨六套曲线颜色，也可以分别调节下载和上传颜色。更改自动保存，支持撤销、重做和全部重置。切换风格会保留已有配色与本地图片。
 
 ## 版本与更新
 
@@ -99,7 +106,7 @@ pnpm run build
 | `/?fixture=design` | 首页、网卡与实时流量示例 |
 | `/?fixture=design&adapters=10&engine=running` | 10 张模拟网卡，可连续切换、全选和展开详情。网卡数量支持 0–32 |
 | `/?fixture=design&adapters=0&engine=failed&cleanup=pending` | 恢复未完成。无可用网卡时仍能重试，成功后回到未启动 |
-| `/?fixture=design&page=settings&settingsCategory=appearance` | 主题、材质、背景、布局与动效 |
+| `/?fixture=design&page=settings&settingsCategory=appearance&style=glass` | 高斯模糊、背景、配色与动效。浏览器无法显示 Windows 原生材质 |
 | `/?fixture=design&adapters=2&tun=1&mode=dark&preset=graphite&engine=running` | 深色石墨主题，双网卡与模拟实时图表 |
 | `/?fixture=design&page=about&update=available` | 检查更新、阅读长日志、下载进度和校验。可将 `available` 换成 `current`、`empty`、`error`、`download-error` 或 `install-error`。仅模拟流程，不访问更新服务器或执行安装 |
 | `/?fixture=design&notification=toast` | HeroUI Toast 的顶部堆叠、悬停展开和状态更新 |
@@ -132,7 +139,7 @@ pnpm run build
 
 如需完全离线检查，先用 `node qa/desktop-interactions.mjs --build-fixture` 将测试版写入仓库的 `.cache/desktop-fixture/`，再运行 `node qa/desktop-interactions.mjs --offline`。测试版含模拟数据，与 Wails 发布目录隔离。修改前端后需要重新生成测试版。
 
-只检查外观可在生成测试版后运行 `node qa/desktop-interactions.mjs --appearance`。它离线检查 640 至 1440 像素窗口的侧栏、工具栏与表格对齐，以及六套主题、调色器、卡片实际底色、弹窗预览、深色图表和减少动态效果。完整回归还会检查旧配置升级、材质重载和模拟 TUN 启停。
+只检查外观可在生成测试版后运行 `node qa/desktop-interactions.mjs --appearance`。它离线检查 640 至 1440 像素窗口的侧栏、工具栏与表格对齐，以及六套配色、调色器、玻璃卡片、透明度、深色图表和减少动态效果。完整回归还会检查旧配置升级、材质重载和模拟 TUN 启停。
 
 加上 `--visual` 可将交互截图保存到仓库的 `.cache/desktop-ui/`，也可用 `HYPOMUX_QA_DIR` 指定输出目录。运行 Go 托盘测试前将 `HYPOMUX_TRAY_RENDER_DIR` 指向已有目录，可保存各主题和缩放比例的原生菜单渲染结果。
 

@@ -105,9 +105,9 @@ func main() {
 		Frameless:       true,
 		Hidden:          true,
 		InitialPosition: application.WindowCentered,
-		// HeroUI composites transparent surfaces over the in-app wallpaper.
-		// Keep both the HWND and WebView2 opaque between compositor frames.
-		BackgroundType:   application.BackgroundTypeSolid,
+		// WebView2's composition mode is fixed at creation. Keep the document
+		// opaque until the selected DWM backdrop has been applied.
+		BackgroundType:   wails.WindowBackgroundType(),
 		BackgroundColour: wails.WindowBackground(bootMode),
 		URL:              "/?boot=" + bootMode,
 		Windows: application.WindowsWindow{

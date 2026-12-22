@@ -23,10 +23,10 @@ function value(selector: string, property: string, from = rules) {
   return values[values.length - 1];
 }
 
-it("uses HeroUI surface defaults without custom material or card layers", () => {
+it("starts with an opaque white base without a custom wallpaper", () => {
   expect(defaultAppearance).toMatchObject({
     schemaVersion: 3, presetId: "aqua", mode: "light",
-    workspaceSurface: "default", cardSurface: "default", dialogBackdrop: "blur",
+    interfaceStyle: "default", backgroundSource: "system",
   });
   expect(value(".app-shell", "isolation")).toBe("isolate");
   expect(value(".page-viewport", "--test-background")).toBe("transparent");
@@ -52,7 +52,7 @@ it("fades the rail divider in below the caption without widening the rail", () =
   expect(value(".app-shell::after", "--test-background")).toMatch(/^linear-gradient\(transparent,\s*var\(--hairline\)/);
 });
 
-it("uses the same black canvas at boot, in the window and in the preview, with lighter cards", () => {
+it("uses the same black canvas at boot and in the default window, with lighter cards", () => {
   expect(value(':root[data-appearance="dark"]', "--palette-window")).toBe("#000");
   expect(value(':root[data-appearance="dark"]', "--palette-paper")).toBe("#121315");
   expect(value(':root[data-appearance="dark"] .launch-backdrop', "--test-background")).toBe("var(--palette-window)");
@@ -81,7 +81,12 @@ it("synchronizes chart layers within a sample and respects reduced motion", () =
 it("uses the HeroUI surface palette for stacked notices without a second wallpaper", () => {
   expect(value(".global-notification-region.has-stack-2", "box-shadow")).toContain("var(--surface-tertiary)");
   expect(css).not.toContain("--hm-wallpaper-background");
+  // The default theme stays free of filters, even on live traffic updates.
   expect(css).not.toContain("backdrop-filter:");
+  const glass = readFileSync("src/theme/glass.css", "utf8");
+  expect(glass).toContain("prefers-reduced-transparency");
+  expect(glass).toContain("forced-colors: none");
+  expect(glass).toContain("backdrop-filter: blur(var(--glass-blur))");
 });
 
 it("keeps the accent hover visible on fine pointers without forcing a strength or radius", () => {

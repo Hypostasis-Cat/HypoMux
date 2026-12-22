@@ -112,7 +112,7 @@ img, a { -webkit-user-drag: none; }
 :is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card::before,
 :is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card::after { display: none; }
 
-/* Notifications sit above the shell. A wallpaper copy preserves blur in WebView2. */
+/* Notifications sit above the shell and share the current overlay palette. */
 .global-notification-region {
   --tone: var(--symbol-blue);
   --island-radius: clamp(14px, calc(var(--hm-radius) + 6px), 22px);

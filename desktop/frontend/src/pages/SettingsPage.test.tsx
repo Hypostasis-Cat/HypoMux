@@ -100,9 +100,10 @@ it("shows common preferences first and exposes one category at a time", async ()
   expect(screen.queryByRole("switch", { name: "Enable AI features" })).toBeNull();
   await openCategory("Appearance");
   expect(screen.getByRole("tabpanel", { name: "Appearance" })).toBeTruthy();
-  expect(screen.getByRole("tab", { name: "Theme" }).getAttribute("aria-selected")).toBe("true");
-  fireEvent.click(screen.getByRole("tab", { name: "Background" }));
-  expect(await screen.findByRole("button", { name: /^Default background/ })).toBeTruthy();
+  expect(screen.getByRole("radiogroup", { name: "Window style" })).toBeTruthy();
+  expect(screen.queryByRole("tab", { name: "Surfaces" })).toBeNull();
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: "Opaque" }).checked).toBe(true);
+  expect(screen.getByRole("radio", { name: "Gaussian blur" })).toBeTruthy();
   expect(screen.queryByRole("switch", { name: "Connect Wi-Fi at startup" })).toBeNull();
   expect(new URLSearchParams(window.location.search).get("settingsCategory")).toBe("appearance");
 });

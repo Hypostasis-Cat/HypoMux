@@ -34,7 +34,7 @@ export function workspaceTint(settings: AppearanceSettings, mode: ResolvedAppear
   });
   if (settings.backgroundSource === "builtin") {
     // Approximate the darkest light-mode stop and lightest dark-mode stop.
-    const base = dark ? 0.28 : 0.75;
+    const base = settings.builtinBackground === "dawn" ? (dark ? 0.91 : 0.52) : (dark ? 0.28 : 0.75);
     tones = [(base * settings.backgroundBrightness / 100 - 0.5) * settings.backgroundContrast / 100 + 0.5];
   }
   const risk = Math.max(0, ...tones.map(tone => dark ? tone : 1 - tone));

@@ -5,8 +5,22 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-func (d *DesktopHost) SetWindowMaterial(material string) platform.NativeAppearanceResult {
-	return setNativeMaterial(d.window.NativeWindow(), material)
+// Only opt into transparent WebView2 composition when DWM supports both
+// materials. On older Windows, Wails would otherwise enable legacy blur.
+func WindowBackgroundType() application.BackgroundType {
+	if supportsBackdrop() {
+		return application.BackgroundTypeTranslucent
+	}
+	return application.BackgroundTypeSolid
+}
+
+func (d *DesktopHost) SetWindowMaterial(material string, blur int) platform.NativeAppearanceResult {
+	return application.InvokeSyncWithResult(func() platform.NativeAppearanceResult {
+		if d.closing.Load() {
+			return platform.NativeAppearanceResult{Fallback: true, Reason: "window closing"}
+		}
+		return d.applyMaterial(material, min(96, max(0, blur)))
+	})
 }
 
 // WindowBackground matches the boot placeholder and the launch overlay.

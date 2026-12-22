@@ -64,7 +64,7 @@
   --teal: #2dc4b3;
 }
 
-/* Theme Builder's base slider tints the neutral surfaces, leaving status colors alone. */
+/* The chosen palette tints the neutral surfaces, leaving status colors alone. */
 :root {
   --hm-base-chroma: 0;
   --palette-paper: #fff;
@@ -97,7 +97,7 @@
 :root[data-typeface="system"] { --ui-font: system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
 :root[data-typeface="deng"] { --ui-font: DengXian, "等线", "Microsoft YaHei UI", sans-serif; }
 :root[data-typeface="serif"] { --ui-font: Georgia, "Songti SC", SimSun, serif; }
-:root[data-numbers="mono"] :is(.reading-value strong, .link-speed, .plot-readout, .connection-traffic, .demo-speed strong) {
+:root[data-numbers="mono"] :is(.reading-value strong, .link-speed, .plot-readout, .connection-traffic) {
   font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
   font-variant-numeric: tabular-nums;
 }

@@ -61,18 +61,18 @@ it("keeps the boot theme and merges early edits into a delayed desktop profile b
   host.load.mockReturnValue(new Promise<AppearanceSettings>(resolve => { finish = resolve; }));
   render(<AppearanceProvider><Probe /></AppearanceProvider>);
   expect(current.resolvedMode).toBe("dark");
-  act(() => current.update({ cardSurface: "transparent", radius: 18 }));
+  act(() => current.update({ interfaceStyle: "glass", radius: 18 }));
   await act(async () => { vi.advanceTimersByTime(450); });
   expect(current.windowReady).toBe(false);
   expect(host.save).not.toHaveBeenCalled();
   expect(host.native).not.toHaveBeenCalled();
 
   await act(async () => {
-    finish({ ...defaultAppearance, mode: "system", workspaceSurface: "secondary", fontFamily: "serif" });
+    finish({ ...defaultAppearance, mode: "system", glassBlur: 32, fontFamily: "serif" });
   });
   expect(current.resolvedMode).toBe("dark");
   expect(current.settings).toMatchObject({
-    mode: "system", cardSurface: "transparent", radius: 18, workspaceSurface: "secondary", fontFamily: "serif",
+    mode: "system", interfaceStyle: "glass", radius: 18, glassBlur: 32, fontFamily: "serif",
   });
   expect(localStorage.getItem("hypomux.appearance.mode")).toBe("system");
   await act(async () => { vi.advanceTimersByTime(310); });

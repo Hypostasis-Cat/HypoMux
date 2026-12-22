@@ -68,12 +68,9 @@ async function preview(browser, { width, height, en, engine, density, touch = fa
 }
 
 async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
-  await visit("settings&settingsCategory=appearance", ".builder-tabs");
-  await page.getByRole("tab", { name: en ? "Surfaces" : "材质", exact: true }).click();
-  const panel = first(".surface-fields");
-  await panel.waitFor();
-  assert.equal(await panel.locator("[role=switch], input[type=range]").count(), 0);
-  assert.equal(await panel.locator(".surface-swatch").count(), 8);
+  await visit("settings&settingsCategory=appearance", ".style-options");
+  const panel = first(".style-options");
+  assert.equal(await panel.getByRole("radio").count(), 4);
   const frame = () => page.locator(".app-shell, .titlebar, .sidebar, .page-viewport").evaluateAll(nodes =>
     nodes.map(node => {
       const { x, y, width, height } = node.getBoundingClientRect();
@@ -90,46 +87,47 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
     });
     const white = ["rgb(255, 255, 255)", "rgba(0, 0, 0, 0)", "none"];
     assert.deepEqual(await defaultWindow(), white);
-    await page.getByRole("tab", { name: "背景", exact: true }).click();
     await page.getByRole("button", { name: "紫雾薄荷", exact: true }).click();
     await first("html[data-background-source=builtin]").waitFor();
     assert.notEqual((await defaultWindow())[2], "none");
     await page.getByRole("button", { name: "默认背景", exact: true }).click();
     await first("html[data-background-source=system]").waitFor();
     assert.deepEqual(await defaultWindow(), white);
-    await page.getByRole("tab", { name: "材质", exact: true }).click();
   }
-  const choose = async (type, variant) => {
-    const option = panel.locator(".surface-swatch." + type + "--" + variant);
+  const choose = async style => {
+    const option = panel.locator('[data-style="' + style + '"]');
     if (touch) await option.tap();
     else await option.click();
-    await first((type === "surface" ? ".app-shell." : ".builder-demo .") + type + "--" + variant).waitFor();
+    await panel.locator("input:checked[value=" + style + "]").waitFor({ state: "attached" });
     assert.deepEqual(await frame(), before);
-    assert(await panel.evaluate(node => [node, ...node.querySelectorAll(".surface-swatch")]
-      .every(el => el.scrollWidth <= el.clientWidth + 1)), "surface choices overflowed");
+    assert(await panel.evaluate(node => [node, ...node.querySelectorAll(".radio__content")]
+      .every(el => el.scrollWidth <= el.clientWidth + 1)), "style choices overflowed");
   };
-  const colors = new Set();
-  for (const variant of ["secondary", "tertiary", "transparent", "default"]) {
-    await choose("surface", variant);
-    colors.add(await first(".app-shell").evaluate(node => getComputedStyle(node).backgroundColor));
+  // Browser previews have no DWM compositor. Both Windows choices must keep
+  // an opaque host and a readable, adjustable in-app fallback.
+  for (const style of ["mica", "acrylic"]) {
+    await choose(style);
+    await first(".material-note").waitFor();
+    assert.equal(await page.locator("html[data-native-backdrop]").count(), 0);
+    await first(".background-heading .slider").waitFor();
   }
-  assert.equal(colors.size, 4);
-  await choose("surface", "secondary");
-  await choose("card", "tertiary");
-  await choose("card", "transparent");
-  await page.getByRole("button", { name: en ? "Undo" : "撤销", exact: true }).click();
-  await first(".builder-demo .card--tertiary").waitFor();
-  await save("surfaces");
-  await panel.locator(".backdrop-options").getByRole("radio", { name: en ? "Dim" : "遮暗", exact: true }).click();
-  await panel.getByRole("button", { name: en ? "Preview modal" : "预览弹窗" }).click();
-  await first(".modal__backdrop--opaque [role=dialog]").waitFor();
-  await page.keyboard.press("Escape");
-  await first("[role=dialog]").waitFor({ state: "hidden" });
+  await choose("glass");
+  await first(".material-note").waitFor({ state: "hidden" });
+  const transparency = page.getByRole("slider", { name: en ? "Transparency" : "透明度", exact: true });
+  assert.equal(await transparency.inputValue(), "80");
+  await transparency.press("ArrowLeft");
+  await page.getByRole("slider", { name: en ? "Blur" : "模糊程度", exact: true }).press("ArrowRight");
+  await page.waitForFunction(() => getComputedStyle(document.querySelector(".wallpaper-overlay")).backdropFilter.includes("blur(21px)"));
+  await save("glass-settings");
   await page.waitForFunction(() => {
     const value = JSON.parse(localStorage.getItem("hypomux.appearance.v1"));
-    return value?.dialogBackdrop === "opaque" && !("glassWindow" in value) && !("material" in value);
+    return value?.interfaceStyle === "glass" && value.glassBlur === 21 && value.glassTransparency === 79 &&
+      !("glassWindow" in value) && !("material" in value) && !("cardSurface" in value);
   });
-  await visit("home", ".app-shell.surface--secondary .traffic-card.card--tertiary");
+  await visit("home", ".traffic-card");
+  assert.equal(await first("html").evaluate(n => n.style.getPropertyValue("--glass-transparency")), "0.79");
+  assert.equal(await first(".traffic-card").evaluate(n => getComputedStyle(n).backdropFilter), "blur(21px)");
+  await save("glass-home");
 }
 
 async function exercise(browser, settings) {
@@ -557,7 +555,6 @@ async function checkWindow(browser) {
   }
   await page.setViewportSize({ width: 1180, height: 860 });
   await visit("settings&settingsCategory=appearance&preset=purple&tun=1", ".theme-options");
-  const selectTab = async name => page.getByRole("tab", { name, exact: true }).click();
   const themes = first(".theme-options");
   assert.equal(await themes.getByRole("radio").count(), 6);
   for (const theme of ["hypomux", "jade", "clay", "camellia", "graphite", "purple"]) {
@@ -581,59 +578,60 @@ async function checkWindow(browser) {
   await popup.waitFor({ state: "detached" });
   await page.getByRole("button", { name: "撤销", exact: true }).click();
   assert.equal(await picker.textContent(), swatch);
-  await selectTab("材质");
-  const group = first(".surface-pairs");
-  await group.getByText("突出卡片").click();
-  await first(".app-shell.surface--secondary .builder-demo .card--default").waitFor();
-  await snapshot("materials");
+  const chooseStyle = async name => first('.style-art[data-style="' + name + '"]').click();
+  await chooseStyle("glass");
+  await first('html[data-theme="glass-light"]').waitFor();
+  await page.getByRole("button", { name: "晨曦" }).click();
+  await first('html[data-builtin-background="dawn"]').waitFor();
+  await snapshot("glass");
+  const transparency = page.getByRole("slider", { name: "透明度", exact: true });
+  const wallpaperOpacity = () => first(".wallpaper-layer").evaluate(node => Number(getComputedStyle(node).opacity));
+  const initialOpacity = await wallpaperOpacity();
+  assert(initialOpacity > 0 && initialOpacity < 1);
+  await transparency.press("Home");
+  assert.equal(await wallpaperOpacity(), 0);
+  await transparency.press("End");
+  assert(await wallpaperOpacity() > initialOpacity);
+  assert.equal(await first(".builder-panel").evaluate(node => getComputedStyle(node).opacity), "1");
+  await page.getByRole("button", { name: "默认背景" }).click();
+  await chooseStyle("default");
+  await chooseStyle("glass");
   await first('.nav-theme[aria-label="切换到深色模式"]').click();
   await first('.builder-actions [aria-label="撤销"]').click();
-  await first('html[data-appearance="dark"] .app-shell.surface--default').waitFor();
+  await first('html[data-theme="dark"]').waitFor();
   await first('.builder-actions [aria-label="重做"]').click();
-  await first('html[data-appearance="dark"] .app-shell.surface--secondary').waitFor();
-  await first('.nav-theme[aria-label="切换到浅色模式"]').click();
-  await group.getByText("融入背景").click();
-  await first(".app-shell.surface--transparent .builder-demo .card--transparent").waitFor();
-  // Verify the actual computed fill on each workspace. A page-specific
-  // background can hide the HeroUI variant even when the class is correct.
-  for (const variant of ["transparent", "tertiary", "secondary", "default"]) {
-    if (variant !== "transparent") await first(".surface-swatch.card--" + variant).click();
-    const sample = first(".builder-demo .hm-card.card--" + variant);
-    await sample.waitFor();
-    const color = await sample.evaluate(node => getComputedStyle(node).backgroundColor);
-    assert.equal(color === "rgba(0, 0, 0, 0)", variant === "transparent");
-    for (const [key, surface] of [["2", ".connections-surface"], ["3", ".routing-workspace"]]) {
-      await page.keyboard.press("Control+" + key);
-      const card = first(surface + ".card--" + variant);
-      await card.waitFor();
-      assert.equal(await card.evaluate(node => getComputedStyle(node).backgroundColor), color, surface + " " + variant);
-    }
-    await page.keyboard.press("Control+,");
-    await group.waitFor();
-  }
-  await page.getByRole("button", { name: "恢复材质" }).click();
-  await first(".app-shell.surface--default .builder-demo .card--default").waitFor();
-  await page.getByRole("button", { name: "预览弹窗" }).click();
-  const dialog = page.getByRole("dialog");
-  for (const [name, variant] of [["遮暗", "opaque"], ["透明", "transparent"], ["模糊", "blur"]]) {
-    await dialog.getByRole("radio", { name }).click();
-    await first(".modal__backdrop--" + variant + " [role=dialog]").waitFor();
-    await snapshot("preview-" + variant);
-  }
+  await first('html[data-theme="glass-dark"]').waitFor();
+  await snapshot("glass-dark");
+
+  // Compare the rendered surface on each workspace, including portalled controls.
+  const fill = selector => first(selector).evaluate(node => {
+    const { backgroundColor, backdropFilter } = getComputedStyle(node);
+    return [backgroundColor, backdropFilter];
+  });
+  const sample = await fill(".builder-panel");
+  assert.equal(sample[1], "blur(20px)");
+  await picker.click();
+  await popup.waitFor();
+  assert.match((await fill(".palette-popover"))[1], /blur/);
   await page.keyboard.press("Escape");
-  await dialog.waitFor({ state: "hidden" });
-  await first('.builder-toolbar [aria-label="深色"]').click();
-  await first('html[data-appearance="dark"]').waitFor();
-  await snapshot("materials-dark");
+  await popup.waitFor({ state: "detached" });
+  for (const [key, selector] of [["1", ".traffic-card"], ["2", ".connections-surface"], ["3", ".routing-workspace"]]) {
+    await page.keyboard.press("Control+" + key);
+    await first(selector).waitFor();
+    assert.deepEqual(await fill(selector), sample, selector);
+    await snapshot("glass-" + key);
+  }
+  await page.keyboard.press("Control+,");
+  await first(".style-options").waitFor();
+  await page.emulateMedia({ forcedColors: "active" });
+  assert.equal((await fill(".builder-panel"))[1], "none");
+  assert.equal(await first(".wallpaper-layer").evaluate(el => getComputedStyle(el).display), "none");
+  await page.emulateMedia({ forcedColors: "none" });
+  await chooseStyle("default");
   const canvas = async () => first(".app-shell").evaluate(node => getComputedStyle(node).backgroundColor);
   assert.equal(await canvas(), "rgb(0, 0, 0)");
-  assert.equal(await first(".builder-stage").evaluate(node => getComputedStyle(node).backgroundColor), await canvas());
-  assert.notEqual(await first(".builder-demo .card").evaluate(node => getComputedStyle(node).backgroundColor), await canvas());
-  await first(".surface-choices .surface-swatch.surface--tertiary").click();
-  assert.notEqual(await canvas(), "rgb(0, 0, 0)");
-  await page.getByRole("button", { name: "恢复材质" }).click();
-  assert.equal(await canvas(), "rgb(0, 0, 0)");
-  await selectTab("主题");
+  assert.notEqual((await fill(".builder-panel"))[0], await canvas());
+  assert.equal((await fill(".builder-panel"))[1], "none");
   await snapshot("themes-dark");
   for (const size of [{ width: 640, height: 480 }, { width: 800, height: 600 }, { width: 1120, height: 800 }]) {
     await page.setViewportSize(size);
@@ -641,10 +639,9 @@ async function checkWindow(browser) {
     await first(".theme-options").scrollIntoViewIfNeeded();
     await snapshot("themes-dark");
     if (size.width === 640) await checkColorPickers(page);
-    await selectTab("材质");
-    await first(".backdrop-options").scrollIntoViewIfNeeded();
-    await snapshot("materials-dark");
-    await selectTab("主题");
+    await chooseStyle("glass");
+    await snapshot("glass-settings-dark");
+    await chooseStyle("default");
   }
   await themes.locator(".radio").filter({ hasText: "石墨" }).locator(".radio__content").click();
   await page.keyboard.press("Control+1");
@@ -652,8 +649,7 @@ async function checkWindow(browser) {
   await snapshot("graphite");
   assert.equal(await canvas(), "rgb(0, 0, 0)");
   await page.keyboard.press("Control+,");
-  await first(".builder-tabs").waitFor();
-  await selectTab("布局与动效");
+  await first(".display-fields").waitFor();
   const preference = page.getByRole("radiogroup", { name: "界面动效" });
   for (const [label, mode] of [["减少", "reduced"], ["关闭", "off"], ["完整", "standard"]]) {
     await preference.getByRole("radio", { name: label }).click();
@@ -662,7 +658,7 @@ async function checkWindow(browser) {
     assert.equal(transition === "0s", mode !== "standard");
     if (mode === "standard") {
       const replaying = await page.evaluate(() => [...document.querySelectorAll(
-        ".page-transition-layer:not([hidden]), .builder-demo, .builder-panel > *")].some(
+        ".page-transition-layer:not([hidden]), .style-options, .builder-panel > *")].some(
           node => node.getAnimations().some(animation => animation.playState === "running")));
       assert.equal(replaying, false, "Re-enabling motion replayed the current page");
     }
@@ -670,12 +666,11 @@ async function checkWindow(browser) {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.waitForFunction(() => getComputedStyle(document.querySelector(".sidebar")).transitionDuration === "0s");
   await first(".motion-preference-note").waitFor();
-  assert.ok(await page.getByRole("switch", { name: "悬停光效" }).isDisabled());
   await menu.click();
   assert.equal(await first(".sidebar").evaluate(node => node.getAnimations().length), 0);
   assert.deepEqual(errors, []);
   await page.close();
-  console.log("Rail reflow & reversal, theme pairs, modal backdrops and motion preferences OK");
+  console.log("Rail reflow & reversal, glass surfaces, palettes, fallbacks and motion preferences OK");
 }
 
 async function checkNight(browser) {

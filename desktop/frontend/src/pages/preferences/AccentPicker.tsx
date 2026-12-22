@@ -15,7 +15,7 @@ type FieldProps = {
   label: string;
   color: string;
   onChange: (value: string) => void;
-  placement?: "right bottom" | "bottom end";
+  placement?: "bottom start" | "bottom end";
   text: Model["text"];
   children?: ReactNode;
 };
@@ -66,7 +66,7 @@ export function AccentPicker({ model }: { model: Model }) {
   return (
     <section className="accent-control">
       <h3>{text("主题色与下载曲线", "Accent & download")}</h3>
-      <ColorControl label={text("自定义强调色", "Custom accent color")} color={color} text={text} placement="right bottom"
+      <ColorControl label={text("自定义强调色", "Custom accent color")} color={color} text={text} placement="bottom start"
         onChange={customAccent => updateAppearance({ accentPreset: "custom", customAccent })}>
         <ColorSwatchPicker aria-label={text("常用强调色", "Accent swatches")} size="sm" value={color}
           onChange={value => {

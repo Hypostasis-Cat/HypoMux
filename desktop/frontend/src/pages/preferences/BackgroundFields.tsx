@@ -67,7 +67,6 @@ export function BackgroundFields({ model }: { model: StyleModel }) {
       if (version === readVersion.current) setReading(false);
     }
   };
-  const wallpaper = source === "builtin" || source === "local";
   const options: { source: BackgroundSource; preset?: typeof builtinBackground; label: string; background?: string }[] = [
     { source: "system", label: text("默认背景", "Default background") },
     ...backgroundPresets.map(item => ({
@@ -134,19 +133,11 @@ export function BackgroundFields({ model }: { model: StyleModel }) {
           }}><Trash2 size={16} />{text("移除", "Remove")}</Button>
         </div>
       </div>}
-      {source !== "system" && <div className="image-adjustments">
+      {appearance.interfaceStyle === "default" && source !== "system" && <div className="image-adjustments">
         <StyleSlider label={text("背景遮罩", "Overlay")} max={90} value={appearance.backgroundOverlay}
           change={backgroundOverlay => updateAppearance({ backgroundOverlay })} />
-        {wallpaper && <>
-          <StyleSlider label={text("背景模糊", "Blur")} unit=" px" max={36} value={appearance.backgroundBlur}
-            change={backgroundBlur => updateAppearance({ backgroundBlur })} />
-          <StyleSlider label={text("亮度", "Brightness")} min={30} max={170} value={appearance.backgroundBrightness}
-            change={backgroundBrightness => updateAppearance({ backgroundBrightness })} />
-          <StyleSlider label={text("对比度", "Contrast")} min={30} max={170} value={appearance.backgroundContrast}
-            change={backgroundContrast => updateAppearance({ backgroundContrast })} />
-          <StyleSlider label={text("饱和度", "Saturation")} max={200} value={appearance.backgroundSaturation}
-            change={backgroundSaturation => updateAppearance({ backgroundSaturation })} />
-        </>}
+        {source === "local" && <StyleSlider label={text("背景模糊", "Blur")} unit=" px" max={36}
+          value={appearance.backgroundBlur} change={backgroundBlur => updateAppearance({ backgroundBlur })} />}
       </div>}
     </div>
   );

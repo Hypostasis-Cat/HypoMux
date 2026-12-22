@@ -1,5 +1,4 @@
 import { Link, Surface } from "@heroui/react";
-import { useSurfaces } from "../ui/Surfaces";
 import { useCallback, useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import { PageActivity } from "./PageActivity";
 import { useCardGlowField } from "../material/useCardGlowField";
@@ -146,14 +145,13 @@ export function AppShell({
       window.removeEventListener("pointerdown", clearStaleSelection, true);
     };
   }, []);
-  const { workspaceSurface } = useSurfaces();
   const { locale } = useI18n();
   const [visited, setVisited] = useState<AppPage[]>([page]);
   const pages = visited.includes(page) ? visited : [...visited, page];
   useEffect(() => { setVisited(current => current.includes(page) ? current : [...current, page]); }, [page]);
 
   return (
-    <Surface variant={workspaceSurface} className="app-shell" data-page={page}>
+    <Surface className="app-shell" data-page={page}>
       {wallpaper}
       <Link className="skip-to-content" href="#page-content" onClick={(event) => {
         event.preventDefault();

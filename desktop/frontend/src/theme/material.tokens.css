@@ -9,6 +9,12 @@
   --hm-success: #0e805b;
   --hm-density-multiplier: 1;
   --hm-page-max-width: 1360px;
+  /* Artwork only. The glass surfaces sample this or the user's own wallpaper. */
+  --hm-dawn:
+    radial-gradient(ellipse 24% 75% at -4% 18%, #ff8226 4%, #ffb58a 39%, transparent 81%),
+    radial-gradient(ellipse 44% 84% at 0% 88%, #b3a1bf 7%, #d8c5c7 45%, transparent 89%),
+    radial-gradient(ellipse 61% 79% at 95% 65%, #8587b5 9%, #a5b0da 42%, transparent 82%),
+    linear-gradient(121deg, #c2b7cc, #e2e7ef 41%, #cddcf2 71%, #a5a6ce);
   --hm-soft-bloom:
     radial-gradient(ellipse at 0% 100%, #a4f2d6, transparent 68%),
     radial-gradient(ellipse at 100% 12%, #f7d4f2, transparent 61%),

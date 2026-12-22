@@ -11,16 +11,35 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
 
 const (
+	dwmUseHostBackdropBrush = 17
 	dwmUseImmersiveDarkMode = 20
 	dwmBorderColour         = 34
 	dwmSystemBackdropType   = 38
 	dwmColourNone           = 0xFFFFFFFE
+
+	dwmBackdropNone    = 1
+	dwmBackdropMica    = 2
+	dwmBackdropAcrylic = 3
+	dwmBackdropMicaAlt = 4
 )
 
 func systemDark() bool { return w32.IsCurrentlyDarkMode() }
+
+func supportsBackdrop() bool { return w32.SupportsBackdropTypes() }
+
+func transparencyDisabled() bool {
+	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
+	if err != nil {
+		return false
+	}
+	defer key.Close()
+	enabled, _, err := key.GetIntegerValue("EnableTransparency")
+	return err == nil && enabled == 0
+}
 
 var dwmSetWindowAttribute = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 
@@ -47,24 +66,71 @@ func nativeResult(err error) platform.NativeAppearanceResult {
 	return platform.NativeAppearanceResult{Applied: true}
 }
 
+func (d *DesktopHost) applyMaterial(material string, blur int) platform.NativeAppearanceResult {
+	hwnd := d.window.NativeWindow()
+	if !supportsBackdrop() || hwnd == nil {
+		return platform.NativeAppearanceResult{Fallback: true, Reason: "Windows backdrop unavailable"}
+	}
+	// Keep the standard DWM recipe for zero additional blur. For larger
+	// values, Windows Composition filters the host backdrop underneath WebView2.
+	if material == "acrylic" && blur > 0 && !transparencyDisabled() {
+		enabled := uint32(1)
+		err := setDWMAttribute(hwnd, dwmUseHostBackdropBrush, &enabled)
+		if err == nil {
+			err = d.acrylic.Show(uintptr(hwnd), blur)
+		}
+		if err == nil {
+			none := uint32(dwmBackdropNone)
+			err = setDWMAttribute(hwnd, dwmSystemBackdropType, &none)
+		}
+		if err == nil {
+			return nativeResult(nil)
+		}
+		d.acrylic.Hide()
+		disabled := uint32(0)
+		_ = setDWMAttribute(hwnd, dwmUseHostBackdropBrush, &disabled)
+		result := setNativeMaterial(hwnd, material)
+		result.FixedBlur = result.Applied
+		if result.Applied {
+			result.Reason = err.Error()
+		}
+		return result
+	}
+	d.acrylic.Hide()
+	disabled := uint32(0)
+	_ = setDWMAttribute(hwnd, dwmUseHostBackdropBrush, &disabled)
+	return setNativeMaterial(hwnd, material)
+}
+
 func setNativeMaterial(hwnd unsafe.Pointer, material string) platform.NativeAppearanceResult {
 	value, ok := nativeMaterialValue(material)
 	if !ok {
 		return platform.NativeAppearanceResult{Fallback: true, Reason: "unknown window material"}
 	}
-	return nativeResult(setDWMAttribute(hwnd, dwmSystemBackdropType, &value))
+	if !supportsBackdrop() || (value != dwmBackdropNone && transparencyDisabled()) {
+		return platform.NativeAppearanceResult{Fallback: true, Reason: "Windows backdrop unavailable"}
+	}
+	// Mica Alt retains more of the wallpaper colour under the light UI.
+	// Prefer standard Mica to losing the backdrop if Windows rejects Alt.
+	err := setDWMAttribute(hwnd, dwmSystemBackdropType, &value)
+	if err != nil && value == dwmBackdropMicaAlt {
+		value = dwmBackdropMica
+		err = setDWMAttribute(hwnd, dwmSystemBackdropType, &value)
+	}
+	return nativeResult(err)
 }
 
 func nativeMaterialValue(material string) (uint32, bool) {
-	values := map[string]uint32{
-		"mica":      2,
-		"acrylic":   3,
-		"tabbed":    4,
-		"wallpaper": 1,
-		"solid":     1,
+	switch strings.ToLower(material) {
+	case "mica", "tabbed":
+		return dwmBackdropMicaAlt, true
+	case "acrylic":
+		return dwmBackdropAcrylic, true
+	case "solid", "wallpaper":
+		return dwmBackdropNone, true
+	default:
+		return 0, false
 	}
-	value, ok := values[strings.ToLower(material)]
-	return value, ok
 }
 
 func setNativeTheme(hwnd unsafe.Pointer, mode string) platform.NativeAppearanceResult {
