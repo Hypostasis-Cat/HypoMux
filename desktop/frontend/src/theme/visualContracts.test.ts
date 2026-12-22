@@ -41,9 +41,15 @@ it("uses HeroUI surface defaults without custom material or card layers", () => 
 });
 
 it("keeps the light default window white without covering any other HeroUI surface or wallpaper", () => {
+  expect(value("html", "--test-background").replace(/\s/g, "")).toBe("var(--palette-window,var(--palette-paper))");
   expect(value(":root", "--hm-system-background")).toBe("transparent");
   expect(value(':root[data-appearance="light"][data-background-source="system"]', "--surface")).toBe("var(--palette-paper)");
   expect(value(".launch-backdrop", "--test-background")).toBe("var(--palette-paper)");
+});
+
+it("fades the rail divider in below the caption without widening the rail", () => {
+  expect(value(".app-shell::after", "width")).toBe("1px");
+  expect(value(".app-shell::after", "--test-background")).toMatch(/^linear-gradient\(transparent,\s*var\(--hairline\)/);
 });
 
 it("uses the same black canvas at boot, in the window and in the preview, with lighter cards", () => {

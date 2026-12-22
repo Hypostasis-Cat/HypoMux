@@ -70,13 +70,13 @@
   container: workspace / inline-size;
   background: transparent;
 }
-/* Only the workspace splits into columns. The caption remains one drag strip. */
+/* Ease into the divider below the continuous caption, even as the rail moves. */
 .app-shell::after {
   content: "";
   grid-area: 2 / 1 / 3 / 2;
   justify-self: end;
   width: 1px;
-  background: var(--hairline);
+  background: linear-gradient(transparent, var(--hairline) var(--chrome-height));
   pointer-events: none;
 }
 .sidebar {

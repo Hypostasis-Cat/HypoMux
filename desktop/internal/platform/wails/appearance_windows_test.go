@@ -2,7 +2,42 @@
 
 package wails
 
-import "testing"
+import (
+	"testing"
+	"unsafe"
+
+	"github.com/wailsapp/wails/v3/pkg/application"
+)
+
+type themeTestWindow struct {
+	application.Window
+	background application.RGBA
+	paints     int
+}
+
+func (w *themeTestWindow) NativeWindow() unsafe.Pointer { return nil }
+func (w *themeTestWindow) SetBackgroundColour(colour application.RGBA) application.Window {
+	w.background = colour
+	w.paints++
+	return w
+}
+
+func TestThemeKeepsWindowOpaqueEvenWithoutNativeCaptionSupport(t *testing.T) {
+	window := &themeTestWindow{}
+	host := &DesktopHost{window: window}
+	if WindowBackground("") != application.NewRGB(255, 255, 255) {
+		t.Fatal("the default canvas must be opaque white")
+	}
+	host.SetWindowTheme("dark")
+	host.SetWindowTheme("dark")
+	if window.paints != 1 || window.background != application.NewRGB(0, 0, 0) {
+		t.Fatalf("dark window background: %+v", window.background)
+	}
+	host.SetWindowTheme("light")
+	if window.background != application.NewRGB(255, 255, 255) {
+		t.Fatalf("light window background: %+v", window.background)
+	}
+}
 
 func TestNativeMaterialValuesDistinguishMicaAndSolid(t *testing.T) {
 	mica, micaOK := nativeMaterialValue("mica")

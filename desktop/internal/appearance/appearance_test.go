@@ -18,6 +18,27 @@ import (
 	"testing"
 )
 
+func TestStartupModeOnlyAcceptsKnownModesWithoutLoadingWallpaper(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	service := NewAppearanceService()
+	if service.StartupMode() != "" {
+		t.Fatal("a fresh profile should use the default boot mode")
+	}
+	for _, mode := range []string{"dark", "light", "system", "dark&extra=1"} {
+		data := `{"version":1,"settings":{"mode":"` + mode + `","backgroundSource":"local"},"background_file":"missing.png"}`
+		if err := os.WriteFile(service.path, []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		want := mode
+		if mode == "dark&extra=1" {
+			want = ""
+		}
+		if got := service.StartupMode(); got != want {
+			t.Fatalf("startup mode for %q = %q, want %q", mode, got, want)
+		}
+	}
+}
+
 func TestAppearancePersistsBackgroundOutsideJSONAndReloadsIt(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	service := NewAppearanceService()

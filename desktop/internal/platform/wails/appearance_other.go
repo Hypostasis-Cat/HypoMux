@@ -12,6 +12,8 @@ func unsupportedAppearance() platform.NativeAppearanceResult {
 	return platform.NativeAppearanceResult{Fallback: true, Reason: "native Windows material is unavailable"}
 }
 
+func systemDark() bool { return false }
+
 func setNativeMaterial(_ unsafe.Pointer, _ string) platform.NativeAppearanceResult {
 	return unsupportedAppearance()
 }

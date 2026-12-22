@@ -94,6 +94,7 @@ func main() {
 		},
 	})
 
+	bootMode := appearanceService.StartupMode()
 	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:            "main",
 		Title:           "HypoMux",
@@ -104,13 +105,11 @@ func main() {
 		Frameless:       true,
 		Hidden:          true,
 		InitialPosition: application.WindowCentered,
-		// Wails only applies Windows backdrops after WebView2 is ready when the
-		// window uses its translucent composition path. Using Transparent here
-		// leaves the first launch on an uninitialised fallback until a later
-		// appearance change happens to reapply the DWM material.
-		BackgroundType:   application.BackgroundTypeTranslucent,
-		BackgroundColour: application.NewRGBA(0, 0, 0, 0),
-		URL:              "/",
+		// HeroUI composites transparent surfaces over the in-app wallpaper.
+		// Keep both the HWND and WebView2 opaque between compositor frames.
+		BackgroundType:   application.BackgroundTypeSolid,
+		BackgroundColour: wails.WindowBackground(bootMode),
+		URL:              "/?boot=" + bootMode,
 		Windows: application.WindowsWindow{
 			BackdropType:                      application.None,
 			Theme:                             application.SystemDefault,

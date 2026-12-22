@@ -20,6 +20,7 @@ var _ platform.DesktopHost = (*DesktopHost)(nil)
 type DesktopHost struct {
 	app          *application.App
 	window       application.Window
+	canvas       atomic.Value // application.RGBA
 	startupShown atomic.Bool
 	closing      atomic.Bool
 	quitting     atomic.Bool

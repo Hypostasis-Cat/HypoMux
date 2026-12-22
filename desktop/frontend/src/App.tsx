@@ -78,7 +78,7 @@ function HypoMuxWindow() {
   // The launch handoff slides the first page in, like a navigation would.
   const [launchEntered, setLaunchEntered] = useState(false);
   const enterWindow = useCallback(() => setLaunchEntered(true), []);
-  const { settings } = useAppearance();
+  const { settings, windowReady } = useAppearance();
   const pageOrder: AppPage[] = [
     "home",
     "connections",
@@ -104,18 +104,21 @@ function HypoMuxWindow() {
   };
 
   useEffect(() => {
-    let firstFrame = 0;
-    let secondFrame = 0;
+    if (!windowReady) return;
+    let active = true;
+    let frame = 0;
     void desktopPlatform.showStartup().finally(() => {
-      firstFrame = window.requestAnimationFrame(() => {
-        secondFrame = window.requestAnimationFrame(() => setStartupRevealed(true));
+      if (!active) return;
+      // Give the visible WebView one paint before the mark starts moving.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => setStartupRevealed(true));
       });
     });
     return () => {
-      window.cancelAnimationFrame(firstFrame);
-      window.cancelAnimationFrame(secondFrame);
+      active = false;
+      window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [windowReady]);
 
   function renderPage(target: AppPage, connectionAdapters?: HomeAdapter[]) {
     switch (target) {

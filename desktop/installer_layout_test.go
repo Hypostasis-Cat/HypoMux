@@ -516,11 +516,9 @@ func TestFrontendFreshInstallAppearanceDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainSource := strings.Join(strings.Fields(string(mainData)), " ")
-	if !strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeTranslucent`) {
-		t.Fatal("window does not support the translucent composition path used by optional Mica")
-	}
-	if strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeTransparent`) {
-		t.Fatal("Mica window still uses the transparent path that skips backdrop initialisation")
+	if !strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeSolid`) ||
+		!strings.Contains(mainSource, `BackgroundColour: wails.WindowBackground(bootMode)`) {
+		t.Fatal("the native window and WebView must start with the same opaque canvas")
 	}
 	if !strings.Contains(mainSource, `BackdropType: application.None`) {
 		t.Fatal("fresh installs still request a native backdrop before appearance settings load")

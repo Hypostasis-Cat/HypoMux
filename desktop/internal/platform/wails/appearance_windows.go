@@ -9,6 +9,7 @@ import (
 	"unsafe"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/wailsapp/wails/v3/pkg/w32"
 	"golang.org/x/sys/windows"
 )
 
@@ -18,6 +19,8 @@ const (
 	dwmSystemBackdropType   = 38
 	dwmColourNone           = 0xFFFFFFFE
 )
+
+func systemDark() bool { return w32.IsCurrentlyDarkMode() }
 
 var dwmSetWindowAttribute = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
 

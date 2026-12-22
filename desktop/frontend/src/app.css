@@ -5,7 +5,10 @@ html, body, #root, .hypomux-provider, .app-shell, .page-transition-layer {
   min-width: 0;
   min-height: 0;
 }
-html, body { overflow: hidden; background: transparent; }
+html, body { overflow: hidden; }
+/* Keep the document opaque while WebView2 composites the logo and workspace. */
+html { background: var(--palette-window, var(--palette-paper)); }
+body { background: transparent; }
 .hypomux-provider { position: relative; isolation: isolate; }
 .app-shell { position: relative; display: grid; }
 .page-viewport { position: relative; min-width: 0; min-height: 0; overflow: hidden; outline: none; }

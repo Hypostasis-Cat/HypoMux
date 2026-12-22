@@ -9,6 +9,7 @@ import { backdropVariants, surfaceVariants, type AppearanceSettings, type Resolv
 type AppearanceContextValue = {
   settings: AppearanceSettings;
   resolvedMode: ResolvedAppearance;
+  windowReady: boolean;
   accent: string;
   /** @deprecated Use the document theme and accent variables for rendering. */
   fluentTheme: Readonly<{ mode: ResolvedAppearance; accent: string }>;
@@ -140,6 +141,7 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     return resolveAppearance({ ...defaultAppearance, mode: bootMode });
   });
   const [hydrated, setHydrated] = useState(false);
+  const [windowReady, setWindowReady] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [persistenceState, setPersistenceState] = useState<AppearanceContextValue["persistenceState"]>("loading");
   const editsWhileLoading = useRef<Partial<AppearanceSettings>>({});
@@ -241,17 +243,27 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     document.addEventListener("visibilitychange", hide);
     return () => { window.removeEventListener("pagehide", flush); document.removeEventListener("visibilitychange", hide); flush(); };
   }, []);
+  // Apply the initial theme while the window is hidden. A failed profile read
+  // keeps the boot theme, and a stalled native call must never trap the logo.
+  const loading = persistenceState === "loading";
   useEffect(() => {
-    if (!hydrated) return;
-    void desktopPlatform.setWindowAppearance({ mode: resolvedMode, accent }).catch(() => {
-      // The window's caption colors are optional. Surfaces are owned by HeroUI.
-    });
-  }, [resolvedMode, accent, hydrated]);
+    if (loading) return;
+    let active = true;
+    const ready = () => { if (active) setWindowReady(true); };
+    void desktopPlatform.setWindowAppearance({ mode: resolvedMode, accent }).then(ready, ready);
+    return () => { active = false; };
+  }, [resolvedMode, accent, loading]);
+  useEffect(() => {
+    if (windowReady) return;
+    const deadline = window.setTimeout(() => setWindowReady(true), 1000);
+    return () => window.clearTimeout(deadline);
+  }, [windowReady]);
 
   const value = useMemo<AppearanceContextValue>(
     () => ({
       settings,
       resolvedMode,
+      windowReady,
       accent,
       fluentTheme: palette,
       backgroundUnavailable,
@@ -286,7 +298,7 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
         setSettings(next);
       },
     }),
-    [accent, backgroundUnavailable, palette, persistenceError, persistenceState, resolvedMode, settings],
+    [accent, backgroundUnavailable, palette, persistenceError, persistenceState, resolvedMode, settings, windowReady],
   );
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;

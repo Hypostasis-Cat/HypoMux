@@ -51,6 +51,25 @@ func NewAppearanceService() *AppearanceService {
 	return &AppearanceService{path: filepath.Join(storage.Directory(), "appearance.json")}
 }
 
+// StartupMode reads only the saved palette hint before WebView2 starts.
+// Leave wallpaper validation and error reporting to Load.
+//
+//wails:ignore
+func (s *AppearanceService) StartupMode() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	document, err := s.readDocumentLocked()
+	if err != nil {
+		return ""
+	}
+	mode, _ := document.Settings["mode"].(string)
+	switch mode {
+	case "light", "dark", "system":
+		return mode
+	}
+	return ""
+}
+
 func (s *AppearanceService) Load() (string, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
