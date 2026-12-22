@@ -1,5 +1,5 @@
 import { designPreviewEnabled } from "../preview/enabled";
-import { memo, useCallback, useEffect } from "react";
+import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@heroui/react";
 import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
@@ -7,6 +7,7 @@ import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
 import { useEngineState, type EnginePhase, type HomeAdapter } from "../state/useEngineState";
 import { useCloseBehaviorNotice } from "../state/useCloseBehaviorNotice";
 import { EngineHero } from "../components/home/EngineHero";
+import { nicHistory, type RateSource } from "../components/home/timeline";
 import { SessionOptions } from "../components/home/SessionOptions";
 import { RuntimeStatusBar } from "../components/home/RuntimeStatusBar";
 import { usePageActive } from "../components/shell/PageActivity";
@@ -75,6 +76,16 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
 }) {
   const en = useI18n().locale === "en";
   const text = (zh: string, english: string) => en ? english : zh;
+  // Only the home presentation switches sources. Connections, the tray and
+  // session accounting continue to describe traffic handled by the Core.
+  const [source, setSource] = useState<RateSource>("aggregate");
+  const showNIC = source === "nic" && (engine.phase === "running" || engine.phase === "degraded");
+  const history = useMemo(() => showNIC ? nicHistory(engine.history) : engine.history, [showNIC, engine.history]);
+  // The selection can change before the Agent publishes the next sample.
+  const nicTotal = showNIC && engine.nic?.total && Object.keys(engine.nic.links).length === engine.selected.length &&
+    engine.selected.every(link => engine.nic?.links[link.id]) ? engine.nic.total : undefined;
+  const download = showNIC ? nicTotal?.download_bps : engine.totalDownload;
+  const upload = showNIC ? nicTotal?.upload_bps : engine.totalUpload;
   const options = {
     mode: engine.mode, phase: engine.phase, weighted: engine.weighted, selectedStrategy: engine.strategy,
     transitioning: engine.transitioning || engine.changingEgress || engine.cleanupPending,
@@ -89,10 +100,12 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
         bindingRefresh={engine.bindingRefresh}
         cleanupPending={engine.cleanupPending}
         links={engine.selected}
-        download={engine.totalDownload / (1024 * 1024)}
-        upload={engine.totalUpload / (1024 * 1024)}
+        rateSource={source}
+        onRateSourceChange={setSource}
+        download={download === undefined ? undefined : download / (1024 * 1024)}
+        upload={upload === undefined ? undefined : upload / (1024 * 1024)}
         startedAt={engine.startedAt}
-        history={engine.history}
+        history={history}
         transitioning={engine.transitioning || engine.changingEgress}
         telemetryUnavailable={Boolean(engine.telemetryError)}
         onToggle={engine.toggleEngine}
@@ -100,6 +113,7 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
         strategy={<SessionOptions {...options} control="strategy" />}
         summary={
           <RuntimeStatusBar
+            showNIC={showNIC}
             telemetryUnavailable={Boolean(engine.telemetryError)}
             sessionBytes={engine.sessionBytes}
             connections={engine.totalConnections}
@@ -119,7 +133,7 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
           <Button size="sm" onPress={() => void engine.refreshTelemetry()}>{text("重试读取统计", "Retry telemetry")}</Button>
         </div>
       )}
-      <LinkInventory engine={engine} onNavigate={onNavigate} />
+      <LinkInventory engine={engine} history={history} showNIC={showNIC} onNavigate={onNavigate} />
     </div>
   );
 }, (previous, next) => !previous.active && !next.active);

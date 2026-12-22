@@ -1,5 +1,6 @@
 import { designPreviewEnabled } from "../preview/enabled";
 import { previewAdapterCount } from "../preview/adapterCount";
+import { previewNIC } from "../preview/nicRates";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { currentDiagnostic, useDiagnosticIndex } from "./diagnosticEvidence";
 import {
@@ -346,7 +347,7 @@ export function useEngineState(
         at: new Date(Date.now() - (throughputFixture.length - 1 - i) * 1000).toISOString(),
         download_bps: rate * unit, upload_bps: (i === throughputFixture.length - 1 ? 4.6 : (6 + 3 * Math.sin(i / 1.45) + (i > 26 && i < 40 ? 12 * Math.sin((i - 26) / 14 * Math.PI) : 0))) * unit,
         links: { Ethernet: rate * unit * (0.66 + Math.sin(i / 2) * .07), WLAN: rate * unit * (0.34 - Math.sin(i / 2) * .07) },
-      })) : [];
+      })).map((point, i) => ({ ...point, nic: previewNIC(point.links, point.upload_bps, i) })) : [];
       const latest = history[history.length - 1];
       applySnapshot({
         ...emptySnapshot(new URLSearchParams(location.search).get("modeType") === "proxy" ? "proxy" : "tun"),
@@ -356,6 +357,7 @@ export function useEngineState(
         started_at: traffic ? new Date(Date.now() - 1578000).toISOString() : undefined,
         download_bps: latest?.download_bps ?? 0,
         upload_bps: latest?.upload_bps ?? 0,
+        nic: latest?.nic,
         connections: traffic ? 36 : 0,
         session_bytes: traffic ? 18.6 * 1024 ** 3 : 0,
         adapters: traffic ? Object.entries(latest.links).map(([id, rate], index) => ({
@@ -802,6 +804,7 @@ export function useEngineState(
     coreElevated: snapshot.core_elevated,
     ports: activeProxy ? { http: activeProxy.http_port, socks: activeProxy.socks_port } : ports,
     systemProxyTakeover: activeProxy?.system_proxy_takeover ?? systemProxyTakeover,
+    nic: snapshot.nic,
     history,
     totalDownload: snapshot.download_bps,
     telemetryError, refreshTelemetry,

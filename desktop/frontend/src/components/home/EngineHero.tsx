@@ -8,16 +8,20 @@ import type { BindingRefresh, TrafficPoint } from "../../platform/contracts";
 import type { EnginePhase } from "../../state/useEngineState";
 import { Rate } from "./ThroughputDisplay";
 import { TrafficGraph } from "./TrafficGraph";
+import type { RateSource } from "./timeline";
 import type { Interface } from "./InterfaceGlyph";
 import { NetworkStack } from "./NetworkStack";
+import { Segments } from "../ui/Segments";
 import { Panel } from "../ui/Surfaces";
 import { usePageActive } from "../shell/PageActivity";
 
 type Controls = {
   phase: EnginePhase;
   links: readonly Interface[];
-  download: number;
-  upload: number;
+  rateSource: RateSource;
+  onRateSourceChange: (source: RateSource) => void;
+  download?: number;
+  upload?: number;
   startedAt?: string;
   history?: TrafficPoint[];
   transitioning: boolean;
@@ -85,15 +89,16 @@ export function EngineHero(props: Controls) {
   const state = retry ? (en ? "Recovery needed" : "网络待恢复") : stale ? (en ? "Status unknown" : "状态待确认") : recovery ? (en ? "Reconnecting" : "正在重连") : stateNames[phase][en ? 1 : 0];
 
   const busy = starting || phase === "stopping";
-  const chart = showHistory && live && !stale;
+  const waitingForNIC = props.rateSource === "nic" && (download == null || upload == null);
+  const chart = showHistory && live && !stale && !waitingForNIC;
   const statusColor = stale || phase === "degraded" ? "warning" : phase === "failed" ? "danger"
     : busy ? "accent" : live ? "success" : "default";
   const buttonText = recovery && en ? "Cancel" : busy ? action : retry ? (en ? "Retry cleanup" : "重试恢复") : live ? (en ? "Stop" : "停止聚合") : (en ? "Start" : "启动聚合");
   const switchView = showHistory ? (en ? "Hide history" : "收起趋势") : (en ? "Traffic history" : "查看速率趋势");
   const metrics = (
-    <div className="speed-readings">
-      <Rate direction="down" rate={download} unavailable={!!stale} />
-      <Rate direction="up" rate={upload} unavailable={!!stale} />
+    <div className="speed-readings" key={props.rateSource}>
+      <Rate direction="down" rate={download ?? 0} unavailable={!!stale || waitingForNIC} />
+      <Rate direction="up" rate={upload ?? 0} unavailable={!!stale || waitingForNIC} />
     </div>
   );
   return (
@@ -121,36 +126,49 @@ export function EngineHero(props: Controls) {
               <div className="session-overview">
                 {metrics}
                 {live && !stale && (
-                  <div className="history-actions">
-                    {showHistory && (
-                      <Tabs.ListContainer className="history-range">
-                        <Tabs.List aria-label={en ? "Time span" : "图表时间范围"}>
-                          {[15, 30, 60].map(n => (
-                            <Tabs.Tab key={n} id={String(n)}>
-                              {n}{en ? "s" : " 秒"}<Tabs.Indicator />
-                            </Tabs.Tab>
-                          ))}
-                        </Tabs.List>
-                      </Tabs.ListContainer>
-                    )}
-                    <IconAction className="history-toggle" label={switchView}
-                      aria-expanded={chart} aria-controls={panel} onPress={() => setShowHistory(shown => !shown)}>
-                      {showHistory ? <Network size={16} /> : <ChartSpline size={17} />}
-                    </IconAction>
+                  <div className="rate-controls">
+                    <div className="rate-source" title={en
+                      ? "Aggregation counts traffic through HypoMux. Adapter speed includes direct traffic on the selected adapters."
+                      : "聚合速率统计经 HypoMux 转发的流量。网卡实际速率包含所选网卡上的直连流量。"}>
+                      <Segments<RateSource> label={en ? "Speed source" : "速率来源"}
+                        value={props.rateSource} onChange={props.onRateSourceChange}
+                        items={[
+                          { value: "aggregate", label: en ? "Aggregation" : "聚合速率" },
+                          { value: "nic", label: en ? "Adapters" : "网卡实际速率" },
+                        ]} />
+                    </div>
+                    <div className="history-actions">
+                      {showHistory && (
+                        <Tabs.ListContainer className="history-range">
+                          <Tabs.List aria-label={en ? "Time span" : "图表时间范围"}>
+                            {[15, 30, 60].map(n => (
+                              <Tabs.Tab key={n} id={String(n)}>
+                                {n}{en ? "s" : " 秒"}<Tabs.Indicator />
+                              </Tabs.Tab>
+                            ))}
+                          </Tabs.List>
+                        </Tabs.ListContainer>
+                      )}
+                      <IconAction className="history-toggle" label={switchView}
+                        aria-expanded={showHistory} aria-controls={panel} onPress={() => setShowHistory(shown => !shown)}>
+                        {showHistory ? <Network size={16} /> : <ChartSpline size={17} />}
+                      </IconAction>
+                    </div>
                   </div>
                 )}
               </div>
               <div id={panel} className="traffic-content">
                 {chart && (
                   <Tabs.Panel className="plot-panel" id={String(period)}>
-                    <TrafficGraph seconds={period} samples={history} />
+                    <TrafficGraph key={props.rateSource} seconds={period} samples={history} />
                   </Tabs.Panel>
                 )}
                 {!showHistory && !stale && <NetworkStack links={links} />}
-                {stale && (
-                  <p className="traffic-unavailable">
+                {(stale || (showHistory && waitingForNIC)) && (
+                  <p className="traffic-unavailable" role="status">
                     <ChartSpline size={22} aria-hidden="true" />
-                    {en ? "Waiting for live statistics" : "等待实时统计恢复"}
+                    {stale ? (en ? "Waiting for live statistics" : "等待实时统计恢复")
+                      : (en ? "Waiting for readings from all selected adapters" : "等待所选网卡的完整读数")}
                   </p>
                 )}
               </div>

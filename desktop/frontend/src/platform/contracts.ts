@@ -116,6 +116,10 @@ export interface DiagnosticSnapshot {
 export type ProxySettings = Pick<CompleteAppSettings, "http_port" | "socks_port" | "system_proxy_takeover">;
 
 export type BindingRefresh = "ipv4" | "ipv6" | "dns" | "selection" | "adapter" | "waiting" | "retry";
+
+export type ByteRates = { download_bps: number; upload_bps: number };
+export type NICRates = { total?: ByteRates; links: Record<string, ByteRates> };
+
 export interface EngineSnapshot {
   binding_refresh?: BindingRefresh;
   cleanup_pending?: boolean;
@@ -130,6 +134,7 @@ export interface EngineSnapshot {
   core_connected: boolean;
   core_version?: string;
   core_elevated: boolean;
+  nic?: NICRates;
   download_bps: number;
   upload_bps: number;
   connections: number;
@@ -253,6 +258,7 @@ export interface WFPCompatibilityState {
 
 export interface TrafficPoint {
   at: string;
+  nic?: NICRates;
   download_bps: number;
   upload_bps: number;
   links: Record<string, number>;

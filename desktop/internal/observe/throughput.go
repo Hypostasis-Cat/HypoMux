@@ -26,6 +26,7 @@ type Throughput struct {
 	startedAt, at time.Time
 	total         counters
 	links         map[string]counters
+	nic           map[string]nicReading
 }
 
 func (s *Throughput) Reset() { *s = Throughput{} }
@@ -49,6 +50,7 @@ func (s *Throughput) record(view *EngineSnapshot, down, up int64) {
 	if s.at.IsZero() || !view.StartedAt.Equal(s.startedAt) || elapsed >= 30*time.Second ||
 		down < s.total.down || up < s.total.up {
 		elapsed = 0
+		s.nic = nil
 	} else if elapsed < minimumThroughputInterval {
 		return
 	}

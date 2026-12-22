@@ -13,6 +13,7 @@ type Point struct {
 	Download float64            `json:"download_bps"`
 	Upload   float64            `json:"upload_bps"`
 	Links    map[string]float64 `json:"links"`
+	NIC      *NICRates          `json:"nic,omitempty"`
 }
 
 type View struct {
@@ -79,7 +80,7 @@ func (s *Store) publishLocked(next EngineSnapshot) {
 	}
 	if !next.Stale && (next.Phase == "running" || next.Phase == "degraded") && !next.SampledAt.IsZero() &&
 		(len(s.view.History) == 0 || next.SampledAt.After(s.view.History[len(s.view.History)-1].At)) {
-		point := Point{At: next.SampledAt, Download: next.DownloadBPS, Upload: next.UploadBPS, Links: make(map[string]float64, len(next.Adapters))}
+		point := Point{At: next.SampledAt, Download: next.DownloadBPS, Upload: next.UploadBPS, NIC: next.NIC, Links: make(map[string]float64, len(next.Adapters))}
 		for _, link := range next.Adapters {
 			point.Links[link.ID] = link.DownloadBPS
 		}

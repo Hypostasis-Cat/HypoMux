@@ -1,11 +1,23 @@
 import { describe, it, expect } from "vitest";
-import { baseline, chartWidth, rateLabel, timeline, trace } from "./timeline";
+import { baseline, chartWidth, nicHistory, rateLabel, timeline, trace } from "./timeline";
 
 const point = (secs: number, down = 5, up = 1) => ({
   at: new Date(secs * 1000).toISOString(), download_bps: down, upload_bps: up, links: {},
 });
 
 describe("traffic history", () => {
+  it("leaves a gap for an incomplete NIC sample and preserves the other link's history", () => {
+    const rate = { download_bps: 537, upload_bps: 72 };
+    const history = [1, 2, 3].map(i => ({
+      ...point(i), nic: { total: i === 2 ? undefined : rate, links: { wifi: rate } },
+    }));
+    const projected = nicHistory(history);
+    expect(timeline(projected, 15).groups.map(g => g.length)).toEqual([1, 1]);
+    expect(projected.map(p => p.links.wifi)).toEqual([537, 537, 537]);
+    expect(timeline(projected.slice(0, 2), 15).visible[0].x).toBeLessThan(chartWidth);
+    expect(timeline(history, 15).groups.map(g => g.length)).toEqual([3]);
+  });
+
   it("retains actual peaks and never closes an area across missing samples", () => {
     const graph = timeline([point(0), point(1, 70), point(2), point(10), point(11)], 15);
     expect(graph.groups.map(g => g.length)).toEqual([3, 2]);

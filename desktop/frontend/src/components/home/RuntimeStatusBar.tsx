@@ -10,6 +10,7 @@ const formatBytes = (value: number) => {
 };
 
 type SessionProps = {
+  showNIC: boolean;
   connections: number;
   sessionBytes: number;
   coreVersion: string;
@@ -18,7 +19,7 @@ type SessionProps = {
   onOpenConnections: () => void;
 };
 
-export function RuntimeStatusBar({ connections, sessionBytes, coreVersion, preview, telemetryUnavailable, onOpenConnections }: SessionProps) {
+export function RuntimeStatusBar({ showNIC, connections, sessionBytes, coreVersion, preview, telemetryUnavailable, onOpenConnections }: SessionProps) {
   const en = useI18n().locale === "en";
   const label = en ? "Active connections" : "活动连接";
   const count = telemetryUnavailable ? "—" : connections.toLocaleString(en ? "en" : "zh-CN");
@@ -26,7 +27,7 @@ export function RuntimeStatusBar({ connections, sessionBytes, coreVersion, previ
     <div className="session-bar" role="group" aria-label={en ? "Session runtime status" : "会话运行状态"}>
       <div className="session-volume" title={coreVersion && coreVersion !== "—" ? `Core ${coreVersion}` : undefined}>
         <ArrowLeftRight size={16} aria-hidden="true" />
-        <span>{en ? "Session traffic" : "本次流量"}</span>
+        <span>{showNIC ? (en ? "Session via HypoMux" : "本次聚合流量") : (en ? "Session traffic" : "本次流量")}</span>
         <strong>{telemetryUnavailable ? "—" : formatBytes(sessionBytes)}</strong>
       </div>
       <Button variant="ghost" size="sm" className="session-connections" aria-label={`${label} ${count}`} onPress={onOpenConnections}>

@@ -26,35 +26,6 @@
 .builder-actions .button:hover { background: var(--surface-tertiary); }
 .builder-actions .lucide-shuffle { color: var(--symbol-violet); }
 .builder-toolbar .hm-segments:last-child { justify-self: end; }
-.hm-segments {
-  position: relative;
-  display: flex;
-  gap: 2px;
-  padding: 3px;
-  min-width: 0;
-  border: 0;
-  border-radius: 28px;
-  background: var(--surface-secondary);
-  isolation: isolate;
-}
-.hm-segments .hm-segment {
-  flex: 1;
-  position: relative;
-  border: none;
-  box-shadow: none;
-  border-radius: inherit;
-  overflow: visible;
-  height: 30px;
-  min-width: max-content;
-  padding: 0 12px;
-  gap: 6px;
-  font: 510 13px/1.35 var(--ui-font);
-  color: var(--ink-secondary);
-  background: transparent;
-  isolation: isolate;
-}
-.hm-segments .hm-segment:is([data-selected], :hover) { color: var(--foreground); }
-.hm-segment-highlight { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: var(--surface-shadow); background: var(--segment); z-index: -1; }
 
 .builder-stage.surface {
   position: relative;

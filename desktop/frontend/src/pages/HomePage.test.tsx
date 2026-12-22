@@ -91,6 +91,63 @@ const engineState = () => ({
 });
 
 describe("HomePage adapter interactions", () => {
+  it("switches readings, graph and link speeds together without changing the active session", () => {
+    const total = { download_bps: 48 * 1024 ** 2, upload_bps: 4 * 1024 ** 2 };
+    const nic = { total, links: { Ethernet: total } };
+    const history = [1, 2].map(i => ({
+      at: new Date(i * 1000).toISOString(), download_bps: 1024, upload_bps: 512,
+      links: { Ethernet: 1024 }, nic,
+    }));
+    const state = { ...engineState(), phase: "running", nic, history };
+    mocks.useEngineState.mockReturnValue(state);
+    const { container } = renderPage(<HomePage />);
+    const down = () => container.querySelector(".is-down .reading-value")?.textContent;
+    const up = () => container.querySelector(".is-up .reading-value")?.textContent;
+    const link = () => container.querySelector(".link-speed.is-down")?.textContent;
+    const graph = () => screen.getByRole("slider", { name: "Traffic history" }).getAttribute("aria-valuetext");
+    const session = () => container.querySelector(".session-volume strong")?.textContent;
+    const volume = session();
+    expect(screen.getByRole("radio", { name: "Aggregation", checked: true })).toBeTruthy();
+    expect(down()).toBe("1KB/s");
+    expect(link()).toBe("1 KB/s");
+    expect(graph()).toContain("1 KB/s");
+    fireEvent.click(screen.getByRole("tab", { name: "15s" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Adapters" }));
+    expect(down()).toBe("48.0MB/s");
+    expect(up()).toBe("4.0MB/s");
+    expect(link()).toBe("48.0 MB/s");
+    expect(graph()).toContain("48.0 MB/s");
+    expect(session()).toBe(volume);
+    expect(screen.getByRole("button", { name: /Active connections 2/ })).toBeTruthy();
+    expect(screen.getByRole("tab", { name: "15s", selected: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Aggregation" }));
+    expect(down()).toBe("1KB/s");
+    expect(graph()).toContain("1 KB/s");
+    expect(state.toggleEngine).not.toHaveBeenCalled();
+    expect(state.toggleAdapter).not.toHaveBeenCalled();
+    expect(state.setMode).not.toHaveBeenCalled();
+  });
+
+  it("does not substitute aggregate speeds or zero for unavailable adapter readings", () => {
+    const state = { ...engineState(), phase: "degraded", history: [] };
+    mocks.useEngineState.mockReturnValue(state);
+    const { container, rerender } = renderPage(<HomePage />);
+    fireEvent.click(screen.getByRole("radio", { name: "Adapters" }));
+    expect(screen.getByText("Waiting for readings from all selected adapters")).toBeTruthy();
+    expect(container.querySelector(".is-down .reading-value strong")?.textContent).toBe("—");
+    expect(container.querySelector(".link-speed.is-down")?.textContent).toBe("—");
+    const idle = { download_bps: 0, upload_bps: 0 };
+    mocks.useEngineState.mockReturnValue({ ...state, nic: { total: idle, links: { Ethernet: idle } } });
+    rerender(<HomePage />);
+    expect(container.querySelector(".is-down .reading-value strong")?.textContent).toBe("0.0");
+    expect(container.querySelector(".link-speed.is-down")?.textContent).toBe("0 B/s");
+    mocks.useEngineState.mockReturnValue({ ...state, nic: { total: idle, links: { "old-id": idle } } });
+    rerender(<HomePage />);
+    expect(container.querySelector(".is-down .reading-value strong")?.textContent).toBe("—");
+    expect(container.querySelector(".link-speed.is-down")?.textContent).toBe("—");
+    expect(screen.getByRole("button", { name: "Stop network service" })).toBeTruthy();
+  });
+
   it("keeps small, nonzero scheduling shares visible and announces an applied rescan", () => {
     const links = Array.from({ length: 12 }, (_, i) => ({
       ...adapter, id: String(i), name: "Adapter " + i, weight: i === 0 ? 1 : 100,

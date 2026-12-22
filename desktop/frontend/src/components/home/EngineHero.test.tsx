@@ -13,6 +13,8 @@ vi.mock("../../i18n/i18n", () => ({
 const props: ComponentProps<typeof EngineHero> = {
   phase: "stopped",
   links: [{ kind: "ethernet" }],
+  rateSource: "aggregate",
+  onRateSourceChange: vi.fn(),
   download: 0,
   upload: 0,
   transitioning: false,
