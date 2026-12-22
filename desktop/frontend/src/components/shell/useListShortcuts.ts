@@ -1,15 +1,23 @@
 import { useEffect, type RefObject } from "react";
 
+// HeroUI renders its overlays outside the shell. A dialog does not always
+// carry aria-modal, and a menu can stay mounted during its exit animation.
+export function overlayOwnsKeyboard() {
+  return !!document.querySelector(
+    ':is([aria-modal="true"], dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([hidden], [hidden] *, [inert], [inert] *)',
+  );
+}
+
 // Keep shortcuts local to the visible list. Menus, pickers, dialogs and the
 // input method editor retain their own key handling.
 export function useListShortcuts(active: boolean, search: RefObject<HTMLInputElement | null>, create?: () => void) {
   useEffect(() => {
     if (!active) return;
     const onKey = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.defaultPrevented || event.isComposing) return;
+      if (!event.ctrlKey || event.shiftKey || event.altKey || event.metaKey || event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
       const key = event.key.toLowerCase();
       if (key !== "f" && !(key === "n" && create)) return;
-      if (document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return;
+      if (overlayOwnsKeyboard()) return;
       event.preventDefault();
       if (key === "n") create?.();
       else {

@@ -52,14 +52,27 @@ export function usePreferences({
   const settingsRevision = useRef(0);
   const [networkDraft, setNetworkDraft] = useState<Partial<Pick<CompleteAppSettings, "dns_server" | "dns_servers" | "doh_servers" | "dot_servers" | "dns_policy" | "dns_egress_mode" | "dns_adapter_id">> & { socks_port?: string; http_port?: string }>({});
   const [networkValidationAttempted, setNetworkValidationAttempted] = useState(false);
-  const networkSettings = { ...settings, ...networkDraft };
-  const dnsServers = networkSettings.dns_servers ?? [networkSettings.dns_server];
-  const dohServers = networkSettings.doh_servers ?? [];
-  const dotServers = networkSettings.dot_servers ?? [];
-  const networkDirty = Object.entries(networkDraft).some(([key, value]) =>
-    key === "socks_port" || key === "http_port"
-      ? String(settings[key]) !== value
-      : JSON.stringify(settings[key as keyof CompleteAppSettings]) !== JSON.stringify(value));
+  // Older settings omit empty lists. Compare with the values shown in the
+  // editor, so adding and removing a row restores a clean draft.
+  const savedNetwork = {
+    ...settings,
+    dns_servers: settings.dns_servers ?? [settings.dns_server],
+    doh_servers: settings.doh_servers ?? [],
+    dot_servers: settings.dot_servers ?? [],
+    socks_port: String(settings.socks_port),
+    http_port: String(settings.http_port),
+  };
+  const networkSettings = { ...savedNetwork, ...networkDraft };
+  const { dns_servers: dnsServers, doh_servers: dohServers, dot_servers: dotServers } = networkSettings;
+  const changedNetworkKeys = Object.keys(networkDraft).filter(key => {
+    const field = key as keyof typeof networkDraft;
+    // The legacy primary field and the ordered DNS list are one setting.
+    if (field === "dns_server" && networkDraft.dns_servers) {
+      return savedNetwork.dns_server !== networkSettings.dns_server || JSON.stringify(savedNetwork.dns_servers) !== JSON.stringify(dnsServers);
+    }
+    return JSON.stringify(savedNetwork[field]) !== JSON.stringify(networkSettings[field]);
+  });
+  const networkDirty = changedNetworkKeys.length > 0;
   useEffect(() => {
     if (!networkDirty) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
@@ -67,7 +80,7 @@ export function usePreferences({
     return () => window.removeEventListener("beforeunload", warn);
   }, [networkDirty]);
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
-  const [pendingRemoval, setPendingRemoval] = useState<string>();
+  const [pendingRemoval, setPendingRemoval] = useState<{ id: string; error?: string }>();
   const [configPath, setConfigPath] = useState("");
   const [loading, setLoading] = useState(true);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -76,14 +89,25 @@ export function usePreferences({
   const [wfpStatus, setWfpStatus] = useState("");
   const [migration, setMigration] = useState<ConfigMigrationStatus | null>(null);
   const [migrationDialog, setMigrationDialog] = useState<"migrate" | "rollback" | null>(null);
-  const [migrationDialogOpen, setMigrationDialogOpen] = useState(false);
+  const [migrationDialogOpen, setMigrationOpen] = useState(false);
+  const [migrationError, setMigrationError] = useState("");
+  const setMigrationDialogOpen = (open: boolean) => {
+    setMigrationError("");
+    setMigrationOpen(open);
+  };
   const [proxyChainOpen, setProxyChainOpen] = useState(false);
   const [category, selectCategory] = useSettingsCategory();
-  const { settings: appearance, update: updateAppearance, persistenceError: appearancePersistenceError,
+  const { settings: appearance, resolvedMode, update: updateAppearance, persistenceError: appearancePersistenceError,
     persistenceState, retryPersistence } = useAppearance();
   const { locale, setLocale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
   const unavailableLinks = (settings.allowed_adapter_ids ?? []).filter(id => !adapters.some(a => a.id === id));
+  // A reconnected adapter is no longer an offline exit. Do not carry consent
+  // across reconnects, or reopen a dialog after leaving the page.
+  const removalAvailable = pendingRemoval && unavailableLinks.includes(pendingRemoval.id);
+  useEffect(() => {
+    if (!saving && (!removalAvailable || !pageActive || category !== "advanced")) setPendingRemoval(undefined);
+  }, [removalAvailable, pageActive, category, saving]);
   const defaultOutbound = settings.default_outbound || "aggregation";
   const exits = adapters.filter(adapter => (adapter.selected || adapter.allowed) && adapter.operational);
   const defaultOutboundOptions = [
@@ -130,7 +154,9 @@ export function usePreferences({
   const saveQueue = useRef(new SettingsSaveQueue<CompleteAppSettings>()).current;
 
   useEffect(() => {
-    saveQueue.attach((updater) => setSettings(updater));
+    // Use the same defaults on save and recovery as on the initial read.
+    // A partial response must not change an unrelated switch to uncontrolled.
+    saveQueue.attach(updater => setSettings(current => ({ ...emptySettings, ...updater(current) })));
   }, [saveQueue]);
 
   useEffect(() => {
@@ -142,7 +168,7 @@ export function usePreferences({
 
   const enqueueSave = <T,>(operation: () => Promise<SaveOutcome<T, CompleteAppSettings>>, fields: string[] | null): Promise<T> =>
     (settingsRevision.current++, saveQueue.enqueue(operation, fields)).catch((error) => {
-      // Errors are already surfaced via notify inside the operation; the
+      // Errors are already surfaced by the operation or its dialog; the
       // queue's rejection is only a control-flow signal. Swallow it here so
       // callers (React event handlers) never see an unhandled rejection.
       console.error("settings save failed:", error);
@@ -257,7 +283,7 @@ export function usePreferences({
       ...(http_port !== undefined ? { http_port: Number(http_port) } : {}),
       ...resolverDraft,
     };
-    if (await save({ ...settings, ...submitted }, text("端口与 DNS 设置已保存，重启聚合后生效", "Proxy ports and DNS settings saved; restart aggregation to apply"), Object.keys(submitted))) {
+    if (await save({ ...settings, ...submitted }, text("端口与 DNS 设置已保存，重启聚合后生效", "Proxy ports and DNS settings saved; restart aggregation to apply"), changedNetworkKeys)) {
       setNetworkDraft(current => Object.fromEntries(Object.entries(current).filter(([key, value]) => value !== submittedDraft[key as keyof typeof submittedDraft])));
       setNetworkValidationAttempted(false);
     }
@@ -370,15 +396,24 @@ export function usePreferences({
   };
 
   const forgetLink = (id: string) => enqueueSave(async () => {
+    setPendingRemoval({ id });
     setSaving(true);
+    let committed = false;
     try {
       const current = await appServices.adapters.allow(id, false);
+      committed = true;
       setAdapters(current ?? []);
-      const authoritative = await appServices.settings.get();
       setPendingRemoval(undefined);
+      const authoritative = await appServices.settings.get();
       return { ok: true as const, value: undefined, authoritative };
     } catch (error) {
-      notify(text("无法移除出口", "Could not remove exit"), String(error), "error");
+      if (committed) {
+        // Only retry reading the saved state. Never ask for a second removal.
+        setLoadRevision(value => value + 1);
+        notify(text("出口已移除，正在重新读取设置", "Exit removed. Reloading settings."), String(error), "warning");
+      } else {
+        setPendingRemoval({ id, error: error instanceof Error ? error.message : String(error) });
+      }
       return { ok: false as const, error: error instanceof Error ? error : new Error(String(error)), restore: null };
     } finally {
       setSaving(false);
@@ -388,6 +423,7 @@ export function usePreferences({
   const migrationDisabled = loading || loadFailed || saving || networkDirty;
   const runMigrationAction = (): Promise<void> => {
     if (!migrationDialog || migrationDisabled) return Promise.resolve();
+    setMigrationError("");
     // Route through the save queue: a migration must not interleave with a
     // queued full-replace save, or the migration result could be overwritten
     // by an older payload.
@@ -416,7 +452,7 @@ export function usePreferences({
         setMigrationDialogOpen(false);
         return { ok: true as const, value: undefined, authoritative: next };
       } catch (error) {
-        notify(text("配置迁移操作失败", "Configuration migration failed"), String(error), "error");
+        setMigrationError(error instanceof Error ? error.message : String(error));
         return {
           ok: false as const,
           error: error instanceof Error ? error : new Error(String(error)),
@@ -434,7 +470,7 @@ export function usePreferences({
       setAutoStartEngine, setLocale, t,
     },
     appearance: {
-      text, backgroundInput, notify, t, appearance, updateAppearance, appearancePersistenceError,
+      text, backgroundInput, notify, t, appearance, resolvedMode, updateAppearance, appearancePersistenceError,
       persistenceState, retryPersistence,
     },
     network: {
@@ -455,7 +491,7 @@ export function usePreferences({
     panel: {
       settingsPageRef, category, selectCategory, networkDirty, loading, saving, loadFailed,
       setLoadRevision, saveNetwork, t, text, migrationDialogOpen, setMigrationDialogOpen,
-      migrationDialog, migrationDisabled, runMigrationAction,
+      migrationDialog, migrationDisabled, migrationError, runMigrationAction,
     },
   };
 }

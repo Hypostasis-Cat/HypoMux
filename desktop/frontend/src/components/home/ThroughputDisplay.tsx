@@ -2,7 +2,7 @@ import { ArrowDown, ArrowUp } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { animate } from "motion/react";
 import { useI18n } from "../../i18n/i18n";
-import { prefersReducedMotion, springs } from "../../theme/motion";
+import { springs, useMotionMode } from "../../theme/motion";
 
 export function rateUnits(mib: number) {
   if (!Number.isFinite(mib) || mib <= 0) return { number: 0, unit: "MB/s", digits: 1 };
@@ -15,6 +15,7 @@ export function rateUnits(mib: number) {
 // Animate only the glyphs. Retargeting a sample never causes the table
 // or the graph to reconcile at the display frame rate.
 function Readout({ value, digits }: { value: number; digits: number }) {
+  const motion = useMotionMode();
   const target = useRef<HTMLElement>(null);
   const shown = useRef(value);
   const initial = useRef(value.toFixed(digits));
@@ -23,13 +24,13 @@ function Readout({ value, digits }: { value: number; digits: number }) {
       shown.current = n;
       if (target.current) target.current.textContent = Math.max(0, n).toFixed(digits);
     };
-    if (shown.current === value || prefersReducedMotion()) {
+    if (shown.current === value || motion !== "standard") {
       write(value);
       return;
     }
     const animation = animate(shown.current, value, { ...springs.snappy, onUpdate: write });
     return () => animation.stop();
-  }, [value, digits]);
+  }, [value, digits, motion]);
   return <strong ref={target}>{initial.current}</strong>;
 }
 

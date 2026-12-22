@@ -6,14 +6,14 @@ import { AppearancePreferences } from "./preferences/AppearancePreferences";
 
 /** Developer entry for exercising the same builder used in Settings. */
 export function AppearanceLab() {
-  const { settings, update, persistenceError, persistenceState, retryPersistence } = useAppearance();
+  const { settings, resolvedMode, update, persistenceError, persistenceState, retryPersistence } = useAppearance();
   const { locale, t } = useI18n();
   const { notify } = useAppNotifications();
   const backgroundInput = useRef<HTMLInputElement>(null);
   return (
     <main className="appearance-lab">
       <AppearancePreferences appearance={{
-        t, backgroundInput, appearance: settings, updateAppearance: update,
+        t, backgroundInput, appearance: settings, resolvedMode, updateAppearance: update,
         appearancePersistenceError: persistenceError,
         persistenceState, retryPersistence,
         text: (zh, en) => locale === "en" ? en : zh,

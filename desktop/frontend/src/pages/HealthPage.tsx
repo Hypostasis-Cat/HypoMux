@@ -677,7 +677,7 @@ export function HealthPage({
       )}
       {preview && (
         <Tooltip>
-          <Tooltip.Trigger className="health-preview-label">{text("模拟数据", "Demo data")}</Tooltip.Trigger>
+          <Tooltip.Trigger role="group" className="health-preview-label" aria-label={text("模拟数据", "Demo data")}>{text("模拟数据", "Demo data")}</Tooltip.Trigger>
           <Tooltip.Content>{text("浏览器预览不会发送真实网络探针", "Browser preview does not send real network probes")}</Tooltip.Content>
         </Tooltip>
       )}

@@ -1,61 +1,62 @@
-/* Timings for HeroUI portals and page-level transitions. */
+/* Short press response, softer release, one timebase for each moving group. */
 :root {
   --hm-spring-snappy: cubic-bezier(.2,.8,.26,1);
-  --hm-spring-smooth: cubic-bezier(.18,.94,.24,1);
+  --hm-spring-smooth: cubic-bezier(.22,.8,.22,1);
   --hm-spring-gentle: cubic-bezier(.25,.84,.25,1);
-  --hm-spring-release: cubic-bezier(.18,.92,.3,1.21);
-  --hm-spring-smooth-duration: 360ms;
-  --hm-spring-gentle-duration: 480ms;
-  --hm-motion-instant: 80ms;
-  --hm-motion-fast: 155ms;
-  --hm-motion-normal: 230ms;
-  --hm-motion-page: 340ms;
+  --hm-spring-release: cubic-bezier(.18,.89,.31,1.12);
+  --hm-ease-exit: cubic-bezier(.4,0,.8,.5);
+  --hm-spring-smooth-duration: 300ms;
+  --hm-spring-gentle-duration: 400ms;
+  --hm-motion-instant: 70ms;
+  --hm-motion-fast: 140ms;
+  --hm-motion-normal: 200ms;
+  --hm-motion-page: 240ms;
   --hm-motion-ease-out: var(--hm-spring-snappy);
   --hm-transition-fast: var(--hm-motion-fast) var(--hm-spring-snappy);
   --hm-transition-normal: var(--hm-motion-normal) var(--hm-spring-smooth);
+  --hm-transition-rail: 230ms cubic-bezier(.22,.74,.2,1);
+  --hm-transition-sample: 680ms cubic-bezier(.2,.76,.26,1);
 }
 
-@keyframes hm-pop { from { opacity: .3; transform: scale(.86); } }
-@keyframes motion-content-rise {
-  from { opacity: 0; transform: translateY(5px); }
-}
-@keyframes enter-page {
-  from { opacity: .42; transform: translateX(var(--direction, 12px)); }
-}
-@keyframes update-value {
-  from { opacity: .35; transform: translateY(3px); }
-}
+@keyframes hm-pop { from { opacity: .5; transform: scale(.93); } }
+@keyframes motion-content-rise { from { opacity: .4; transform: translateY(4px); } }
+@keyframes enter-page { from { opacity: .54; transform: translateX(var(--direction, 8px)); } }
+@keyframes update-value { from { opacity: .46; transform: translateY(2px); } }
+@keyframes hm-fade { from { opacity: .55; } }
 
-.page-transition-layer[data-direction="backward"] { --direction: -12px; }
-.page-transition-layer.is-entering { animation: enter-page var(--hm-motion-page) var(--hm-spring-smooth); }
-.motion-state-content, .health-view-enter, .nat-state-enter {
-  animation: motion-content-rise var(--hm-motion-page) var(--hm-spring-smooth);
+.page-transition-layer[data-direction="backward"] { --direction: -8px; }
+/* A cached page only enters when it becomes visible. Changing the user's
+   motion preference on an already open page must not replay its entrance. */
+.page-transition-layer.is-entering {
+  transition: opacity var(--hm-motion-normal) ease-out, transform var(--hm-motion-page) var(--hm-spring-smooth);
 }
+@starting-style {
+  .page-transition-layer.is-entering { opacity: .54; transform: translateX(var(--direction, 8px)); }
+}
+/* At launch the page has already rendered behind the splash screen. */
+:root[data-launching] .page-transition-layer.is-entering { animation: enter-page var(--hm-motion-page) var(--hm-spring-smooth); }
+.motion-state-content, .health-view-enter, .nat-state-enter { animation: motion-content-rise var(--hm-transition-normal); }
 .motion-inline-swap { animation: update-value var(--hm-transition-normal); }
 
-[data-motion="reduced"] *, [data-motion="reduced"] *::before, [data-motion="reduced"] *::after {
+/* A nonzero transition-duration on * would animate even unstyled layout
+   properties (the default transition-property is all). Only opt in to fades. */
+:root:is([data-motion="reduced"], [data-motion="off"]) *,
+:root:is([data-motion="reduced"], [data-motion="off"]) *::before,
+:root:is([data-motion="reduced"], [data-motion="off"]) *::after {
   scroll-behavior: auto !important;
-  transition-duration: 75ms !important;
-  transition-delay: 0ms !important;
-  animation-duration: .01ms !important;
-  animation-delay: 0ms !important;
-  animation-iteration-count: 1 !important;
+  transition: none !important;
+  animation: none !important;
 }
-[data-motion="off"] *, [data-motion="off"] *::before, [data-motion="off"] *::after {
-  scroll-behavior: auto !important;
-  transition-duration: 0ms !important;
-  transition-delay: 0ms !important;
-  animation-duration: 0ms !important;
-  animation-delay: 0ms !important;
-  animation-iteration-count: 1 !important;
+:root[data-motion="reduced"] .page-transition-layer.is-entering {
+  transition: opacity 100ms ease-out !important;
+}
+:root[data-motion="reduced"] :is(.motion-state-content, .health-view-enter, .nat-state-enter, .motion-inline-swap) {
+  animation: hm-fade 100ms ease-out !important;
 }
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
+  :root *, :root *::before, :root *::after {
     scroll-behavior: auto !important;
-    transition-duration: 0ms !important;
-    transition-delay: 0ms !important;
-    animation-duration: .01ms !important;
-    animation-delay: 0ms !important;
-    animation-iteration-count: 1 !important;
+    transition: none !important;
+    animation: none !important;
   }
 }

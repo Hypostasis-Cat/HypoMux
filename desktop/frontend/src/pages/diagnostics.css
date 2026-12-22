@@ -90,7 +90,7 @@
 .health-check svg { color: var(--symbol-amber); }
 .health-check-pass svg { color: var(--symbol-green); }
 .health-check-fail svg { color: var(--symbol-coral); }
-.health-preview-label { width: fit-content; }
+.health-preview-label { display: flex; align-items: center; width: fit-content; min-height: 28px; border-radius: 5px; }
 .nat-control.card { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 15px; padding: 18px; }
 .nat-control-copy, .nat-engine-warning { grid-column: 1/-1; }
 .nat-control-copy > div, .nat-engine-warning > span { display: grid; gap: 2px; }

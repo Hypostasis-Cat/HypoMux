@@ -1,6 +1,7 @@
 import { Browser, Call, Window } from "@wailsio/runtime";
-import type { NativeAppearanceResult, ResolvedAppearance, WindowMaterial } from "../theme/appearance.types";
+import type { NativeAppearanceResult, ResolvedAppearance } from "../theme/appearance.types";
 import { isDesktopRuntime } from "./runtime";
+import { motionTiming, prefersReducedMotion } from "../theme/motion";
 
 const ignoreOutsideWails = (error: unknown) => {
   if (import.meta.env.DEV) {
@@ -8,15 +9,14 @@ const ignoreOutsideWails = (error: unknown) => {
   }
 };
 
-const windowCloseAnimationMS = 180;
 const windowCloseFlushLimitMS = 2500;
 let windowCloseRequest: Promise<void> | undefined;
 
 const closeWithAnimation = (flush?: () => Promise<void>) => {
   if (windowCloseRequest) return windowCloseRequest;
   const root = document.documentElement;
-  const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches ||
-    root.dataset.motion === "off" || root.dataset.motion === "reduced";
+  const reduceMotion = prefersReducedMotion();
+  root.style.setProperty("--hm-window-exit", `${motionTiming.windowExit}ms`);
   root.classList.add("window-closing");
   // The native host can destroy the WebView immediately after Window.Close.
   // Let the last debounced write finish, without trapping a stalled window.
@@ -27,13 +27,14 @@ const closeWithAnimation = (flush?: () => Promise<void>) => {
   ]);
   windowCloseRequest = Promise.all([
     pending,
-    new Promise<void>(resolve => window.setTimeout(resolve, reduceMotion ? 0 : windowCloseAnimationMS)),
+    new Promise<void>(resolve => window.setTimeout(resolve, reduceMotion ? 0 : motionTiming.windowExit)),
   ])
     .then(() => Window.Close())
     .catch(ignoreOutsideWails)
     .finally(() => {
       window.clearTimeout(deadline);
       root.classList.remove("window-closing");
+      root.style.removeProperty("--hm-window-exit");
       windowCloseRequest = undefined;
     });
   return windowCloseRequest;
@@ -47,7 +48,7 @@ const callAppearance = async (method: string, value: string): Promise<NativeAppe
     return await host<NativeAppearanceResult>(method, value);
   } catch (error) {
     ignoreOutsideWails(error);
-    return { applied: false, fallback: true, reason: "使用 Web/CSS 材质回退" };
+    return { applied: false, fallback: true, reason: "系统窗口颜色不可用" };
   }
 };
 
@@ -76,20 +77,16 @@ export const desktopPlatform = {
   showStartup: () => host("ShowStartup").catch(ignoreOutsideWails),
   openDirectory: (path: string) => host("OpenDirectory", path).catch(ignoreOutsideWails),
   openURL: (url: string) => Browser.OpenURL(url).catch(ignoreOutsideWails),
-  setWindowMaterial: (material: WindowMaterial) => callAppearance("SetWindowMaterial", material),
   setWindowTheme: (mode: ResolvedAppearance) => callAppearance("SetWindowTheme", mode),
   setWindowAccent: (accent: string) => callAppearance("SetWindowAccent", accent),
   async setWindowAppearance({
-    material,
     mode,
     accent,
   }: {
-    material: WindowMaterial;
     mode: ResolvedAppearance;
     accent: string;
   }): Promise<NativeAppearanceResult> {
     const results = await Promise.all([
-      callAppearance("SetWindowMaterial", material),
       callAppearance("SetWindowTheme", mode),
       callAppearance("SetWindowAccent", accent),
     ]);

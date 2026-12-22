@@ -9,6 +9,7 @@ import { PageActivity } from "../components/shell/PageActivity";
 
 const mocks = vi.hoisted(() => ({
   get: vi.fn(),
+  allow: vi.fn(),
   migrationStatus: vi.fn(),
   migrateLegacy: vi.fn(),
   rollbackLegacy: vi.fn(),
@@ -26,6 +27,7 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("../platform/services", () => ({
   appServices: {
+    adapters: { allow: mocks.allow },
     engine: { hotspotAdapters: mocks.hotspotAdapters, hotspotPreferences: mocks.hotspotPreferences, setSteamCDNEnabled: mocks.setSteamCDNEnabled, steamCDNStatus: mocks.steamCDNStatus, hotspotStatus: mocks.hotspotStatus },
     settings: {
       get: mocks.get,
@@ -120,6 +122,25 @@ it("keeps unsaved port edits out of migration and rollback", async () => {
   expect((await screen.findByRole("spinbutton", { name: "SOCKS5" }) as HTMLInputElement).value).toBe("12346");
 });
 
+it("keeps a rejected migration in the dialog and clears the message when reopened", async () => {
+  mocks.migrationStatus.mockResolvedValueOnce({ legacy_found: true, applied: false });
+  mocks.migrateLegacy.mockRejectedValueOnce(new Error("Cannot read backup"));
+  render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+  await screen.findByText("Settings synced");
+  await openCategory("Configuration");
+  const open = screen.getByRole("button", { name: "Migrate legacy settings" });
+  fireEvent.click(open);
+  await screen.findByRole("alertdialog", { name: "Migrate HypoMux v2.x settings?" });
+  fireEvent.click(screen.getByRole("button", { name: "Confirm migration" }));
+  expect((await screen.findByRole("alert")).textContent).toContain("Cannot read backup");
+  fireEvent.click(screen.getByRole("button", { name: "routing_dialog_cancel" }));
+  await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+  fireEvent.click(open);
+  await screen.findByRole("alertdialog");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(mocks.migrateLegacy).toHaveBeenCalledOnce();
+});
+
 it.each(["migrate", "rollback"])("publishes committed %s before any follow-up read", async action => {
   const rollingBack = action === "rollback";
   mocks.migrationStatus.mockResolvedValueOnce({ legacy_found: true, applied: rollingBack })
@@ -160,6 +181,46 @@ it("opens a linked category and restores category navigation with browser back",
 });
 
 describe("TUN settings", () => {
+  it("requires explicit removal and drops an offline exit confirmation if it reconnects", async () => {
+    mocks.get.mockResolvedValue({ ...initial, allowed_adapter_ids: ["Ethernet"] });
+    const view = render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    const remove = screen.getByRole("button", { name: "Remove exit Ethernet" });
+    fireEvent.click(remove);
+    await screen.findByRole("alertdialog", { description: /Ethernet/ });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    fireEvent.click(remove);
+    await screen.findByRole("alertdialog");
+    const connected = {
+      id: "Ethernet", name: "Ethernet", description: "", address: "192.0.2.5", prefix_length: 24,
+      if_index: 5, dns_servers: [], metric: 1, automatic_metric: true, weight: 1, kind: "ethernet",
+      selected: true, operational: true,
+    };
+    view.rerender(<SettingsPage adapterRuntime={[connected]} onOpenBlockedDomains={() => {}} />);
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
+    view.rerender(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByRole("button", { name: "Remove exit Ethernet" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(mocks.allow).not.toHaveBeenCalled();
+  });
+
+  it("only retries reading after a committed exit removal and a failed refresh", async () => {
+    mocks.get.mockResolvedValueOnce({ ...initial, allowed_adapter_ids: ["old"] })
+      .mockRejectedValueOnce(new Error("read interrupted"));
+    mocks.allow.mockResolvedValueOnce([]);
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    fireEvent.click(screen.getByRole("button", { name: "Remove exit old" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm removal" }));
+    await waitFor(() => expect(mocks.get).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(screen.queryByText("Offline exits")).toBeNull());
+    expect(mocks.allow.mock.calls).toEqual([["old", false]]);
+    expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ intent: "warning" }));
+  });
+
   it("defaults global routing to aggregation and auto-saves only the chosen exit", async () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
@@ -365,6 +426,39 @@ it("disables Wi-Fi startup control when automatic acceleration is off", async ()
 
 
 describe("manual network drafts", () => {
+  it("keeps address-list focus after a removal and saves only the visible draft with Ctrl+S", async () => {
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await openCategory("Network & DNS");
+    await screen.findByText("Settings synced");
+    const add = screen.getByRole("button", { name: "Add DoH" });
+    fireEvent.click(add);
+    const first = screen.getByRole("textbox", { name: "DoH 1" });
+    expect(document.activeElement).toBe(first);
+    fireEvent.change(first, { target: { value: "https://dns.example.com/dns-query" } });
+    fireEvent.click(add);
+    fireEvent.click(screen.getByRole("button", { name: "Remove DoH 2" }));
+    expect(document.activeElement).toBe(first);
+    fireEvent.click(screen.getByRole("button", { name: "Remove DoH 1" }));
+    expect(document.activeElement).toBe(add);
+    expect(screen.getByText("Settings synced")).toBeTruthy();
+    const dns = screen.getByRole("textbox", { name: "DNS 1" });
+    fireEvent.change(dns, { target: { value: "1.1.1.1" } });
+    fireEvent.change(dns, { target: { value: initial.dns_server } });
+    expect(screen.getByText("Settings synced")).toBeTruthy();
+    fireEvent.change(screen.getByRole("spinbutton", { name: "HTTP" }), { target: { value: "12345" } });
+    const shortcut = { key: "s", ctrlKey: true };
+    fireEvent.keyDown(window, { ...shortcut, isComposing: true });
+    fireEvent.keyDown(window, { ...shortcut, repeat: true });
+    await openCategory("General");
+    fireEvent.keyDown(window, shortcut);
+    expect(mocks.update).not.toHaveBeenCalled();
+    await openCategory("Network & DNS");
+    fireEvent.keyDown(window, shortcut);
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledTimes(1));
+    expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ http_port: 12345 }), ["http_port"]);
+    await screen.findByText("Settings synced");
+  });
+
   it.each(["", "0", "65535", "1.5"])("keeps invalid port %s editable and blocks persistence with inline focus", async value => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Network & DNS");
@@ -526,6 +620,9 @@ it("preserves a rule saved after loading the settings page", async () => {
   await waitFor(() => expect(mocks.update).toHaveBeenCalledOnce());
   expect(mocks.update.mock.calls[0][1]).toEqual(["hide_virtual_adapters"]);
   expect(persisted.routing_rules).toEqual([rule]);
+  await screen.findByText("Settings synced");
+  expect(screen.getByRole("button", { name: /settings_close_behavior$/ }).textContent).toBe("settings_close_to_tray");
+  expect(screen.getByRole("switch", { name: "settings_autostart" })).toHaveProperty("checked", false);
 });
 
 it("refreshes external changes without discarding the manual network draft", async () => {

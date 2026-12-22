@@ -4,11 +4,7 @@ import { appearancePersistence, loadLegacyBrowserAppearance } from "./background
 import { accentColours, defaultAppearance, resolveAccent, validHex } from "./appearance.presets";
 import { appearanceColors, themeOptions, themePatch, workspaceTint } from "./palette";
 import { builtinBackgroundSizes, localPhotoURL } from "./wallpaper";
-import type {
-  AppearanceSettings,
-  NativeAppearanceResult,
-  ResolvedAppearance,
-} from "./appearance.types";
+import { backdropVariants, surfaceVariants, type AppearanceSettings, type ResolvedAppearance } from "./appearance.types";
 
 type AppearanceContextValue = {
   settings: AppearanceSettings;
@@ -16,7 +12,6 @@ type AppearanceContextValue = {
   accent: string;
   /** @deprecated Use the document theme and accent variables for rendering. */
   fluentTheme: Readonly<{ mode: ResolvedAppearance; accent: string }>;
-  nativeResult: NativeAppearanceResult;
   backgroundUnavailable: boolean;
   persistenceError?: string;
   persistenceState: "loading" | "idle" | "saving" | "saved";
@@ -33,7 +28,11 @@ const getSystemMode = (): ResolvedAppearance =>
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, Number.isFinite(value) ? value : minimum));
 
-const migrateAppearance = (value: Partial<AppearanceSettings>): Partial<AppearanceSettings> => {
+type RetiredFields = Partial<Record<"glassWindow" | "material" | "panelOpacity" | "panelBlur", unknown>>;
+const migrateAppearance = (saved: Partial<AppearanceSettings> & RetiredFields): Partial<AppearanceSettings> => {
+  // Only the HeroUI variants control surfaces. Do not revive old rendering modes
+  // when an older profile is loaded, edited, or restored via undo.
+  const { glassWindow: _layout, material: _material, panelOpacity: _opacity, panelBlur: _blur, ...value } = saved;
   // In schema v2, 10px was the fixed default. Preserve explicitly chosen radii.
   const radius = (value.schemaVersion ?? 0) < 3 && value.radius === 10 ? 8 : value.radius;
   return { ...value, localBackgroundUrl: localPhotoURL(value.localBackgroundUrl),
@@ -51,7 +50,6 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   gradientBackground: typeof value.gradientBackground === "string" && /^linear-gradient\(\s*\d{1,3}deg(?:,\s*#[a-f\d]{6}(?:\s+\d{1,3}%)?){2,3}\)$/i.test(value.gradientBackground)
     ? value.gradientBackground : defaultAppearance.gradientBackground,
   builtinBackground: value.builtinBackground === "soft-bloom" ? "soft-bloom" : "soft-dots",
-  material: value.material === "solid" ? "solid" : "mica",
   motion: ["standard", "reduced", "off"].includes(value.motion) ? value.motion : defaultAppearance.motion,
   density: ["standard", "compact", "comfortable"].includes(value.density) ? value.density : defaultAppearance.density,
   accentPreset: value.accentPreset === "custom" ||
@@ -61,8 +59,6 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   fieldOutline: typeof value.fieldOutline === "boolean" ? value.fieldOutline : defaultAppearance.fieldOutline,
   monospaceNumbers: typeof value.monospaceNumbers === "boolean" ? value.monospaceNumbers : defaultAppearance.monospaceNumbers,
   presetId: typeof value.presetId === "string" ? value.presetId : defaultAppearance.presetId,
-  panelOpacity: clamp(value.panelOpacity, 0, 100),
-  panelBlur: clamp(value.panelBlur, 0, 40),
   radius: clamp(value.radius, 0, 24),
   backgroundBlur: clamp(value.backgroundBlur, 0, 36),
   backgroundBrightness: clamp(value.backgroundBrightness, 30, 170),
@@ -72,9 +68,9 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   chartFill: clamp(value.chartFill, 0, 100),
   baseChroma: clamp(value.baseChroma, 0, 100),
   formRadius: clamp(value.formRadius, 0, 20),
-  workspaceSurface: ["default", "secondary", "tertiary", "transparent"].includes(value.workspaceSurface) ? value.workspaceSurface : "default",
-  cardSurface: ["default", "secondary", "tertiary", "transparent"].includes(value.cardSurface) ? value.cardSurface : "default",
-  dialogBackdrop: ["opaque", "blur", "transparent"].includes(value.dialogBackdrop) ? value.dialogBackdrop : "blur",
+  workspaceSurface: surfaceVariants.includes(value.workspaceSurface) ? value.workspaceSurface : defaultAppearance.workspaceSurface,
+  cardSurface: surfaceVariants.includes(value.cardSurface) ? value.cardSurface : defaultAppearance.cardSurface,
+  dialogBackdrop: backdropVariants.includes(value.dialogBackdrop) ? value.dialogBackdrop : defaultAppearance.dialogBackdrop,
   fontFamily: ["inter", "system", "deng", "serif"].includes(value.fontFamily) ? value.fontFamily : "inter",
   solidBackground: validHex(value.solidBackground) ? value.solidBackground : defaultAppearance.solidBackground,
   uploadColor: validHex(value.uploadColor) ? value.uploadColor : defaultAppearance.uploadColor,
@@ -97,7 +93,6 @@ const applyDocumentTokens = (settings: AppearanceSettings, resolvedMode: Resolve
   const root = document.documentElement;
   root.dataset.appearance = resolvedMode;
   root.dataset.theme = resolvedMode;
-  root.dataset.material = settings.material;
   root.dataset.backgroundSource = settings.backgroundSource;
   root.dataset.builtinBackground = settings.builtinBackground;
   root.dataset.density = settings.density;
@@ -106,19 +101,20 @@ const applyDocumentTokens = (settings: AppearanceSettings, resolvedMode: Resolve
   root.dataset.numbers = settings.monospaceNumbers ? "mono" : "normal";
   root.dataset.glow = String(settings.cardGlow);
   root.dataset.fieldOutline = String(settings.fieldOutline);
-  root.dataset.workspace = settings.workspaceSurface;
   root.style.setProperty("--workspace-strength", workspaceTint(settings, resolvedMode) + "%");
   const colors = appearanceColors(settings, resolvedMode);
   root.style.setProperty("--accent-foreground", colors.foreground);
+  root.style.setProperty("--hm-primary", colors.primary);
+  root.style.setProperty("--hm-primary-shade", colors.shade);
+  root.style.setProperty("--hm-accent-edge", colors.needsEdge ? "var(--ink-muted)" : "transparent");
   root.style.setProperty("--focus-blue", colors.highlight);
   root.style.setProperty("--down", colors.download);
   root.style.setProperty("--up", colors.upload);
+  root.style.setProperty("--upload-dash", colors.dashedUpload ? "7 5" : "none");
   root.style.setProperty("--hm-chart-fill", String(settings.chartFill / 100));
   root.style.setProperty("--hm-base-chroma", String(settings.baseChroma / 100));
   root.style.setProperty("--field-radius", settings.formRadius + "px");
   root.style.setProperty("--hm-accent", accent);
-  root.style.setProperty("--hm-panel-opacity", `${settings.panelOpacity / 100}`);
-  root.style.setProperty("--hm-panel-blur", `${settings.panelBlur}px`);
   root.style.setProperty("--hm-radius", `${settings.radius}px`);
   root.style.setProperty("--hm-bg-brightness", `${settings.backgroundBrightness}%`);
   root.style.setProperty("--hm-bg-saturation", `${settings.backgroundSaturation}%`);
@@ -151,7 +147,6 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
   const initialRead = useRef<Promise<void>>(undefined);
   const pendingSave = useRef<AppearanceSettings>(undefined);
   const [systemMode, setSystemMode] = useState<ResolvedAppearance>(getSystemMode);
-  const [nativeResult, setNativeResult] = useState<NativeAppearanceResult>({ applied: false, fallback: true });
   const [backgroundUnavailable, setBackgroundUnavailable] = useState(false);
   const [persistenceError, setPersistenceError] = useState<string>();
   const resolvedMode = settings.mode === "system" ? systemMode : settings.mode;
@@ -248,12 +243,10 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
   }, []);
   useEffect(() => {
     if (!hydrated) return;
-    let active = true;
-    void desktopPlatform.setWindowAppearance({ material: settings.material, mode: resolvedMode, accent })
-      .then(result => { if (active) setNativeResult(result); })
-      .catch(() => { if (active) setNativeResult({ applied: false, fallback: true }); });
-    return () => { active = false; };
-  }, [settings.material, resolvedMode, accent, hydrated]);
+    void desktopPlatform.setWindowAppearance({ mode: resolvedMode, accent }).catch(() => {
+      // The window's caption colors are optional. Surfaces are owned by HeroUI.
+    });
+  }, [resolvedMode, accent, hydrated]);
 
   const value = useMemo<AppearanceContextValue>(
     () => ({
@@ -261,7 +254,6 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
       resolvedMode,
       accent,
       fluentTheme: palette,
-      nativeResult,
       backgroundUnavailable,
       persistenceError,
       persistenceState,
@@ -294,7 +286,7 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
         setSettings(next);
       },
     }),
-    [accent, backgroundUnavailable, palette, nativeResult, persistenceError, persistenceState, resolvedMode, settings],
+    [accent, backgroundUnavailable, palette, persistenceError, persistenceState, resolvedMode, settings],
   );
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;

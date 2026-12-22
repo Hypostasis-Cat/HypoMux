@@ -1,5 +1,6 @@
 import { Button } from "@heroui/react";
 import { RefreshCw } from "lucide-react";
+import { ConfirmAction } from "../../components/ui/ConfirmAction";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow, SettingDropdown, SettingSwitch } from "./Fields";
 
@@ -25,19 +26,26 @@ export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">)
         </SettingRow>
       </SettingGroup>
       {unavailableLinks.length > 0 && <SettingGroup title={text("暂时离线的出口", "Offline exits")}>
-        {unavailableLinks.map(id => <SettingRow key={id} title={id} description={pendingRemoval === id
-          ? text("移除会清除这张网卡的聚合选择、权重和出口权限。", "This clears pool membership, weight and permission for this device.")
-          : text("设备重新连接后会沿用已保存的配置。", "Saved preferences will apply when this device reconnects.")}>
-          {pendingRemoval === id && <Button isDisabled={saving} onPress={() => setPendingRemoval(undefined)} variant="ghost" size="sm">{text("取消", "Cancel")}</Button>}
-          <Button
-            isDisabled={loading || loadFailed || saving}
-            onPress={() => pendingRemoval === id ? void forgetLink(id) : setPendingRemoval(id)}
-            variant="secondary"
-            size="sm">
-            {pendingRemoval === id ? text("确认移除", "Confirm removal") : text("移除", "Remove")}
-          </Button>
-        </SettingRow>)}
+        {unavailableLinks.map(id => (
+          <SettingRow key={id} title={id}
+            description={text("设备重新连接后会沿用已保存的配置。", "Saved preferences will apply when this device reconnects.")}>
+            <Button size="sm" variant="secondary" isDisabled={loading || loadFailed || saving}
+              aria-label={text(`移除出口 ${id}`, `Remove exit ${id}`)} onPress={() => setPendingRemoval({ id })}>
+              {text("移除", "Remove")}
+            </Button>
+          </SettingRow>
+        ))}
       </SettingGroup>}
+      <ConfirmAction isOpen={!!pendingRemoval} title={text("移除离线出口？", "Remove offline exit?")}
+        disabled={loading || loadFailed || !pendingRemoval || !unavailableLinks.includes(pendingRemoval.id)}
+        pending={saving} error={pendingRemoval?.error}
+        cancelLabel={text("取消", "Cancel")} confirmLabel={text("确认移除", "Confirm removal")}
+        onCancel={() => setPendingRemoval(undefined)} onConfirm={() => { if (pendingRemoval) void forgetLink(pendingRemoval.id); }}>
+        {text(
+          `将清除 ${pendingRemoval?.id} 的聚合选择、权重和出口权限。`,
+          `This clears pool membership, weight and egress permission for ${pendingRemoval?.id}.`,
+        )}
+      </ConfirmAction>
       <SettingGroup title={text("TUN 与兼容性", "TUN and compatibility")}>
         <SettingRow
           title={text("TUN 协议栈", "TUN stack")}

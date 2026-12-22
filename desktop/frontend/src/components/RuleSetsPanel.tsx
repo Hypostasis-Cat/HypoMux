@@ -1,5 +1,6 @@
-import { Panel, DialogBackdrop } from "./ui/Surfaces";
-import { Button, Chip, FieldError, Input, Label, Modal, SearchField, Spinner, Table, TextField } from "@heroui/react";
+import { Panel } from "./ui/Surfaces";
+import { ConfirmAction } from "./ui/ConfirmAction";
+import { Button, Chip, FieldError, Input, Label, SearchField, Spinner, Table, TextField } from "@heroui/react";
 import { Notice } from "./ui/Notice";
 import { Choice } from "./ui/Choice";
 import { ChevronDown, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
@@ -326,18 +327,13 @@ export function RuleSetsPanel({
           ))}
         </ul>
       )}
-      <DialogBackdrop isOpen={deleteTarget !== null} onOpenChange={open => { if (!open && !pending) setDeleteTarget(null); }}>
-        <Modal.Container size="md" placement="center">
-          <Modal.Dialog>
-          <Modal.Header><Modal.Heading>{text("删除规则集？", "Delete rule set?")}</Modal.Heading></Modal.Header>
-          <Modal.Body><p>{t("rulesets_delete_confirm").replace("{name}", deleteTarget?.name ?? "")}</p>{deleteError && <Notice intent="error">{deleteError}</Notice>}</Modal.Body>
-          <Modal.Footer><Button isDisabled={!!pending} onPress={() => setDeleteTarget(null)} variant="secondary" size="sm">{text("取消", "Cancel")}</Button><Button
-            isDisabled={locked}
-            onPress={() => deleteTarget && void mutate({ kind: "remove", set: deleteTarget })}
-            size="sm">{pending?.kind === "remove" && <Spinner aria-hidden="true" size="sm" />}{text("确认删除", "Delete subscription")}</Button></Modal.Footer>
-          </Modal.Dialog>
-        </Modal.Container>
-      </DialogBackdrop>
+      <ConfirmAction isOpen={deleteTarget !== null} title={text("删除规则集？", "Delete rule set?")}
+        cancelLabel={text("取消", "Cancel")} confirmLabel={text("确认删除", "Delete subscription")}
+        onCancel={() => setDeleteTarget(null)}
+        onConfirm={() => { if (deleteTarget) void mutate({ kind: "remove", set: deleteTarget }); }}
+        pending={pending?.kind === "remove"} disabled={locked} error={deleteError}>
+        {t("rulesets_delete_confirm").replace("{name}", deleteTarget?.name ?? "")}
+      </ConfirmAction>
     </div>
   );
 }

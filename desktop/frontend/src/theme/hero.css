@@ -21,7 +21,10 @@
   --display-font: var(--ui-font);
   --font-sans: var(--ui-font);
   --chrome-height: 48px;
-  --window-gutter: clamp(24px, 3.6vw, 48px);
+  --window-gutter: clamp(18px, 2.25vw, 36px);
+  /* Account for WebView2's thin scrollbar on both edges of scrollable
+     workspaces. Expanding a row must not shift any controls horizontally. */
+  --scroll-gutter: max(5px, var(--window-gutter) - 10px);
   --radius: calc(var(--hm-radius, 14px) * .57);
   --ink: #191c23;
   --ink-secondary: #505968;
@@ -32,6 +35,8 @@
   --up: #9055ed;
   --teal: #009e96;
   --accent: var(--hm-accent);
+  --accent-soft-foreground: color-mix(in srgb, var(--focus-blue) 80%, var(--ink));
+  --accent-hover: color-mix(in srgb, var(--accent) 90%, var(--hm-primary-shade, black));
   --focus: var(--focus-blue);
   --foreground: var(--ink);
   --muted: var(--ink-muted);
@@ -48,10 +53,11 @@
 }
 
 :root[data-appearance="dark"] {
-  --ink: #edf0f5;
-  --ink-secondary: #c2c9d5;
-  --ink-muted: #a1aaba;
-  --rim: rgb(255 255 255 / 11%);
+  --ink: #f0f1f3;
+  --ink-secondary: #c1c4cb;
+  --ink-muted: #9da1ab;
+  --rim: rgb(255 255 255 / 10%);
+  --accent: var(--hm-primary, var(--hm-accent));
   --focus-blue: color-mix(in srgb, var(--hm-accent), white 43%);
   --down: color-mix(in srgb, var(--hm-accent), white 32%);
   --up: #bb90ff;
@@ -61,7 +67,6 @@
 /* Theme Builder's base slider tints the neutral surfaces, leaving status colors alone. */
 :root {
   --hm-base-chroma: 0;
-  --frost: color-mix(in srgb, var(--overlay) 94%, transparent);
   --palette-paper: #fff;
   --palette-wash: #f4f6f9;
   --palette-chrome: #f6f8fb;
@@ -69,11 +74,15 @@
   --palette-border: #e6eaf0;
 }
 :root[data-appearance="dark"] {
-  --palette-paper: #202228;
-  --palette-wash: #2b2f38;
-  --palette-chrome: #181a1f;
-  --palette-fill: #343943;
-  --palette-border: #363b45;
+  --palette-window: #000;
+  --palette-paper: #121315;
+  --palette-wash: #1c1e21;
+  --palette-chrome: #0a0b0d;
+  --palette-fill: #25272b;
+  --palette-border: #303237;
+  --surface-shadow: 0 0 0 1px var(--hairline), 0 3px 12px rgb(0 0 0 / 14%);
+  --overlay-shadow: 0 0 0 1px rgb(255 255 255 / 13%), 0 10px 36px rgb(0 0 0 / 42%);
+  --overlay: var(--wash);
 }
 :root {
   --paper: color-mix(in srgb, var(--palette-paper), var(--hm-accent) calc(8% * var(--hm-base-chroma)));
@@ -110,7 +119,7 @@ button svg { flex-shrink: 0; }
 [hidden] { display: none !important; }
 
 @media (width < 890px), (height < 600px) {
-  :root { --chrome-height: 40px; --window-gutter: clamp(15px, 2.8vw, 28px); }
+  :root { --chrome-height: 40px; }
 }
 
 /* Room for an indicator even when a selection has a long localized name. */
@@ -120,11 +129,11 @@ button svg { flex-shrink: 0; }
 .hm-choice [data-slot="select-value"] { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .hm-choice-popover { width: max-content; min-width: max(160px, var(--trigger-width)); max-width: min(420px, 90vw); }
 .hm-choice-popover [data-slot="list-box-item"] { font-size: 13px; gap: 12px; justify-content: space-between; }
-.hm-choice-popover [data-slot="list-box-item"] small { display: block; max-width: 35ch; color: var(--ink-muted); line-height: 1.5; }
+.hm-choice-popover [data-slot="list-box-item"] .description { display: block; max-width: 35ch; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
 
 :where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) .lucide { stroke-width: 1.8; }
 
-.hm-choice .select__trigger { align-items: center; }
+.hm-choice .select__trigger { align-items: center; padding-inline-end: 12px; }
 .hm-choice .select__indicator { position: static; margin-left: 4px; flex-shrink: 0; align-self: center; translate: none; }
 .hm-choice .select__trigger .select__value { padding-right: 0; }
 
@@ -141,6 +150,4 @@ button svg { flex-shrink: 0; }
 }
 
 .button[aria-disabled="true"] { cursor: default; opacity: .5; }
-.link-weight .input { background: none; box-shadow: none; border: 0; outline: none; height: 26px; padding: 0; }
-.link-weight .button { min-width: 0; padding: 0; }
 .egress-permission .checkbox__content { font-size: 12px; }

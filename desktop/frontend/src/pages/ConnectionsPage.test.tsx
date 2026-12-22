@@ -229,6 +229,25 @@ describe("ConnectionsPage interactions", () => {
     expect(screen.queryByText("ethernet.example")).toBeNull();
   });
 
+  it("opens quick rules from the process icon and restores focus on Escape", async () => {
+    renderPage(<ConnectionsPage />);
+    const action = await screen.findByRole("button", { name: "Add routing rule for Zulu.exe" });
+    expect(action.getAttribute("aria-haspopup")).toBe("menu");
+    fireEvent.click(action);
+    const menu = await screen.findByRole("menu", { name: "Quick add routing rule" });
+    expect(within(menu).getByRole("menuitem", { name: /Add by process/ })).toBeTruthy();
+    expect(action.getAttribute("aria-expanded")).toBe("true");
+    // A pointer opening can focus the menu container before the first item.
+    // Escape must reach the actual focus owner, after the trigger loses focus.
+    await waitFor(() => expect(menu.contains(document.activeElement)).toBe(true));
+    fireEvent.keyDown(document.activeElement!, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+      expect(action.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(action);
+    });
+  });
+
   it("restores focus to the connection after dismissing its keyboard menu", async () => {
     renderPage(<ConnectionsPage />);
     const row = await screen.findByRole("article", { name: "Connection Zulu.exe" });
@@ -255,7 +274,9 @@ describe("ConnectionsPage interactions", () => {
     expect(screen.getByRole("button", { name: "Collapse Zulu.exe, 2 connections" }).getAttribute("aria-expanded")).toBe("true");
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
     expect(screen.queryByText("second.example")).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText("Search process, domain, IP, or adapter"), { target: { value: "second.example" } });
+    const search = screen.getByRole("searchbox", { name: "Search active connections" });
+    expect(search.getAttribute("title")).toContain("Search process, domain, IP, or adapter");
+    fireEvent.change(search, { target: { value: "second.example" } });
     expect(await screen.findByText("second.example")).not.toBeNull();
     expect(screen.queryByText("ethernet.example")).toBeNull();
   });
@@ -382,6 +403,18 @@ describe("ConnectionsPage interactions", () => {
     expect(screen.queryByText("wifi.example")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: clear }));
     expect(input).toHaveProperty("value", "");
+    expect(screen.getByText("wifi.example")).not.toBeNull();
+  });
+
+  it("can clear the search and adapter filter together without losing keyboard focus", async () => {
+    renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={adapterRuntime} />);
+    await screen.findByText("ethernet.example");
+    const search = screen.getByRole("searchbox", { name: "Search active connections" });
+    fireEvent.change(search, { target: { value: "notfound" } });
+    fireEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
+    expect(search).toHaveProperty("value", "");
+    expect(document.activeElement).toBe(search);
+    expect(screen.queryByRole("group", { name: "Adapter filter" })).toBeNull();
     expect(screen.getByText("wifi.example")).not.toBeNull();
   });
 

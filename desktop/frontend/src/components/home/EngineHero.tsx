@@ -2,7 +2,6 @@ import { IconAction } from "../ui/IconAction";
 import { useEffect, useId, useState, type ReactNode } from "react";
 import { Button, Chip, Spinner, Tabs } from "@heroui/react";
 import { ChartSpline, Clock3, Network, Power, RotateCcw, ShieldAlert, X } from "lucide-react";
-import { m } from "motion/react";
 import { useI18n } from "../../i18n/i18n";
 import type { BindingRefresh, TrafficPoint } from "../../platform/contracts";
 import type { EnginePhase } from "../../state/useEngineState";
@@ -191,10 +190,9 @@ export function EngineHero(props: Controls) {
           <Button className="power-control" variant={live ? "danger-soft" : "primary"}
             data-start={!live && !busy && !retry}
             aria-label={action} aria-busy={busy} isDisabled={disabled} onPress={props.onToggle}>
-            <m.span key={phase} aria-hidden="true" className="power-glyph" initial={{ rotate: -25, scale: .88 }}
-              animate={{ rotate: 0, scale: 1 }}>
+            <span key={phase} aria-hidden="true" className="power-glyph">
               {starting ? <X size={18} /> : phase === "stopping" ? <Spinner size="sm" /> : retry ? <RotateCcw size={18} /> : <Power size={18} />}
-            </m.span>
+            </span>
             {buttonText}
           </Button>
         </Panel>

@@ -120,8 +120,8 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 	}
 	if !s.enabled(id) {
 		bg = p.wash
-	} else if id == primary && state.pressed && s.Phase == "stopped" && !s.CleanupPending {
-		bg, ink = p.accent, p.onAccent
+	} else if id == primary && s.Phase == "stopped" && !s.CleanupPending {
+		bg, ink = p.startFill(state.hover, state.pressed), p.onAccent
 	} else if id == primary || state.hover || state.pressed {
 		tint := .08
 		if id == primary && state.hover {

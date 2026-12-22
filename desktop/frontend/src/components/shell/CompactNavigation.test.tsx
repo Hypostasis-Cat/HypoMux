@@ -34,6 +34,18 @@ it("moves focus separately from activation and leaves shortcuts to open dialogs"
   expect(nav).toHaveBeenCalledTimes(1);
 });
 
+it.each(["dialog", "alertdialog", "menu", "listbox"])("keeps page shortcuts out of a %s and resumes when it closes", role => {
+  const navigate = vi.fn();
+  const view = render(<><CompactNavigation page="routing" onPageChange={navigate} /><div role={role} /></>);
+  fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+  expect(navigate).not.toHaveBeenCalled();
+  view.rerender(<><CompactNavigation page="routing" onPageChange={navigate} /><div role={role} hidden /></>);
+  fireEvent.keyDown(window, { key: "2", ctrlKey: true, keyCode: 229 });
+  expect(navigate).not.toHaveBeenCalled();
+  fireEvent.keyDown(window, { key: "2", ctrlKey: true });
+  expect(navigate).toHaveBeenCalledWith("connections");
+});
+
 it("keeps About accessible in either layout and skips hidden theme controls on End", () => {
   const navigate = vi.fn();
   const view = render(<CompactNavigation page="about" onPageChange={navigate} />);

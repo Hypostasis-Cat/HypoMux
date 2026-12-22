@@ -1,6 +1,6 @@
 import { designPreviewEnabled } from "../preview/enabled";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
-import { Button } from "@heroui/react";
+import { Alert, Button, Spinner } from "@heroui/react";
 import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
 import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
@@ -79,6 +79,7 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
   // Only the home presentation switches sources. Connections, the tray and
   // session accounting continue to describe traffic handled by the Core.
   const [source, setSource] = useState<RateSource>("aggregate");
+  const [retrying, setRetrying] = useState(false);
   const showNIC = source === "nic" && (engine.phase === "running" || engine.phase === "degraded");
   const history = useMemo(() => showNIC ? nicHistory(engine.history) : engine.history, [showNIC, engine.history]);
   // The selection can change before the Agent publishes the next sample.
@@ -124,14 +125,22 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
         }
       />
       {engine.telemetryError && (
-        <div className="live-alert" role="alert">
-          <strong>{text("实时统计暂不可用", "Live telemetry unavailable")}</strong>
-          <p>
-            {text("当前速率和连接数未知。", "Current throughput and connection counts are unknown.")}
-            {" "}{engine.telemetryError}
-          </p>
-          <Button size="sm" onPress={() => void engine.refreshTelemetry()}>{text("重试读取统计", "Retry telemetry")}</Button>
-        </div>
+        <Alert className="live-alert" role="alert" status="warning">
+          <Alert.Indicator />
+          <Alert.Content>
+            <Alert.Title>{text("实时统计暂不可用", "Live telemetry unavailable")}</Alert.Title>
+            <p>
+              {text("当前速率和连接数未知。", "Current throughput and connection counts are unknown.")}
+              {" "}{engine.telemetryError}
+            </p>
+          </Alert.Content>
+          <Button size="sm" variant="secondary" isPending={retrying} onPress={async () => {
+            setRetrying(true);
+            try { await engine.refreshTelemetry(); } finally { setRetrying(false); }
+          }}>
+            {retrying && <Spinner aria-hidden="true" size="sm" />}{text("重试读取统计", "Retry telemetry")}
+          </Button>
+        </Alert>
       )}
       <LinkInventory engine={engine} history={history} showNIC={showNIC} onNavigate={onNavigate} />
     </div>

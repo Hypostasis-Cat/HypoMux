@@ -1,6 +1,6 @@
-import { Button, Checkbox, Input, Tooltip } from "@heroui/react";
-import { useEffect, useId, useState } from "react";
-import { ArrowDown, ArrowUp, Activity, Check, ChevronDown, ChevronRight, Link2, Minus, Plus, TriangleAlert } from "lucide-react";
+import { Button, Checkbox, Chip, NumberField, Spinner, Tooltip } from "@heroui/react";
+import { useEffect, useId, useRef, useState } from "react";
+import { ArrowDown, ArrowUp, Activity, Check, ChevronDown, ChevronRight, Copy, Link2, Minus, Plus, TriangleAlert } from "lucide-react";
 import { IconAction } from "../ui/IconAction";
 import { Toggle } from "../ui/Toggle";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
@@ -29,41 +29,40 @@ type LinkProps = {
   onWeightChange: (value: number) => void;
 };
 
+// Preserve exact hundredths instead of rounding both halves of a split up
+// (e.g. 18.75% + 81.25%). Keep repeating fractions short and equal weights equal.
+export function weightShare(percentage: number) {
+  if (percentage > 0 && percentage < .1) return "<0.1";
+  const hundredths = Math.round(percentage * 100);
+  const exact = Math.abs(percentage * 100 - hundredths) < 1e-8;
+  return String(exact ? hundredths / 100 : Math.round(percentage * 10) / 10);
+}
+
 function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps) {
   const { locale, t } = useI18n();
-  const [draft, setDraft] = useState(String(adapter.weight));
   const label = adapter.name + " " + t("home_bw_column");
   const locked = disabled || !adapter.selected;
-  const share = percentage > 0 && percentage < 0.1 ? "<0.1" : Math.round(percentage * 10) / 10;
-  useEffect(() => setDraft(String(adapter.weight)), [adapter.weight]);
-  const apply = (input: number) => {
-    const value = Math.max(1, Math.min(100, Math.round(input)));
-    setDraft(String(value));
-    if (value !== adapter.weight) onWeightChange(value);
-  };
+  const share = weightShare(percentage);
   return (
-    <div className="link-weight" onClick={e => e.stopPropagation()} title={t("home_bw_column_hint")}>
+    <div className="link-weight" onClick={event => event.stopPropagation()} title={t("home_bw_column_hint")}
+      onKeyDownCapture={event => {
+        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation();
+      }}>
       <span>{t("home_bw_column")} · {share}%</span>
-      <div>
-        <Button isIconOnly size="sm" variant="ghost" isDisabled={locked || adapter.weight <= 1} aria-label={(locale === "en" ? "Decrease " : "降低 ") + label}
-          onPress={() => apply(adapter.weight - 1)}><Minus size={14} /></Button>
-        <Input inputMode="numeric" value={draft} aria-label={label} disabled={locked}
-          onChange={event => {
-            const value = event.target.value;
-            if (!/^\d{0,3}$/.test(value)) return;
-            setDraft(value);
-            if (+value >= 1 && +value <= 100) onWeightChange(+value);
-          }}
-          onKeyDown={event => {
-            if (event.key === "Enter") event.currentTarget.blur();
-            if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
-            event.preventDefault();
-            apply(adapter.weight + (event.key === "ArrowUp" ? 1 : -1));
-          }}
-          onBlur={() => apply(+draft || adapter.weight)} />
-        <Button isIconOnly size="sm" variant="ghost" isDisabled={locked || adapter.weight >= 100} aria-label={(locale === "en" ? "Increase " : "提高 ") + label}
-          onPress={() => apply(adapter.weight + 1)}><Plus size={14} /></Button>
-      </div>
+      <NumberField aria-label={label} value={adapter.weight} minValue={1} maxValue={100} step={1}
+        isDisabled={locked} isWheelDisabled
+        incrementAriaLabel={(locale === "en" ? "Increase " : "提高 ") + label}
+        decrementAriaLabel={(locale === "en" ? "Decrease " : "降低 ") + label}
+        onChange={value => {
+          // A temporarily empty field should restore the saved weight on blur.
+          if (Number.isInteger(value) && value !== adapter.weight) onWeightChange(value);
+        }}>
+        <NumberField.Group>
+          <NumberField.DecrementButton><Minus size={14} /></NumberField.DecrementButton>
+          <NumberField.Input />
+          <NumberField.IncrementButton><Plus size={14} /></NumberField.IncrementButton>
+        </NumberField.Group>
+      </NumberField>
     </div>
   );
 }
@@ -80,9 +79,44 @@ function Device({ adapter, feedback, feedbackToken, status }: LinkProps & { stat
     <span className="device-symbol" title={feedback && (feedback !== "success" || confirmed) ? status : adapter.description}>
       <InterfaceGlyph adapter={adapter} />
       {feedback && (feedback !== "success" || confirmed) && <span className={`adapter-operation-icon is-${feedback}`} aria-hidden="true">
-        {feedback === "pending" ? <i className="adapter-operation-ring" /> : feedback === "error" ? <TriangleAlert size={18} /> : <Check size={20} />}
+        {feedback === "pending" ? <Spinner className="adapter-operation-ring" size="sm" color="current" /> : feedback === "error" ? <TriangleAlert size={18} /> : <Check size={20} />}
       </span>}
     </span>
+  );
+}
+
+function LinkAddress({ family, value }: { family: "IPv4" | "IPv6"; value: string }) {
+  const en = useI18n().locale === "en";
+  const address = useRef<HTMLElement>(null);
+  const [result, setResult] = useState<"copied" | "manual" | null>(null);
+  useEffect(() => {
+    if (!result) return;
+    const timer = window.setTimeout(() => setResult(null), result === "copied" ? 1800 : 4000);
+    return () => window.clearTimeout(timer);
+  }, [result]);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setResult("copied");
+    } catch {
+      if (!address.current) return;
+      window.getSelection()?.selectAllChildren(address.current);
+      setResult("manual");
+    }
+  };
+  const label = en ? `Copy ${family} address` : `复制 ${family} 地址`;
+  const copied = en ? `${family} address copied` : `已复制 ${family} 地址`;
+  return (
+    <div className="link-address">
+      <span>{family}</span>
+      <code ref={address} data-copyable>{value}</code>
+      <IconAction label={result === "copied" ? copied : label} onPress={() => void copy()}>
+        {result === "copied" ? <Check size={14} /> : <Copy size={14} />}
+      </IconAction>
+      <span role="status" className={result === "manual" ? "link-copy-hint" : "visually-hidden"}>
+        {result === "copied" ? copied : result === "manual" && (en ? "Press Ctrl+C to copy" : "按 Ctrl+C 复制")}
+      </span>
+    </div>
   );
 }
 
@@ -101,6 +135,10 @@ function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable,
   const measure = (v: number | undefined, unit: string) => v === undefined ? "—" : v.toLocaleString(locale, { maximumFractionDigits: 1 }) + unit;
   return (
     <div className="link-details" id={id} onClick={event => event.stopPropagation()}>
+      {(adapter.address || adapter.source_ipv6) && <div className="link-inspector link-addresses">
+        {adapter.address && <LinkAddress key={adapter.address} family="IPv4" value={adapter.address} />}
+        {adapter.source_ipv6 && <LinkAddress key={adapter.source_ipv6} family="IPv6" value={adapter.source_ipv6} />}
+      </div>}
       <div className="link-inspector">
         <NetworkHealthBadge health={adapter.health} />
         <span>{en ? "Connections" : "连接数"} {telemetryUnavailable ? "—" : adapter.connections}</span>
@@ -147,8 +185,9 @@ export function NetworkAdapterItem(props: LinkProps) {
   const status = feedback === "error" ? (en ? "Could not apply changes" : "变更未能生效")
     : feedback === "pending" ? (en ? "Applying changes" : "正在应用")
     : (en ? "Changes saved" : "变更已保存");
-  const ip = [address, v6 && "IPv6 " + v6].filter(Boolean).join(" · ");
+  const ip = address || (v6 && "IPv6 " + v6);
   const showDetails = expanded ?? hasLinkIssue(adapter);
+  const showWarning = !showDetails && (hasLinkIssue(adapter) || ["failed", "unstable", "cooldown"].includes(health));
   const detailLabel = showDetails
     ? (en ? "Collapse details for " + name : "收起 " + name + " 详情")
     : (en ? "Show details for " + name : "展开 " + name + " 详情");
@@ -170,7 +209,9 @@ export function NetworkAdapterItem(props: LinkProps) {
         </div>
         <div className="device-address">
           <span data-copyable={!!ip || undefined} title={[address, v6].filter(Boolean).join(" · ")}>{ip || "—"}</span>
-          {!showDetails && (hasLinkIssue(adapter) || ["failed", "unstable", "cooldown"].includes(health)) && <NetworkHealthBadge health={hasLinkIssue(adapter) ? "cooldown" : health} />}
+          {showWarning ? <NetworkHealthBadge health={hasLinkIssue(adapter) ? "cooldown" : health} />
+            : address && v6 && <Chip className="device-ipv6" size="sm" variant="soft" title={v6}
+              onClick={event => event.stopPropagation()}>IPv6</Chip>}
         </div>
         {feedback && <span role="status" className="visually-hidden">{name} · {status}</span>}
       </div>

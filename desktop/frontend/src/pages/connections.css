@@ -7,12 +7,11 @@
 }
 .connections-heading-actions { gap: 14px; margin-left: auto; }
 .connections-heading-actions .hm-search { width: clamp(220px, 27cqw, 366px); }
-.connections-heading-actions > .button { margin-inline: -8px -6px; }
+.connections-heading-actions > .button { margin-inline-start: -4px; }
 .connections-surface.card {
   flex: 1 0 240px;
   display: grid;
   grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr);
-  background: var(--paper);
   gap: 0;
   padding: 0;
   overflow: hidden;
@@ -40,9 +39,13 @@
   color: var(--ink-muted);
   background: var(--wash);
   min-height: 38px;
-  padding-right: 24px;
+  /* Reserve exactly the same space as the scrollable rows, also on
+     platforms with overlay scrollbars. */
+  overflow: hidden;
+  scrollbar-gutter: stable;
 }
 .connection-table-head > span { min-width: 0; }
+.connection-short { display: none; }
 .connection-sort-button.button { justify-content: flex-start; gap: 5px; height: 30px; color: inherit; }
 .connection-sort-button:is(:hover, .is-active) { color: var(--focus-blue); }
 .connection-table-head > span:last-child .button { justify-content: flex-end; }
@@ -63,7 +66,7 @@
   border-bottom: 1px solid var(--hairline);
   transition: background-color var(--hm-transition-fast);
 }
-.connection-row:not(.button) { cursor: context-menu; }
+.connection-row:not(.button):has(.connection-process-action) { cursor: context-menu; }
 .connection-row:hover { background: var(--inset-panel); }
 .connection-row:focus-visible, .connection-row.is-context-active { outline-offset: -2px; background: color-mix(in srgb, var(--down) 7%, transparent); }
 .connection-row :is(strong, small, .connection-duration > span) {
@@ -78,6 +81,23 @@
 .connection-row > :not(.connection-process) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .connection-process { gap: 10px; }
 .connection-process-icon { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 11px; flex-shrink: 0; }
+.connection-process-action.button {
+  display: grid;
+  flex: none;
+  gap: 0;
+  padding: 0;
+  width: auto;
+  height: auto;
+  min-width: 24px;
+  min-height: 24px;
+  border-radius: 10px;
+  color: var(--focus-blue);
+}
+.connection-process-action > * { grid-area: 1 / 1; }
+.connection-process-action svg { transition: opacity var(--hm-transition-fast); }
+.connection-menu-dots { opacity: 0; place-self: center; }
+.connection-row:is(:hover, :focus-within, .is-context-active) .connection-process-action .connection-process-icon svg { opacity: 0; }
+.connection-row:is(:hover, :focus-within, .is-context-active) .connection-menu-dots { opacity: 1; }
 .connection-process > span:last-child { display: grid; gap: 2px; }
 .connection-group-chevron { margin-left: -5px; margin-right: -5px; transition: transform var(--hm-transition-normal); }
 .connection-process-group.is-expanded .connection-group-chevron { transform: rotate(90deg); }
@@ -102,8 +122,9 @@
 .connection-adapter-name small { flex: none; font-size: 12px; color: var(--ink-muted); }
 .connection-adapter-speed { flex: none; font-size: 12px; gap: 16px; font-variant-numeric: tabular-nums; }
 .connection-adapter-speed span { gap: 5px; }
-.connection-summary.card {
+.connection-summary {
   flex: none;
+  display: flex;
   flex-direction: row;
   align-items: center;
   flex-wrap: wrap;
@@ -138,20 +159,43 @@
   .connection-process-icon .lucide, .connection-egress .lucide { width: 16px; height: 16px; }
   .connection-view-toolbar { padding-inline: 12px; }
   .connection-view-controls { gap: 10px; }
-  .connection-summary.card { gap: 6px 12px; }
+  .connection-summary { gap: 6px 12px; }
+  .connection-expand-hint { display: none; }
 }
 @container workspace (width < 680px) {
-  .connections-page { --flow-columns: minmax(96px,1fr) minmax(95px,1fr) minmax(78px,.9fr) 81px 53px; }
-  .connections-heading-actions .hm-search { width: clamp(160px, 34cqw, 230px); }
+  .connections-page { --flow-columns: minmax(0,1.16fr) repeat(2, minmax(0,1fr)) 81px 67px; }
+  .connections-heading-actions { flex: 1 1 285px; min-width: 0; gap: 11px; justify-content: flex-end; }
+  .connections-heading-actions .hm-search { flex: 1; width: auto; max-width: 255px; }
+  /* The active column still shows its sort arrow. Keep its full description
+     available to screen readers without spending another line on the summary. */
+  .connection-sort-summary { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; white-space: nowrap; clip-path: inset(50%); }
+  .connection-view-toolbar { gap: 8px; padding-block: 8px; }
+  .connection-view-controls { gap: 8px; }
+  .egress-filter > span { display: none; }
   .connection-row { font-size: 12px; }
   .connection-adapter-heading { gap: 8px; padding-inline: 9px; }
   .connection-adapter-name, .connection-adapter-speed { gap: 6px; }
   .connection-row, .connection-table-head { padding-inline: 9px; gap: 5px; }
+  .connection-sort-button.button { font-size: 12px; gap: 3px; }
   .connection-traffic span { gap: 2px; font-size: 11px; }
-  .connection-process-icon { width: 22px; height: 22px; border-radius: 7px; }
+  .connection-process-icon { width: 24px; height: 24px; border-radius: 7px; }
   .connection-process { gap: 4px; }
+  .connection-actual-label { display: none; }
+  .connection-group-children .connection-process { padding-left: 4px; }
   .connection-group-chevron { margin: 0; width: 11px; }
   .connection-summary > small { margin-left: 0; }
   .egress-filter .hm-choice { min-width: 104px; }
   .connection-sort-indicator.is-idle { display: none; }
+}
+@container workspace (width < 590px) {
+  .connection-long { display: none; }
+  .connection-short { display: inline; }
+}
+@container workspace (width < 540px) {
+  .connections-heading-actions .hm-search { max-width: none; }
+  /* Save room for the process name. Only decorative icons may disappear.
+     A single connection keeps its quick rule button and keyboard focus. */
+  .connection-process > .connection-process-icon, .connection-egress > .egress-icon { display: none; }
+  .connection-view-toolbar { padding-inline: 9px; }
+  .connection-row .connection-process { gap: 3px; }
 }

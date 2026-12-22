@@ -80,7 +80,7 @@ export function HotspotQuickControl({ onConfigure }: { onConfigure: () => void }
     <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
       <span className="toolbox-state-dot" data-active={status?.state === "running" && !error} />
       <Tooltip delay={450}>
-        <Tooltip.Trigger className="toolbox-status-text">{label}</Tooltip.Trigger>
+        <Tooltip.Trigger role="group" className="toolbox-status-text" aria-label={label}><span>{label}</span></Tooltip.Trigger>
         <Tooltip.Content>{error || label}</Tooltip.Content>
       </Tooltip>
     </div>

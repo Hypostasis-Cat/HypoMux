@@ -3,7 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
-import { NetworkAdapterItem } from "./NetworkAdapterItem";
+import { NetworkAdapterItem, weightShare } from "./NetworkAdapterItem";
 
 vi.mock("../../i18n/i18n", () => ({
   useI18n: () => ({ locale: "en", t: (key: string) => key }),
@@ -34,6 +34,7 @@ const adapter: HomeAdapter = {
 const renderAdapter = (disabled = false) => {
   const onOpenConnections = vi.fn();
   const onSelectedChange = vi.fn();
+  const onWeightChange = vi.fn();
   render(
     <NetworkAdapterItem
       weighted={true}
@@ -42,14 +43,30 @@ const renderAdapter = (disabled = false) => {
       disabled={disabled}
       onOpenConnections={onOpenConnections}
       onSelectedChange={onSelectedChange}
-      onWeightChange={vi.fn()}
+      onWeightChange={onWeightChange}
     />,
   );
-  return { onOpenConnections, onSelectedChange };
+  return { onOpenConnections, onSelectedChange, onWeightChange };
 };
 
 describe("NetworkAdapterItem interactions", () => {
-  afterEach(() => { cleanup(); vi.useRealTimers(); });
+  afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+  it("keeps two-link percentages complementary for every supported weight pair", () => {
+    expect(weightShare(3 / 16 * 100)).toBe("18.75");
+    expect(weightShare(13 / 16 * 100)).toBe("81.25");
+    expect(weightShare(100 / 3)).toBe("33.3");
+    expect(weightShare(0)).toBe("0");
+    expect(weightShare(.001)).toBe("<0.1");
+    const totals = new Set<number>();
+    for (let a = 1; a <= 100; a++) {
+      for (let b = a; b <= 100; b++) {
+        const sum = Number(weightShare(a / (a + b) * 100)) + Number(weightShare(b / (a + b) * 100));
+        totals.add(Math.round(sum * 100));
+      }
+    }
+    expect([...totals]).toEqual([10000]);
+  });
 
   it("keeps an IP available to copy without toggling aggregation", () => {
     const { onSelectedChange } = renderAdapter();
@@ -59,6 +76,37 @@ describe("NetworkAdapterItem interactions", () => {
     expect(onSelectedChange).not.toHaveBeenCalled();
     fireEvent.click(screen.getByText(adapter.name));
     expect(onSelectedChange).toHaveBeenCalledWith(false);
+  });
+
+  it("commits the complete weight on Enter, without submitting an IME confirmation or toggling the link", () => {
+    const { onSelectedChange, onWeightChange } = renderAdapter();
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Ethernet home_bw_column" });
+    act(() => field.focus());
+    fireEvent.click(field);
+    fireEvent.change(field, { target: { value: "2" } });
+    fireEvent.change(field, { target: { value: "25" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(onWeightChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onWeightChange.mock.calls).toEqual([[25]]);
+    expect(onSelectedChange).not.toHaveBeenCalled();
+  });
+
+  it("restores an empty weight on blur and respects the keyboard step limits", () => {
+    const { onWeightChange } = renderAdapter();
+    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Ethernet home_bw_column" });
+    act(() => field.focus());
+    fireEvent.change(field, { target: { value: "" } });
+    act(() => field.blur());
+    expect(field.value).toBe("1");
+    act(() => field.focus());
+    fireEvent.keyDown(field, { key: "ArrowDown" });
+    expect(onWeightChange).not.toHaveBeenCalled();
+    fireEvent.keyDown(field, { key: "ArrowUp" });
+    expect(onWeightChange.mock.calls).toEqual([[2]]);
+    fireEvent.change(field, { target: { value: "250" } });
+    act(() => field.blur());
+    expect(onWeightChange).toHaveBeenLastCalledWith(100);
   });
 
   it("keeps the adapter identity at two lines when it becomes egress-only", () => {
@@ -83,6 +131,28 @@ describe("NetworkAdapterItem interactions", () => {
     render(<NetworkAdapterItem adapter={{...adapter, address: "", source_ipv6: "2001:db8::1", ipv6Health: "cooldown"}} percentage={100} weighted={false} disabled={false} onOpenConnections={vi.fn()} onSelectedChange={vi.fn()} onWeightChange={vi.fn()} />);
     expect(screen.getByText("IPv6 2001:db8::1").getAttribute("title")).toBe("2001:db8::1");
     expect(screen.getByText("IPv6 Cooling down")).toBeTruthy();
+  });
+
+  it("keeps a compact dual-stack label and copies only the requested full address", async () => {
+    const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("unavailable"));
+    vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
+    const select = vi.fn();
+    const source_ipv6 = "2001:db8:1234:5678:1234:5678:9abc:def0";
+    const item = (expanded: boolean) => <NetworkAdapterItem adapter={{ ...adapter, source_ipv6 }} expanded={expanded}
+      percentage={100} weighted={false} disabled={false} onOpenConnections={vi.fn()} onSelectedChange={select} onWeightChange={vi.fn()} />;
+    const { rerender } = render(item(false));
+    expect(screen.getByText(adapter.address).title).toContain(source_ipv6);
+    fireEvent.click(screen.getByText("IPv6"));
+    expect(screen.queryByText(source_ipv6)).toBeNull();
+    rerender(item(true));
+    expect(screen.getByText(source_ipv6).hasAttribute("data-copyable")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Copy IPv6 address" }));
+    expect(await screen.findByRole("button", { name: "IPv6 address copied" })).toBeTruthy();
+    expect(writeText).toHaveBeenCalledWith(source_ipv6);
+    fireEvent.click(screen.getByRole("button", { name: "Copy IPv4 address" }));
+    expect(await screen.findByText("Press Ctrl+C to copy")).toBeTruthy();
+    expect(window.getSelection()?.toString()).toBe(adapter.address);
+    expect(select).not.toHaveBeenCalled();
   });
 
   it("plays confirmation only after success, restores the icon, and replays for a later change", () => {

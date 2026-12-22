@@ -1,6 +1,6 @@
 import { Panel } from "../ui/Surfaces";
-import { useState } from "react";
-import { Button, Spinner } from "@heroui/react";
+import { useId, useState } from "react";
+import { Button, Chip, Spinner, Tooltip } from "@heroui/react";
 import { Check, ChevronsDownUp, ChevronsUpDown, ListChecks, LockKeyhole, RefreshCw } from "lucide-react";
 import type { AppPage } from "../shell/CompactNavigation";
 import type { useEngineState } from "../../state/useEngineState";
@@ -26,6 +26,7 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
   const allExpanded = engine.visibleAdapters.length > 0 && engine.visibleAdapters.every(link => expanded.has(link.id));
   const expandLabel = allExpanded ? text("收起全部", "Collapse all") : text("展开全部", "Expand all");
   const selectLabel = t(allVisible ? "home_deselect_all" : "home_select_all");
+  const scanStatusId = useId();
   const scanResult = text(`刷新完成，已显示 ${engine.visibleAdapters.length} 张网卡`,
     `Rescan complete. ${engine.visibleAdapters.length} ${engine.visibleAdapters.length === 1 ? "adapter" : "adapters"} shown.`);
   const toggleDetails = (id: string) => {
@@ -44,7 +45,7 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
       <div className="links-heading">
         <div className="links-title">
           <h2 id="network-section-title">{text("网络链路", "Network links")}</h2>
-          <span className="link-selection">{text("已选", "Selected")} {visibleCount} / {engine.visibleAdapters.length}</span>
+          <Chip className="link-selection" size="sm" variant="soft">{text("已选", "Selected")} {visibleCount} / {engine.visibleAdapters.length}</Chip>
           {engine.hiddenAdapterCount > 0 && (
             <span title={text(
               `已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡${engine.hiddenSelectedCount ? `，其中 ${engine.hiddenSelectedCount} 张已选中` : ""}。可在设置中关闭“首页隐藏虚拟网卡”以显示。`,
@@ -58,29 +59,36 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
           )}
         </div>
         <div className="link-actions">
-          <span title={keepOne ? text("运行中至少要保留一条链路，停止聚合后可取消全选。", "Stop aggregation before deselecting every link.") : selectLabel}>
-            <Button size="sm" variant="ghost" className="link-select-all"
-              isDisabled={keepOne || engine.loading || engine.refreshing || engine.transitioning || applyingAdapters || !engine.visibleAdapters.length}
-              aria-label={selectLabel} onPress={() => engine.selectAll(!allVisible)}>
-              {keepOne ? <LockKeyhole size={16} /> : <ListChecks size={16} />}<span>{selectLabel}</span>
+          <Tooltip delay={480} closeDelay={0}>
+            <Tooltip.Trigger role="group" className="link-select-hint" tabIndex={keepOne ? 0 : -1} aria-label={keepOne ? selectLabel : undefined}>
+              <Button size="sm" variant="ghost" className="link-select-all"
+                isDisabled={keepOne || engine.loading || engine.refreshing || engine.transitioning || applyingAdapters || !engine.visibleAdapters.length}
+                aria-label={selectLabel} onPress={() => engine.selectAll(!allVisible)}>
+                {keepOne ? <LockKeyhole size={16} /> : <ListChecks size={16} />}<span>{selectLabel}</span>
+              </Button>
+            </Tooltip.Trigger>
+            <Tooltip.Content>{keepOne ? text("运行中至少要保留一条链路，停止聚合后可取消全选。", "Stop aggregation before deselecting every link.") : selectLabel}</Tooltip.Content>
+          </Tooltip>
+          <Tooltip delay={480} closeDelay={0}>
+            <Button size="sm" variant="ghost" className="link-expand-all"
+              isDisabled={!engine.visibleAdapters.length} aria-expanded={allExpanded} aria-controls="network-links"
+              aria-label={expandLabel}
+              onPress={() => setOpenLinks(new Set(allExpanded ? [] : engine.visibleAdapters.map(link => link.id)))}>
+              {allExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />}
+              <span>{expandLabel}</span>
             </Button>
-          </span>
-          <Button size="sm" variant="ghost" className="link-expand-all"
-            isDisabled={!engine.visibleAdapters.length} aria-expanded={allExpanded} aria-controls="network-links"
-            aria-label={expandLabel}
-            onPress={() => setOpenLinks(new Set(allExpanded ? [] : engine.visibleAdapters.map(link => link.id)))}>
-            {allExpanded ? <ChevronsDownUp size={16} /> : <ChevronsUpDown size={16} />}
-            <span>{expandLabel}</span>
-          </Button>
-          <span title={engine.refreshed ? scanResult : t("home_refresh_tip")}>
+            <Tooltip.Content>{expandLabel}</Tooltip.Content>
+          </Tooltip>
+          <Tooltip delay={480} closeDelay={0}>
             <Button size="sm" variant="secondary" className="link-rescan"
               isDisabled={engine.loading || engine.transitioning || applyingAdapters} isPending={engine.refreshing}
-              aria-label={t("home_refresh_tip")} onPress={engine.refreshAdapters}>
+              aria-label={t("home_refresh_tip")} aria-describedby={scanStatusId} onPress={engine.refreshAdapters}>
               {engine.refreshing ? <Spinner size="sm" /> : engine.refreshed ? <Check size={15} aria-hidden="true" /> : <RefreshCw size={15} />}
               <span>{text("刷新", "Rescan")}</span>
             </Button>
-          </span>
-          <span role="status" className="visually-hidden">{engine.refreshing ? text("正在扫描网卡", "Scanning adapters") : engine.refreshed ? scanResult : ""}</span>
+            <Tooltip.Content>{engine.refreshed ? scanResult : t("home_refresh_tip")}</Tooltip.Content>
+          </Tooltip>
+          <span id={scanStatusId} role="status" className="visually-hidden">{engine.refreshing ? text("正在扫描网卡", "Scanning adapters") : engine.refreshed ? scanResult : ""}</span>
         </div>
       </div>
       <div className="links-list" id="network-links">

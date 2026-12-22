@@ -160,7 +160,8 @@ describe("HomePage adapter interactions", () => {
     expect(screen.getByText("Weight · <0.1%")).toBeTruthy();
     expect(screen.getAllByText("Weight · 9.1%")).toHaveLength(11);
     expect(screen.getByText("Rescan complete. 12 adapters shown.")).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Refresh" }).closest("[title]")?.getAttribute("title")).toContain("12 adapters");
+    const status = screen.getByRole("button", { name: "Refresh" }).getAttribute("aria-describedby")!;
+    expect(document.getElementById(status)?.textContent).toContain("12 adapters");
   });
 
   it("keeps feedback inside the card without inserting a banner or membership row", () => {

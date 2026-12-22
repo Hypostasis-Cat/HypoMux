@@ -24,10 +24,7 @@ export const builtinBackgroundSizes: Record<AppearanceSettings["builtinBackgroun
 };
 
 export const resolveWallpaperBackground = (settings: AppearanceSettings) => {
-  let background =
-    settings.backgroundSource === "system" && settings.material === "solid"
-      ? "var(--hm-window-base)"
-      : "var(--hm-system-background)";
+  let background = "var(--hm-system-background)";
 
   if (settings.backgroundSource === "builtin") {
     background = builtinBackgrounds[settings.builtinBackground];

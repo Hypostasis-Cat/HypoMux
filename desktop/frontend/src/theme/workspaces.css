@@ -8,8 +8,9 @@
   height: 100%;
   min-width: 0;
   min-height: 0;
-  padding: var(--page-top) var(--window-gutter) clamp(16px, 2.6vh, 32px);
+  padding: var(--page-top) var(--scroll-gutter) clamp(16px, 2.6vh, 32px);
   overflow: auto;
+  scrollbar-gutter: stable both-edges;
   gap: var(--page-gap);
 }
 .page-heading, .page-heading-copy {
@@ -48,10 +49,40 @@
 .tun-preflight-issue { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--field-radius); background: var(--wash); padding: 12px; }
 .tun-preflight-issue strong { color: var(--ink); }
 
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 100%;
+  gap: 8px;
+  padding: clamp(16px, 3vh, 32px) 20px;
+  color: var(--ink-muted);
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.55;
+}
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) > svg {
+  flex: none;
+  width: 44px;
+  height: 44px;
+  padding: 10px;
+  margin-bottom: 3px;
+  border-radius: calc(var(--field-radius) + 4px);
+  color: var(--symbol-blue);
+  background: color-mix(in srgb, currentColor 9%, transparent);
+}
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) strong { font: 620 15px/1.4 var(--ui-font); color: var(--ink); }
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) > span { max-width: 48ch; text-wrap: pretty; }
+:is(.routing-empty, .connections-empty) > .button { margin-top: 5px; }
+.routing-rulesets-empty, .blocked-empty, .routing-empty { min-height: 140px; }
 .blocked-domains-surface.card { flex: 1 0 240px; padding: 0; overflow: hidden; gap: 0; }
+.blocked-domains-surface.card:has(.blocked-empty, .blocked-error) { flex-basis: auto; }
+.blocked-error { margin: 0 18px 14px; max-height: 30vh; overflow: auto; flex: none; }
 .blocked-toolbar, .blocked-toolbar > div { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 .blocked-toolbar { justify-content: space-between; padding: 15px 18px; font-size: 13px; color: var(--ink-secondary); }
-.blocked-list { min-height: 0; padding: 0; }
+.blocked-list.table-root { flex: 1 1 180px; min-height: 120px; padding: 0; box-shadow: none; border-radius: 0; background: transparent; }
 .blocked-list .table__scroll-container { height: 100%; overflow: auto; }
 .blocked-list .table__header { position: sticky; top: 0; }
 .blocked-list .table__content { min-width: 520px; }

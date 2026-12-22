@@ -1,4 +1,4 @@
-import { Button, Separator, Tabs } from "@heroui/react";
+import { Button, Separator, Tabs, Tooltip } from "@heroui/react";
 import { Image, Layers, Monitor, Moon, Palette, Redo2, RotateCcw, Shuffle, SlidersHorizontal, Sun, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { IconAction } from "../../components/ui/IconAction";
@@ -8,13 +8,21 @@ import type { AppearanceSettings } from "../../theme/appearance.types";
 import { matchingTheme, themeOptions, themePatch } from "../../theme/palette";
 import { BackgroundFields } from "./BackgroundFields";
 import { StylePreview, type PreviewView } from "./StylePreview";
-import { DisplayFields, SurfaceFields, ThemeFields, type StyleModel } from "./ThemeFields";
+import { DisplayFields, ThemeFields, type StyleModel } from "./ThemeFields";
+import { SurfaceFields } from "./SurfaceFields";
 import "./appearance.css";
 
 const panels = { theme: ThemeFields, material: SurfaceFields, background: BackgroundFields, display: DisplayFields };
 type PanelKey = keyof typeof panels;
-type History = { past: AppearanceSettings[]; future: AppearanceSettings[] };
+type AppearanceChange = Partial<AppearanceSettings>;
+type History = { past: AppearanceChange[]; future: AppearanceChange[] };
 const limit = 30;
+
+// Record only what this edit owns. A later quick switch in the sidebar, or
+// a wallpaper loaded asynchronously, must survive undoing a card choice.
+function beforeEdit(current: AppearanceSettings, keys: (keyof AppearanceSettings)[]): AppearanceChange {
+  return Object.fromEntries(keys.map(key => [key, current[key]]));
+}
 
 function useAppearanceHistory(model: StyleModel) {
   const { appearance, updateAppearance } = model;
@@ -30,7 +38,8 @@ function useAppearanceHistory(model: StyleModel) {
     const continuous = (keys.length === 1 && typeof patch[keys[0]] === "number")
       || ["accentPreset,customAccent", "solidBackground", "gradientBackground", "uploadColor"].includes(field);
     if (!continuous || last.current.field !== field || now - last.current.at > 700) {
-      setHistory(h => ({ past: [...h.past.slice(1 - limit), appearance], future: [] }));
+      const previous = beforeEdit(appearance, keys);
+      setHistory(h => ({ past: [...h.past.slice(1 - limit), previous], future: [] }));
     }
     last.current = { field, at: now };
     updateAppearance(patch);
@@ -40,9 +49,10 @@ function useAppearanceHistory(model: StyleModel) {
     const to = direction === "past" ? "future" : "past";
     const target = history[direction].at(-1);
     if (!target) return;
-    setHistory({ ...history, [direction]: history[direction].slice(0, -1), [to]: [...history[to], appearance] });
+    const previous = beforeEdit(appearance, Object.keys(target) as (keyof AppearanceSettings)[]);
+    setHistory({ ...history, [direction]: history[direction].slice(0, -1), [to]: [...history[to], previous] });
     last.current = { field: "", at: 0 };
-    updateAppearance({ ...target, localBackgroundUrl: target.localBackgroundUrl });
+    updateAppearance(target);
   }
 
   return {
@@ -59,6 +69,19 @@ export function AppearancePreferences({ appearance: source }: { appearance: Styl
   const [selected, setSelected] = useState<PanelKey>("theme");
   const [view, setView] = useState<PreviewView>("overview");
   const Panel = panels[selected];
+  const resetSurfaces = selected === "material";
+  const resetLabel = resetSurfaces ? text("恢复材质", "Reset surfaces") : text("全部重置", "Reset all");
+  const resetHint = resetSurfaces
+    ? text("仅恢复窗口、卡片和弹窗材质", "Reset only the window, cards and modal backdrop")
+    : text("恢复全部外观设置，可撤销", "Reset all appearance settings. You can undo this change.");
+  const reset = () => {
+    if (resetSurfaces) {
+      const { workspaceSurface, cardSurface, dialogBackdrop } = defaultAppearance;
+      change({ workspaceSurface, cardSurface, dialogBackdrop });
+    } else {
+      change({ ...defaultAppearance, localBackgroundUrl: appearance.localBackgroundUrl });
+    }
+  };
   const shuffle = () => {
     const current = matchingTheme(appearance);
     const alternatives = themeOptions.filter(option => option !== current);
@@ -85,8 +108,8 @@ export function AppearancePreferences({ appearance: source }: { appearance: Styl
         ]} />
         <Segments label={text("明暗模式", "Color mode")} value={appearance.mode} items={[
           { value: "light", label: text("浅色", "Light"), icon: Sun },
-          { value: "dark", label: text("深色", "Dark"), icon: Moon },
           { value: "system", label: text("跟随系统", "System"), icon: Monitor },
+          { value: "dark", label: text("深色", "Dark"), icon: Moon },
         ]} onChange={mode => change({ mode })} />
       </header>
       <StylePreview model={model} view={view} />
@@ -104,10 +127,12 @@ export function AppearancePreferences({ appearance: source }: { appearance: Styl
             <Panel model={model} />
           </Tabs.Panel>
         </Tabs>
-        <Button className="builder-reset" size="sm" variant="ghost" aria-label={text("恢复默认", "Reset all")}
-          onPress={() => change({ ...defaultAppearance, localBackgroundUrl: appearance.localBackgroundUrl })}>
-          <RotateCcw size={15} /><span>{text("恢复默认", "Reset all")}</span>
-        </Button>
+        <Tooltip delay={390} closeDelay={0}>
+          <Button className="builder-reset" size="sm" variant="ghost" aria-label={resetLabel} onPress={reset}>
+            <RotateCcw size={15} /><span>{resetLabel}</span>
+          </Button>
+          <Tooltip.Content>{resetHint}</Tooltip.Content>
+        </Tooltip>
       </div>
     </div>
   );

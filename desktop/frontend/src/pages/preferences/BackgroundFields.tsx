@@ -1,4 +1,4 @@
-import { Button, Spinner, ToggleButton } from "@heroui/react";
+import { Button, Input, Spinner, ToggleButton } from "@heroui/react";
 import { Check, ImagePlus, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 import { Choice } from "../../components/ui/Choice";
@@ -100,7 +100,7 @@ export function BackgroundFields({ model }: { model: StyleModel }) {
             {item.source === "local" && reading ? text("正在读取…", "Loading…") : item.label}
           </ToggleButton>
         ))}
-        <input type="file" ref={backgroundInput} className="visually-hidden" tabIndex={-1}
+        <Input type="file" ref={backgroundInput} hidden tabIndex={-1}
           aria-label={t("settings_background_image_choose")} accept=".png,.jpg,.jpeg,.bmp,.webp,image/png,image/jpeg,image/bmp,image/webp"
           onChange={event => {
             const file = event.currentTarget.files?.[0];
@@ -146,12 +146,6 @@ export function BackgroundFields({ model }: { model: StyleModel }) {
             change={backgroundContrast => updateAppearance({ backgroundContrast })} />
           <StyleSlider label={text("饱和度", "Saturation")} max={200} value={appearance.backgroundSaturation}
             change={backgroundSaturation => updateAppearance({ backgroundSaturation })} />
-        </>}
-        {appearance.cardSurface !== "transparent" && <>
-          <StyleSlider label={text("卡片不透明度", "Card opacity")} value={appearance.panelOpacity}
-            change={panelOpacity => updateAppearance({ panelOpacity })} />
-          {wallpaper && <StyleSlider label={text("卡片模糊", "Card blur")} unit=" px" max={40} value={appearance.panelBlur}
-            change={panelBlur => updateAppearance({ panelBlur })} />}
         </>}
       </div>}
     </div>

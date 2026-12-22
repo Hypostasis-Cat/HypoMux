@@ -1,19 +1,21 @@
-import type { ReactNode } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 import { LazyMotion, MotionConfig, domMax } from "motion/react";
 import { useAppearance } from "./appearance.store";
-import { springs } from "./motion";
+import { effectiveMotion, MotionModeContext, springs, subscribeToMotionPreference, systemReducesMotion } from "./motion";
 
-/**
- * Loads Motion's DOM animation features once and applies the user's motion
- * preference. Reduced motion keeps fades, while off skips animations. Components use `m.*` elements under this provider.
- */
 export function MotionProvider({ children }: { children: ReactNode }) {
   const { settings } = useAppearance();
+  const systemReduced = useSyncExternalStore(subscribeToMotionPreference, systemReducesMotion);
+  const mode = effectiveMotion(settings.motion, systemReduced);
+  // Keep the subtree mounted when preferences change. Reduced mode uses
+  // only short opacity cues in CSS, with no spatial or layout animations.
   return (
-    <LazyMotion features={domMax} strict>
-      <MotionConfig skipAnimations={settings.motion === "off"} reducedMotion={settings.motion === "standard" ? "user" : "always"} transition={springs.smooth}>
-        {children}
-      </MotionConfig>
-    </LazyMotion>
+    <MotionModeContext.Provider value={mode}>
+      <LazyMotion features={domMax} strict>
+        <MotionConfig skipAnimations={mode !== "standard"} reducedMotion={mode === "standard" ? "never" : "always"} transition={springs.smooth}>
+          {children}
+        </MotionConfig>
+      </LazyMotion>
+    </MotionModeContext.Provider>
   );
 }
