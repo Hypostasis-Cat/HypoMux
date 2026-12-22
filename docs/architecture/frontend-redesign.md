@@ -24,13 +24,13 @@
 
 桌面前端优先使用 `@heroui/react`。相同操作先查[通用组件](../../desktop/frontend/src/components/ui/)，避免各页面分别定义一套间距、焦点和禁用样式。
 
-[窗口框架](../../desktop/frontend/src/components/shell/AppShell.tsx)用一个 HeroUI `Surface` 包裹标题栏、侧栏和工作区。页面切换只更新内容，背景图放在窗口表面与内容之间。[材质选项](../../desktop/frontend/src/theme/appearance.types.ts)取自组件的 `variant` 类型。窗口与卡片分别使用 `Surface` 与 `Card`，弹窗与确认框共用 `Modal.Backdrop` 和 `AlertDialog.Backdrop` 都支持的遮罩。原生窗口接口仅同步明暗模式和强调色。
+[窗口框架](../../desktop/frontend/src/components/shell/AppShell.tsx)用一个 HeroUI `Surface` 包裹标题栏、侧栏和工作区。页面切换只更新内容，背景图放在窗口表面与内容之间。[玻璃样式](../../desktop/frontend/src/theme/glass.css)在现有 HeroUI 组件上按 [HeroUI 的 Glass 主题说明](https://heroui.pro/docs/react/getting-started/theming#glass)定义 `glass-light` 和 `glass-dark`。透明度只影响背景和卡片填充。高斯模糊通过 `backdrop-filter` 采样下方的壁纸。
 
-检查外观迁移时，分别载入开关为开、关和缺失的旧配置，核对配色、图片与已选材质。切换窗口表面时保留草稿、滚动位置与焦点。在设置页选择透明卡片时，确认预览底色与实际页面一致。
+新配置默认使用白色不透明背景。支持原生材质时，Wails 创建可透明合成的 WebView2。前端等 [Windows 主机](../../desktop/internal/platform/wails/appearance_windows.go)确认材质后再露出系统背景。云母优先使用 Mica Alt。亚克力在 0 px 时使用 Desktop Acrylic，Windows x64 上的 1–96 px 使用 [Windows Composition](../../desktop/internal/platform/wails/acrylic/layer_windows_amd64.go) 模糊窗口后方的内容，并由窗口底色补足对比度。自定义模糊不可用时回退到标准亚克力。浏览器和原生请求失败时保留应用内背景。检查外观迁移时，核对旧配置中的配色与本地图片，切换风格时确认草稿、滚动位置与焦点保持不变。
 
 | 场景 | 现有组件和检查项 |
 | --- | --- |
-| 面板和弹窗 | `Panel`、`DialogBackdrop` 读取外观设置。浅色、深色、透明材质下都要能分辨边界和选中项。 |
+| 面板和弹窗 | `Panel` 使用 HeroUI 卡片，普通弹窗和确认框共用模糊遮罩。浅色、深色、透明材质下都要能分辨边界和选中项。 |
 | 选择、开关和图标操作 | `Choice`、`Segments`、`Toggle`、`IconAction`。切换语言后保留选项 ID，只有图标时提供可读名称。 |
 | 需要确认的操作 | `ConfirmAction` 默认聚焦取消。检查 Esc 返回原控件、等待时不能重复提交、失败后可在原处重试。 |
 | 列表与编辑 | `useListShortcuts` 只响应当前列表。输入法选词、下拉菜单和弹窗优先处理按键。检查清空搜索、无结果和焦点返回。 |

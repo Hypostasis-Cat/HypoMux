@@ -299,15 +299,13 @@
   border-bottom: 1px solid var(--home-border);
 }
 .links-title { gap: 12px; flex-wrap: wrap; row-gap: 4px; }
-.links-panel.card--secondary { --links-toolbar: var(--surface-secondary); }
-.links-panel.card--tertiary { --links-toolbar: var(--surface-tertiary); }
 .links-panel:has(.link-row:nth-child(5)) .links-heading {
   position: sticky;
   top: 0;
   z-index: 2;
   border-start-start-radius: inherit;
   border-start-end-radius: inherit;
-  background: var(--links-toolbar, var(--surface));
+  background: var(--surface);
 }
 /* On older WebViews the sticky toolbar keeps its solid fallback. */
 @supports (container-type: scroll-state) {
@@ -325,7 +323,7 @@
   }
   @container links-toolbar scroll-state(stuck: top) {
     .links-heading::before {
-      background: var(--links-toolbar, var(--surface));
+      background: var(--surface);
       box-shadow: 0 4px 12px rgb(27 44 73 / 5%);
     }
   }

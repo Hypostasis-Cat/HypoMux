@@ -5,7 +5,10 @@ html, body, #root, .hypomux-provider, .app-shell, .page-transition-layer {
   min-width: 0;
   min-height: 0;
 }
-html, body { overflow: hidden; background: transparent; }
+html, body { overflow: hidden; }
+/* Keep the document opaque while WebView2 composites the logo and workspace. */
+html { background: var(--palette-window, var(--palette-paper)); }
+body { background: transparent; }
 .hypomux-provider { position: relative; isolation: isolate; }
 .app-shell { position: relative; display: grid; }
 .page-viewport { position: relative; min-width: 0; min-height: 0; overflow: hidden; outline: none; }
@@ -109,7 +112,7 @@ img, a { -webkit-user-drag: none; }
 :is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card::before,
 :is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card::after { display: none; }
 
-/* Notifications sit above the shell. A wallpaper copy preserves blur in WebView2. */
+/* Notifications sit above the shell and share the current overlay palette. */
 .global-notification-region {
   --tone: var(--symbol-blue);
   --island-radius: clamp(14px, calc(var(--hm-radius) + 6px), 22px);

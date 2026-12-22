@@ -1,0 +1,78 @@
+/* HeroUI's Glass theme model, implemented on the open-source Surface, Card
+   and overlay tokens. Windows or the wallpaper supplies the colour.
+   https://heroui.pro/docs/react/getting-started/theming#glass */
+:root[data-theme="glass-light"] {
+  --glass-panel: calc(100% - var(--glass-transparency) * 52.5%);
+  --glass-edge: rgb(255 255 255 / 70%);
+  --glass-shade: rgb(31 38 63 / 6%);
+}
+:root[data-theme="glass-dark"] {
+  --glass-panel: calc(100% - var(--glass-transparency) * 50%);
+  --glass-edge: rgb(255 255 255 / 10%);
+  --glass-shade: rgb(0 0 0 / 20%);
+}
+
+/* Without backdrop filtering, retain the normal opaque HeroUI controls.
+   Do not expose a sharp photo under the navigation or form labels. */
+@supports (backdrop-filter: blur(1px)) {
+  @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
+    :root[data-theme^="glass-"] {
+      --surface-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 1px var(--hairline), 0 2px 5px var(--glass-shade);
+      --overlay-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 1px var(--hairline), 0 12px 32px var(--glass-shade);
+      --overlay: color-mix(in srgb, var(--paper) 89%, transparent);
+      --field-background: color-mix(in srgb, var(--ink) 5%, transparent);
+      --ink-muted: color-mix(in srgb, var(--ink) 73%, var(--paper));
+      --ink-secondary: color-mix(in srgb, var(--ink) 82%, var(--paper));
+      --hairline: color-mix(in srgb, var(--ink) 10%, transparent);
+
+      /* Blur the shared underlay once, across the caption and sidebar seam.
+         Custom wallpapers keep their existing automatic contrast protection. */
+      &[data-background-source]:not([data-background-source="system"]) .wallpaper-layer {
+        opacity: calc((100% - var(--workspace-strength)) * var(--glass-transparency));
+      }
+      &[data-background-source] .wallpaper-overlay {
+        opacity: 1;
+        background: transparent;
+        backdrop-filter: blur(var(--glass-blur)) saturate(125%);
+      }
+      &[data-background-source] .wallpaper-layer .wallpaper-image {
+        --hm-bg-blur: 0px;
+        --wallpaper-bleed: 1;
+      }
+      /* Uncover the backdrop only after the native host accepts the material. */
+      &[data-native-backdrop] {
+        &, & .hypomux-provider { background: transparent; }
+        & .app-shell {
+          background: color-mix(in srgb, var(--palette-window, var(--palette-paper)), transparent calc(var(--glass-transparency) * var(--native-range, 100%)));
+        }
+        & .wallpaper-layer { display: none; }
+      }
+      /* Leave some contrast under light text when a bright window sits behind dark Acrylic. */
+      &[data-native-backdrop="acrylic"][data-appearance="dark"] { --native-range: 78%; }
+      /* The custom blur uses an untinted HostBackdropBrush. Restore a neutral
+         tint so headings remain readable over high-contrast desktop content. */
+      &[data-acrylic-blur] {
+        --native-range: 62%;
+        &[data-appearance="dark"] { --native-range: 46%; }
+      }
+      & .nav-lens { background: color-mix(in srgb, var(--ink) 7%, transparent); }
+      & .nav-destination[aria-current] { color: var(--ink); }
+      & .hm-card {
+        background-color: color-mix(in srgb, var(--paper) var(--glass-panel), transparent);
+        backdrop-filter: blur(var(--glass-blur));
+      }
+      &[data-native-backdrop] .hm-card { backdrop-filter: none; }
+      & :is(.hm-segments, .tabs--primary .tabs__list, .page-tabs .tabs__list-container) {
+        background-color: color-mix(in srgb, var(--ink) 5%, transparent);
+      }
+      & :is(.input, .select__trigger, .textarea, .palette-trigger) {
+        backdrop-filter: blur(8px);
+      }
+      & :is(.modal__dialog, .alert-dialog__dialog, .popover__content, .select__popover, .dropdown__popover,
+        .color-picker__popover, .tooltip, .global-notification-region, .toast) {
+        backdrop-filter: blur(var(--glass-blur)) saturate(135%);
+      }
+      & :is(.global-notification-region, .toast) { background-color: var(--overlay); }
+    }
+  }
+}

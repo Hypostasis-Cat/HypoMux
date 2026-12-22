@@ -3,18 +3,8 @@ import { useI18n } from "../../i18n/i18n";
 import { useAppNotifications } from "../notifications/AppNotifications";
 import { useAppearance } from "../../theme/appearance.store";
 import { resolveWallpaperBackground } from "../../theme/wallpaper";
-import type { AppearanceSettings } from "../../theme/appearance.types";
 
 // Keep wallpaper below content, without overriding the HeroUI Surface or Card.
-export function WallpaperArtwork({ settings }: { settings: AppearanceSettings }) {
-  return (
-    <div className="wallpaper-layer" aria-hidden="true">
-      <div className="wallpaper-image" style={{ background: resolveWallpaperBackground(settings) }} />
-      <div className="wallpaper-overlay" />
-    </div>
-  );
-}
-
 export function WallpaperLayer() {
   const { settings, backgroundUnavailable } = useAppearance();
   const { notify } = useAppNotifications();
@@ -32,5 +22,10 @@ export function WallpaperLayer() {
       dedupeKey: "appearance:unavailable",
     });
   }, [backgroundUnavailable, locale, notify]);
-  return <WallpaperArtwork settings={settings} />;
+  return (
+    <div className="wallpaper-layer" aria-hidden="true">
+      <div className="wallpaper-image" style={{ background: resolveWallpaperBackground(settings) }} />
+      <div className="wallpaper-overlay" />
+    </div>
+  );
 }

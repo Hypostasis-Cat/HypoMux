@@ -4,11 +4,14 @@ import { appearancePersistence, loadLegacyBrowserAppearance } from "./background
 import { accentColours, defaultAppearance, resolveAccent, validHex } from "./appearance.presets";
 import { appearanceColors, themeOptions, themePatch, workspaceTint } from "./palette";
 import { builtinBackgroundSizes, localPhotoURL } from "./wallpaper";
-import { backdropVariants, surfaceVariants, type AppearanceSettings, type ResolvedAppearance } from "./appearance.types";
+import { interfaceStyles, type AppearanceSettings, type ResolvedAppearance, type WindowMaterial } from "./appearance.types";
 
 type AppearanceContextValue = {
   settings: AppearanceSettings;
   resolvedMode: ResolvedAppearance;
+  windowReady: boolean;
+  materialFallback: boolean;
+  fixedBlur: boolean;
   accent: string;
   /** @deprecated Use the document theme and accent variables for rendering. */
   fluentTheme: Readonly<{ mode: ResolvedAppearance; accent: string }>;
@@ -28,11 +31,15 @@ const getSystemMode = (): ResolvedAppearance =>
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, Number.isFinite(value) ? value : minimum));
 
-type RetiredFields = Partial<Record<"glassWindow" | "material" | "panelOpacity" | "panelBlur", unknown>>;
+type RetiredFields = Partial<Record<"glassWindow" | "material" | "panelOpacity" | "panelBlur"
+  | "workspaceSurface" | "cardSurface" | "dialogBackdrop", unknown>>;
 const migrateAppearance = (saved: Partial<AppearanceSettings> & RetiredFields): Partial<AppearanceSettings> => {
-  // Only the HeroUI variants control surfaces. Do not revive old rendering modes
-  // when an older profile is loaded, edited, or restored via undo.
-  const { glassWindow: _layout, material: _material, panelOpacity: _opacity, panelBlur: _blur, ...value } = saved;
+  const { glassWindow: _layout, material: _material, panelOpacity: _opacity, panelBlur: _blur,
+    workspaceSurface, cardSurface, dialogBackdrop: _backdrop, ...value } = saved;
+  // Upgrade the old "Blend in" pair, without reviving the retired native window switch.
+  if (value.interfaceStyle === undefined && workspaceSurface === "transparent" && cardSurface === "transparent") {
+    value.interfaceStyle = "glass";
+  }
   // In schema v2, 10px was the fixed default. Preserve explicitly chosen radii.
   const radius = (value.schemaVersion ?? 0) < 3 && value.radius === 10 ? 8 : value.radius;
   return { ...value, localBackgroundUrl: localPhotoURL(value.localBackgroundUrl),
@@ -49,7 +56,8 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   backgroundAlignment: ["center", "top", "bottom", "left", "right"].includes(value.backgroundAlignment) ? value.backgroundAlignment : "center",
   gradientBackground: typeof value.gradientBackground === "string" && /^linear-gradient\(\s*\d{1,3}deg(?:,\s*#[a-f\d]{6}(?:\s+\d{1,3}%)?){2,3}\)$/i.test(value.gradientBackground)
     ? value.gradientBackground : defaultAppearance.gradientBackground,
-  builtinBackground: value.builtinBackground === "soft-bloom" ? "soft-bloom" : "soft-dots",
+  builtinBackground: ["dawn", "soft-bloom", "soft-dots"].includes(value.builtinBackground)
+    ? value.builtinBackground : defaultAppearance.builtinBackground,
   motion: ["standard", "reduced", "off"].includes(value.motion) ? value.motion : defaultAppearance.motion,
   density: ["standard", "compact", "comfortable"].includes(value.density) ? value.density : defaultAppearance.density,
   accentPreset: value.accentPreset === "custom" ||
@@ -68,9 +76,11 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   chartFill: clamp(value.chartFill, 0, 100),
   baseChroma: clamp(value.baseChroma, 0, 100),
   formRadius: clamp(value.formRadius, 0, 20),
-  workspaceSurface: surfaceVariants.includes(value.workspaceSurface) ? value.workspaceSurface : defaultAppearance.workspaceSurface,
-  cardSurface: surfaceVariants.includes(value.cardSurface) ? value.cardSurface : defaultAppearance.cardSurface,
-  dialogBackdrop: backdropVariants.includes(value.dialogBackdrop) ? value.dialogBackdrop : defaultAppearance.dialogBackdrop,
+  interfaceStyle: interfaceStyles.includes(value.interfaceStyle) ? value.interfaceStyle : "default",
+  glassTransparency: Number.isFinite(value.glassTransparency)
+    ? clamp(value.glassTransparency, 0, 100) : defaultAppearance.glassTransparency,
+  glassBlur: clamp(value.glassBlur, 1, 48),
+  acrylicBlur: Math.round(clamp(value.acrylicBlur, 0, 96)),
   fontFamily: ["inter", "system", "deng", "serif"].includes(value.fontFamily) ? value.fontFamily : "inter",
   solidBackground: validHex(value.solidBackground) ? value.solidBackground : defaultAppearance.solidBackground,
   uploadColor: validHex(value.uploadColor) ? value.uploadColor : defaultAppearance.uploadColor,
@@ -83,6 +93,8 @@ function resolveAppearance(saved: AppearanceSettings | null, edits: Partial<Appe
     const query = new URLSearchParams(window.location.search);
     const preset = themeOptions.find(theme => theme.id === query.get("preset"));
     if (preset) Object.assign(initial, themePatch(preset));
+    const style = interfaceStyles.find(id => id === query.get("style"));
+    if (style) initial.interfaceStyle = style;
     const mode = query.get("mode");
     if (mode === "light" || mode === "dark" || mode === "system") initial.mode = mode;
   }
@@ -92,7 +104,11 @@ function resolveAppearance(saved: AppearanceSettings | null, edits: Partial<Appe
 const applyDocumentTokens = (settings: AppearanceSettings, resolvedMode: ResolvedAppearance, accent: string) => {
   const root = document.documentElement;
   root.dataset.appearance = resolvedMode;
-  root.dataset.theme = resolvedMode;
+  // Keep HeroUI's base dark tokens active under the custom Glass theme.
+  root.classList.toggle("dark", resolvedMode === "dark");
+  root.dataset.theme = settings.interfaceStyle === "default" ? resolvedMode : "glass-" + resolvedMode;
+  root.style.setProperty("--glass-transparency", String(settings.glassTransparency / 100));
+  root.style.setProperty("--glass-blur", settings.glassBlur + "px");
   root.dataset.backgroundSource = settings.backgroundSource;
   root.dataset.builtinBackground = settings.builtinBackground;
   root.dataset.density = settings.density;
@@ -140,6 +156,9 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     return resolveAppearance({ ...defaultAppearance, mode: bootMode });
   });
   const [hydrated, setHydrated] = useState(false);
+  const [windowReady, setWindowReady] = useState(false);
+  const [backdrop, setBackdrop] = useState<WindowMaterial>();
+  const [fixedBlur, setFixedBlur] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [persistenceState, setPersistenceState] = useState<AppearanceContextValue["persistenceState"]>("loading");
   const editsWhileLoading = useRef<Partial<AppearanceSettings>>({});
@@ -150,6 +169,11 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
   const [backgroundUnavailable, setBackgroundUnavailable] = useState(false);
   const [persistenceError, setPersistenceError] = useState<string>();
   const resolvedMode = settings.mode === "system" ? systemMode : settings.mode;
+  const style = settings.interfaceStyle;
+  const material = style === "mica" || style === "acrylic" ? style : "solid";
+  const materialFallback = material !== "solid" && backdrop === "solid";
+  const acrylicBlur = material === "acrylic" ? settings.acrylicBlur : undefined;
+  const filteredAcrylic = backdrop === "acrylic" && (acrylicBlur ?? 0) > 0 && !fixedBlur;
   const accent = resolveAccent(settings);
 
   useEffect(() => {
@@ -221,6 +245,19 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     applyDocumentTokens(settings, resolvedMode, accent);
   }, [settings, resolvedMode, accent]);
 
+  // Never expose the transparent WebView before Windows accepts the requested
+  // material. A rejected or superseded request leaves the in-app wallpaper up.
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    if (material !== "solid" && backdrop === material) root.dataset.nativeBackdrop = material;
+    else delete root.dataset.nativeBackdrop;
+    root.toggleAttribute("data-acrylic-blur", filteredAcrylic);
+    return () => {
+      delete root.dataset.nativeBackdrop;
+      root.removeAttribute("data-acrylic-blur");
+    };
+  }, [material, backdrop, filteredAcrylic]);
+
   useEffect(() => {
     if (!hydrated) return;
     try {
@@ -241,17 +278,36 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     document.addEventListener("visibilitychange", hide);
     return () => { window.removeEventListener("pagehide", flush); document.removeEventListener("visibilitychange", hide); flush(); };
   }, []);
+  // Apply the initial theme while the window is hidden. A failed profile read
+  // keeps the boot theme, and a stalled native call must never trap the logo.
+  const loading = persistenceState === "loading";
+  useLayoutEffect(() => { setBackdrop(undefined); setFixedBlur(false); }, [material]);
   useEffect(() => {
-    if (!hydrated) return;
-    void desktopPlatform.setWindowAppearance({ mode: resolvedMode, accent }).catch(() => {
-      // The window's caption colors are optional. Surfaces are owned by HeroUI.
-    });
-  }, [resolvedMode, accent, hydrated]);
+    if (loading) return;
+    let active = true;
+    const ready = (applied: boolean, fixed = false) => {
+      if (!active) return;
+      setBackdrop(applied ? material : "solid");
+      setFixedBlur(fixed);
+      setWindowReady(true);
+    };
+    void desktopPlatform.setWindowAppearance({ mode: resolvedMode, accent, material, acrylicBlur })
+      .then(result => ready(result.applied && !result.fallback, result.fixedBlur), () => ready(false));
+    return () => { active = false; };
+  }, [resolvedMode, accent, material, acrylicBlur, loading]);
+  useEffect(() => {
+    if (windowReady) return;
+    const deadline = window.setTimeout(() => setWindowReady(true), 1000);
+    return () => window.clearTimeout(deadline);
+  }, [windowReady]);
 
   const value = useMemo<AppearanceContextValue>(
     () => ({
       settings,
       resolvedMode,
+      windowReady,
+      materialFallback,
+      fixedBlur,
       accent,
       fluentTheme: palette,
       backgroundUnavailable,
@@ -286,7 +342,7 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
         setSettings(next);
       },
     }),
-    [accent, backgroundUnavailable, palette, persistenceError, persistenceState, resolvedMode, settings],
+    [accent, backgroundUnavailable, materialFallback, fixedBlur, palette, persistenceError, persistenceState, resolvedMode, settings, windowReady],
   );
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;

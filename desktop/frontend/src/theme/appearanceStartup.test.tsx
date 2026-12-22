@@ -33,23 +33,46 @@ afterEach(() => {
   document.documentElement.removeAttribute("data-theme");
 });
 
+it("waits for the initial native theme once, even if the caption change fails", async () => {
+  let fail!: (error: Error) => void;
+  host.load.mockResolvedValue({ ...defaultAppearance, mode: "system" });
+  host.native.mockReturnValueOnce(new Promise<void>((_, reject) => { fail = reject; }));
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(host.native).toHaveBeenCalledWith(expect.objectContaining({ mode: "dark" }));
+  expect(current.windowReady).toBe(false);
+  await act(async () => { fail(new Error("caption unavailable")); });
+  expect(current.windowReady).toBe(true);
+  await act(async () => { current.update({ mode: "light" }); });
+  expect(current.windowReady).toBe(true);
+});
+
+it("allows launch with the boot theme if the desktop profile stalls", async () => {
+  host.load.mockReturnValue(new Promise(() => {}));
+  render(<AppearanceProvider><Probe /></AppearanceProvider>);
+  expect(current.windowReady).toBe(false);
+  act(() => { vi.advanceTimersByTime(1000); });
+  expect(current.windowReady).toBe(true);
+  expect(host.save).not.toHaveBeenCalled();
+});
+
 it("keeps the boot theme and merges early edits into a delayed desktop profile before saving", async () => {
   document.documentElement.dataset.theme = "dark";
   let finish!: (value: AppearanceSettings) => void;
   host.load.mockReturnValue(new Promise<AppearanceSettings>(resolve => { finish = resolve; }));
   render(<AppearanceProvider><Probe /></AppearanceProvider>);
   expect(current.resolvedMode).toBe("dark");
-  act(() => current.update({ cardSurface: "transparent", radius: 18 }));
+  act(() => current.update({ interfaceStyle: "glass", radius: 18 }));
   await act(async () => { vi.advanceTimersByTime(450); });
+  expect(current.windowReady).toBe(false);
   expect(host.save).not.toHaveBeenCalled();
   expect(host.native).not.toHaveBeenCalled();
 
   await act(async () => {
-    finish({ ...defaultAppearance, mode: "system", workspaceSurface: "secondary", fontFamily: "serif" });
+    finish({ ...defaultAppearance, mode: "system", glassBlur: 32, fontFamily: "serif" });
   });
   expect(current.resolvedMode).toBe("dark");
   expect(current.settings).toMatchObject({
-    mode: "system", cardSurface: "transparent", radius: 18, workspaceSurface: "secondary", fontFamily: "serif",
+    mode: "system", interfaceStyle: "glass", radius: 18, glassBlur: 32, fontFamily: "serif",
   });
   expect(localStorage.getItem("hypomux.appearance.mode")).toBe("system");
   await act(async () => { vi.advanceTimersByTime(310); });
@@ -64,6 +87,7 @@ it("does not overwrite the boot hint or a native profile when reading it fails",
     await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
     await act(async () => { vi.advanceTimersByTime(400); });
     expect(current.persistenceError).toBe("unavailable");
+    expect(current.windowReady).toBe(true);
     expect(localStorage.getItem("hypomux.appearance.mode")).toBe("dark");
     act(() => current.update({ chartFill: 75 }));
     await act(async () => { vi.advanceTimersByTime(500); });

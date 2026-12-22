@@ -1,19 +1,15 @@
-import { Button, Separator, Tabs, Tooltip } from "@heroui/react";
-import { Image, Layers, Monitor, Moon, Palette, Redo2, RotateCcw, Shuffle, SlidersHorizontal, Sun, Undo2 } from "lucide-react";
+import { Button, Label, Radio, RadioGroup, Separator } from "@heroui/react";
+import { Monitor, Moon, Redo2, RotateCcw, Sun, Undo2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { IconAction } from "../../components/ui/IconAction";
 import { Segments } from "../../components/ui/Segments";
 import { defaultAppearance } from "../../theme/appearance.presets";
-import type { AppearanceSettings } from "../../theme/appearance.types";
-import { matchingTheme, themeOptions, themePatch } from "../../theme/palette";
+import { interfaceStyles, type AppearanceSettings } from "../../theme/appearance.types";
+import { Panel } from "../../components/ui/Surfaces";
 import { BackgroundFields } from "./BackgroundFields";
-import { StylePreview, type PreviewView } from "./StylePreview";
-import { DisplayFields, ThemeFields, type StyleModel } from "./ThemeFields";
-import { SurfaceFields } from "./SurfaceFields";
+import { DisplayFields, StyleSlider, ThemeFields, type StyleModel } from "./ThemeFields";
 import "./appearance.css";
 
-const panels = { theme: ThemeFields, material: SurfaceFields, background: BackgroundFields, display: DisplayFields };
-type PanelKey = keyof typeof panels;
 type AppearanceChange = Partial<AppearanceSettings>;
 type History = { past: AppearanceChange[]; future: AppearanceChange[] };
 const limit = 30;
@@ -62,78 +58,117 @@ function useAppearanceHistory(model: StyleModel) {
   };
 }
 
+function StyleChoices({ model }: { model: StyleModel }) {
+  const { appearance, updateAppearance, text, materialFallback } = model;
+  const names = {
+    default: [text("不透明", "Opaque"), text("实色卡片", "Solid cards")],
+    mica: [text("云母", "Mica"), text("壁纸取色", "Wallpaper tint")],
+    acrylic: [text("亚克力", "Acrylic"), text("后方窗口", "Windows behind")],
+    glass: [text("高斯模糊", "Gaussian blur"), text("应用内背景", "In-app background")],
+  };
+  return (
+    <div className="style-fields">
+      <RadioGroup className="style-options" orientation="horizontal" aria-label={text("界面风格", "Window style")}
+        value={appearance.interfaceStyle} onChange={key => {
+          const interfaceStyle = interfaceStyles.find(id => id === key);
+          if (interfaceStyle) updateAppearance({ interfaceStyle });
+        }}>
+        {interfaceStyles.map(id => (
+          <Radio key={id} value={id} aria-label={names[id][0]} aria-description={names[id][1]}>
+            <Radio.Content>
+              <span className="style-art" data-style={id} aria-hidden="true">
+                <span className="style-window">
+                  <span className="style-rail" />
+                  <span className="style-graph">
+                    <svg viewBox="0 0 100 34" preserveAspectRatio="none" fill="none" strokeWidth="1.6">
+                      <path stroke="var(--down)" d="M0 24 Q9 24 16 14 T31 13 T47 17 T63 9 T82 12 T100 4" />
+                      <path stroke="var(--up)" d="M0 30 Q9 26 16 28 T31 27 T47 28 T63 26 T82 24 T100 23" />
+                    </svg>
+                  </span>
+                  <span className="style-links" />
+                </span>
+              </span>
+              <Radio.Control><Radio.Indicator /></Radio.Control>
+              <Label>{names[id][0]}</Label>
+              <span className="style-source">{names[id][1]}</span>
+            </Radio.Content>
+          </Radio>
+        ))}
+      </RadioGroup>
+      {materialFallback && <p role="status" className="material-note">
+        {text("当前环境无法使用所选 Windows 材质，已切换到应用内背景。", "This Windows material is unavailable here. Using the in-app background.")}
+      </p>}
+    </div>
+  );
+}
+
+function MaterialFields({ model }: { model: StyleModel }) {
+  const { appearance, updateAppearance, text, materialFallback } = model;
+  const { interfaceStyle: style, glassTransparency, glassBlur } = appearance;
+  const native = (style === "mica" || style === "acrylic") && !materialFallback;
+  return (
+    <Panel className="builder-panel">
+      <div className="background-heading" data-adjustable={native && style === "acrylic" && !model.fixedBlur}>
+        {!native && <h3>{text("背景", "Background")}</h3>}
+        {style !== "default" && <StyleSlider label={text("透明度", "Transparency")} value={glassTransparency}
+          change={value => updateAppearance({ glassTransparency: value })} />}
+        {native && style === "mica" && <span className="material-hint">
+          {text("云母提取桌面壁纸的颜色，窗口失去焦点时会变淡。", "Mica picks up wallpaper colors and fades when the window loses focus.")}
+        </span>}
+        {native && style === "acrylic" && !model.fixedBlur &&
+          <StyleSlider label={text("模糊程度", "Blur")} unit=" px" max={96}
+            value={appearance.acrylicBlur} change={acrylicBlur => updateAppearance({ acrylicBlur })} />}
+        {native && style === "acrylic" && model.fixedBlur && <span className="material-hint" role="status">
+          {text("当前系统仅支持固定强度的亚克力模糊。", "This system only supports fixed acrylic blur.")}
+        </span>}
+        {!native && style !== "default" && <StyleSlider label={text("模糊程度", "Blur")} unit=" px" min={1} max={48}
+          value={glassBlur} change={value => updateAppearance({ glassBlur: value })} />}
+      </div>
+      {native && style === "acrylic" && !model.fixedBlur && <span className="material-hint">
+        {text("0 px 保留 Windows 原生模糊，向右调可增强模糊效果。", "At 0 px, Windows applies its standard blur. Increase the value for a softer background.")}
+      </span>}
+      {!native && <BackgroundFields model={model} />}
+      {!native && style !== "default" && ["system", "solid"].includes(appearance.backgroundSource) &&
+        <span className="material-hint">
+          {text("纯色背景没有可模糊的细节，选「晨曦」或本地图片可看到透色效果。",
+            "Solid backgrounds have no detail to blur. Try Dawn or a local image to see the glass effect.")}
+        </span>}
+      <span className="transparency-note" role="status">
+        {text("系统已限制透明效果，当前使用实色背景。", "System settings limit transparency. A solid background is in use.")}
+      </span>
+    </Panel>
+  );
+}
+
 export function AppearancePreferences({ appearance: source }: { appearance: StyleModel }) {
   const { appearance, text } = source;
   const { change, undo, redo } = useAppearanceHistory(source);
   const model = { ...source, updateAppearance: change };
-  const [selected, setSelected] = useState<PanelKey>("theme");
-  const [view, setView] = useState<PreviewView>("overview");
-  const Panel = panels[selected];
-  const resetSurfaces = selected === "material";
-  const resetLabel = resetSurfaces ? text("恢复材质", "Reset surfaces") : text("全部重置", "Reset all");
-  const resetHint = resetSurfaces
-    ? text("仅恢复窗口、卡片和弹窗材质", "Reset only the window, cards and modal backdrop")
-    : text("恢复全部外观设置，可撤销", "Reset all appearance settings. You can undo this change.");
-  const reset = () => {
-    if (resetSurfaces) {
-      const { workspaceSurface, cardSurface, dialogBackdrop } = defaultAppearance;
-      change({ workspaceSurface, cardSurface, dialogBackdrop });
-    } else {
-      change({ ...defaultAppearance, localBackgroundUrl: appearance.localBackgroundUrl });
-    }
-  };
-  const shuffle = () => {
-    const current = matchingTheme(appearance);
-    const alternatives = themeOptions.filter(option => option !== current);
-    change(themePatch(alternatives[Math.floor(Math.random() * alternatives.length)]));
-  };
-  const tabs = [
-    { id: "theme", label: text("主题", "Theme"), Icon: Palette },
-    { id: "material", label: text("材质", "Surfaces"), Icon: Layers },
-    { id: "background", label: text("背景", "Background"), Icon: Image },
-    { id: "display", label: text("布局与动效", "Layout & motion"), Icon: SlidersHorizontal },
-  ];
   return (
     <div className="theme-builder">
       <header className="builder-toolbar">
-        <div className="builder-actions">
-          <IconAction label={text("撤销", "Undo")} isDisabled={!undo} onPress={undo}><Undo2 size={17} /></IconAction>
-          <IconAction label={text("重做", "Redo")} isDisabled={!redo} onPress={redo}><Redo2 size={17} /></IconAction>
-          <Separator orientation="vertical" />
-          <IconAction label={text("随机主题", "Shuffle theme")} onPress={shuffle}><Shuffle size={16} /></IconAction>
-        </div>
-        <Segments label={text("实时预览", "Live preview")} value={view} onChange={setView} items={[
-          { value: "overview", label: text("概览预览", "Overview") },
-          { value: "controls", label: text("组件预览", "Components") },
-        ]} />
+        <h2>{text("界面风格", "Window style")}</h2>
         <Segments label={text("明暗模式", "Color mode")} value={appearance.mode} items={[
           { value: "light", label: text("浅色", "Light"), icon: Sun },
           { value: "system", label: text("跟随系统", "System"), icon: Monitor },
           { value: "dark", label: text("深色", "Dark"), icon: Moon },
         ]} onChange={mode => change({ mode })} />
-      </header>
-      <StylePreview model={model} view={view} />
-      <div className="builder-settings">
-        <Tabs className="builder-tabs" variant="secondary" selectedKey={selected}
-          onSelectionChange={key => setSelected(key as PanelKey)}>
-          <Tabs.ListContainer>
-            <Tabs.List aria-label={text("外观设置", "Appearance settings")}>
-              {tabs.map(({ id, Icon, label }) => (
-                <Tabs.Tab key={id} id={id}><Icon size={16} aria-hidden="true" />{label}<Tabs.Indicator /></Tabs.Tab>
-              ))}
-            </Tabs.List>
-          </Tabs.ListContainer>
-          <Tabs.Panel id={selected} className="builder-panel">
-            <Panel model={model} />
-          </Tabs.Panel>
-        </Tabs>
-        <Tooltip delay={390} closeDelay={0}>
-          <Button className="builder-reset" size="sm" variant="ghost" aria-label={resetLabel} onPress={reset}>
-            <RotateCcw size={15} /><span>{resetLabel}</span>
+        <div className="builder-actions">
+          <Separator orientation="vertical" />
+          <IconAction label={text("撤销", "Undo")} isDisabled={!undo} onPress={undo}><Undo2 size={16} /></IconAction>
+          <IconAction label={text("重做", "Redo")} isDisabled={!redo} onPress={redo}><Redo2 size={16} /></IconAction>
+          <Button className="builder-reset" variant="ghost" size="sm" aria-label={text("全部重置", "Reset all")}
+            onPress={() => change({ ...defaultAppearance, localBackgroundUrl: appearance.localBackgroundUrl })}>
+            <RotateCcw size={15} /><span>{text("全部重置", "Reset all")}</span>
           </Button>
-          <Tooltip.Content>{resetHint}</Tooltip.Content>
-        </Tooltip>
-      </div>
+        </div>
+      </header>
+      <StyleChoices model={model} />
+      <MaterialFields model={model} />
+      <Panel className="builder-panel">
+        <ThemeFields model={model} />
+        <DisplayFields model={model} />
+      </Panel>
     </div>
   );
 }

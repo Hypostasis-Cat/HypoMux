@@ -8,9 +8,9 @@
     <meta name="color-scheme" content="light dark" />
     <title>HypoMux</title>
     <script>
-      // Match the first WebView frame to the last mode without loading a wallpaper.
+      // The native mode also works on the first run with a fresh WebView profile.
       try {
-        const mode = localStorage.getItem("hypomux.appearance.mode");
+        const mode = new URLSearchParams(location.search).get("boot") || localStorage.getItem("hypomux.appearance.mode");
         const dark = mode === "dark" || (mode === "system" && matchMedia("(prefers-color-scheme: dark)").matches);
         if (dark) {
           document.documentElement.dataset.appearance = "dark";

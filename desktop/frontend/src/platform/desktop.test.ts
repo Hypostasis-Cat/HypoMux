@@ -3,7 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { desktopPlatform } from "./desktop";
 
 const close = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
-vi.mock("@wailsio/runtime", () => ({ Browser: {}, Call: {}, Window: { Close: close }, System: {} }));
+const byName = vi.hoisted(() => vi.fn());
+vi.mock("@wailsio/runtime", () => ({ Browser: {}, Call: { ByName: byName }, Window: { Close: close }, System: {} }));
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -14,6 +15,48 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
   delete document.documentElement.dataset.motion;
+});
+
+it("serializes backdrop switches, retries a rejected material, and ignores border failures", async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  const calls: string[] = [];
+  byName.mockImplementation(async (method: string, value: string) => {
+    if (method.endsWith(".SetWindowMaterial")) {
+      calls.push(value);
+      if (calls.length === 1) await pending;
+      if (calls.length === 2) return { applied: false, fallback: true };
+    }
+    const applied = !method.endsWith(".SetWindowAccent");
+    return { applied, fallback: !applied };
+  });
+  const apply = (material: "mica" | "acrylic" | "solid") =>
+    desktopPlatform.setWindowAppearance({ material, mode: "light", accent: "#1674f5" });
+  const first = apply("mica");
+  const second = apply("acrylic");
+  await Promise.resolve();
+  expect(calls).toEqual(["mica"]);
+  finish();
+  expect((await first).applied).toBe(true);
+  expect((await second).fallback).toBe(true);
+  expect((await apply("acrylic")).applied).toBe(true);
+  await apply("acrylic");
+  await apply("solid");
+  expect(calls).toEqual(["mica", "acrylic", "acrylic", "solid"]);
+});
+
+it("coalesces slider input and only sends new blur values to the native layer", async () => {
+  byName.mockReset().mockResolvedValue({ applied: true, fallback: false });
+  const apply = (acrylicBlur: number) =>
+    desktopPlatform.setWindowAppearance({ material: "acrylic", mode: "light", accent: "#2975dc", acrylicBlur });
+  await apply(0);
+  await Promise.all([apply(3), apply(28), apply(72)]);
+  await apply(72);
+  const changes = byName.mock.calls.filter(([method]) => method.endsWith(".SetWindowMaterial"));
+  expect(changes.map(call => call.slice(1))).toEqual([["acrylic", 0], ["acrylic", 72]]);
+  expect(byName.mock.calls.filter(([method]) => method.endsWith(".SetWindowTheme"))).toHaveLength(1);
+  await desktopPlatform.setWindowAppearance({ material: "solid", mode: "light", accent: "#2975dc" });
+  expect(byName).toHaveBeenLastCalledWith(expect.stringMatching(/SetWindowMaterial$/), "solid", 0);
 });
 
 it("coalesces close clicks and keeps the WebView alive for the final write", async () => {

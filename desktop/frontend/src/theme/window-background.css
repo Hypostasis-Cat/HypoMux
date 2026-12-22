@@ -1,20 +1,17 @@
-/* This wallpaper sits inside the same HeroUI Surface as the whole window.
-   The variant supplies the fill, foreground, and context for child controls. */
+/* One wallpaper inside the window's HeroUI Surface, below all workspaces. */
 :root { --hm-system-background: transparent; }
 
-/* Use the HeroUI default surface itself for light mode. No white overlay:
-   secondary, tertiary and transparent must continue to show their own fills. */
 :root[data-appearance="light"][data-background-source="system"] {
   --surface: var(--palette-paper);
+}
+:root[data-theme="light"][data-background-source="system"] {
   --surface-shadow: 0 0 0 1px var(--hairline), 0 2px 5px rgb(23 31 52 / 4%), 0 5px 16px rgb(23 31 52 / 2%);
 }
-/* The window and its two previews use the same HeroUI default token.
-   Reset it at the content boundary so cards stay distinct from the black
-   canvas. Other variants and user-supplied wallpapers keep their own fill. */
-:root[data-appearance="dark"][data-background-source="system"] :is(.app-shell, .builder-stage, .surface-swatch).surface--default {
+/* Keep the dark window black and its cards a step lighter. */
+:root[data-appearance="dark"][data-background-source="system"] .app-shell {
   --surface: var(--palette-window);
 }
-:root[data-appearance="dark"] :is(.app-shell, .builder-stage) > * { --surface: var(--paper); }
+:root[data-appearance="dark"] .app-shell > * { --surface: var(--paper); }
 :root[data-appearance="dark"] .launch-backdrop { background: var(--palette-window); }
 :root[data-appearance="dark"] .nav-lens { background: color-mix(in srgb, var(--focus-blue) 16%, transparent); }
 :root[data-appearance="dark"] .nav-destination[aria-current] { color: color-mix(in srgb, var(--focus-blue) 45%, var(--ink)); }

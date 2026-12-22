@@ -15,7 +15,7 @@ import "./pages/preferences/preferences.css";
 import "./components/home/home.css";
 import "./theme/icons.css";
 import "./theme/window-background.css";
-import { SurfaceProvider } from "./components/ui/Surfaces";
+import "./theme/glass.css";
 import { WallpaperLayer } from "./components/material/WallpaperLayer";
 import { AppShell } from "./components/shell/AppShell";
 import { usePageActive } from "./components/shell/PageActivity";
@@ -78,7 +78,7 @@ function HypoMuxWindow() {
   // The launch handoff slides the first page in, like a navigation would.
   const [launchEntered, setLaunchEntered] = useState(false);
   const enterWindow = useCallback(() => setLaunchEntered(true), []);
-  const { settings } = useAppearance();
+  const { windowReady } = useAppearance();
   const pageOrder: AppPage[] = [
     "home",
     "connections",
@@ -104,18 +104,21 @@ function HypoMuxWindow() {
   };
 
   useEffect(() => {
-    let firstFrame = 0;
-    let secondFrame = 0;
+    if (!windowReady) return;
+    let active = true;
+    let frame = 0;
     void desktopPlatform.showStartup().finally(() => {
-      firstFrame = window.requestAnimationFrame(() => {
-        secondFrame = window.requestAnimationFrame(() => setStartupRevealed(true));
+      if (!active) return;
+      // Give the visible WebView one paint before the mark starts moving.
+      frame = window.requestAnimationFrame(() => {
+        frame = window.requestAnimationFrame(() => setStartupRevealed(true));
       });
     });
     return () => {
-      window.cancelAnimationFrame(firstFrame);
-      window.cancelAnimationFrame(secondFrame);
+      active = false;
+      window.cancelAnimationFrame(frame);
     };
-  }, []);
+  }, [windowReady]);
 
   function renderPage(target: AppPage, connectionAdapters?: HomeAdapter[]) {
     switch (target) {
@@ -156,36 +159,34 @@ function HypoMuxWindow() {
 
   return (
     <div className="hypomux-provider">
-      <SurfaceProvider settings={settings}>
-        <AppNotificationProvider>
-          {NotificationPreview && <Suspense fallback={null}><NotificationPreview /></Suspense>}
-          <LaunchOverlay ready={startupRevealed} onEnter={enterWindow} />
-          <AppNotificationCenter />
-          <AppShell
-            wallpaper={<WallpaperLayer />}
-            page={page}
-            onPageChange={navigate}
-            pageDirection={pageDirection}
-            animatePage={navigationRevision > 0 || launchEntered}
-            persistentPage="home"
-            persistentChildren={
-              <HomePage
-                onNavigate={navigate}
-                onAdapterRuntimeChange={runtime.publish}
-                subscribeHealth={runtime.subscribeHealth}
-                onEnginePhaseChange={setEnginePhase}
-              />
-            }
-            renderPage={target => (
-              <Suspense fallback={loading}>
-                {target === "connections" || target === "settings" || target === "health"
-                  ? <WithAdapters runtime={runtime} live={target === "connections"}>{links => renderPage(target, links)}</WithAdapters>
-                  : renderPage(target)}
-              </Suspense>
-            )}
-          />
-        </AppNotificationProvider>
-      </SurfaceProvider>
+      <AppNotificationProvider>
+        {NotificationPreview && <Suspense fallback={null}><NotificationPreview /></Suspense>}
+        <LaunchOverlay ready={startupRevealed} onEnter={enterWindow} />
+        <AppNotificationCenter />
+        <AppShell
+          wallpaper={<WallpaperLayer />}
+          page={page}
+          onPageChange={navigate}
+          pageDirection={pageDirection}
+          animatePage={navigationRevision > 0 || launchEntered}
+          persistentPage="home"
+          persistentChildren={
+            <HomePage
+              onNavigate={navigate}
+              onAdapterRuntimeChange={runtime.publish}
+              subscribeHealth={runtime.subscribeHealth}
+              onEnginePhaseChange={setEnginePhase}
+            />
+          }
+          renderPage={target => (
+            <Suspense fallback={loading}>
+              {target === "connections" || target === "settings" || target === "health"
+                ? <WithAdapters runtime={runtime} live={target === "connections"}>{links => renderPage(target, links)}</WithAdapters>
+                : renderPage(target)}
+            </Suspense>
+          )}
+        />
+      </AppNotificationProvider>
     </div>
   );
 }

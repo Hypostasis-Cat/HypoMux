@@ -16,6 +16,61 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("starts opaque on white and saves transparency without reapplying DWM", async () => {
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.settings).toMatchObject({
+    mode: "light", interfaceStyle: "default", backgroundSource: "system", glassTransparency: 80, acrylicBlur: 0,
+  });
+  const root = document.documentElement;
+  expect(root.dataset.nativeBackdrop).toBeUndefined();
+  expect(root.dataset.theme).toBe("light");
+  await act(async () => appearance.update({ interfaceStyle: "acrylic" }));
+  mocks.native.mockClear();
+  expect(root.dataset.nativeBackdrop).toBe("acrylic");
+  expect(root.style.getPropertyValue("--glass-transparency")).toBe("0.8");
+  act(() => appearance.update({ glassTransparency: -10 }));
+  expect(root.style.getPropertyValue("--glass-transparency")).toBe("0");
+  act(() => appearance.update({ glassTransparency: 150 }));
+  expect(root.style.getPropertyValue("--glass-transparency")).toBe("1");
+  act(() => appearance.update({ glassTransparency: 35 }));
+  await act(async () => { await appearance.flushPersistence(); });
+  expect(mocks.native).not.toHaveBeenCalled();
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ glassTransparency: 35 }));
+  cleanup();
+  mocks.load.mockResolvedValue(mocks.save.mock.calls[0][0]);
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(root.style.getPropertyValue("--glass-transparency")).toBe("0.35");
+  expect(root.dataset.nativeBackdrop).toBe("acrylic");
+});
+
+it("applies and persists the bounded acrylic radius separately from wallpaper blur", async () => {
+  mocks.load.mockResolvedValue({ interfaceStyle: "acrylic", acrylicBlur: 1000, glassBlur: 13 });
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(mocks.native).toHaveBeenLastCalledWith(expect.objectContaining({ material: "acrylic", acrylicBlur: 96 }));
+  expect(document.documentElement.hasAttribute("data-acrylic-blur")).toBe(true);
+  await act(async () => appearance.update({ acrylicBlur: -1 }));
+  expect(document.documentElement.hasAttribute("data-acrylic-blur")).toBe(false);
+  expect(mocks.native).toHaveBeenLastCalledWith(expect.objectContaining({ acrylicBlur: 0 }));
+  await act(async () => appearance.update({ acrylicBlur: 42 }));
+  expect(document.documentElement.dataset.nativeBackdrop).toBe("acrylic");
+  await act(async () => appearance.update({ interfaceStyle: "glass" }));
+  expect(document.documentElement.hasAttribute("data-acrylic-blur")).toBe(false);
+  expect(document.documentElement.style.getPropertyValue("--glass-blur")).toBe("13px");
+  expect(mocks.native).toHaveBeenLastCalledWith(expect.objectContaining({ material: "solid", acrylicBlur: undefined }));
+  await act(async () => { await appearance.flushPersistence(); });
+  expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ acrylicBlur: 42, glassBlur: 13 }));
+});
+
+it("leaves the Windows tint intact when only standard acrylic is available", async () => {
+  mocks.load.mockResolvedValue({ interfaceStyle: "acrylic", acrylicBlur: 24 });
+  mocks.native.mockResolvedValueOnce({ applied: true, fixedBlur: true });
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.fixedBlur).toBe(true);
+  expect(document.documentElement.dataset.nativeBackdrop).toBe("acrylic");
+  expect(document.documentElement.hasAttribute("data-acrylic-blur")).toBe(false);
+});
+
 it("previews slider changes immediately and coalesces saves without changing the native theme", async () => {
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
   await act(async () => { vi.advanceTimersByTime(300); });
@@ -33,36 +88,70 @@ it("previews slider changes immediately and coalesces saves without changing the
   expect(mocks.save).toHaveBeenCalledWith(expect.objectContaining({ chartFill: 70, radius: 16 }));
 });
 
-it.each([false, true, "false", undefined])("retires the old window switch (%s) but keeps valid HeroUI choices and photos", async glassWindow => {
-  const legacy = { glassWindow, material: "solid", panelBlur: 18, panelOpacity: 64 };
-  const supported = { workspaceSurface: "secondary", cardSurface: "tertiary", dialogBackdrop: "transparent",
-    accentPreset: "purple", backgroundSource: "builtin", builtinBackground: "soft-bloom" };
-  mocks.load.mockResolvedValue({ ...legacy, ...supported });
+it.each([false, true, "false", undefined])("retires the legacy window switch (%s) without losing the wallpaper or palette", async glassWindow => {
+  const retired = { glassWindow, material: "solid", panelBlur: 18, panelOpacity: 64,
+    workspaceSurface: "secondary", cardSurface: "tertiary", dialogBackdrop: "transparent" };
+  const supported = { accentPreset: "purple", backgroundSource: "builtin", builtinBackground: "soft-bloom" };
+  mocks.load.mockResolvedValue({ ...retired, ...supported });
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
-  const root = document.documentElement;
-  expect(appearance.settings).toMatchObject(supported);
-  for (const key of Object.keys(legacy)) expect(appearance.settings).not.toHaveProperty(key);
-  expect(root.hasAttribute("data-glass")).toBe(false);
-  expect(root.hasAttribute("data-material")).toBe(false);
+  expect(appearance.settings).toMatchObject({ ...supported, interfaceStyle: "default" });
   expect(mocks.save).not.toHaveBeenCalled();
-  expect(mocks.native).toHaveBeenCalledWith({ accent: expect.any(String), mode: "light" });
+  expect(mocks.native).toHaveBeenCalledWith({ accent: expect.any(String), mode: "light", material: "solid" });
   mocks.native.mockClear();
-  act(() => appearance.update({ workspaceSurface: "transparent" }));
+  act(() => appearance.update({ interfaceStyle: "glass" }));
+  expect(document.documentElement.dataset.theme).toBe("glass-light");
   expect(mocks.native).not.toHaveBeenCalled();
   await act(async () => { await appearance.flushPersistence(); });
   const profile = mocks.save.mock.calls[0][0];
-  for (const key of Object.keys(legacy)) expect(profile).not.toHaveProperty(key);
-  expect(profile).toMatchObject({ ...supported, workspaceSurface: "transparent" });
+  for (const key of Object.keys(retired)) expect(profile).not.toHaveProperty(key);
+  expect(profile).toMatchObject({ ...supported, interfaceStyle: "glass" });
   cleanup();
   mocks.load.mockResolvedValue(profile);
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
   expect(appearance.settings).toEqual(profile);
 });
 
-it("rejects unsupported surface variants without resetting the rest of the profile", async () => {
-  mocks.load.mockResolvedValue({ workspaceSurface: "mica", cardSurface: "acrylic", dialogBackdrop: "solid", radius: 20 });
+it("maps the old transparent pair to glass and bounds invalid profile values", async () => {
+  mocks.load.mockResolvedValue({ workspaceSurface: "transparent", cardSurface: "transparent", glassBlur: 500, radius: 20 });
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
-  expect(appearance.settings).toMatchObject({ workspaceSurface: "default", cardSurface: "default", dialogBackdrop: "blur", radius: 20 });
+  expect(appearance.settings).toMatchObject({ interfaceStyle: "glass", glassBlur: 48, radius: 20 });
+  cleanup();
+  mocks.load.mockResolvedValue({ interfaceStyle: "tabbed", glassBlur: -5, radius: 20 });
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.settings).toMatchObject({ interfaceStyle: "default", glassBlur: 1, radius: 20 });
+});
+
+it("only uncovers the accepted Windows backdrop, retaining the choice on fallback", async () => {
+  const root = document.documentElement;
+  mocks.load.mockResolvedValue({ interfaceStyle: "mica", mode: "dark" });
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(root.dataset.theme).toBe("glass-dark");
+  expect(root.classList.contains("dark")).toBe(true);
+  expect(root.dataset.nativeBackdrop).toBe("mica");
+  mocks.native.mockResolvedValueOnce({ applied: false, fallback: true });
+  await act(async () => appearance.update({ interfaceStyle: "acrylic" }));
+  expect(root.dataset.nativeBackdrop).toBeUndefined();
+  expect(appearance.materialFallback).toBe(true);
+  expect(appearance.settings.interfaceStyle).toBe("acrylic");
+  await act(async () => appearance.update({ mode: "light" }));
+  expect(root.dataset.nativeBackdrop).toBe("acrylic");
+  expect(root.classList.contains("dark")).toBe(false);
+  await act(async () => appearance.update({ interfaceStyle: "default" }));
+  expect(root.dataset.nativeBackdrop).toBeUndefined();
+  expect(root.dataset.theme).toBe("light");
+  expect(mocks.native).toHaveBeenLastCalledWith(expect.objectContaining({ material: "solid" }));
+});
+
+it("ignores late backdrop responses after switching to the in-app background", async () => {
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  let resolve!: (result: object) => void;
+  mocks.native.mockReturnValueOnce(new Promise(done => { resolve = done; }));
+  act(() => appearance.update({ interfaceStyle: "mica" }));
+  expect(document.documentElement.dataset.nativeBackdrop).toBeUndefined();
+  await act(async () => appearance.update({ interfaceStyle: "glass" }));
+  await act(async () => resolve({ applied: true, fallback: false }));
+  expect(document.documentElement.dataset.nativeBackdrop).toBeUndefined();
+  expect(appearance.materialFallback).toBe(false);
 });
 
 it("moves the stored legacy 10px radius default to Fluent's 8px card radius", async () => {

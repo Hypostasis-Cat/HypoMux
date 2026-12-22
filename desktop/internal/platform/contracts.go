@@ -9,7 +9,7 @@ type DesktopHost interface {
 	HideToTray()
 	Show()
 	Quit()
-	SetWindowMaterial(material string) NativeAppearanceResult
+	SetWindowMaterial(material string, blur int) NativeAppearanceResult
 	SetWindowTheme(mode string) NativeAppearanceResult
 	SetWindowAccent(colour string) NativeAppearanceResult
 	OpenJSONFile(title string) (string, error)
@@ -21,7 +21,8 @@ type DesktopHost interface {
 // NativeAppearanceResult tells the web layer whether Windows accepted the
 // requested DWM value. CSS materials remain the readable fallback.
 type NativeAppearanceResult struct {
-	Applied  bool   `json:"applied"`
-	Fallback bool   `json:"fallback"`
-	Reason   string `json:"reason,omitempty"`
+	Applied   bool   `json:"applied"`
+	Fallback  bool   `json:"fallback"`
+	FixedBlur bool   `json:"fixedBlur,omitempty"`
+	Reason    string `json:"reason,omitempty"`
 }

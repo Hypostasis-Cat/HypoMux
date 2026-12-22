@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { interfaceStyles } from "../../theme/appearance.types";
 import { defaultAppearance } from "../../theme/appearance.presets";
 import { WallpaperLayer } from "./WallpaperLayer";
 
@@ -20,15 +21,15 @@ beforeEach(() => {
 });
 afterEach(cleanup);
 
-it.each(["system", "builtin", "local", "gradient", "solid"] as const)("retains the %s wallpaper across all HeroUI surface choices", backgroundSource => {
+it.each(["system", "builtin", "local", "gradient", "solid"] as const)("retains the %s wallpaper across all window styles", backgroundSource => {
   profile.settings = { ...profile.settings, backgroundSource, localBackgroundUrl: "data:image/png;base64,AAAA" };
   const { container, rerender } = render(<WallpaperLayer />);
   const image = () => container.querySelector(".wallpaper-image");
   const original = image();
   const style = original?.getAttribute("style");
   expect(style).toBeTruthy();
-  for (const workspaceSurface of ["secondary", "tertiary", "transparent", "default"] as const) {
-    profile.settings.workspaceSurface = workspaceSurface;
+  for (const interfaceStyle of interfaceStyles) {
+    profile.settings.interfaceStyle = interfaceStyle;
     rerender(<WallpaperLayer />);
     expect(image()).toBe(original);
     expect(image()?.getAttribute("style")).toBe(style);
@@ -39,7 +40,7 @@ it.each(["system", "builtin", "local", "gradient", "solid"] as const)("retains t
 it("reports a missing photo once, including when the window material changes", () => {
   profile.backgroundUnavailable = true;
   const { rerender } = render(<WallpaperLayer />);
-  profile.settings.workspaceSurface = "tertiary";
+  profile.settings.interfaceStyle = "mica";
   rerender(<WallpaperLayer />);
   expect(notify).toHaveBeenCalledTimes(1);
   expect(notify).toHaveBeenCalledWith(expect.objectContaining({ intent: "warning", dedupeKey: "appearance:unavailable" }));

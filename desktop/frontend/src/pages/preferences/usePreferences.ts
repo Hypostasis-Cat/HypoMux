@@ -97,7 +97,7 @@ export function usePreferences({
   };
   const [proxyChainOpen, setProxyChainOpen] = useState(false);
   const [category, selectCategory] = useSettingsCategory();
-  const { settings: appearance, resolvedMode, update: updateAppearance, persistenceError: appearancePersistenceError,
+  const { settings: appearance, resolvedMode, materialFallback, fixedBlur, update: updateAppearance, persistenceError: appearancePersistenceError,
     persistenceState, retryPersistence } = useAppearance();
   const { locale, setLocale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -470,7 +470,7 @@ export function usePreferences({
       setAutoStartEngine, setLocale, t,
     },
     appearance: {
-      text, backgroundInput, notify, t, appearance, resolvedMode, updateAppearance, appearancePersistenceError,
+      text, backgroundInput, notify, t, appearance, resolvedMode, materialFallback, fixedBlur, updateAppearance, appearancePersistenceError,
       persistenceState, retryPersistence,
     },
     network: {

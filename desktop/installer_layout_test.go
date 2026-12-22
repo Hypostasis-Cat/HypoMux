@@ -516,14 +516,23 @@ func TestFrontendFreshInstallAppearanceDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	mainSource := strings.Join(strings.Fields(string(mainData)), " ")
-	if !strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeTranslucent`) {
-		t.Fatal("window does not support the translucent composition path used by optional Mica")
-	}
-	if strings.Contains(mainSource, `BackgroundType: application.BackgroundTypeTransparent`) {
-		t.Fatal("Mica window still uses the transparent path that skips backdrop initialisation")
+	// WebView2 must be able to reveal a backdrop later without recreating
+	// the window. The initial backdrop and the document still start opaque.
+	if !strings.Contains(mainSource, `BackgroundType: wails.WindowBackgroundType()`) ||
+		!strings.Contains(mainSource, `BackgroundColour: wails.WindowBackground(bootMode)`) {
+		t.Fatal("the native window must use the platform composition mode and boot colour")
 	}
 	if !strings.Contains(mainSource, `BackdropType: application.None`) {
 		t.Fatal("fresh installs still request a native backdrop before appearance settings load")
+	}
+	presets, err := os.ReadFile("frontend/src/theme/appearance.presets.ts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, field := range []string{`mode: "light"`, `interfaceStyle: "default"`, `backgroundSource: "system"`} {
+		if !strings.Contains(string(presets), field) {
+			t.Fatalf("fresh installs should start with an opaque white background, missing %s", field)
+		}
 	}
 
 	// The frontend suite exercises the live Surface, Card and Modal variants.

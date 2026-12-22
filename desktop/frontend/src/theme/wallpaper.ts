@@ -9,16 +9,19 @@ export function localPhotoURL(value: unknown) {
 }
 
 export const builtinBackgrounds = {
+  dawn: "var(--hm-dawn)",
   "soft-dots": "var(--hm-soft-dots)",
   "soft-bloom": "var(--hm-soft-bloom)",
 };
 
 export const backgroundPresets = [
-  { id: "soft-bloom", name: "紫雾薄荷", english: "Lilac & mint", description: "紫雾融入薄荷 · 轻盈柔彩", englishDescription: "Soft lilac · fresh mint" },
-  { id: "soft-dots", name: "柔光点阵", english: "Soft dots", description: "淡紫柔光 · 细密点阵", englishDescription: "Lavender glow · fine dots" },
+  { id: "dawn", name: "晨曦", english: "Dawn" },
+  { id: "soft-bloom", name: "紫雾薄荷", english: "Lilac & mint" },
+  { id: "soft-dots", name: "柔光点阵", english: "Soft dots" },
 ] as const;
 
 export const builtinBackgroundSizes: Record<AppearanceSettings["builtinBackground"], string> = {
+  dawn: "cover",
   "soft-dots": "auto, 22px 22px, auto",
   "soft-bloom": "cover",
 };

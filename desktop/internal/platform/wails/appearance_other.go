@@ -12,7 +12,11 @@ func unsupportedAppearance() platform.NativeAppearanceResult {
 	return platform.NativeAppearanceResult{Fallback: true, Reason: "native Windows material is unavailable"}
 }
 
-func setNativeMaterial(_ unsafe.Pointer, _ string) platform.NativeAppearanceResult {
+func systemDark() bool { return false }
+
+func supportsBackdrop() bool { return false }
+
+func (d *DesktopHost) applyMaterial(_ string, _ int) platform.NativeAppearanceResult {
 	return unsupportedAppearance()
 }
 

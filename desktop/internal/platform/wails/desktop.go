@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform/wails/acrylic"
 	"github.com/wailsapp/wails/v3/pkg/application"
 	"github.com/wailsapp/wails/v3/pkg/events"
 )
@@ -20,10 +21,12 @@ var _ platform.DesktopHost = (*DesktopHost)(nil)
 type DesktopHost struct {
 	app          *application.App
 	window       application.Window
+	canvas       atomic.Value // application.RGBA
 	startupShown atomic.Bool
 	closing      atomic.Bool
 	quitting     atomic.Bool
 	fitOnce      sync.Once
+	acrylic      acrylic.Layer
 }
 
 func NewDesktopHost(app *application.App, window application.Window) *DesktopHost {
@@ -86,6 +89,7 @@ func (d *DesktopHost) requestQuit(onClose func()) {
 			onClose()
 		}
 		d.quitting.Store(true)
+		application.InvokeSync(d.acrylic.Close)
 		d.app.Quit()
 	}()
 }
