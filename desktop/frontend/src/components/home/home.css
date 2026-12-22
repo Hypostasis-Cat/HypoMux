@@ -139,6 +139,34 @@
 .power-control .power-glyph { display: grid; place-items: center; }
 .power-control .power-glyph .lucide { width: 18px; height: 18px; stroke-width: 2.2; }
 
+.power-control[data-start="true"] {
+  letter-spacing: .02em;
+}
+.power-control[data-start="true"] .lucide { margin: 0; }
+.power-control[data-start="true"]:disabled {
+  background: var(--default);
+  color: var(--ink-muted);
+  opacity: 1;
+}
+.power-control[data-start="true"]:enabled {
+  --button-bg: color-mix(in srgb, var(--accent) 95%, var(--power-shade, black));
+  --button-bg-hover: color-mix(in srgb, var(--accent) 89%, var(--power-shade, black));
+  --power-rim: inset 0 1px 0 rgb(255 255 255 / 16%), inset 0 0 0 1px rgb(0 0 0 / 6%);
+  box-shadow: var(--power-rim), 0 2px 5px color-mix(in srgb, var(--accent) 14%, transparent);
+}
+@supports (color: oklch(from red l c h)) {
+  /* Light custom accents use dark text. Keep it readable on press. */
+  .power-control[data-start="true"] { --power-shade: oklch(from var(--accent-foreground) calc(1 - l) 0 0); }
+}
+.power-control[data-start="true"][data-pressed] {
+  background-color: color-mix(in srgb, var(--accent) 82%, var(--power-shade, black));
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 14%);
+}
+.power-control[data-start="true"]:is(:focus-visible, [data-focus-visible]) {
+  outline: 2px solid var(--focus-blue);
+  outline-offset: 3px;
+}
+
 /* Keep the plot and summaries legible as the control column changes width. */
 .home-page .traffic-card {
   container: monitor / inline-size;

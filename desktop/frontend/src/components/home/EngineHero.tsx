@@ -189,6 +189,7 @@ export function EngineHero(props: Controls) {
           {props.mode}
           {props.strategy}
           <Button className="power-control" variant={live ? "danger-soft" : "primary"}
+            data-start={!live && !busy && !retry}
             aria-label={action} aria-busy={busy} isDisabled={disabled} onPress={props.onToggle}>
             <m.span key={phase} aria-hidden="true" className="power-glyph" initial={{ rotate: -25, scale: .88 }}
               animate={{ rotate: 0, scale: 1 }}>

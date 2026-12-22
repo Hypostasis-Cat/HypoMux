@@ -252,7 +252,7 @@ func runWindow(ctx context.Context, a Actions, publish func(hwnd, icon, op uintp
 		return 0
 	}
 	cursor, _, _ := user32.NewProc("LoadCursorW").Call(0, 32512)
-	class := windowClass{Style: 0x20000, Proc: trayWindowProc, Instance: instance, Class: name, Cursor: cursor}
+	class := windowClass{Proc: trayWindowProc, Instance: instance, Class: name, Cursor: cursor}
 	ok, _, err := user32.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	if ok == 0 {
 		return fmt.Errorf("注册托盘窗口失败：%w", err)
@@ -260,13 +260,14 @@ func runWindow(ctx context.Context, a Actions, publish func(hwnd, icon, op uintp
 	defer user32.NewProc("UnregisterClassW").Call(uintptr(unsafe.Pointer(name)), instance)
 	// WS_EX_TOOLWINDOW keeps the popup out of Alt+Tab. The inactive window
 	// still receives taskbar recreation, installer close and logoff messages.
-	hwnd, _, err := createWindow.Call(0x80, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(wide("HypoMux"))), 0x80000000|0x02000000, 0, 0, 0, 0, 0, 0, instance, 0)
+	hwnd, _, err := createWindow.Call(trayExStyle, uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(wide("HypoMux"))), 0x80000000|0x02000000, 0, 0, 0, 0, 0, 0, instance, 0)
 	if hwnd == 0 {
 		return fmt.Errorf("创建托盘窗口失败：%w", err)
 	}
 	panel.window = hwnd
 	windowHandlers.Store(hwnd, windowHandler(proc))
 	defer func() {
+		panel.hide()
 		if added {
 			publish(hwnd, icon, 2, "")
 		}

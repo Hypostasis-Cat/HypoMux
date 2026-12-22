@@ -20,22 +20,17 @@ var (
 	getForeground = user32.NewProc("GetForegroundWindow")
 	setFocus      = user32.NewProc("SetFocus")
 	getCursor     = user32.NewProc("GetCursorPos")
-	invalidate    = user32.NewProc("InvalidateRect")
+	updateLayer   = user32.NewProc("UpdateLayeredWindow")
 	trackMouse    = user32.NewProc("TrackMouseEvent")
 	parameters    = user32.NewProc("SystemParametersInfoW")
 	dpiContext    = user32.NewProc("SetThreadDpiAwarenessContext")
 	monitorDPI    = windows.NewLazySystemDLL("shcore.dll").NewProc("GetDpiForMonitor")
-	dwmAttribute  = windows.NewLazySystemDLL("dwmapi.dll").NewProc("DwmSetWindowAttribute")
-	createBrush   = gdi.NewProc("CreateSolidBrush")
-	fillRect      = user32.NewProc("FillRect")
-	beginPaint    = user32.NewProc("BeginPaint")
-	endPaint      = user32.NewProc("EndPaint")
 	copyItem      = windows.NewLazySystemDLL("kernel32.dll").NewProc("RtlMoveMemory")
 )
 
 const (
+	trayExStyle       = 0x80 | 0x80000 // WS_EX_TOOLWINDOW | WS_EX_LAYERED
 	wmActivate        = 6
-	wmPaint           = 0x0f
 	wmEraseBackground = 0x14
 	wmCancelMode      = 0x1f
 	wmDrawItem        = 0x2b
@@ -44,20 +39,13 @@ const (
 	wmMouseMove       = 0x200
 	wmMouseLeave      = 0x2a3
 	wmLeftDown        = 0x201
+	wmRightDown       = 0x204
 	wmDPIChanged      = 0x2e0
 	wmDisplayChange   = 0x7e
 	wmSettingChange   = 0x1a
 	wmSysCommand      = 0x112
 	wmContextMenu     = 0x7b
 )
-
-type paintStruct struct {
-	dc                   uintptr
-	erase                int32
-	area                 rect
-	restore, incremental int32
-	reserved             [32]byte
-}
 
 type drawItem struct {
 	kind, id, item, action, state uint32
@@ -83,11 +71,12 @@ type trackEvent struct {
 // activation and mouse capture. No owner callbacks are allocated per open.
 type popup struct {
 	menuFace
-	window, instance uintptr
-	children         [itemCount]uintptr
-	visible          bool
-	hover, focus     itemID
-	keyboard         bool
+	window, instance      uintptr
+	children              [itemCount]uintptr
+	frame                 *canvas
+	visible               bool
+	hover, focus, pressed itemID
+	keyboard              bool
 }
 
 func nativeMenuRequired() bool {
@@ -177,40 +166,39 @@ func (p *popup) place(pos box) bool {
 			return false
 		}
 	}
-	p.setCorners()
+	p.pressed = heading
+	p.frame = newCanvas(pos.w(), pos.h(), l.scale)
+	if p.frame == nil {
+		return false
+	}
+	p.paintFrame(p.frame)
+	return p.redraw(heading, itemCount)
+}
+
+// Keep native child HWNDs for input, control names and focus. Present their
+// pixels together with the shadow and antialiased border in a single layer.
+// A window region would quantize the outer curve to a one-bit mask.
+func (p *popup) redraw(first, end itemID) bool {
+	if p.frame == nil {
+		return false
+	}
+	for id := first; id < end; id++ {
+		state := itemState{hover: p.hover == id, pressed: p.pressed == id, focus: p.keyboard && p.focus == id}
+		if !p.paintRow(p.frame, id, state) {
+			p.hide()
+			return false
+		}
+	}
+	var origin point
+	size := point{int32(p.frame.pixels.Rect.Dx()), int32(p.frame.pixels.Rect.Dy())}
+	blend := [4]byte{0, 0, 255, 1} // AC_SRC_OVER, full opacity, AC_SRC_ALPHA
+	ok, _, _ := updateLayer.Call(p.window, 0, 0, uintptr(unsafe.Pointer(&size)), p.frame.dc,
+		uintptr(unsafe.Pointer(&origin)), 0, uintptr(unsafe.Pointer(&blend)), 2) // ULW_ALPHA
+	if ok == 0 {
+		p.hide()
+		return false
+	}
 	return true
-}
-
-func (p *popup) setCorners() {
-	if dwmAttribute.Find() == nil {
-		set := func(id uintptr, value uint32) {
-			dwmAttribute.Call(p.window, id, uintptr(unsafe.Pointer(&value)), 4)
-		}
-		var dark uint32
-		if p.palette.dark {
-			dark = 1
-		}
-		set(20, dark)
-		set(34, uint32(p.palette.line.colorRef()))
-	}
-	// A borderless WS_POPUP may stay square even when DWM accepts its
-	// corner preference. Clip to the same frame on Windows 10 and 11.
-	region := p.windowRegion()
-	// Passing NULL clears the previous region when the theme is square.
-	// Windows assumes ownership of a nonzero region only on success.
-	if ok, _, _ := user32.NewProc("SetWindowRgn").Call(p.window, region, 0); ok == 0 && region != 0 {
-		deleteObject.Call(region)
-	}
-}
-
-func (m *menuFace) windowRegion() uintptr {
-	l := m.layout
-	diameter := uintptr(l.px(2 * m.cornerRadius()))
-	if diameter == 0 {
-		return 0
-	}
-	region, _, _ := gdi.NewProc("CreateRoundRectRgn").Call(0, 0, uintptr(l.px(l.width)+1), uintptr(l.px(l.height)+1), diameter, diameter)
-	return region
 }
 
 func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
@@ -225,15 +213,15 @@ func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
 	dark := pref.Mode == "system" && personalization(`Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, "AppsUseLightTheme", 1) == 0
 	l := layout(s, pref, dpi, work)
 	p.menuFace = menuFace{s, l, pref, pref.colors(dark)}
-	if nativeMenuRequired() || l.scale < .85 || !p.initControls() || !p.place(l.position(work, int(anchor.X), int(anchor.Y))) {
-		p.status.History = nil
-		nativeMenu(ctx, p.window, anchor, a)
-		return
-	}
 	p.keyboard, p.hover = keyboard || away, heading
 	p.focus = openApp
 	if !s.enabled(p.focus) {
 		p.focus = primary
+	}
+	if nativeMenuRequired() || l.scale < .85 || !p.initControls() || !p.place(l.position(work, int(anchor.X), int(anchor.Y))) {
+		p.status.History = nil
+		nativeMenu(ctx, p.window, anchor, a)
+		return
 	}
 	p.visible = true
 	showWindow.Call(p.window, 5)
@@ -249,17 +237,18 @@ func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
 		return
 	}
 	setFocus.Call(p.children[p.focus])
-	invalidate.Call(p.window, 0, 0)
-	user32.NewProc("UpdateWindow").Call(p.window)
 }
 
 func (p *popup) hide() {
-	if !p.visible {
-		return
+	if p.visible {
+		p.visible = false
+		showWindow.Call(p.window, 0)
 	}
-	p.visible = false
+	if p.frame != nil {
+		p.frame.close()
+		p.frame = nil
+	}
 	p.status.History = nil
-	showWindow.Call(p.window, 0)
 }
 
 func (p *popup) refresh(s Status) {
@@ -274,44 +263,32 @@ func (p *popup) refresh(s Status) {
 	if s.live() && (s.sequence == 0 || p.status.sequence != s.sequence) {
 		p.status = s
 		setWindowText.Call(p.children[heading], uintptr(unsafe.Pointer(wide(s.caption(heading)))))
-		invalidate.Call(p.children[heading], 0, 0)
+		p.redraw(heading, primary)
 	}
 }
 
-func (p *popup) drawBackground(dc uintptr) {
-	l := p.layout
-	if c := newCanvas(l.px(l.width), l.px(l.height), l.scale); c != nil {
-		defer c.close()
-		p.paintFrame(c)
-		if c.blit(dc, 0, 0) {
-			return
-		}
-	}
-	// Keep the menu usable if a DC cannot be allocated.
-	r := rect{0, 0, int32(l.px(l.width)), int32(l.px(l.height))}
-	brush, _, _ := createBrush.Call(p.palette.paper.colorRef())
-	fillRect.Call(dc, uintptr(unsafe.Pointer(&r)), brush)
-	deleteObject.Call(brush)
-}
-
+// Owner-draw buttons still report capture, Space and drag-out changes.
 func (p *popup) drawControl(id itemID, ptr uintptr) bool {
 	if ptr == 0 || id < heading || id >= itemCount {
 		return false
 	}
 	var item drawItem
-	// Copy the system-owned DRAWITEMSTRUCT only during WM_DRAWITEM.
 	copyItem.Call(uintptr(unsafe.Pointer(&item)), ptr, unsafe.Sizeof(item))
 	if item.window != p.children[id] || item.dc == 0 {
 		return false
 	}
-	r := item.area
-	c := newCanvas(int(r.right-r.left), int(r.bottom-r.top), p.layout.scale)
-	if c == nil {
-		return false
+	if p.visible && id != heading {
+		previous := p.pressed
+		if item.state&1 != 0 {
+			p.pressed = id
+		} else if p.pressed == id {
+			p.pressed = heading
+		}
+		if previous != p.pressed {
+			p.redraw(primary, itemCount)
+		}
 	}
-	defer c.close()
-	p.paint(c, id, itemState{hover: p.hover == id, pressed: item.state&1 != 0, focus: p.keyboard && p.focus == id})
-	return c.blit(item.dc, int(r.left), int(r.top))
+	return true
 }
 
 func (p *popup) activate(a Actions, id itemID) {
@@ -368,7 +345,7 @@ func (p *popup) filter(msg message, a Actions) bool {
 		}
 		p.focus, p.hover, p.keyboard = next, heading, true
 		setFocus.Call(p.children[next])
-		p.repaintButtons()
+		p.redraw(primary, itemCount)
 		return true
 	case wmMouseMove, wmLeftDown, wmMouseLeave:
 		over := heading
@@ -393,18 +370,10 @@ func (p *popup) filter(msg message, a Actions) bool {
 				e.size = uint32(unsafe.Sizeof(e))
 				trackMouse.Call(uintptr(unsafe.Pointer(&e)))
 			}
-			p.repaintButtons()
+			p.redraw(primary, itemCount)
 		}
 	}
 	return false
-}
-
-func (p *popup) repaintButtons() {
-	for _, h := range p.children[primary:] {
-		if h != 0 {
-			invalidate.Call(h, 0, 0)
-		}
-	}
 }
 
 func (p *popup) isChild(hwnd uintptr) bool {
@@ -428,16 +397,15 @@ func (p *popup) handle(ctx context.Context, a Actions, hwnd uintptr, msg uint32,
 		return 0, true
 	case wmEraseBackground:
 		return 1, true
-	case wmPaint:
-		var paint paintStruct
-		dc, _, _ := beginPaint.Call(hwnd, uintptr(unsafe.Pointer(&paint)))
-		if dc != 0 {
-			p.drawBackground(dc)
+	case wmLeftDown, wmRightDown:
+		// The translucent shadow sits outside the interactive card.
+		x, y := int(int16(lp)), int(int16(lp>>16))
+		if p.visible && p.frame != nil && p.frame.pixels.RGBAAt(x, y).A < 128 {
+			p.hide()
+			return 0, true
 		}
-		endPaint.Call(hwnd, uintptr(unsafe.Pointer(&paint)))
-		return 0, true
 	case wmActivate, wmCancelMode, wmDisplayChange, wmDPIChanged, wmSettingChange:
-		if msg != wmActivate || wp&0xffff == 0 {
+		if p.visible && (msg != wmActivate || wp&0xffff == 0) {
 			p.hide()
 		}
 	case wmSysCommand:
