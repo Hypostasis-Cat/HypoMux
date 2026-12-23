@@ -8,6 +8,10 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
+func validRateSource(source string, tun bool) bool {
+	return source == "aggregate" || source == "nic" || (tun && source == "tun")
+}
+
 func Validate(value Profile) error {
 	if _, err := NormalizeDefaultOutbound(value.DefaultOutbound); err != nil {
 		return err

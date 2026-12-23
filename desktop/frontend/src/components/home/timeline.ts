@@ -6,15 +6,20 @@ export const chartWidth = 1000;
 export const baseline = 180;
 export const maxGapMs = 2500;
 
-export type RateSource = "aggregate" | "nic";
+export type { RateSource } from "../../platform/contracts";
 
-export function nicHistory(samples: TrafficPoint[]): TrafficPoint[] {
-  return samples.map(({ at, nic }) => ({
-    at,
-    download_bps: nic?.total?.download_bps ?? NaN,
-    upload_bps: nic?.total?.upload_bps ?? NaN,
-    links: Object.fromEntries(Object.entries(nic?.links ?? {}).map(([id, rate]) => [id, rate.download_bps])),
-  }));
+// TUN reports an overall rate only. Per-link series always come from the
+// selected adapters here. Never split a TUN reading by link weight.
+export function nicHistory(samples: TrafficPoint[], source: "nic" | "tun" = "nic"): TrafficPoint[] {
+  return samples.map(({ at, nic, tun }) => {
+    const rate = source === "tun" ? tun : nic?.total;
+    return {
+      at,
+      download_bps: rate?.download_bps ?? NaN,
+      upload_bps: rate?.upload_bps ?? NaN,
+      links: Object.fromEntries(Object.entries(nic?.links ?? {}).map(([id, rate]) => [id, rate.download_bps])),
+    };
+  });
 }
 
 export function rateLabel(bytes: number) {

@@ -118,7 +118,19 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 			ink = p.danger
 		}
 	}
-	if !s.enabled(id) {
+	_, option, selected := s.sourceOption(id)
+	if id.isSource() {
+		bg = p.wash
+		if selected {
+			bg, ink = p.startFill(state.hover, state.pressed), p.onAccent
+		} else if state.hover || state.pressed {
+			ink = p.focus
+			bg = p.wash.mix(ink, .08)
+			if state.pressed {
+				bg = bg.mix(ink, .08)
+			}
+		}
+	} else if !s.enabled(id) {
 		bg = p.wash
 	} else if id == primary && s.Phase == "stopped" && !s.CleanupPending {
 		bg, ink = p.startFill(state.hover, state.pressed), p.onAccent
@@ -143,6 +155,19 @@ func (m *menuFace) paint(c *canvas, id itemID, state itemState) {
 		c.round(0, 0, w, h, radius, bg)
 	}
 	ink = ink.readable(bg, 4.5)
+	if id.isSource() {
+		f := m.font(12, 450, false)
+		offset := 0
+		if selected {
+			f, offset = m.font(12, 600, false), 16
+		}
+		x := (w - c.text(option, f, ink, 0, 0, 0, 0) - offset) / 2
+		if selected {
+			c.icon(x, (h-14)/2, 14, "check", ink)
+		}
+		c.text(option, f, ink, x+offset, 0, w-x-offset, h)
+		return
+	}
 	label := s.caption(id)
 	f := m.font(13, 450, false)
 	size, gap := 16, 7
@@ -213,11 +238,12 @@ func (m *menuFace) drawHeading(c *canvas) {
 func (m *menuFace) drawRates(c *canvas, top, w int) {
 	s, p := m.status, m.palette
 	c.round(0, top, w, trayRatesHeight-12, min(m.theme.Radius, 10), p.wash)
+	download, upload := s.rateHeadings()
 	for i, down := range []bool{true, false} {
 		left := 12 + i*w/2
-		tone, label, icon, bps := p.download, s.text("下载", "Download"), "down", s.Download
+		tone, label, icon, bps := p.download, download, "down", s.Download
 		if !down {
-			tone, label, icon, bps = p.upload, s.text("上传", "Upload"), "up", s.Upload
+			tone, label, icon, bps = p.upload, upload, "up", s.Upload
 		}
 		c.icon(left, top+9, 15, icon, tone)
 		c.text(label, m.font(12, 450, false), p.secondary, left+20, top+7, 100, 19)
@@ -254,12 +280,9 @@ func (m *menuFace) trace(c *canvas, x, y, w, h int, down bool, v rgb) {
 	r := image.Rect(c.px(x), c.px(y), c.px(x+w), c.px(y+h)).Intersect(c.pixels.Rect)
 	peak := 0.0
 	value := func(i int) float64 {
-		n := points[i].Upload
-		if down {
-			n = points[i].Download
-		}
+		n := m.status.pointValue(points[i], down)
 		if n < 0 || math.IsInf(n, 0) || math.IsNaN(n) {
-			return 0
+			return -1
 		}
 		return n
 	}
@@ -278,10 +301,16 @@ func (m *menuFace) trace(c *canvas, x, y, w, h int, down bool, v rgb) {
 		shades[y] = m.palette.wash.mix(v, .18*(1-float64(y)/float64(r.Dy())))
 	}
 	var prevX, prevY float64
+	havePrevious := false
 	for i, pt := range points {
+		n := value(i)
+		if n < 0 {
+			havePrevious = false
+			continue
+		}
 		a := c.scale + float64(pt.At.Sub(points[0].At))/float64(span)*float64(r.Dx()-c.px(2))
-		b := c.scale + (1-value(i)/peak)*float64(r.Dy()-c.px(2))
-		if i > 0 && a > prevX && pt.At.Sub(points[i-1].At) <= 2500*time.Millisecond {
+		b := c.scale + (1-n/peak)*float64(r.Dy()-c.px(2))
+		if havePrevious && a > prevX && pt.At.Sub(points[i-1].At) <= 2500*time.Millisecond {
 			path.line(prevX, prevY, a, b)
 			for col := max(0, int(math.Ceil(prevX))); col < r.Dx() && float64(col) < a; col++ {
 				top := prevY + (b-prevY)*(float64(col)-prevX)/(a-prevX)
@@ -293,6 +322,7 @@ func (m *menuFace) trace(c *canvas, x, y, w, h int, down bool, v rgb) {
 			}
 		}
 		prevX, prevY = a, b
+		havePrevious = true
 	}
 	c.raster.Draw(c.pixels, r, v.brush(), image.Point{})
 }

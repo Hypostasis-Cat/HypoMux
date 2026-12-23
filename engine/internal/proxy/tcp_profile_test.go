@@ -51,6 +51,29 @@ func BenchmarkClientRelay(b *testing.B) {
 	}
 }
 
+// Hide Discard's ReaderFrom just as accountingWriter does in a real tunnel.
+// This isolates buffer management from dialing and network variability.
+func BenchmarkTCPRelay(b *testing.B) {
+	for _, tc := range []struct {
+		name string
+		size int
+	}{{"Small", 1024}, {"Bulk", 8 << 20}} {
+		b.Run(tc.name, func(b *testing.B) {
+			payload := make([]byte, tc.size)
+			src := bytes.NewReader(payload)
+			dst := struct{ io.Writer }{io.Discard}
+			b.SetBytes(int64(tc.size))
+			b.ReportAllocs()
+			for b.Loop() {
+				src.Reset(payload)
+				if err := copyTCPRelay(dst, src); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
 func TestTCPTuningPolicy(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -125,7 +148,62 @@ func TestTCPTuningPolicy(t *testing.T) {
 	}
 }
 
-func TestReaderOnlyKeepsCopyBufferInControl(t *testing.T) {
+type relayReadFunc func([]byte) (int, error)
+
+func (read relayReadFunc) Read(p []byte) (int, error) { return read(p) }
+
+func TestTCPRelayGrowsOnlyForBulkTraffic(t *testing.T) {
+	for _, bulk := range []bool{false, true} {
+		reads := 0
+		var received bytes.Buffer
+		src := relayReadFunc(func(p []byte) (int, error) {
+			reads++
+			want := tcpRelayInitialSize
+			if bulk && reads > 4 {
+				want = tcpRelayBufferSize
+			}
+			if len(p) != want {
+				t.Fatalf("bulk=%v read %d got buffer size %d, want %d", bulk, reads, len(p), want)
+			}
+			if reads == 6 {
+				return copy(p, "last"), io.EOF
+			}
+			if !bulk {
+				p = p[:1024]
+			}
+			clear(p)
+			return len(p), nil
+		})
+		if err := copyTCPRelay(&received, src); err != nil {
+			t.Fatal(err)
+		}
+		want := 5*1024 + 4
+		if bulk {
+			want = 4*tcpRelayInitialSize + tcpRelayBufferSize + 4
+		}
+		if received.Len() != want || !bytes.HasSuffix(received.Bytes(), []byte("last")) {
+			t.Fatalf("bulk=%v copied %d bytes, want %d including final read", bulk, received.Len(), want)
+		}
+	}
+}
+
+func TestTCPRelayPropagatesErrorsAfterWritingFinalBytes(t *testing.T) {
+	src := relayReadFunc(func(p []byte) (int, error) {
+		return copy(p, "partial"), io.ErrUnexpectedEOF
+	})
+	var dst bytes.Buffer
+	if err := copyTCPRelay(&dst, src); err != io.ErrUnexpectedEOF || dst.String() != "partial" {
+		t.Fatalf("received %q, error %v", dst.String(), err)
+	}
+	if err := copyTCPRelay(steamFailingWriter{short: true}, src); err != io.ErrShortWrite {
+		t.Fatalf("short write error = %v", err)
+	}
+	if err := copyTCPRelay(steamFailingWriter{}, src); err == nil || err.Error() != "client closed" {
+		t.Fatalf("write error = %v", err)
+	}
+}
+
+func TestTCPRelayControlsBufferEvenForWriterTo(t *testing.T) {
 	source := &writerToReader{Reader: bytes.NewBufferString("payload")}
 	var destination bytes.Buffer
 	if err := copyTCPRelay(struct{ io.Writer }{&destination}, source); err != nil {

@@ -36,6 +36,9 @@
 - `waiting_network` 表示登录自启正在等待网卡。桌面可用 `network.stop` 取消等待。正在执行的启停操作、待清理和过期状态优先于等待提示。
 - `state.wait` 和 `status.wait` 共用一个采样源。持续订阅时每秒采样，无订阅后每两秒采样。普通快照读取和托盘刷新不会加速采样。启停等状态变化会立即唤醒读者，健康监测和网卡恢复使用独立的计时器。
 - 桌面 `state.view` 与 `state.wait` 的结果携带 `agent_id`。序号只在同一实例内有意义。首次连接失败后恢复或更换实例时，界面重新读取配置、端口、网卡和诊断，保留未提交的分流草稿。旧连接的迟到响应不能覆盖新实例的状态。
+- 桌面 `snapshot` 和 `history` 中的 `download_bps`、`upload_bps` 保持核心转发口径，单位为字节每秒。可选的 `tun` 是当前 sing-box 会话的上下行速率，`nic.links` 是所选网卡的各自速率，只有全部网卡读数有效时才提供 `nic.total`。来源可能覆盖同一批流量，不能相加。缺失表示暂无读数，零表示该采样区间内没有流量。
+- 首页和托盘使用 `snapshot.rate_source` 选择显示来源，缺省值为 `aggregate`。桌面可通过 `config.patch` 分别设置 `proxy_rate_source` 和 `tun_rate_source`。两者均接受 `aggregate` 和 `nic`，仅后者接受 `tun`。变更会唤醒视图读者，不增加历史点，不改变 CLI 统计或网络配置版本。
+- `state.view` 和单参数 `state.wait(sequence)` 返回完整速率历史，最多 60 个采样点。响应中有 `history_keep` 时，桌面端可用 `state.wait(sequence, agent_id)` 请求增量。保留上次视图末尾的 `history_keep` 个点，再追加本次 `history` 中的点。缺少 `history` 时不追加。实例更换、历史重置或旧采样全部过期时，`history_keep` 为 0，直接使用本次历史。若本地历史不足，重新读取 `state.view`。每次响应的 `snapshot` 都是完整状态。
 - 长等待有独立并发上限。`agent.wait` 允许 2 个，`state.wait` 和 `status.wait` 各 16 个，`operation.get` 等待完成时允许 6 个，检查更新、下载与重新下载共用 4 个。超过上限时返回 `busy`，已完成操作仍可立即查询。其他短请求也计入 48 条连接的总上限。
 - CLI 申请启动或切换调度时，Agent 在展示原生确认前记录网卡身份及绑定，确认后和实际执行前再次核对。设备替换、地址或 DNS 变化会使原确认失效。停止操作不依赖成功枚举网卡。
 - 配置损坏时 `state.get` 返回 `repair`。此时不创建 Core、配置写入或更新服务，CLI 和 MCP 不可用。桌面握手只提供 `hello`、`agent.ping`、`agent.show`、`agent.quit`、`state.get` 和 `config.path`。桌面将 `agent.show` 绑定到握手返回的后台实例并打开原生修复窗口。修复重试后客户端需要重新握手。

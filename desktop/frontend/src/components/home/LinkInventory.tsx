@@ -1,12 +1,41 @@
 import { Panel } from "../ui/Surfaces";
-import { useId, useState } from "react";
+import { memo, useCallback, useId, useState, type ComponentProps } from "react";
 import { Button, Chip, Spinner, Tooltip } from "@heroui/react";
 import { Check, ChevronsDownUp, ChevronsUpDown, ListChecks, LockKeyhole, RefreshCw } from "lucide-react";
 import type { AppPage } from "../shell/CompactNavigation";
 import type { useEngineState } from "../../state/useEngineState";
-import type { TrafficPoint } from "../../platform/contracts";
+import type { ByteRates, TrafficPoint } from "../../platform/contracts";
 import { useI18n } from "../../i18n/i18n";
 import { NetworkAdapterItem, hasLinkIssue } from "./NetworkAdapterItem";
+
+const noExpandedLinks = new Set<string>();
+
+type RowProps = Omit<ComponentProps<typeof NetworkAdapterItem>,
+  "onToggleDetails" | "onOpenConnections" | "onAllowedChange" | "onSelectedChange" | "onWeightChange"> &
+  Pick<ReturnType<typeof useEngineState>, "setEgressAllowed" | "toggleAdapter" | "updateWeight"> & {
+    toggleDetails: (id: string) => void;
+    onNavigate?: (page: AppPage, adapterName?: string) => void;
+    showNIC: boolean;
+    nicRate?: ByteRates;
+  };
+
+// Bind callbacks inside the memoized row so another link's sample does not
+// update every switch, tooltip and weight editor in the inventory.
+const InventoryRow = memo(function InventoryRow({
+  toggleDetails, onNavigate, setEgressAllowed, toggleAdapter, updateWeight,
+  adapter, showNIC, nicRate, ...props
+}: RowProps) {
+  return <NetworkAdapterItem {...props}
+    adapter={showNIC ? {
+      ...adapter, downloadBPS: nicRate?.download_bps ?? NaN, uploadBPS: nicRate?.upload_bps ?? NaN,
+    } : adapter}
+    onToggleDetails={() => toggleDetails(adapter.id)}
+    onOpenConnections={() => onNavigate?.("connections", adapter.name)}
+    onAllowedChange={checked => void setEgressAllowed(adapter.id, checked)}
+    onSelectedChange={checked => toggleAdapter(adapter.id, checked)}
+    onWeightChange={value => updateWeight(adapter.id, value)}
+  />;
+});
 
 export function LinkInventory({ engine, history, showNIC, onNavigate }: {
   engine: ReturnType<typeof useEngineState>;
@@ -22,19 +51,20 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
   const allVisible = visibleCount > 0 && visibleCount === engine.visibleAdapters.length;
   const keepOne = aggregating && allVisible && !engine.hiddenSelectedCount;
   const [openLinks, setOpenLinks] = useState<Set<string> | null>(null);
-  const expanded = openLinks ?? new Set(engine.visibleAdapters.filter(hasLinkIssue).map(link => link.id));
+  const expanded = openLinks ?? (engine.visibleAdapters.some(hasLinkIssue)
+    ? new Set(engine.visibleAdapters.filter(hasLinkIssue).map(link => link.id)) : noExpandedLinks);
   const allExpanded = engine.visibleAdapters.length > 0 && engine.visibleAdapters.every(link => expanded.has(link.id));
   const expandLabel = allExpanded ? text("收起全部", "Collapse all") : text("展开全部", "Expand all");
   const selectLabel = t(allVisible ? "home_deselect_all" : "home_select_all");
   const scanStatusId = useId();
   const scanResult = text(`刷新完成，已显示 ${engine.visibleAdapters.length} 张网卡`,
     `Rescan complete. ${engine.visibleAdapters.length} ${engine.visibleAdapters.length === 1 ? "adapter" : "adapters"} shown.`);
-  const toggleDetails = (id: string) => {
+  const toggleDetails = useCallback((id: string) => {
     const next = new Set(expanded);
     if (next.has(id)) next.delete(id);
     else next.add(id);
     setOpenLinks(next);
-  };
+  }, [expanded]);
   const applyingAdapters = feedback?.status === "pending" || engine.changingEgress;
   // Selection saves are serialized and coalesced. Only lock the rows that
   // are awaiting confirmation, leaving the other switches interactive.
@@ -44,7 +74,7 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
     <Panel className="links-panel" aria-labelledby="network-section-title">
       <div className="links-heading">
         <div className="links-title">
-          <h2 id="network-section-title">{text("网络链路", "Network links")}</h2>
+          <h2 id="network-section-title">{showNIC ? text("网卡实际速率", "Adapter rates") : text("网络链路", "Network links")}</h2>
           <Chip className="link-selection" size="sm" variant="soft">{text("已选", "Selected")} {visibleCount} / {engine.visibleAdapters.length}</Chip>
           {engine.hiddenAdapterCount > 0 && (
             <span title={text(
@@ -109,16 +139,14 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
             </Button>
           </div>
         ) : engine.visibleAdapters.map((adapter) => (
-          <NetworkAdapterItem
-            history={history}
+          <InventoryRow
+            history={adapter.selected || adapter.connections || adapter.downloadBPS || adapter.uploadBPS ? history : undefined}
             key={adapter.id}
-            adapter={showNIC ? {
-              ...adapter,
-              downloadBPS: adapter.selected ? engine.nic?.links[adapter.id]?.download_bps ?? NaN : NaN,
-              uploadBPS: adapter.selected ? engine.nic?.links[adapter.id]?.upload_bps ?? NaN : NaN,
-            } : adapter}
+            adapter={adapter}
+            showNIC={showNIC}
+            nicRate={showNIC && adapter.selected ? engine.nic?.links[adapter.id] : undefined}
             expanded={expanded.has(adapter.id)}
-            onToggleDetails={() => toggleDetails(adapter.id)}
+            toggleDetails={toggleDetails}
             telemetryUnavailable={Boolean(engine.telemetryError)}
             weighted={engine.weighted}
             percentage={adapter.selected && engine.totalWeight > 0 ? adapter.weight / engine.totalWeight * 100 : 0}
@@ -127,10 +155,10 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
             aggregating={aggregating}
             feedback={affected.has(adapter.id) ? feedback?.status : undefined}
             feedbackToken={affected.has(adapter.id) ? feedback ?? undefined : undefined}
-            onOpenConnections={() => onNavigate?.("connections", adapter.name)}
-            onAllowedChange={(checked) => void engine.setEgressAllowed(adapter.id, checked)}
-            onSelectedChange={(checked) => engine.toggleAdapter(adapter.id, checked)}
-            onWeightChange={(value) => engine.updateWeight(adapter.id, value)}
+            onNavigate={onNavigate}
+            setEgressAllowed={engine.setEgressAllowed}
+            toggleAdapter={engine.toggleAdapter}
+            updateWeight={engine.updateWeight}
           />
         ))}
       </div>

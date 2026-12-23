@@ -47,6 +47,7 @@ const (
 	wmDestroy         = 2
 	wmTimer           = 0x113
 	wmTray            = 0x8041
+	wmTrayUpdate      = 0x8042
 	wmEndSession      = 0x16
 	wmQueryEndSession = 0x11
 	wmSessionChange   = 0x02b1
@@ -123,7 +124,8 @@ func trayAnchor(hwnd uintptr) (point, bool) {
 	return cursor, false
 }
 
-func nativeMenu(ctx context.Context, hwnd uintptr, p point, a Actions) {
+func (panel *popup) nativeMenu(ctx context.Context, p point, a Actions) {
+	hwnd := panel.window
 	handle, _, _ := user32.NewProc("CreatePopupMenu").Call()
 	if handle == 0 {
 		return
@@ -140,6 +142,17 @@ func nativeMenu(ctx context.Context, hwnd uintptr, p point, a Actions) {
 	}
 	if s.live() {
 		appendItem(1, 0, s.rateLabel())
+		for id := sourceAggregate; id <= sourceNIC; id++ {
+			if !s.enabled(id) {
+				continue
+			}
+			_, label, selected := s.sourceOption(id)
+			var flags uintptr
+			if selected {
+				flags = 0x8 // MF_CHECKED
+			}
+			appendItem(flags, uintptr(id), label)
+		}
 	}
 	appendItem(0x800, 0, "")
 	var flags uintptr
@@ -156,7 +169,7 @@ func nativeMenu(ctx context.Context, hwnd uintptr, p point, a Actions) {
 	id, _, _ := activePopup.Call(handle, 0x100|2, uintptr(p.X), uintptr(p.Y), 0, hwnd, 0)
 	postMessage.Call(hwnd, 0, 0, 0)
 	if id != 0 && ctx.Err() == nil {
-		go a.invoke(s, itemID(id))
+		panel.dispatch(a, s, itemID(id))
 	}
 }
 
@@ -205,6 +218,10 @@ func runWindow(ctx context.Context, a Actions, publish func(hwnd, icon, op uintp
 			return result
 		}
 		switch msg {
+		case wmTrayUpdate:
+			if panel.visible {
+				panel.refresh(a.Current())
+			}
 		case wmTray:
 			if ctx.Err() != nil {
 				return 0

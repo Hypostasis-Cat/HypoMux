@@ -38,7 +38,7 @@ func (s *EngineService) isCurrentGeneration(generation uint64) bool {
 // Invalidate telemetry and watchdog probes even if an automatic restart
 // reuses the same ports and adapter identities.
 func (s *EngineService) beginTransitionLocked(phase string) {
-	s.activeTUN.cancelCheck()
+	s.activeTUN.cancelObservers()
 	s.runtimeGeneration++
 	s.transitionPhase = phase
 }

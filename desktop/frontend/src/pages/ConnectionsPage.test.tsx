@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppNotificationCenter, AppNotificationProvider } from "../components/notifications/AppNotifications";
 import type { ConnectionListSnapshot, ConnectionView } from "../platform/services";
 import type { HomeAdapter } from "../state/useEngineState";
+import { createAdapterRuntime } from "../state/adapterRuntime";
 import {
   connectionRuleCandidates,
   ConnectionsPage,
@@ -129,10 +130,11 @@ const runtimeAdapter = (
   health: "healthy",
 });
 
-const adapterRuntime = [
+const adapterRuntime = createAdapterRuntime();
+adapterRuntime.publish([
   runtimeAdapter("Ethernet", 7, 400, 100),
   runtimeAdapter("Wi-Fi", 8, 200, 50),
-];
+]);
 
 describe("ConnectionsPage interactions", () => {
   beforeEach(() => {
@@ -302,6 +304,24 @@ describe("ConnectionsPage interactions", () => {
 
     // Windows CI can exceed 5s under parallel jsdom load; keep all assertions.
   }, 15000);
+
+  it("subscribes to throughput only while an adapter filter is displayed", async () => {
+    const runtime = createAdapterRuntime();
+    const stop = vi.fn();
+    const subscribe = vi.fn((listener: () => void) => {
+      const unsubscribe = runtime.subscribe(listener);
+      return () => { unsubscribe(); stop(); };
+    });
+    renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={{ ...runtime, subscribe }} />);
+    await screen.findByText("ethernet.example");
+    expect(subscribe).toHaveBeenCalledOnce();
+    act(() => runtime.publish([runtimeAdapter("Ethernet", 7, 895, 100)]));
+    expect(screen.getByText("895 B/s")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Clear adapter filter Ethernet" }));
+    expect(stop).toHaveBeenCalledOnce();
+    expect(screen.queryByText("895 B/s")).toBeNull();
+    expect(subscribe).toHaveBeenCalledOnce();
+  });
 
   it("shows and clears the adapter filter without clearing search", async () => {
     renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={adapterRuntime} />);

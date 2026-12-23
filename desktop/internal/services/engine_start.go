@@ -573,6 +573,7 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 	s.lastPerformanceLog = time.Time{}
 	s.activeTUN = a.stagedTUN
 	if mode == "tun" {
+		s.activeTUN.traffic = startTUNTraffic(s.activeTUN.clash)
 		s.activeTUN.lastCheck = time.Now()
 	}
 	s.rememberRuntimeBindingsLocked(mode, a.network.bindings, a.network.dns.Adapter)

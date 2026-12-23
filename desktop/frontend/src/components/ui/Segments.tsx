@@ -1,9 +1,9 @@
 import { ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
 import { SelectionHighlight } from "./SelectionHighlight";
-import { useId } from "react";
+import { useId, type ReactNode } from "react";
 import type { LucideIcon } from "lucide-react";
 
-type Segment<T extends string> = { value: T; label: string; icon?: LucideIcon };
+type Segment<T extends string> = { value: T; label: string; icon?: LucideIcon; tooltip?: ReactNode };
 
 export function Segments<T extends string>({ label, value, items, onChange, disabled }: {
   label: string;
@@ -20,7 +20,7 @@ export function Segments<T extends string>({ label, value, items, onChange, disa
         const next = items.find(item => keys.has(item.value));
         if (next) onChange(next.value);
       }}>
-      {items.map(({ value: key, label, icon: Icon }) => {
+      {items.map(({ value: key, label, icon: Icon, tooltip }) => {
         const button = (
           <ToggleButton className="hm-segment" id={key} key={key} aria-label={label}>
             {key === value && <SelectionHighlight className="hm-segment-highlight" id={id} />}
@@ -28,10 +28,10 @@ export function Segments<T extends string>({ label, value, items, onChange, disa
             <span className="segment-label">{label}</span>
           </ToggleButton>
         );
-        return Icon ? (
+        return tooltip || Icon ? (
           <Tooltip key={key} delay={390} closeDelay={0}>
             {button}
-            <Tooltip.Content>{label}</Tooltip.Content>
+            <Tooltip.Content offset={tooltip ? 8 : undefined}>{tooltip ?? label}</Tooltip.Content>
           </Tooltip>
         ) : button;
       })}

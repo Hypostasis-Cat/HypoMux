@@ -36,7 +36,7 @@
   transition: background var(--hm-transition-fast), border-color var(--hm-transition-fast);
 }
 .health-adapter-list .is-selected { background: color-mix(in srgb, var(--down) 5%, var(--paper)); border-color: color-mix(in srgb, var(--down) 28%, var(--hairline)); }
-.health-adapter-choice > span:not(.chip, .checkbox__control) { display: grid; min-width: 0; margin-right: auto; gap: 2px; }
+.health-adapter-choice > span:not(.chip, .checkbox__control, .hm-card-light) { display: grid; min-width: 0; margin-right: auto; gap: 2px; }
 .health-adapter-choice strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .health-adapter-choice small { font-size: 12px; color: var(--ink-muted); overflow-wrap: anywhere; }
 .health-adapter-choice .chip { font-size: 11px; }

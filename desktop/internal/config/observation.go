@@ -1,5 +1,19 @@
 package config
 
+// The running session can differ from the next launch mode. An unset
+// preference lets older desktop profiles migrate their local choice once.
+func (s *Store) RateSource(mode string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	switch mode {
+	case "proxy":
+		return s.settings.ProxyRateSource
+	case "tun":
+		return s.settings.TUNRateSource
+	}
+	return ""
+}
+
 // Periodic tray, telemetry and isolation checks never need copies of routing
 // rules, subscriptions or adapter lists. Keep this projection scalar only.
 type Observation struct {

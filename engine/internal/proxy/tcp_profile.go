@@ -9,6 +9,7 @@ import (
 )
 
 const (
+	tcpRelayInitialSize = 16 * 1024
 	tcpRelayBufferSize  = 128 * 1024
 	tcpSocketBufferSize = 1024 * 1024
 )
@@ -21,11 +22,16 @@ const (
 	tcpTuningForce
 )
 
-var tcpRelayBufferPool = sync.Pool{
-	New: func() any {
-		buffer := make([]byte, tcpRelayBufferSize)
+var (
+	smallRelayBuffers = relayBuffers(tcpRelayInitialSize)
+	bulkRelayBuffers  = relayBuffers(tcpRelayBufferSize)
+)
+
+func relayBuffers(size int) *sync.Pool {
+	return &sync.Pool{New: func() any {
+		buffer := make([]byte, size)
 		return &buffer
-	},
+	}}
 }
 
 func tcpTuningModeFromEnvironment() tcpTuningMode {
@@ -81,18 +87,40 @@ func tuneTCPConnection(connection net.Conn) {
 	_ = tcp.SetNoDelay(true)
 }
 
-// Only byte tunnels need large relay buffers. Framed HTTP transfers use
-// net/http's own buffers unless both peers agree to an upgrade.
+// Grow each direction independently. A busy download need not keep a second
+// large buffer pinned while the upload is waiting for the next request.
+// Read directly so WriterTo cannot bypass sizing or the accounting writer.
 func copyTCPRelay(dst io.Writer, src io.Reader) error {
-	pooled := tcpRelayBufferPool.Get().(*[]byte)
-	defer tcpRelayBufferPool.Put(pooled)
-	_, err := io.CopyBuffer(dst, readerOnly{Reader: src}, *pooled)
-	return err
-}
-
-// readerOnly prevents io.CopyBuffer from selecting an upstream WriterTo
-// implementation (notably bufio.Reader.WriteTo), so the configured relay
-// buffer is consistently used in both directions.
-type readerOnly struct {
-	io.Reader
+	pool := smallRelayBuffers
+	buf := pool.Get().(*[]byte)
+	defer func() { pool.Put(buf) }()
+	fullReads := 0
+	for {
+		n, readErr := src.Read(*buf)
+		if n > 0 {
+			written, err := dst.Write((*buf)[:n])
+			if err != nil {
+				return err
+			}
+			if written != n {
+				return io.ErrShortWrite
+			}
+		}
+		if readErr == io.EOF {
+			return nil
+		}
+		if readErr != nil {
+			return readErr
+		}
+		if pool == smallRelayBuffers && n == len(*buf) {
+			fullReads++
+			// Leave short bursts on the small buffer. Four full reads
+			// move a bulk stream to the normal 128 KiB path after 64 KiB.
+			if fullReads == 4 {
+				pool.Put(buf)
+				pool = bulkRelayBuffers
+				buf = pool.Get().(*[]byte)
+			}
+		}
+	}
 }

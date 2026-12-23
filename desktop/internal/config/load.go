@@ -144,6 +144,12 @@ func decodeProfile(data []byte) (profileFile, error) {
 	if loaded.Language != "zh" && loaded.Language != "en" {
 		loaded.Language = defaults.Language
 	}
+	if !validRateSource(loaded.ProxyRateSource, false) {
+		loaded.ProxyRateSource = ""
+	}
+	if !validRateSource(loaded.TUNRateSource, true) {
+		loaded.TUNRateSource = ""
+	}
 	if loaded.UpdateChannel != "stable" && loaded.UpdateChannel != "preview" {
 		loaded.UpdateChannel = "stable"
 	}

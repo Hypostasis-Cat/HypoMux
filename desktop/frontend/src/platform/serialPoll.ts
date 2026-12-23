@@ -5,33 +5,46 @@ export type SerialPollOptions = {
 
 const pageIsVisible = () => typeof document === "undefined" || document.visibilityState !== "hidden";
 
-/** Runs at most one asynchronous poll at a time. The next delay starts only
- * after the previous task settles, and hidden pages pause remote work. */
+/** A hidden window keeps the next deadline without waking the WebView.
+ * While the request is in flight there is no deadline to resume. */
 export const startSerialPoll = (
   task: () => Promise<void>,
   intervalMs: number | (() => number),
   options: SerialPollOptions = {},
 ) => {
   let stopped = false;
+  let due: number | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  const schedule = () => {
-    if (stopped) return;
-    timer = globalThis.setTimeout(() => void run(), typeof intervalMs === "function" ? intervalMs() : intervalMs);
+  const arm = () => {
+    if (timer !== undefined) globalThis.clearTimeout(timer);
+    timer = undefined;
+    if (!stopped && due !== undefined && pageIsVisible()) {
+      timer = globalThis.setTimeout(() => void run(), Math.max(0, due - Date.now()));
+    }
   };
   const run = async () => {
-    if (stopped) return;
-    if (pageIsVisible() && (options.isActive?.() ?? true)) {
+    timer = undefined;
+    if (stopped || !pageIsVisible()) return;
+    due = undefined;
+    if (options.isActive?.() ?? true) {
       await task().catch(() => undefined);
     }
-    schedule();
+    if (!stopped) schedule();
   };
-
-  if (options.immediate) void run();
-  else schedule();
+  const schedule = () => {
+    due = Date.now() + (typeof intervalMs === "function" ? intervalMs() : intervalMs);
+    arm();
+  };
+  if (typeof document !== "undefined") document.addEventListener("visibilitychange", arm);
+  if (options.immediate) {
+    due = Date.now();
+    void run();
+  } else schedule();
 
   return () => {
     stopped = true;
+    if (typeof document !== "undefined") document.removeEventListener("visibilitychange", arm);
     if (timer !== undefined) globalThis.clearTimeout(timer);
   };
 };

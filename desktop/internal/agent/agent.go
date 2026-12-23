@@ -162,6 +162,11 @@ func (a *Agent) project(view observe.View) observe.View {
 	if a.RepairRequired() {
 		return view
 	}
+	// Attach the display preference to the copy, leaving the Core counters
+	// and the immutable sample shared with automation untouched.
+	if a.Settings != nil {
+		view.Snapshot.RateSource = a.Settings.RateSource(view.Snapshot.Mode)
+	}
 	op := a.operations.Current()
 	if op.State == "running" {
 		switch op.Method {
@@ -183,6 +188,8 @@ func (a *Agent) SetWaitingForNetwork(value bool) {
 }
 
 func (a *Agent) State() observe.View { return a.project(a.state.Read()) }
+
+func (a *Agent) StateChanged() <-chan struct{} { return a.state.Changed() }
 
 // Read the latest commit after acquiring the publication lock so callers
 // finishing out of order cannot publish an older set of preferences.
@@ -217,12 +224,26 @@ func (a *Agent) registerControl() {
 	on("state.view", get(a.State))
 	on("state.wait", boundedWait(16, func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		var since uint64
-		if err := params(r, &since); err != nil {
+		var previousAgentID string
+		if len(r.Params) == 2 {
+			if err := params(r, &since, &previousAgentID); err != nil {
+				return nil, err
+			}
+			// A reconnected bridge may be pinned to a different Agent
+			// whose sequence numbers happen to match the old ones.
+			if previousAgentID != a.router.id {
+				since = 0
+			}
+		} else if err := params(r, &since); err != nil {
 			return nil, err
 		}
 		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 		defer cancel()
-		return a.project(a.state.Wait(wait, since)), nil
+		view := a.project(a.state.Wait(wait, since))
+		if previousAgentID == view.AgentID {
+			return view.HistoryAfter(since), nil
+		}
+		return view, nil
 	}))
 	on("network.start", a.network, operators...)
 	on("network.stop", a.network, operators...)
@@ -340,6 +361,7 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 		if external(role) {
 			return publicStatus(snap), nil
 		}
+		snap.RateSource = a.Settings.RateSource(snap.Mode)
 		return snap, nil
 	})
 }

@@ -225,6 +225,8 @@ func (c *canvas) icon(x, y, size int, name string, v rgb) {
 	unit := float64(min(glyph.Rect.Dx(), glyph.Rect.Dy())) / 24
 	p := pen{&c.raster, unit, 2 * unit}
 	switch name {
+	case "check":
+		p.line(4, 12, 10, 18, 21, 6)
 	case "power":
 		p.line(12, 2, 12, 12)
 		p.arc(12, 12, 9, -54, 234)

@@ -85,7 +85,8 @@ export function createTraffic() {
       const down = mb * selected.length / 2 * (96 + 27 * Math.cos(.21 * t) + 14 * Math.sin(.54 * t) + 7 * Math.cos(1.74 * t) + 4 * Math.sin(2.61 * t));
       const up = mb * selected.length / 2 * (25 + 6 * Math.sin(.3 * t) + 3 * Math.cos(.93 * t) + 1.3 * Math.cos(1.7 * t));
       const points = Object.fromEntries(selected.map((link, i) => [link.id, down * distribution[i] / sum]));
-      history.push({ at: iso(at), download_bps: down, upload_bps: up, links: points, nic: previewNIC(points, up, t) });
+      const tun = settings.mode === "tun" ? { download_bps: down, upload_bps: up } : undefined;
+      history.push({ at: iso(at), download_bps: down, upload_bps: up, links: points, nic: previewNIC(points, up, t), tun });
       if (at > created) bytes += down + up;
       latest = at;
     }
@@ -100,7 +101,7 @@ export function createTraffic() {
       cleanup_pending: failed && params.get("cleanup") === "pending",
       mode: settings.mode, strategy: settings.strategy, weighted: settings.weighted,
       active_proxy: activeProxy, started_at: start ? iso(start) : undefined, sampled_at: iso(now), core_connected: true, core_elevated: false,
-      download_bps: current, upload_bps: up, connections: active.length, session_bytes: bytes, nic: final?.nic,
+      download_bps: current, upload_bps: up, connections: active.length, session_bytes: bytes, nic: final?.nic, tun: final?.tun,
       adapters: live ? selected.map(link => {
         const share = (final?.links[link.id] ?? 0) / (current || 1);
         return { id: link.id, download_bps: share * current, upload_bps: share * up,

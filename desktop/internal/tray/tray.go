@@ -21,6 +21,7 @@ type Status struct {
 	Reconnecting        bool
 	Download, Upload    float64
 	History             []observe.Point
+	source              string
 	startedAt           time.Time
 	sequence            uint64
 }
@@ -30,7 +31,9 @@ type Status struct {
 func FromView(view observe.View, takeover, english bool) Status {
 	s := FromSnapshot(view.Snapshot, takeover, english)
 	if s.live() {
-		s.History = view.History
+		if s.Download >= 0 && s.Upload >= 0 {
+			s.History = view.History
+		}
 		s.sequence = view.Sequence
 	}
 	return s
@@ -50,20 +53,53 @@ func FromSnapshot(snapshot observe.EngineSnapshot, takeover, english bool) Statu
 	if strategy == "" && snapshot.Weighted {
 		strategy = "weighted"
 	}
+	source := snapshot.RateSource
+	if source != "nic" && !(source == "tun" && snapshot.Mode == "tun") {
+		source = "aggregate"
+	}
+	down, up := displayRates(source, snapshot.DownloadBPS, snapshot.UploadBPS, snapshot.TUN, snapshot.NIC)
 	return Status{
 		Phase: phase, Mode: snapshot.Mode, CleanupPending: snapshot.CleanupPending,
 		SystemProxyTakeover: takeover, English: english,
 		Strategy: strategy, Reconnecting: snapshot.BindingRefresh != "",
-		Download: snapshot.DownloadBPS, Upload: snapshot.UploadBPS, startedAt: snapshot.StartedAt,
+		source: source, Download: down, Upload: up, startedAt: snapshot.StartedAt,
 	}
 }
 
+// Resolve the same source for both the numbers and every historical point.
+// Negative values are unavailable to rate() and break the sparkline.
+func displayRates(source string, down, up float64, tun *observe.Rate, nic *observe.NICRates) (float64, float64) {
+	switch source {
+	case "tun":
+		if tun != nil {
+			return tun.Download, tun.Upload
+		}
+	case "nic":
+		if nic != nil && nic.Total != nil {
+			return nic.Total.Download, nic.Total.Upload
+		}
+	default:
+		return down, up
+	}
+	return -1, -1
+}
+
+func (s Status) pointValue(pt observe.Point, down bool) float64 {
+	d, u := displayRates(s.source, pt.Download, pt.Upload, pt.TUN, pt.NIC)
+	if down {
+		return d
+	}
+	return u
+}
+
 type Actions struct {
-	Current    func() Status
-	Show       func()
-	Command    func(start bool)
-	Quit       func()
-	EndSession func()
+	Current       func() Status
+	Changed       func() <-chan struct{}
+	Show          func()
+	Command       func(start bool)
+	SetRateSource func(mode, source string)
+	Quit          func()
+	EndSession    func()
 }
 
 func (a Actions) endSession() {

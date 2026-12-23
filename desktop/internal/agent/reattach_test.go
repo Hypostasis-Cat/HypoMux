@@ -152,6 +152,16 @@ func TestReattachDesktopAndConcurrentReadersShareOneAgentView(t *testing.T) {
 	if err != nil || json.Unmarshal(raw, &last) != nil || len(last.History) != 2 || last.Sequence != first.Sequence+1 {
 		t.Fatal("reattach lost sample history", err, last)
 	}
+	var delta observe.View
+	if err := ui.Call(ctx, "state.wait", &delta, first.Sequence, first.AgentID); err != nil ||
+		delta.HistoryKeep != 1 || len(delta.History) != 1 || delta.History[0].Links["device-1"] != 2048 {
+		t.Fatal("incremental reader missed the new point", delta, err)
+	}
+	var replacement observe.View
+	if err := ui.Call(ctx, "state.wait", &replacement, last.Sequence, "old-agent"); err != nil ||
+		replacement.HistoryKeep != 0 || len(replacement.History) != 2 || replacement.AgentID != hello.AgentID {
+		t.Fatal("identical sequence on a different Agent must return a full view immediately", replacement, err)
+	}
 	cli := localClient(t, a, control.CLI)
 	var current status
 	if err := cli.Call(ctx, "status", &current); err != nil || current.Sequence != last.Sequence || current.SessionBytes != sample.SessionBytes || !current.SampledAt.Equal(sample.SampledAt) {

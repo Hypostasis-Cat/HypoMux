@@ -6,7 +6,7 @@ import { publishProxyPreferences } from "./systemProxyTakeover";
 
 const mocks = vi.hoisted(() => ({
   agentID: "first", settings: vi.fn(), snapshot: vi.fn(), start: vi.fn(), stop: vi.fn(),
-  preflight: vi.fn(), latest: vi.fn(), polls: [] as Array<() => Promise<void>>,
+  preflight: vi.fn(), latest: vi.fn(), view: vi.fn(), wait: vi.fn(), polls: [] as Array<() => Promise<void>>,
 }));
 vi.mock("../platform/runtime", () => ({ isDesktopRuntime: () => true }));
 vi.mock("../platform/serialPoll", () => ({ startSerialPoll: (task: () => Promise<void>) => { mocks.polls.push(task); return () => {}; } }));
@@ -17,8 +17,8 @@ vi.mock("../platform/services", async importOriginal => ({
       snapshot: mocks.snapshot,
       start: mocks.start,
       stop: mocks.stop,
-      view: async () => ({ agent_id: mocks.agentID, sequence: 1, snapshot: await mocks.snapshot() }),
-      wait: async () => ({ agent_id: mocks.agentID, sequence: 2, snapshot: await mocks.snapshot() }),
+      view: mocks.view,
+      wait: mocks.wait,
     },
     adapters: { list: async () => [{ id: "a", name: "Ethernet", selected: true, weight: 1 }] },
     settings: { get: mocks.settings },
@@ -35,11 +35,77 @@ const snapshot = {
 beforeEach(() => {
   vi.clearAllMocks(); mocks.polls = [];
   mocks.agentID = "first";
+  mocks.view.mockImplementation(async () => ({ agent_id: mocks.agentID, sequence: 1, snapshot: await mocks.snapshot() }));
+  mocks.wait.mockImplementation(async () => ({ agent_id: mocks.agentID, sequence: 2, snapshot: await mocks.snapshot() }));
   mocks.settings.mockResolvedValue({ weighted: false, system_proxy_takeover: false, socks_port: 10800, http_port: 10801 });
   mocks.snapshot.mockResolvedValue(snapshot);
   mocks.latest.mockResolvedValue({ results: [] });
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); });
+
+it("keeps the last accepted history across metadata changes, missed samples and a rolling window", async () => {
+  const point = (i: number) => ({
+    at: new Date(i * 1000).toISOString(), download_bps: i, upload_bps: 0, links: { a: i },
+    nic: { links: { a: { download_bps: i * 2, upload_bps: 0 } } },
+  });
+  const view = { agent_id: "first", snapshot, sequence: 60, history_keep: 0, history: Array.from({ length: 60 }, (_, i) => point(i)) };
+  mocks.view.mockResolvedValueOnce(view);
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.history).toHaveLength(60));
+  const previous = result.current.history;
+  mocks.wait.mockResolvedValueOnce({ ...view, sequence: 61, history_keep: 60, history: undefined });
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.wait).toHaveBeenCalledWith(60, "first");
+  expect(result.current.history).toBe(previous);
+  mocks.wait.mockResolvedValueOnce({ ...view, sequence: 64, history_keep: 58, history: [point(60), point(61)] });
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.wait).toHaveBeenLastCalledWith(61, "first");
+  expect(result.current.history).toEqual([...previous.slice(2), point(60), point(61)]);
+  expect(result.current.history[0]).toBe(previous[2]);
+  expect(previous[0]).toEqual(point(0));
+  mocks.wait.mockResolvedValueOnce({ ...view, sequence: 65, history: [point(0)] });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.history).toEqual([point(0)]);
+  mocks.wait.mockResolvedValueOnce({ ...view, sequence: 66, history: undefined, snapshot: { ...snapshot, phase: "stopped" } });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.history).toEqual([]);
+});
+
+it("resynchronizes with a full read if a history delta cannot use its requested base", async () => {
+  const view = { agent_id: "first", snapshot, sequence: 10, history_keep: 0 };
+  mocks.view.mockResolvedValueOnce(view);
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  mocks.wait.mockResolvedValueOnce({ ...view, sequence: 11, history_keep: 3 });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.telemetryError).not.toBe("");
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.view).toHaveBeenCalledTimes(2);
+  expect(result.current.telemetryError).toBe("");
+});
+
+it("skips idle clock changes but still publishes settings, errors and a new session on a legacy Agent", async () => {
+  const stopped = { ...snapshot, phase: "stopped", adapters: null, sampled_at: "first", weighted: false };
+  mocks.snapshot.mockResolvedValue(stopped);
+  const { result } = renderHook(() => useEngineState(vi.fn()));
+  await waitFor(() => expect(result.current.loading).toBe(false));
+  const idle = result.current;
+  mocks.snapshot.mockResolvedValue({ ...stopped, sampled_at: "second" });
+  await act(async () => { await mocks.polls[0](); });
+  expect(mocks.wait).toHaveBeenCalledWith(1, undefined);
+  expect(result.current).toBe(idle);
+  mocks.snapshot.mockResolvedValue({ ...stopped, mode: "tun", core_version: "updated" });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.mode).toBe("tun");
+  expect(result.current.coreVersion).toBe("updated");
+  mocks.snapshot.mockResolvedValue({ ...stopped, stale: true, reason: "offline" });
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.telemetryError).toBe("offline");
+  mocks.snapshot.mockResolvedValue(snapshot);
+  await act(async () => { await mocks.polls[0](); });
+  expect(result.current.phase).toBe("running");
+  expect(result.current.telemetryError).toBe("");
+});
 
 it("loads manual-proxy throughput even when optional diagnostics fail", async () => {
   mocks.latest.mockRejectedValue(new Error("diagnostics offline"));

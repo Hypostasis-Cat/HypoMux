@@ -151,6 +151,7 @@ func runAgent(silent, background bool) error {
 	go func() { defer close(serverDone); fatal <- server.Serve(ctx) }()
 	go func() {
 		fatal <- tray.Run(ctx, tray.Actions{
+			Changed: a.StateChanged,
 			Current: func() tray.Status {
 				prefs := a.Settings.Observation()
 				return tray.FromView(a.State(), prefs.SystemProxyTakeover, prefs.Language == "en")
@@ -163,6 +164,11 @@ func runAgent(silent, background bool) error {
 			Command: func(start bool) {
 				cancelStartup()
 				if _, err := a.Command(ctx, start, a.Settings.Observation().Mode); err != nil {
+					platform.ShowErrorMessage("HypoMux", err.Error())
+				}
+			},
+			SetRateSource: func(mode, source string) {
+				if err := a.SetRateSource(mode, source); err != nil {
 					platform.ShowErrorMessage("HypoMux", err.Error())
 				}
 			},

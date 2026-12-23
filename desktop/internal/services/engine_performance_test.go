@@ -3,6 +3,8 @@ package services
 import (
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 )
 
 func TestShouldRecordPerformance(t *testing.T) {
@@ -25,5 +27,16 @@ func TestShouldRecordPerformance(t *testing.T) {
 				t.Fatalf("shouldRecordPerformance() = %v, want %v", got, test.expected)
 			}
 		})
+	}
+}
+
+func TestPerformanceLogCapturesMissingCoreTraffic(t *testing.T) {
+	now := time.Now()
+	download := &observe.Rate{Download: 8 << 20}
+	if !shouldRecordPerformance(now, time.Time{}, 0, 0, download, nil) ||
+		!shouldRecordPerformance(now, now.Add(-30*time.Second), 128, 0, nil, download) ||
+		shouldRecordPerformance(now, now.Add(-10*time.Second), 0, 0, download) ||
+		shouldRecordPerformance(now, time.Time{}, 0, 0, nil, &observe.Rate{Download: 100}) {
+		t.Fatal("missing or unbounded rate comparison")
 	}
 }

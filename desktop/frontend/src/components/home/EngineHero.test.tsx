@@ -37,6 +37,27 @@ const options: ComponentProps<typeof SessionOptions> = {
 afterEach(cleanup);
 
 describe("connection controls", () => {
+  it.each([
+    [true, "Aggregation", "only traffic forwarded", "check TUN first, then Adapters"],
+    [true, "TUN", "direct connections", "check Adapters"],
+    [true, "Adapters", "other apps and local network traffic", "adapter used for the download is selected"],
+    [false, "Aggregation", "only traffic forwarded", "check Adapters"],
+  ] as const)("explains a speed source on hover without selecting it (TUN mode %s, source %s)", async (tunMode, name, scope, advice) => {
+    const onRateSourceChange = vi.fn();
+    render(<EngineHero {...props} phase="running" tunMode={tunMode} onRateSourceChange={onRateSourceChange} />);
+    const option = screen.getByRole("radio", { name });
+    fireEvent.pointerMove(document.body, { pointerType: "mouse" });
+    fireEvent.pointerEnter(option, { pointerType: "mouse" });
+    const tip = await screen.findByRole("tooltip");
+    expect(option.getAttribute("aria-describedby")).toBe(tip.id);
+    expect(tip.textContent).toContain(scope);
+    expect(tip.textContent).toContain(advice);
+    if (!tunMode) expect(tip.textContent).not.toContain("TUN");
+    expect(onRateSourceChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("radio", { name: "Aggregation", checked: true })).toBeTruthy();
+    fireEvent.pointerLeave(option, { pointerType: "mouse" });
+  });
+
   it("shows the proxy scope and locks mode changes while preserving stop and strategy edits", () => {
     const { rerender } = render(<><EngineHero {...props} /><SessionOptions {...options} /></>);
     const mode = screen.getByRole("button", { name: /Aggregation mode$/ }) as HTMLButtonElement;
@@ -74,6 +95,31 @@ describe("connection controls", () => {
     expect(plot.getAttribute("aria-valuenow")).toBe("2");
     fireEvent.click(screen.getByRole("button", { name: "Hide history" }));
     expect(screen.queryByRole("slider")).toBeNull();
+  });
+
+  it("keeps the last pointer position as samples advance and gaps cross the guide", () => {
+    const show = (times: number[]) => <EngineHero {...props} phase="running" history={times.map(n => ({
+      at: new Date(n * 1000).toISOString(), download_bps: n * 1024, upload_bps: 17, links: {},
+    }))} />;
+    const { container, rerender } = render(show([1, 2, 3]));
+    const plot = screen.getByRole("slider", { name: "Traffic history" });
+    vi.spyOn(plot, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 600, 90));
+    const reading = () => container.querySelector(".plot-readout")?.textContent;
+    fireEvent.pointerMove(plot, { pointerType: "mouse", clientX: 583 });
+    fireEvent.pointerMove(plot, { pointerType: "mouse", clientX: 579 });
+    expect(reading()).toContain("1 KB/s");
+    // The second move still selected sample 1. Its exact position matters
+    // now that the end of the window is 3.5 seconds.
+    rerender(show([1, 2, 3, 3.5]));
+    expect(reading()).toContain("1 KB/s");
+    rerender(show([1, 2, 3, 7]));
+    expect(reading()).toBeUndefined();
+    rerender(show([7, 8, 9]));
+    expect(reading()).toContain("7 KB/s");
+    fireEvent.pointerLeave(plot);
+    rerender(show([8, 9, 10]));
+    expect(reading()).toBeUndefined();
+    expect(plot.getAttribute("aria-valuetext")).toContain("10 KB/s");
   });
 
   it("keeps a touch reading visible after lift and dismisses it when a swipe is cancelled", () => {

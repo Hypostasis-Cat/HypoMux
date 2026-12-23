@@ -123,6 +123,7 @@ func (s *Store) MigrateLegacy(inventory map[int]adapters.Metadata, cache Migrati
 func preserveLocalPreferences(target *Profile, current Profile) {
 	target.CloseToTray = current.CloseToTray
 	target.Language = current.Language
+	target.ProxyRateSource, target.TUNRateSource = current.ProxyRateSource, current.TUNRateSource
 	target.HideVirtualAdapters = current.HideVirtualAdapters
 	target.UpdateChannel = current.UpdateChannel
 	target.AutoConnectWiFi = current.AutoConnectWiFi

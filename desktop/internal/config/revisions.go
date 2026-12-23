@@ -59,6 +59,7 @@ func (r Revisions) advance(a, b Profile) Revisions {
 		r.Updates++
 	}
 	if a.CloseToTray != b.CloseToTray || a.Language != b.Language ||
+		a.ProxyRateSource != b.ProxyRateSource || a.TUNRateSource != b.TUNRateSource ||
 		a.HideVirtualAdapters != b.HideVirtualAdapters || a.Autostart != b.Autostart ||
 		a.AutoStartEngine != b.AutoStartEngine || a.AutoConnectWiFi != b.AutoConnectWiFi {
 		r.Preferences++

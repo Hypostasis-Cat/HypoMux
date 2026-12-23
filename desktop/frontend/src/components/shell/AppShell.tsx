@@ -136,7 +136,7 @@ export function AppShell({
   persistentChildren?: ReactNode;
   renderPage?: (page: AppPage) => ReactNode;
 }>) {
-  useCardGlowField();
+  useCardGlowField(page);
   useEffect(() => {
     window.addEventListener("keydown", selectCurrentText);
     window.addEventListener("pointerdown", clearStaleSelection, true);

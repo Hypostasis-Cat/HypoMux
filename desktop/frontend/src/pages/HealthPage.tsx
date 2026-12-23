@@ -1,4 +1,4 @@
-import { Panel } from "../components/ui/Surfaces";
+import { CardLight, Panel } from "../components/ui/Surfaces";
 import { Accordion, Button, Checkbox, Chip, ProgressBar, Spinner, Tabs, Tooltip } from "@heroui/react";
 import { CircleAlert, CircleCheck, CircleMinus, CircleX, Activity, RefreshCw, Square, X } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -550,6 +550,7 @@ export function HealthPage({
                 {badge && (
                   <Chip color={badge.color} variant="soft" size="sm">{badge.label}</Chip>
                 )}
+                <CardLight />
                 </Checkbox.Content>
               </Checkbox>
             );
