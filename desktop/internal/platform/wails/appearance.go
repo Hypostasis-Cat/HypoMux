@@ -16,7 +16,7 @@ func WindowBackgroundType() application.BackgroundType {
 
 func (d *DesktopHost) SetWindowMaterial(material string, blur int) platform.NativeAppearanceResult {
 	return application.InvokeSyncWithResult(func() platform.NativeAppearanceResult {
-		if d.closing.Load() {
+		if d.closing {
 			return platform.NativeAppearanceResult{Fallback: true, Reason: "window closing"}
 		}
 		return d.applyMaterial(material, min(96, max(0, blur)))

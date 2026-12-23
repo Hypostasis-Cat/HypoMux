@@ -29,7 +29,8 @@ permissions:
   contents: read
 
 env:
-  WAILS_VERSION: v3.0.0
+  # Includes the Windows single-instance shutdown fix (wailsapp/wails#6240).
+  WAILS_VERSION: v3.2.0-nightly.20261216
   PNPM_VERSION: 10.34.5
   INSTALLER_PATH: desktop/bin/hypomux-amd64-installer.exe
 

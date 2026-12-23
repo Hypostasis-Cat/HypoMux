@@ -90,12 +90,12 @@ func TestShowFitsMainWindowToScreenOnce(t *testing.T) {
 		screen: &application.Screen{WorkArea: application.Rect{Width: 1280, Height: 688}},
 		width:  MainWindowWidth, height: MainWindowHeight,
 	}
-	host := &DesktopHost{window: window}
+	host := testDesktopHost(window)
 	host.ShowStartup()
 	if window.width != 1120 || window.height != 640 || window.minHeight != 640 || window.centered != 1 {
 		t.Fatalf("startup show did not fit window: %+v", window)
 	}
-	if !window.shown {
+	if window.shows != 1 {
 		t.Fatal("startup show must still reveal the window")
 	}
 	// A size the user picks later must survive hiding to tray and showing again.

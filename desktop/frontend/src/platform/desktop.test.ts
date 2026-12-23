@@ -59,19 +59,38 @@ it("coalesces slider input and only sends new blur values to the native layer", 
   expect(byName).toHaveBeenLastCalledWith(expect.stringMatching(/SetWindowMaterial$/), "solid", 0);
 });
 
-it("coalesces close clicks and keeps the WebView alive for the final write", async () => {
+it("notifies the host immediately and joins the pending save for the close acknowledgement", async () => {
   let release!: () => void;
   const flush = vi.fn(() => new Promise<void>(resolve => { release = resolve; }));
   const closing = desktopPlatform.close(flush);
   expect(desktopPlatform.close(flush)).toBe(closing);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(close).toHaveBeenCalledOnce();
+  expect(desktopPlatform.flushBeforeClose(flush)).toBe(closing);
   await vi.advanceTimersByTimeAsync(500);
   expect(flush).toHaveBeenCalledOnce();
-  expect(close).not.toHaveBeenCalled();
+  expect(document.documentElement.classList.contains("window-closing")).toBe(true);
   release();
   await closing;
   expect(close).toHaveBeenCalledOnce();
   expect(vi.getTimerCount()).toBe(0);
   expect(document.documentElement.classList.contains("window-closing")).toBe(false);
+});
+
+it("waits for the caption animation even if persistence is already complete", async () => {
+  const flush = vi.fn().mockResolvedValue(undefined);
+  const closing = desktopPlatform.close(flush);
+  const ack = vi.fn();
+  void desktopPlatform.flushBeforeClose(flush).then(ack);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(close).toHaveBeenCalledOnce();
+  expect(ack).not.toHaveBeenCalled();
+  await vi.runAllTimersAsync();
+  await closing;
+  expect(ack).toHaveBeenCalledOnce();
+  expect(flush).toHaveBeenCalledOnce();
+  await desktopPlatform.flushBeforeClose(flush);
+  expect(flush).toHaveBeenCalledTimes(2);
 });
 
 it("bounds a stalled save and still honors reduced motion on the next close", async () => {

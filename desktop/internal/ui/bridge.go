@@ -209,9 +209,9 @@ func Watch(ctx context.Context, b *Bridge, quit func()) {
 	}
 }
 
-// CloseWindow sends an explicit quit only for the corresponding preference.
-// If the Agent is unreachable the window can still close locally.
-func CloseWindow(b *Bridge) {
+// CloseWindow returns whether the preference requested a full Agent quit.
+// An unanswered quit must still take precedence over a queued window reopen.
+func CloseWindow(b *Bridge) (quitRequested bool) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
 	app := b.current()
@@ -221,8 +221,9 @@ func CloseWindow(b *Bridge) {
 		CloseToTray *bool `json:"close_to_tray"`
 	}
 	if err != nil || json.Unmarshal(raw, &config) != nil || config.CloseToTray == nil || *config.CloseToTray {
-		return
+		return false
 	}
 	q, _ := control.NewRequest("agent.quit")
 	_, _ = app.Invoke(ctx, q)
+	return true
 }

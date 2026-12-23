@@ -28,11 +28,11 @@ export function TitleBar({ page, collapsed, onToggle, onAbout }: { page: AppPage
     const release = strip.current && attachWindowTouchDrag(strip.current, desktopPlatform);
     const unMax = Events.On("common:WindowMaximise", () => refresh(true));
     const unRestore = Events.On("common:WindowUnMaximise", () => refresh(false));
-    // Native close and tray exit do not pass through the caption button.
-    // Join a save already started by the caption or visibilitychange.
+    // Acknowledge the caption animation and save together. Native closes
+    // without a caption click still flush the last appearance change.
     const unFlush = Events.On("hypomux:flush-appearance", async () => {
       try {
-        await flush.current();
+        await desktopPlatform.flushBeforeClose(flush.current);
       } finally {
         await Events.Emit("hypomux:appearance-flushed", null).catch(() => undefined);
       }

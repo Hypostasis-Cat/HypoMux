@@ -18,19 +18,19 @@ const closeWithAnimation = (flush?: () => Promise<void>) => {
   const reduceMotion = prefersReducedMotion();
   root.style.setProperty("--hm-window-exit", `${motionTiming.windowExit}ms`);
   root.classList.add("window-closing");
-  // The native host can destroy the WebView immediately after Window.Close.
-  // Let the last debounced write finish, without trapping a stalled window.
+  // Notify the host as soon as the caption is pressed. Its WindowClosing
+  // hook can then remember activations during both the animation and save.
   let deadline: number | undefined;
   const pending = flush && Promise.race([
     Promise.resolve().then(flush).catch(ignoreOutsideWails),
     new Promise<void>(resolve => { deadline = window.setTimeout(resolve, windowCloseFlushLimitMS); }),
   ]);
   windowCloseRequest = Promise.all([
+    Promise.resolve().then(() => Window.Close()).catch(ignoreOutsideWails),
     pending,
     new Promise<void>(resolve => window.setTimeout(resolve, reduceMotion ? 0 : motionTiming.windowExit)),
   ])
-    .then(() => Window.Close())
-    .catch(ignoreOutsideWails)
+    .then(() => undefined)
     .finally(() => {
       window.clearTimeout(deadline);
       root.classList.remove("window-closing");
@@ -111,6 +111,8 @@ export const desktopPlatform = {
   toggleMaximise: () => Window.ToggleMaximise().catch(ignoreOutsideWails),
   isMaximised: () => Window.IsMaximised().catch(() => false),
   close: closeWithAnimation,
+  // Alt+F4 and Agent exit have no caption request to join.
+  flushBeforeClose: (flush: () => Promise<void>) => windowCloseRequest ?? flush(),
   show: () => host("Show").catch(ignoreOutsideWails),
   showStartup: () => host("ShowStartup").catch(ignoreOutsideWails),
   openDirectory: (path: string) => host("OpenDirectory", path).catch(ignoreOutsideWails),

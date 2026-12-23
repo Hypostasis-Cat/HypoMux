@@ -6,6 +6,7 @@ import { TitleBar } from "./TitleBar";
 const host = vi.hoisted(() => ({
   isMaximised: vi.fn().mockResolvedValue(false), minimise: vi.fn(),
   toggleMaximise: vi.fn(), close: vi.fn(), flushPersistence: vi.fn(), supportsWindowDrag: () => false,
+  flushBeforeClose: (flush: () => Promise<void>) => flush(),
 }));
 vi.mock("../../theme/appearance.store", () => ({ useAppearance: () => ({ flushPersistence: host.flushPersistence }) }));
 vi.mock("../../platform/desktop", () => ({ desktopPlatform: host }));

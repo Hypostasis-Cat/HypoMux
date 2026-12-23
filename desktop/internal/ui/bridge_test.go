@@ -66,6 +66,53 @@ func TestOnlyInstallerTransfersUseLongerDeadlines(t *testing.T) {
 	}
 }
 
+func TestCloseWindowReportsExplicitExitEvenIfReplyIsLost(t *testing.T) {
+	for _, tc := range []struct {
+		config    string
+		wantQuits int
+	}{
+		{`{"close_to_tray":true}`, 0},
+		{`{}`, 0},
+		{`{"close_to_tray":false}`, 1},
+	} {
+		t.Run(tc.config, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var quits int
+				client := agentclient.Client{Dial: func(context.Context) (net.Conn, error) {
+					server, conn := net.Pipe()
+					go func() {
+						defer server.Close()
+						var req control.Request
+						if err := control.ReadMessage(server, &req); err != nil {
+							t.Error(err)
+							return
+						}
+						switch req.Method {
+						case "config.get":
+							err := control.WriteMessage(server, control.Response{
+								ID: req.ID, Version: control.Version, AgentID: "current", Result: json.RawMessage(tc.config),
+							})
+							if err != nil {
+								t.Error(err)
+							}
+						case "agent.quit":
+							quits++ // The Agent can exit before sending its reply.
+						default:
+							t.Error("unexpected request", req.Method)
+						}
+					}()
+					return conn, nil
+				}}
+				requested := CloseWindow(New(agentclient.Application{Client: client, AgentID: "current"}, nil))
+				synctest.Wait()
+				if requested != (tc.wantQuits == 1) || quits != tc.wantQuits {
+					t.Fatalf("requested=%v, agent.quit calls=%d", requested, quits)
+				}
+			})
+		})
+	}
+}
+
 func TestRepairDialogRequiresMatchingDesktopHandshake(t *testing.T) {
 	app := agentclient.Application{AgentID: "repair"}
 	hello := control.Hello{AgentID: "repair", Role: control.Desktop, Methods: []string{"hello", "config.get", "agent.show"}}

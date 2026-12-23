@@ -19,26 +19,33 @@ var _ platform.DesktopHost = (*DesktopHost)(nil)
 // DesktopHost contains only the Wails window and local dialogs. The tray
 // belongs to the Agent and remains usable without WebView2.
 type DesktopHost struct {
-	app          *application.App
-	window       application.Window
-	canvas       atomic.Value // application.RGBA
-	startupShown atomic.Bool
-	closing      atomic.Bool
-	quitting     atomic.Bool
+	app      *application.App
+	window   application.Window
+	canvas   atomic.Value // application.RGBA
+	quitting atomic.Bool  // Agent shutdown overrides any pending activation.
+	onMain   func(func())
+
+	// The window thread serializes showing, hiding and the final quit decision.
+	startupShown bool
+	closing      bool
+	reopen       bool
 	fitOnce      sync.Once
 	acrylic      acrylic.Layer
 }
 
 func NewDesktopHost(app *application.App, window application.Window) *DesktopHost {
-	return &DesktopHost{app: app, window: window}
+	host := &DesktopHost{app: app, window: window, onMain: application.InvokeSync}
+	// Wails releases the single-instance lock before running shutdown hooks.
+	app.OnShutdown(host.acrylic.Close)
+	return host
 }
 
+// onClose reports whether closing the window also requested Agent shutdown.
+//
 //wails:ignore
-func (d *DesktopHost) OnClose(onClose func()) {
+func (d *DesktopHost) OnClose(onClose func() bool) {
 	d.window.RegisterHook(events.Common.WindowClosing, func(event *application.WindowEvent) {
-		if d.quitting.Load() {
-			return
-		}
+		// App.Quit destroys windows directly, bypassing WindowClosing hooks.
 		event.Cancel()
 		d.requestQuit(onClose)
 	})
@@ -57,18 +64,25 @@ func (d *DesktopHost) HideToTray() {
 }
 
 func (d *DesktopHost) Show() {
-	if d.closing.Load() {
-		return
-	}
-	d.startupShown.Store(true)
-	d.fitToScreen()
-	d.window.Show().Focus()
+	d.onMain(func() { d.show(false) })
 }
 
 func (d *DesktopHost) ShowStartup() {
-	if d.closing.Load() || !d.startupShown.CompareAndSwap(false, true) {
+	d.onMain(func() { d.show(true) })
+}
+
+func (d *DesktopHost) show(startup bool) {
+	if d.quitting.Load() || (startup && d.startupShown) {
 		return
 	}
+	if d.closing {
+		// Only an explicit activation can reverse a pending window-only close.
+		if !startup {
+			d.reopen = true
+		}
+		return
+	}
+	d.startupShown = true
 	d.fitToScreen()
 	d.window.Show().Focus()
 }
@@ -78,20 +92,40 @@ func (d *DesktopHost) Quit() { d.requestQuit(nil) }
 // Alt+F4 and Agent shutdown bypass the React caption. Keep the WebView alive
 // while its last debounced appearance write finishes. Do not fire the close
 // preference again if the Agent has already asked this window to exit.
-func (d *DesktopHost) requestQuit(onClose func()) {
-	if !d.closing.CompareAndSwap(false, true) {
-		return
+func (d *DesktopHost) requestQuit(onClose func() bool) {
+	if onClose == nil {
+		d.quitting.Store(true)
 	}
-	d.window.Hide()
-	go func() {
-		waitForAppearanceFlush(d.app.Event, 2500*time.Millisecond)
-		if onClose != nil {
-			onClose()
+	d.onMain(func() {
+		if d.closing {
+			return
+		}
+		d.closing = true
+		go d.finishClose(d.app.Event, onClose, d.app.Quit)
+	})
+}
+
+func (d *DesktopHost) finishClose(events appearanceEvents, onClose func() bool, quit func()) {
+	waitForAppearanceFlush(events, 2500*time.Millisecond)
+	// The caption requests close before its animation starts. Let it paint
+	// through the acknowledgement and avoid a hide/show flash if reactivated.
+	d.onMain(func() {
+		if !d.reopen || d.quitting.Load() {
+			d.window.Hide()
+		}
+	})
+	if !d.quitting.Load() && onClose != nil && onClose() {
+		d.quitting.Store(true)
+	}
+	d.onMain(func() {
+		if d.reopen && !d.quitting.Load() {
+			d.closing, d.reopen = false, false
+			d.show(false)
+			return
 		}
 		d.quitting.Store(true)
-		application.InvokeSync(d.acrylic.Close)
-		d.app.Quit()
-	}()
+		quit()
+	})
 }
 
 type appearanceEvents interface {

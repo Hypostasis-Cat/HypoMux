@@ -60,7 +60,6 @@ func main() {
 		platform.ShowWebView2MissingMessage()
 		return
 	}
-	var mainWindow application.Window
 	var desktopHost *wails.DesktopHost
 	appearanceService := appearance.NewAppearanceService()
 	appearanceBackground := appearance.NewAppearanceBackgroundHandler(appearanceService)
@@ -85,17 +84,15 @@ func main() {
 		SingleInstance: &application.SingleInstanceOptions{
 			UniqueID: "io.hypomux.desktop",
 			OnSecondInstanceLaunch: func(_ application.SecondInstanceData) {
-				if desktopHost != nil {
-					desktopHost.Show()
-				} else if mainWindow != nil {
-					mainWindow.Show().Focus()
-				}
+				// Queue even a launch received before Run. Never block Wails'
+				// single-instance listener waiting for the window thread.
+				application.InvokeAsync(func() { desktopHost.Show() })
 			},
 		},
 	})
 
 	bootMode := appearanceService.StartupMode()
-	mainWindow = app.Window.NewWithOptions(application.WebviewWindowOptions{
+	mainWindow := app.Window.NewWithOptions(application.WebviewWindowOptions{
 		Name:            "main",
 		Title:           "HypoMux",
 		Width:           wails.MainWindowWidth,
@@ -119,7 +116,7 @@ func main() {
 
 	desktopHost = wails.NewDesktopHost(app, mainWindow)
 	bridge := ui.New(session, desktopHost)
-	desktopHost.OnClose(func() { ui.CloseWindow(bridge) })
+	desktopHost.OnClose(func() bool { return ui.CloseWindow(bridge) })
 	app.RegisterService(application.NewService(bridge))
 	app.RegisterService(application.NewService(desktopHost))
 	app.RegisterService(application.NewService(appearanceService))

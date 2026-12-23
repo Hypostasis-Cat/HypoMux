@@ -10,11 +10,16 @@ import (
 
 type trayTestWindow struct {
 	application.Window
-	hidden, shown, focused bool
+	hidden, focused bool
+	shows           int
+}
+
+func testDesktopHost(w application.Window) *DesktopHost {
+	return &DesktopHost{window: w, onMain: func(fn func()) { fn() }}
 }
 
 func (w *trayTestWindow) Hide() application.Window { w.hidden = true; return w }
-func (w *trayTestWindow) Show() application.Window { w.shown = true; return w }
+func (w *trayTestWindow) Show() application.Window { w.shows++; return w }
 func (w *trayTestWindow) Focus()                   { w.focused = true }
 func (w *trayTestWindow) GetScreen() (*application.Screen, error) {
 	return nil, errors.New("no screen in tests")
@@ -22,9 +27,9 @@ func (w *trayTestWindow) GetScreen() (*application.Screen, error) {
 
 func TestClientShowFocusesMainWindow(t *testing.T) {
 	w := &trayTestWindow{}
-	host := &DesktopHost{window: w}
+	host := testDesktopHost(w)
 	host.Show()
-	if !w.focused || !w.shown {
+	if !w.focused || w.shows != 1 {
 		t.Fatal("show did not reveal the window")
 	}
 }
@@ -101,15 +106,94 @@ func TestNativeClosePermitsAnUnresponsiveOrCanceledFrontend(t *testing.T) {
 	}
 }
 
-func TestClosingWindowCannotReopenOrRequestExitTwice(t *testing.T) {
+func TestActivationDuringClose(t *testing.T) {
+	for _, tc := range []struct {
+		name                             string
+		activate, agentQuit, quitOnClose bool
+		wantShows                        int
+	}{
+		{name: "repeated activation", activate: true, wantShows: 1},
+		{name: "startup fallback only"},
+		{name: "tray exit overrides activation", activate: true, agentQuit: true},
+		{name: "stop and quit overrides activation", activate: true, quitOnClose: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := &trayTestWindow{}
+			host := testDesktopHost(w)
+			host.closing = true
+			events := &testCloseEvents{t: t, emitted: make(chan struct{})}
+			done := make(chan struct{})
+			var calls, quits int
+			go func() {
+				defer close(done)
+				host.finishClose(events, func() bool {
+					calls++
+					return tc.quitOnClose
+				}, func() { quits++ })
+			}()
+			<-events.emitted
+			host.ShowStartup()
+			if tc.activate {
+				for range 10 {
+					host.Show()
+				}
+			}
+			if tc.agentQuit {
+				host.Quit()
+			}
+			host.requestQuit(func() bool { t.Error("close preference triggered twice"); return false })
+			if w.shows != 0 || w.focused || w.hidden {
+				t.Fatal("a second close or show reached the window before persistence")
+			}
+			events.onAck(nil)
+			<-done
+			wantCalls := 1
+			if tc.agentQuit {
+				wantCalls = 0
+			}
+			if calls != wantCalls {
+				t.Fatalf("close preference called %d times", calls)
+			}
+			if tc.wantShows == 1 {
+				host.ShowStartup()
+				if w.shows != 1 || !w.focused || quits != 0 || host.closing || host.reopen {
+					t.Fatal("activation was lost, repeated or left the window closing")
+				}
+				// The activation belongs to just this close, not a later one.
+				host.closing = true
+				next := &testCloseEvents{t: t, canceled: true, emitted: make(chan struct{})}
+				host.finishClose(next, func() bool { return false }, func() { quits++ })
+			}
+			host.Show()
+			if quits != 1 || w.shows != tc.wantShows {
+				t.Fatalf("quits=%d shows=%d", quits, w.shows)
+			}
+		})
+	}
+}
+
+func TestActivationWhileHiddenWaitingForClosePreference(t *testing.T) {
 	w := &trayTestWindow{}
-	host := &DesktopHost{window: w}
-	host.closing.Store(true)
-	host.ShowStartup()
+	host := testDesktopHost(w)
+	host.closing = true
+	events := &testCloseEvents{t: t, canceled: true, emitted: make(chan struct{})}
+	reading, resume, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(done)
+		host.finishClose(events, func() bool {
+			close(reading)
+			<-resume
+			return false
+		}, func() { t.Error("quit despite an activation during config.get") })
+	}()
+	<-reading
 	host.Show()
-	host.Quit()
-	host.requestQuit(func() { t.Error("close preference triggered twice") })
-	if w.shown || w.focused || w.hidden {
-		t.Fatal("a second close or show reached the window")
+	if !w.hidden || w.shows != 0 {
+		t.Error("expected the window to remain hidden until the preference was known")
+	}
+	close(resume)
+	<-done
+	if w.shows != 1 || !w.focused || host.closing || host.quitting.Load() {
+		t.Fatal("the hidden window did not return to normal operation")
 	}
 }
