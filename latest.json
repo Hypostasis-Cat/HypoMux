@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "3.0.0-beta.2",
-  "name": "HypoMux 3.0.0-beta.2",
-  "notes": "## v3.0.0-beta.2 更新日志\n\n> **HypoMux 3.0 Beta 2** · Windows 10/11 x64 · [English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-beta.2/.github/release-notes/v3.0.0-beta.2.en.md)\n>\n> 本版本仅通过「预览版」渠道推送。建议升级前备份配置。切回「正式版」渠道不会自动降级。\n\nBeta 2 让你在首页就能对比 HypoMux 转发的流量和所选网卡的总流量。新版还简化了外观设置，支持分别调整亚克力和应用内背景的模糊程度，修复了启动时的窗口闪烁，并为命令行流量监视加入了断线重连。\n\n### 首页网速\n\n聚合运行时，可在首页切换「速率来源」。例如，下载器通过 HypoMux 下载文件，浏览器同时通过同一张网卡直连播放视频，两种读数就会有差异。\n\n- **聚合速率**仅统计经 HypoMux 转发的流量，默认显示这一项。\n- **网卡实际速率**使用 Windows 提供的所选网卡读数，视频等直连流量也会计入。读数暂时不完整时，总速率显示为「—」，趋势图在缺少数据处留空。\n\n切换时，总速率、各网卡的上下行速率和趋势图会一起更新。切换不会中断连接，也不会改变「本次聚合流量」的统计范围。使用触摸屏时，可在趋势图上按住并滑动，查看各时刻的上下行速率。\n\n### 外观与系统托盘\n\n- 「设置 → 外观」将界面风格、背景和配色集中在同一页。新配置默认使用白色不透明背景，升级会保留已保存的配色和本地背景图。\n- 「云母」从桌面壁纸取色，「亚克力」模糊窗口后方的内容，「高斯模糊」只处理应用内背景。亚克力和高斯模糊的强度可分别设置。部分系统仅支持固定强度的亚克力，所选 Windows 材质不可用时会自动改用应用内背景。\n- 提供晴空、紫藤、青竹、赤陶、山茶和石墨六套配色。开启系统的「减少动态效果」后，界面会暂停位移、回弹和卡片悬停光效。\n- 修复深色模式启动时短暂闪白的问题。缩窄窗口时侧栏会自动收起，重新拉宽后恢复原来的展开或收起状态。\n- 调整了 Windows 托盘右键菜单的状态栏和速率图布局，改善了圆角和图标边缘的锯齿。\n\n### 网卡与分流规则\n\n- 展开网卡详情即可一键复制 IPv4 或 IPv6 地址。若系统不允许直接写入剪贴板，界面会选中地址并提示按 `Ctrl+C` 复制。\n- 批量添加分流规则时，预览前即可看到识别出的条目数。超过单次 2,000 项的上限时会提示拆分。导入备份前，确认框会列出当前和备份中的规则数量，提醒你导入将替换全部现有规则。\n- 修复了使用中文输入法选词或打开确认框时，`Ctrl+F` 和 `Ctrl+N` 可能误触发列表搜索或新建操作的问题。\n- 刷新域名隔离记录失败时，页面会保留上次读取的记录，提示刷新失败并提供重试按钮。\n\n### 命令行工具\n\n- `hypomux-cli agent start` 会等待后台就绪。若启动进程提前退出或等待超时，命令会返回错误（[#132](https://github.com/Hypostasis-Cat/HypoMux/pull/132)）。\n- 启停聚合或切换调度策略后，JSON 回执会标明后台实例、操作 ID 和请求是否已被接受。等待超时后，可用 `hypomux-cli operation get <operationID> --agent-id <agentID>` 查询原操作，避免重复提交。\n- `hypomux-cli traffic watch` 短暂断连后会在 `--timeout` 指定的时间内尝试重连。使用 `--json` 时，重连后的首条记录带有 `reconnected` 标记。\n\n### 升级与反馈\n\n从 Beta 2 开始，安装目录中的卸载程序 `uninstall.exe` 也带有数字签名。可在文件属性的「数字签名」选项卡中查看。\n\n请使用完整安装包同步更新桌面端、后台、网络核心和命令行工具。从 2.x 直接升级的用户，建议先阅读 [Beta 1 升级说明](https://github.com/Hypostasis-Cat/HypoMux/releases/tag/v3.0.0-beta.1)，了解关窗行为、配置迁移和已移除的功能。\n\n欢迎通过 [GitHub Issues](https://github.com/Hypostasis-Cat/HypoMux/issues) 反馈。若网速读数异常，请注明所选网卡、聚合模式和速率来源。若遇到窗口闪烁或模糊效果异常，请注明 Windows 版本和界面风格。上传截图或日志前请隐去个人信息。\n\n感谢 SignPath.io 和 SignPath Foundation 为 HypoMux 提供 Windows 代码签名支持。\n\n### 本次更新贡献者\n\n- [@Hypostasis-Cat](https://github.com/Hypostasis-Cat)\n- [@a742987](https://github.com/a742987)\n",
+  "version": "3.0.0-beta.3",
+  "name": "HypoMux 3.0.0-beta.3",
+  "notes": "## v3.0.0-beta.3 更新日志\n\n> **HypoMux 3.0 Beta 3** · Windows 10/11 x64 · [English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-beta.3/.github/release-notes/v3.0.0-beta.3.en.md)\n>\n> 本版本仅通过「预览版」渠道推送。建议升级前备份配置。切回「正式版」渠道不会自动降级。\n\nBeta 3 新增了 TUN 速率。现在可以直接在托盘菜单里切换速率来源，首页会同步显示。代理和 TUN 模式会分别记住你的选择。新版还修复了关窗后立即重开偶尔没有响应的问题，并将内置 sing-box 更新至 1.14.10。\n\n### 下载还在继续，为什么聚合速率是零？\n\n有些下载会绕过 HypoMux 核心。右键点击托盘图标，在速率图下方切换来源，就能对比同一时段的读数。\n\n- **聚合速率**只统计 HypoMux 核心转发的流量，也是默认选项。\n- **TUN** 仅在 TUN 模式下可选，统计当前 sing-box 会话的流量，包括由它直接转发的流量。下方各网卡的速率仍由 Windows 提供。\n- **网卡实际速率**统计所选网卡的全部收发流量，包括局域网和其他应用的流量。\n\n三个来源的统计范围会重叠，请勿相加。读数暂时缺失时，数字显示为「—」，趋势图对应位置留空。切换来源不会改变路由、调度策略、本次聚合流量或命令行统计。\n\n### 窗口与性能\n\n- 关闭窗口的动画或设置保存尚未结束时，再次打开主界面的请求会保留到关窗完成。\n- 首页按需接收新增的速率采样。连接列表只刷新当前可见行的连接时长，切到其他页面后暂停刷新时长。\n- TCP 转发的上传和下载缓冲区分别按需扩容，减少短连接和单向传输占用的缓冲区内存。\n\n### 升级与反馈\n\n请使用完整安装包同步更新桌面端、后台、网络核心和命令行工具。从 2.x 直接升级前，建议先阅读 [Beta 1 升级说明](https://github.com/Hypostasis-Cat/HypoMux/releases/tag/v3.0.0-beta.1)。\n\n如遇速率显示异常，请在 [GitHub Issues](https://github.com/Hypostasis-Cat/HypoMux/issues) 中注明运行模式、所选网卡和速率来源，并说明看到的是零还是「—」。上传截图或日志前请隐去个人信息。\n\n感谢 SignPath.io 和 SignPath Foundation 为 HypoMux 提供 Windows 代码签名支持。\n\n### 本次更新贡献者\n\n- [@Hypostasis-Cat](https://github.com/Hypostasis-Cat)\n",
   "installer": {
-    "name": "HypoMux_Setup_3.0.0-beta.2.exe",
-    "size": 53852104,
-    "sha256": "2e853f5186811aba45c29920361da589f1586ecd642823cecfef9e5798b27a2c",
+    "name": "HypoMux_Setup_3.0.0-beta.3.exe",
+    "size": 52334216,
+    "sha256": "10e330e35d66355b988588f1e0643c3a8397b43dbac1d4c8fbd54965bdef8d7a",
     "urls": [
-      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0-beta.2/HypoMux_Setup_3.0.0-beta.2.exe",
-      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0-beta.2/HypoMux_Setup_3.0.0-beta.2.exe"
+      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0-beta.3/HypoMux_Setup_3.0.0-beta.3.exe",
+      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0-beta.3/HypoMux_Setup_3.0.0-beta.3.exe"
     ]
   }
 }
