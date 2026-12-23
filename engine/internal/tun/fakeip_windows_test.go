@@ -108,9 +108,7 @@ func TestSupervisorPreservesBundledFakeIPAcrossImmediateAndCachedRestarts(t *tes
 	})
 	query := func(name string) string {
 		t.Helper()
-		// The assertion also exercises the on-disk FakeIP cache. Give a cold or
-		// busy Windows CI host a bounded query budget without delaying Stop or
-		// allowing a periodic cache checkpoint to replace the shutdown flush.
+		// Allow for disk I/O on a busy Windows CI host without delaying Stop.
 		value, err := lookup(name, 2*time.Second)
 		if err != nil {
 			t.Fatalf("lookup %s: %v; stderr=%s", name, err, supervisor.run.stderrSnapshot())
@@ -140,8 +138,7 @@ func TestSupervisorPreservesBundledFakeIPAcrossImmediateAndCachedRestarts(t *tes
 	if first == second {
 		t.Fatal("distinct names share a FakeIP")
 	}
-	// No checkpoint sleep: normal stop must flush immediately, including when
-	// the following run only reuses cached names and never allocates a new IP.
+	// Stop immediately, including when the run only reuses cached names.
 	stop()
 	for restart := 1; restart <= 2; restart++ {
 		start()

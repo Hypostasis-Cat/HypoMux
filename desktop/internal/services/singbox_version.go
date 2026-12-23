@@ -7,9 +7,8 @@ import (
 	"strings"
 )
 
-// singBoxTunDNSMode keeps the current DNS-policy contract when the bundled
-// binary is later moved to 1.14+. 1.14 defaults TUN DNS handling to hijack,
-// which would otherwise make the explicit "system" policy intercept DNS.
+// sing-box 1.14+ defaults TUN DNS handling to hijack, so the "system" policy
+// must disable interception explicitly. Older cores lack the dns_mode field.
 func singBoxTunDNSMode(executable, policy string) (string, error) {
 	command := exec.Command(executable, "version")
 	configureBackgroundCommand(command)

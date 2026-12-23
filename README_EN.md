@@ -77,7 +77,7 @@ Screenshots from earlier versions. Speeds vary with the network links, download 
 
 Use Windows 10/11, Go 1.26, Node.js 22, and pnpm 10. The Wails CLI, Go module, and frontend runtime are pinned to `3.2.0-nightly.20261216` for the [Windows single-instance lock fix](https://github.com/wailsapp/wails/pull/6240). Packaging also requires NSIS, `bin/sing-box.exe`, and `bin/wintun.dll`.
 
-The bundled sing-box version is **1.14.4**, including gVisor support. See the [runtime notes](bin/README.md) for its source and SHA-256 checksums.
+The bundled sing-box version is **1.14.10**, including gVisor support. See the [runtime notes](bin/README.md) for its source and SHA-256 checksums.
 
 ```powershell
 go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0-nightly.20261216

@@ -74,9 +74,17 @@ func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
 }
 
 // Exercise the bundled binary without creating a TUN adapter or changing the
-// host's DNS/routes. This covers recovery from forced termination after a
-// checkpoint; engine/internal/tun tests normal graceful and repeated restarts.
-func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing.T) {
+// host's DNS/routes. engine/internal/tun covers graceful and repeated restarts.
+func TestBundledSingBoxRestoresFakeIPAfterImmediateForcedTermination(t *testing.T) {
+	// Query A and AAAA over a local IPv4 socket so both address pools are
+	// exercised even on hosts without IPv6 connectivity.
+	for _, family := range []string{"ip4", "ip6"} {
+		t.Run(family, func(t *testing.T) { checkFakeIPAfterForcedTermination(t, family) })
+	}
+}
+
+func checkFakeIPAfterForcedTermination(t *testing.T, family string) {
+	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	executable, path, _, err := writeSingBoxConfigWithOptions(
 		map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"},
@@ -122,12 +130,12 @@ func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		ips, err := resolver.LookupIP(ctx, "ip4", domain)
+		ips, err := resolver.LookupIP(ctx, family, domain)
 		if err != nil || len(ips) != 1 {
 			t.Fatalf("lookup %s: %v, %v", domain, ips, err)
 		}
-		if ipv4 := ips[0].To4(); ipv4 == nil || ipv4[0] != 198 || ipv4[1] < 18 || ipv4[1] > 19 {
-			t.Fatalf("expected FakeIP, got %v", ips)
+		if (ips[0].To4() != nil) != (family == "ip4") || !isConnectivityFakeIP(ips[0]) {
+			t.Fatalf("expected %s FakeIP, got %v", family, ips)
 		}
 		return ips[0].String()
 	}
@@ -154,7 +162,7 @@ func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing
 		deadline := time.Now().Add(5 * time.Second)
 		for time.Now().Before(deadline) {
 			ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-			_, err := resolver.LookupIP(ctx, "ip4", "ready.cache-test.example")
+			_, err := resolver.LookupIP(ctx, family, "ready.cache-test.example")
 			cancel()
 			if err == nil {
 				return stop
@@ -170,12 +178,13 @@ func TestBundledSingBoxRestoresFakeIPCheckpointAfterForcedTermination(t *testing
 	if first == second {
 		t.Fatal("distinct domains must have distinct FakeIPs")
 	}
-	// sing-box 1.14.4 debounces FakeIP allocation metadata writes for 10 seconds
-	// (constant.FakeIPMetadataSaveInterval). Killing before that checkpoint
-	// intentionally cannot guarantee recovery, even if address writes completed.
-	time.Sleep(12 * time.Second)
+	// The bundled core reserves addresses and stores mappings before replying.
+	// Stop immediately so a delayed checkpoint cannot mask a lost write.
 	stop()
 	start()
+	if third := lookup("third.cache-test.example"); third == first || third == second {
+		t.Fatalf("new allocation reused a cached FakeIP after restart: %s", third)
+	}
 	// Reverse the allocation order so a fresh, empty pool cannot pass by luck.
 	if got := lookup("second.cache-test.example"); got != second {
 		t.Fatalf("second mapping lost across restart: got %s, want %s", got, second)

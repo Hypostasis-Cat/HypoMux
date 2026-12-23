@@ -2,23 +2,24 @@
 
 ## sing-box
 
-- Version: **1.14.4** (Windows amd64, official SagerNet build).
-- Release: https://github.com/SagerNet/sing-box/releases/tag/v1.14.4
-- Archive: `sing-box-1.14.4-windows-amd64.zip`
-- Archive SHA-256: `99185d75d314a07dbba4a130c8ad986cbeb629a07927975636b341ca61f991df`
-- `sing-box.exe` SHA-256: `8f30682ee198855440d2a7fe070d5d3653793b2d01bb8c85eea88f93bbe7c8b9`
-- Upstream revision: `c005f35300ce76427dc285481ec5695f5b179cd2`
+- Version: **1.14.10** (Windows amd64, official SagerNet build).
+- Release: https://github.com/SagerNet/sing-box/releases/tag/v1.14.10
+- Archive: `sing-box-1.14.10-windows-amd64.zip`
+- Archive SHA-256: `d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77`
+- `sing-box.exe` SHA-256: `60b7336156e510111d69ebe58a82d3cef4f96450ee1c4aa65927bd2c4bf4f663`
+- Upstream revision: `b6687472371b340a3eb800beeba34d899c5df659`
 
 The official binary includes gVisor support. HypoMux explicitly selects the
 1.14+ TUN DNS mode: `disabled` for the system DNS policy and `hijack` for the
 other policies. Stop and restart TUN after upgrading to load the new core and
 regenerate its configuration.
 
-Normal shutdown now interrupts the core and allows up to five seconds for it
+Normal shutdown interrupts the core and allows up to five seconds for it
 to save FakeIP metadata and exit before releasing process containment. Windows
 uses a private hidden console and a helper that stays attached until the core
-exits. Engine regression tests exercise immediate and repeated cached-only
-restarts against this binary without waiting for a periodic checkpoint.
+exits. Engine tests cover immediate and repeated cached-only restarts. A
+desktop regression test terminates the core immediately after a DNS reply,
+then verifies that new allocations preserve existing FakeIP mappings.
 
 If the core hangs or the shutdown request is canceled, forced termination still
 cleans up its process tree. That fallback (like a crash) cannot guarantee FakeIP
