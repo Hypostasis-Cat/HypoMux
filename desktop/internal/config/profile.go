@@ -21,6 +21,8 @@ type Settings struct {
 	SteamCDNEnabled        bool                  `json:"steam_cdn_enabled"`
 	Mode                   string                `json:"mode"`
 	Language               string                `json:"language"`
+	ProxyRateSource        string                `json:"proxy_rate_source,omitempty"`
+	TUNRateSource          string                `json:"tun_rate_source,omitempty"`
 	UpdateChannel          string                `json:"update_channel,omitempty"`
 	SOCKSPort              int                   `json:"socks_port"`
 	HTTPPort               int                   `json:"http_port"`

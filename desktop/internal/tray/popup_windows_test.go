@@ -117,7 +117,8 @@ func TestHiddenTrayControls(t *testing.T) {
 	calls := make(chan string, 8)
 	var current Status
 	a := Actions{
-		Current: func() Status { return current },
+		Current:       func() Status { return current },
+		SetRateSource: func(mode, source string) { calls <- mode + "/" + source },
 		Command: func(start bool) {
 			if start {
 				calls <- "start"
@@ -183,10 +184,10 @@ func TestHiddenTrayControls(t *testing.T) {
 			}
 		}
 	}
-	expect := func(want string) {
+	expectAction := func(want string, visible bool) {
 		t.Helper()
-		if p.visible {
-			t.Fatal("action left popup open")
+		if p.visible != visible {
+			t.Fatalf("visibility after %s = %t", want, p.visible)
 		}
 		select {
 		case got := <-calls:
@@ -197,6 +198,7 @@ func TestHiddenTrayControls(t *testing.T) {
 			t.Fatalf("no callback for %s", want)
 		}
 	}
+	expect := func(want string) { t.Helper(); expectAction(want, false) }
 	key := func(code uintptr, want itemID) {
 		t.Helper()
 		msg := message{Window: p.children[p.focus], Message: wmKeyDown, WParam: code}
@@ -302,10 +304,42 @@ func TestHiddenTrayControls(t *testing.T) {
 	if !p.visible || p.status.Download != 4096 {
 		t.Fatal("live update closed the menu or lost data")
 	}
+	key(0x24, sourceAggregate)
+	key(0x25, sourceNIC)
+	key(0x27, sourceAggregate)
+	key(0x27, sourceTUN)
+	key(0x0d, sourceTUN)
+	expectAction("tun/tun", true)
+	if p.status.source == "tun" {
+		t.Fatal("menu changed before Agent publication")
+	}
+	p.refresh(Status{Phase: "running", Mode: "tun", source: "tun", Download: 8 << 20, sequence: 2})
+	if !p.visible || p.status.Download != 8<<20 || p.status.source != "tun" {
+		t.Fatal("source change with the same traffic sample lost the open menu")
+	}
+	var name [64]uint16
+	user32.NewProc("GetWindowTextW").Call(children[sourceTUN], uintptr(unsafe.Pointer(&name[0])), uintptr(len(name)))
+	if got := windows.UTF16ToString(name[:]); got != "TUN · 已选中" {
+		t.Fatal("stale selection after publication", got)
+	}
+	for _, id := range []itemID{sourceNIC, sourceAggregate, sourceTUN} {
+		send.Call(children[id], 0xf5, 0, 0) // BM_CLICK
+	}
+	for _, want := range []string{"tun/nic", "tun/aggregate", "tun/tun"} {
+		expectAction(want, true)
+	}
 	p.refresh(idle)
 	if p.visible {
 		t.Fatal("outdated controls are still clickable")
 	}
+	prepare(Status{Phase: "running", Mode: "proxy", English: true})
+	key(0x24, sourceAggregate)
+	key(0x27, sourceNIC)
+	key(0x25, sourceAggregate)
+	send.Call(window, wmCommand, uintptr(sourceTUN), children[sourceTUN])
+	send.Call(children[sourceNIC], 0xf5, 0, 0)
+	expectAction("proxy/nic", true)
+	key(0x1b, sourceAggregate)
 	for _, event := range []struct{ msg, wp uintptr }{
 		{wmActivate, 0}, {wmCancelMode, 0}, {wmSysCommand, 0xf060}, {wmDisplayChange, 0}, {wmSettingChange, 0},
 	} {

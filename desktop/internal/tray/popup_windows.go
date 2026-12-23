@@ -74,6 +74,8 @@ type popup struct {
 	window, instance      uintptr
 	children              [itemCount]uintptr
 	frame                 *canvas
+	stopWatching          context.CancelFunc
+	lastSourceWrite       <-chan struct{}
 	visible               bool
 	hover, focus, pressed itemID
 	keyboard              bool
@@ -207,6 +209,10 @@ func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
 		return
 	}
 	anchor, away := trayAnchor(p.window)
+	var changed <-chan struct{}
+	if a.Changed != nil {
+		changed = a.Changed()
+	}
 	s := a.Current()
 	work, dpi := screenAt(anchor)
 	pref := readAppearance()
@@ -220,7 +226,7 @@ func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
 	}
 	if nativeMenuRequired() || l.scale < .85 || !p.initControls() || !p.place(l.position(work, int(anchor.X), int(anchor.Y))) {
 		p.status.History = nil
-		nativeMenu(ctx, p.window, anchor, a)
+		p.nativeMenu(ctx, anchor, a)
 		return
 	}
 	p.visible = true
@@ -233,13 +239,34 @@ func (p *popup) open(ctx context.Context, a Actions, keyboard bool) {
 		// Without activation we would never receive WA_INACTIVE on an
 		// outside click. Do not leave a topmost popup on the desktop.
 		p.hide()
-		nativeMenu(ctx, p.window, anchor, a)
+		p.nativeMenu(ctx, anchor, a)
 		return
 	}
 	setFocus.Call(p.children[p.focus])
+	if p.visible && changed != nil {
+		// Subscribe only while open. Paint on the Windows thread, reading
+		// the newest view even when several notifications were coalesced.
+		watch, cancel := context.WithCancel(ctx)
+		p.stopWatching = cancel
+		go func(hwnd uintptr) {
+			for watch.Err() == nil {
+				select {
+				case <-watch.Done():
+					return
+				case <-changed:
+					changed = a.Changed()
+					postMessage.Call(hwnd, wmTrayUpdate, 0, 0)
+				}
+			}
+		}(p.window)
+	}
 }
 
 func (p *popup) hide() {
+	if p.stopWatching != nil {
+		p.stopWatching()
+		p.stopWatching = nil
+	}
 	if p.visible {
 		p.visible = false
 		showWindow.Call(p.window, 0)
@@ -260,10 +287,18 @@ func (p *popup) refresh(s Status) {
 		p.hide()
 		return
 	}
-	if s.live() && (s.sequence == 0 || p.status.sequence != s.sequence) {
+	if s.live() && (s.sequence == 0 || p.status.sequence != s.sequence || p.status.source != s.source) {
+		end := sourceAggregate
+		if p.status.source != s.source {
+			end = primary
+		}
 		p.status = s
-		setWindowText.Call(p.children[heading], uintptr(unsafe.Pointer(wide(s.caption(heading)))))
-		p.redraw(heading, primary)
+		for id := heading; id < end; id++ {
+			if p.layout.rows[id].h() != 0 {
+				setWindowText.Call(p.children[id], uintptr(unsafe.Pointer(wide(s.caption(id)))))
+			}
+		}
+		p.redraw(heading, end)
 	}
 }
 
@@ -285,7 +320,7 @@ func (p *popup) drawControl(id itemID, ptr uintptr) bool {
 			p.pressed = heading
 		}
 		if previous != p.pressed {
-			p.redraw(primary, itemCount)
+			p.redraw(sourceAggregate, itemCount)
 		}
 	}
 	return true
@@ -296,8 +331,29 @@ func (p *popup) activate(a Actions, id itemID) {
 		return
 	}
 	s := p.status
-	p.hide()
-	go a.invoke(s, id)
+	if !id.isSource() {
+		p.hide()
+	}
+	p.dispatch(a, s, id)
+}
+
+// Serialize rapid choices across both menu styles without blocking the
+// Windows thread. Only the committed Agent view moves the check mark.
+func (p *popup) dispatch(a Actions, s Status, id itemID) {
+	s.History = nil
+	if !id.isSource() {
+		go a.invoke(s, id)
+		return
+	}
+	prev, done := p.lastSourceWrite, make(chan struct{})
+	p.lastSourceWrite = done
+	go func() {
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		a.invoke(s, id)
+	}()
 }
 
 // Intercept navigation before dispatching to the focused BUTTON. Standard
@@ -320,7 +376,21 @@ func (p *popup) filter(msg message, a Actions) bool {
 			next = p.status.nextItem(heading, 1)
 		case 0x23:
 			next = quitApp
-		case 0x25, 0x27: // Left and Right move between the two footer actions.
+		case 0x25, 0x27: // Stay on the current row for Left and Right.
+			if p.focus.isSource() {
+				if msg.WParam == 0x25 {
+					next = p.status.nextItem(p.focus, -1)
+					if !next.isSource() {
+						next = sourceNIC
+					}
+				} else {
+					next = p.status.nextItem(p.focus, 1)
+					if !next.isSource() {
+						next = sourceAggregate
+					}
+				}
+				break
+			}
 			if p.focus == primary || !p.status.enabled(openApp) {
 				return false
 			}
@@ -345,7 +415,7 @@ func (p *popup) filter(msg message, a Actions) bool {
 		}
 		p.focus, p.hover, p.keyboard = next, heading, true
 		setFocus.Call(p.children[next])
-		p.redraw(primary, itemCount)
+		p.redraw(sourceAggregate, itemCount)
 		return true
 	case wmMouseMove, wmLeftDown, wmMouseLeave:
 		over := heading
@@ -370,7 +440,7 @@ func (p *popup) filter(msg message, a Actions) bool {
 				e.size = uint32(unsafe.Sizeof(e))
 				trackMouse.Call(uintptr(unsafe.Pointer(&e)))
 			}
-			p.redraw(primary, itemCount)
+			p.redraw(sourceAggregate, itemCount)
 		}
 	}
 	return false

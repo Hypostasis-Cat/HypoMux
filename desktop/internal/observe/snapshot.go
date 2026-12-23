@@ -58,7 +58,9 @@ type EngineSnapshot struct {
 	CoreElevated     bool             `json:"core_elevated"`
 	DownloadBPS      float64          `json:"download_bps"`
 	UploadBPS        float64          `json:"upload_bps"`
+	RateSource       string           `json:"rate_source,omitempty"`
 	NIC              *NICRates        `json:"nic,omitempty"`
+	TUN              *Rate            `json:"tun,omitempty"`
 	Connections      int              `json:"connections"`
 	SessionBytes     int64            `json:"session_bytes"`
 	TCPProfile       string           `json:"tcp_profile,omitempty"`

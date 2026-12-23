@@ -18,6 +18,7 @@ type Controls = {
   phase: EnginePhase;
   links: readonly Interface[];
   rateSource: RateSource;
+  tunMode?: boolean;
   onRateSourceChange: (source: RateSource) => void;
   download?: number;
   upload?: number;
@@ -46,6 +47,38 @@ function Elapsed({ since }: { since?: string }) {
   if (!(start > 0)) return <span>—</span>;
   const s = Math.max(0, Math.floor((now - start) / 1000));
   return <time dateTime={`PT${s}S`}>{[Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map(n => String(n).padStart(2, "0")).join(":")}</time>;
+}
+
+function rateSources(en: boolean, tunMode: boolean) {
+  const text = (zh: string, english: string) => en ? english : zh;
+  const option = (value: RateSource, label: string, scope: string, advice: string) => ({
+    value, label,
+    tooltip: <span className="rate-source-tip"><span>{scope}</span><span>{advice}</span></span>,
+  });
+  const sources = [option(
+    "aggregate", text("聚合速率", "Aggregation"),
+    text("只统计经 HypoMux 核心转发的流量。", "Counts only traffic forwarded by the HypoMux Core."),
+    tunMode
+      ? text("下载时持续为 0，先看「TUN」，再看「网卡实际速率」。",
+        "If downloads stay at 0, check TUN first, then Adapters.")
+      : text("下载时持续为 0，可切到「网卡实际速率」对照。",
+        "If this stays at 0 during a download, check Adapters."),
+  )];
+  if (tunMode) sources.push(option(
+    "tun", "TUN",
+    text("统计 TUN 会话总流量，包括未走聚合的直连流量。",
+      "Counts traffic through TUN, including direct connections that bypass the Core."),
+    text("仍为 0 或显示「—」时，请查看「网卡实际速率」。",
+      "If this stays at 0 or shows a dash, check Adapters."),
+  ));
+  sources.push(option(
+    "nic", text("网卡实际速率", "Adapters"),
+    text("统计所选网卡的全部流量，包括其他应用和局域网流量。",
+      "Counts all traffic on the selected adapters, including other apps and local network traffic."),
+    text("若仍为 0，请确认已选中下载所用的网卡。",
+      "If this stays at 0, check that the adapter used for the download is selected."),
+  ));
+  return sources;
 }
 
 const bindingMessages = {
@@ -88,16 +121,16 @@ export function EngineHero(props: Controls) {
   const state = retry ? (en ? "Recovery needed" : "网络待恢复") : stale ? (en ? "Status unknown" : "状态待确认") : recovery ? (en ? "Reconnecting" : "正在重连") : stateNames[phase][en ? 1 : 0];
 
   const busy = starting || phase === "stopping";
-  const waitingForNIC = props.rateSource === "nic" && (download == null || upload == null);
-  const chart = showHistory && live && !stale && !waitingForNIC;
+  const waitingForRate = download == null || upload == null;
+  const chart = showHistory && live && !stale && !waitingForRate;
   const statusColor = stale || phase === "degraded" ? "warning" : phase === "failed" ? "danger"
     : busy ? "accent" : live ? "success" : "default";
   const buttonText = recovery && en ? "Cancel" : busy ? action : retry ? (en ? "Retry cleanup" : "重试恢复") : live ? (en ? "Stop" : "停止聚合") : (en ? "Start" : "启动聚合");
   const switchView = showHistory ? (en ? "Hide history" : "收起趋势") : (en ? "Traffic history" : "查看速率趋势");
   const metrics = (
     <div className="speed-readings" key={props.rateSource}>
-      <Rate direction="down" rate={download ?? 0} unavailable={!!stale || waitingForNIC} />
-      <Rate direction="up" rate={upload ?? 0} unavailable={!!stale || waitingForNIC} />
+      <Rate direction="down" rate={download ?? 0} unavailable={!!stale || waitingForRate} />
+      <Rate direction="up" rate={upload ?? 0} unavailable={!!stale || waitingForRate} />
     </div>
   );
   return (
@@ -126,15 +159,9 @@ export function EngineHero(props: Controls) {
                 {metrics}
                 {live && !stale && (
                   <div className="rate-controls">
-                    <div className="rate-source" title={en
-                      ? "Aggregation counts traffic through HypoMux. Adapter speed includes direct traffic on the selected adapters."
-                      : "聚合速率统计经 HypoMux 转发的流量。网卡实际速率包含所选网卡上的直连流量。"}>
+                    <div className="rate-source">
                       <Segments<RateSource> label={en ? "Speed source" : "速率来源"}
-                        value={props.rateSource} onChange={props.onRateSourceChange}
-                        items={[
-                          { value: "aggregate", label: en ? "Aggregation" : "聚合速率" },
-                          { value: "nic", label: en ? "Adapters" : "网卡实际速率" },
-                        ]} />
+                        value={props.rateSource} onChange={props.onRateSourceChange} items={rateSources(en, !!props.tunMode)} />
                     </div>
                     <div className="history-actions">
                       {showHistory && (
@@ -148,9 +175,9 @@ export function EngineHero(props: Controls) {
                           </Tabs.List>
                         </Tabs.ListContainer>
                       )}
-                      <IconAction className="history-toggle" label={switchView}
+                      <IconAction className="history-toggle" label={switchView} isIconOnly={showHistory}
                         aria-expanded={showHistory} aria-controls={panel} onPress={() => setShowHistory(shown => !shown)}>
-                        {showHistory ? <Network size={16} /> : <ChartSpline size={17} />}
+                        {showHistory ? <Network size={16} /> : <><ChartSpline size={16} />{switchView}</>}
                       </IconAction>
                     </div>
                   </div>
@@ -163,10 +190,11 @@ export function EngineHero(props: Controls) {
                   </Tabs.Panel>
                 )}
                 {!showHistory && !stale && <NetworkStack links={links} />}
-                {(stale || (showHistory && waitingForNIC)) && (
+                {(stale || (showHistory && waitingForRate)) && (
                   <p className="traffic-unavailable" role="status">
                     <ChartSpline size={22} aria-hidden="true" />
                     {stale ? (en ? "Waiting for live statistics" : "等待实时统计恢复")
+                      : props.rateSource === "tun" ? (en ? "Waiting for TUN traffic data" : "等待 TUN 速率读数")
                       : (en ? "Waiting for readings from all selected adapters" : "等待所选网卡的完整读数")}
                   </p>
                 )}

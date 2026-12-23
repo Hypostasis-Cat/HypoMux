@@ -76,41 +76,30 @@ img, a { -webkit-user-drag: none; }
   .throughput-line, .throughput-line-glow, .throughput-fill { transition-duration: 0ms; }
 }
 
-/* A rim follows a fine pointer. The card fill remains stable. */
-:root {
-  --hm-card-glow-border: color-mix(in srgb, var(--hm-accent) 58%, var(--rim));
-  --hm-card-glow-far: 10px;
-}
+/* The glow is painted only inside a small moving canvas. Keep its position
+   and opacity local so neither can invalidate the card's content. */
+:root { --hm-card-glow-border: color-mix(in srgb, var(--hm-accent) 58%, var(--rim)); }
 .hm-card { position: relative; isolation: isolate; }
-.hm-card::before, .hm-card::after {
-  content: "";
+.hm-card-light {
   position: absolute;
   inset: -1px;
   z-index: 1;
-  opacity: var(--hm-card-light-strength, 0);
+  overflow: clip;
+  opacity: 0;
   pointer-events: none;
-  border-radius: inherit;
+  color: var(--hm-card-glow-border);
   transition: opacity var(--hm-transition-normal);
 }
-.hm-card::before {
-  padding: 1px;
-  background: radial-gradient(180px circle at var(--hm-card-light-x, 50%) var(--hm-card-light-y, 50%), var(--hm-card-glow-border), transparent);
-  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
-  mask-composite: exclude;
-}
-.hm-card::after {
-  z-index: -1;
-  background: radial-gradient(125px circle at var(--hm-card-light-x, 50%) var(--hm-card-light-y, 50%), color-mix(in srgb, var(--down) 5%, transparent), transparent);
-  filter: blur(var(--hm-card-glow-far));
-}
-@media (hover: hover) and (pointer: fine) {
-  .hm-card:hover:not(:has(.hm-card:hover)) { --hm-card-light-strength: .78; }
+.hm-card-light canvas {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
 }
 @media (prefers-reduced-motion: reduce), (forced-colors: active) {
-  .hm-card::before, .hm-card::after { display: none; }
+  .hm-card-light { display: none; }
 }
-:is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card::before,
-:is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card::after { display: none; }
+:is([data-motion="off"], [data-motion="reduced"], [data-glow="false"]) .hm-card-light { display: none; }
 
 /* Notifications sit above the shell and share the current overlay palette. */
 .global-notification-region {

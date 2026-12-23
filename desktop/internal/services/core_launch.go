@@ -126,6 +126,6 @@ func releaseNetwork(ctx context.Context, request requestCore, tun bool, restore 
 }
 
 func (s *EngineService) clearTUNResourcesLocked() {
-	s.activeTUN.cancelCheck()
+	s.activeTUN.cancelObservers()
 	s.activeTUN = tunRuntime{}
 }

@@ -91,6 +91,101 @@ const engineState = () => ({
 });
 
 describe("HomePage adapter interactions", () => {
+  it("keeps a zero Core reading until a manual change and never replaces missing TUN readings", () => {
+    const tun = { download_bps: 8 * 1024 ** 2, upload_bps: 3072 };
+    const total = { download_bps: 12 * 1024 ** 2, upload_bps: 4096 };
+    const nic = { total, links: { Ethernet: total } };
+    const state = {
+      ...engineState(), mode: "tun", phase: "running", totalDownload: 0, totalUpload: 0, tun, nic,
+      history: [1, 2].map(i => ({
+        at: new Date(i * 1000).toISOString(), download_bps: 0, upload_bps: 0, links: { Ethernet: 0 }, tun, nic,
+      })),
+    };
+    mocks.useEngineState.mockReturnValue(state);
+    const { container, rerender } = renderPage(<HomePage />);
+    const down = () => container.querySelector(".is-down .reading-value")?.textContent;
+    const graph = () => screen.getByRole("slider", { name: "Traffic history" }).getAttribute("aria-valuetext");
+    expect(screen.queryByRole("button", { name: "Auto" })).toBeNull();
+    expect(screen.getByRole("radio", { name: "Aggregation", checked: true })).toBeTruthy();
+    expect(down()).toBe("0.0MB/s");
+    const quietHistory = Array.from({ length: 60 }, (_, i) => ({
+      ...state.history[0], at: new Date((i + 1) * 1000).toISOString(),
+    }));
+    mocks.useEngineState.mockReturnValue({ ...state, history: quietHistory });
+    rerender(<HomePage />);
+    expect(down()).toBe("0.0MB/s");
+    expect(graph()).toContain("Download 0 B/s");
+    fireEvent.click(screen.getByRole("radio", { name: "TUN" }));
+    expect(screen.getByRole("radio", { name: "TUN", checked: true })).toBeTruthy();
+    expect(down()).toBe("8.0MB/s");
+    expect(graph()).toContain("Download 8.0 MB/s · Upload 3 KB/s");
+    expect(container.querySelector(".link-speed.is-down")?.textContent).toBe("12.0 MB/s");
+    expect(container.querySelector(".session-volume strong")?.textContent).toBe("6 KB");
+    mocks.useEngineState.mockReturnValue({ ...state, totalDownload: 4 * 1024 ** 2, totalUpload: 32768 });
+    rerender(<HomePage />);
+    expect(down()).toBe("8.0MB/s");
+    mocks.useEngineState.mockReturnValue({ ...state, tun: undefined });
+    rerender(<HomePage />);
+    expect(screen.getByText("Waiting for TUN traffic data")).toBeTruthy();
+    expect(container.querySelector(".is-down .reading-value strong")?.textContent).toBe("—");
+    expect(screen.getByRole("radio", { name: "TUN", checked: true })).toBeTruthy();
+    mocks.useEngineState.mockReturnValue(state);
+    rerender(<HomePage />);
+    expect(down()).toBe("8.0MB/s");
+    fireEvent.click(screen.getByRole("radio", { name: "Adapters" }));
+    expect(screen.getByRole("radio", { name: "Adapters", checked: true })).toBeTruthy();
+    expect(down()).toBe("12.0MB/s");
+    expect(graph()).toContain("12.0 MB/s");
+    fireEvent.click(screen.getByRole("radio", { name: "Aggregation" }));
+    expect(down()).toBe("0.0MB/s");
+    expect(graph()).toContain("Download 0 B/s");
+    expect(state.toggleEngine).not.toHaveBeenCalled();
+    expect(state.setMode).not.toHaveBeenCalled();
+  });
+
+  it("can read TUN without Windows counters and rejects outdated NIC totals or TUN data in proxy mode", () => {
+    const rate = { download_bps: 6 * 1024 ** 2, upload_bps: 0 };
+    const state = { ...engineState(), mode: "tun", phase: "degraded", totalDownload: 0, totalUpload: 0, history: [] };
+    mocks.useEngineState.mockReturnValue({ ...state, tun: rate });
+    const { container, rerender } = renderPage(<HomePage />);
+    const down = () => container.querySelector(".is-down .reading-value")?.textContent;
+    fireEvent.click(screen.getByRole("radio", { name: "TUN" }));
+    expect(down()).toBe("6.0MB/s");
+    expect(container.querySelector(".link-speed.is-down")?.textContent).toBe("—");
+    mocks.useEngineState.mockReturnValue({ ...state, mode: "proxy", tun: rate, nic: { total: rate, links: { Ethernet: rate } } });
+    rerender(<HomePage />);
+    expect(screen.queryByRole("radio", { name: "TUN" })).toBeNull();
+    expect(down()).toBe("0.0MB/s");
+    fireEvent.click(screen.getByRole("radio", { name: "Adapters" }));
+    expect(down()).toBe("6.0MB/s");
+    mocks.useEngineState.mockReturnValue({ ...state, mode: "proxy", nic: { total: rate, links: { retired: rate } } });
+    rerender(<HomePage />);
+    expect(container.querySelector(".is-down .reading-value strong")?.textContent).toBe("—");
+    mocks.useEngineState.mockReturnValue({ ...state, tun: rate, telemetryError: "timeout" });
+    rerender(<HomePage />);
+    expect(container.querySelector(".is-down .reading-value strong")?.textContent).toBe("—");
+  });
+
+  it("remembers manual selections independently across modes and page reloads", () => {
+    const state = { ...engineState(), phase: "running", history: [] };
+    localStorage.setItem("hypomux.home.rateSource.proxy", "tun");
+    localStorage.setItem("hypomux.home.rateSource.tun", "auto");
+    mocks.useEngineState.mockReturnValue(state);
+    const page = renderPage(<HomePage />);
+    expect(screen.getByRole("radio", { name: "Aggregation", checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "Adapters" }));
+    mocks.useEngineState.mockReturnValue({ ...state, mode: "tun" });
+    page.rerender(<HomePage />);
+    expect(screen.getByRole("radio", { name: "Aggregation", checked: true })).toBeTruthy();
+    fireEvent.click(screen.getByRole("radio", { name: "TUN" }));
+    page.unmount();
+    const reopened = renderPage(<HomePage />);
+    expect(screen.getByRole("radio", { name: "TUN", checked: true })).toBeTruthy();
+    mocks.useEngineState.mockReturnValue(state);
+    reopened.rerender(<HomePage />);
+    expect(screen.getByRole("radio", { name: "Adapters", checked: true })).toBeTruthy();
+  });
+
   it("switches readings, graph and link speeds together without changing the active session", () => {
     const total = { download_bps: 48 * 1024 ** 2, upload_bps: 4 * 1024 ** 2 };
     const nic = { total, links: { Ethernet: total } };

@@ -9,18 +9,39 @@ import (
 )
 
 type Point struct {
+	sequence uint64             // publication that added this point, independent of wall time
 	At       time.Time          `json:"at"`
 	Download float64            `json:"download_bps"`
 	Upload   float64            `json:"upload_bps"`
 	Links    map[string]float64 `json:"links"`
 	NIC      *NICRates          `json:"nic,omitempty"`
+	TUN      *Rate              `json:"tun,omitempty"`
 }
 
 type View struct {
 	AgentID  string         `json:"agent_id,omitempty"`
 	Sequence uint64         `json:"sequence"`
 	Snapshot EngineSnapshot `json:"snapshot"`
-	History  []Point        `json:"history,omitempty"`
+	// Zero also advertises incremental history support to a newly opened UI.
+	HistoryKeep int     `json:"history_keep"`
+	History     []Point `json:"history,omitempty"`
+}
+
+// HistoryAfter is for a reader holding a complete view of this same Agent.
+// Only the suffix still present in the rolling window can be reused. A reset
+// or a reader more than a window behind naturally gets the entire history.
+func (v View) HistoryAfter(sequence uint64) View {
+	if sequence == 0 || sequence > v.Sequence {
+		return v
+	}
+	for n := len(v.History); n > 0; n-- {
+		if v.History[n-1].sequence <= sequence {
+			v.HistoryKeep = n
+			v.History = v.History[n:]
+			break
+		}
+	}
+	return v
 }
 
 const HistorySize = 60
@@ -54,6 +75,22 @@ func (s *Store) Read() View {
 	return s.view
 }
 
+// Changed lets an open tray follow publications without taking a foreground
+// sampling lease. Obtain the signal before reading the current view.
+func (s *Store) Changed() <-chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.changed
+}
+
+// DisplayChanged wakes readers without sampling, discarding an in-flight
+// sample or inserting a synthetic point into the shared traffic history.
+func (s *Store) DisplayChanged() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.signalLocked()
+}
+
 // Wait returns the most recent full snapshot. Slow observers can skip samples
 // without maintaining a per-client queue or losing operation results.
 func (s *Store) Wait(ctx context.Context, sequence uint64) View {
@@ -80,7 +117,11 @@ func (s *Store) publishLocked(next EngineSnapshot) {
 	}
 	if !next.Stale && (next.Phase == "running" || next.Phase == "degraded") && !next.SampledAt.IsZero() &&
 		(len(s.view.History) == 0 || next.SampledAt.After(s.view.History[len(s.view.History)-1].At)) {
-		point := Point{At: next.SampledAt, Download: next.DownloadBPS, Upload: next.UploadBPS, NIC: next.NIC, Links: make(map[string]float64, len(next.Adapters))}
+		point := Point{
+			sequence: s.view.Sequence + 1, At: next.SampledAt,
+			Download: next.DownloadBPS, Upload: next.UploadBPS, NIC: next.NIC, TUN: next.TUN,
+			Links: make(map[string]float64, len(next.Adapters)),
+		}
 		for _, link := range next.Adapters {
 			point.Links[link.ID] = link.DownloadBPS
 		}

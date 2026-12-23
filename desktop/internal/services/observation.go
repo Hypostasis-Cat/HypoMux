@@ -182,13 +182,21 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	s.throughput.Update(&snapshot, telemetry.Total.BytesDown, telemetry.Total.BytesUp)
 	if sample {
 		snapshot.NIC = s.throughput.UpdateNIC(nicAt, nic)
+		if snapshot.Mode == "tun" {
+			snapshot.TUN = s.activeTUN.traffic.current(time.Now())
+		}
 	}
 	performanceNow := time.Now()
+	var nicTotal *observe.Rate
+	if snapshot.NIC != nil {
+		nicTotal = snapshot.NIC.Total
+	}
 	shouldLogPerformance := sample && shouldRecordPerformance(
 		performanceNow,
 		s.lastPerformanceLog,
 		snapshot.DownloadBPS,
 		snapshot.UploadBPS,
+		snapshot.TUN, nicTotal,
 	)
 	if shouldLogPerformance {
 		s.lastPerformanceLog = performanceNow
@@ -205,6 +213,7 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		}
 		s.logs.RecordEvent("performance", "throughput_sample", map[string]any{
 			"rate_unit": "bytes_per_second", "strategy": snapshot.Strategy,
+			"mode": snapshot.Mode, "tun": snapshot.TUN, "nic_total": nicTotal,
 			"sampled_at": snapshot.SampledAt, "hotspot": hotspotPerformanceFields(s.HotspotStatus()),
 			"tcp_profile": telemetry.TCPProfile, "download_bps": snapshot.DownloadBPS,
 			"udp_profile": telemetry.UDPProfile, "udp_strategy": telemetry.Scheduling.UDPStrategy,

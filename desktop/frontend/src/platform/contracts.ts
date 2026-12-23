@@ -41,6 +41,8 @@ export interface CompleteAppSettings {
   steam_cdn_enabled?: boolean;
   mode: string;
   language: "zh" | "en";
+  proxy_rate_source?: Exclude<RateSource, "tun">;
+  tun_rate_source?: RateSource;
   update_channel?: "stable" | "preview";
   socks_port: number;
   http_port: number;
@@ -117,6 +119,7 @@ export type ProxySettings = Pick<CompleteAppSettings, "http_port" | "socks_port"
 
 export type BindingRefresh = "ipv4" | "ipv6" | "dns" | "selection" | "adapter" | "waiting" | "retry";
 
+export type RateSource = "aggregate" | "tun" | "nic";
 export type ByteRates = { download_bps: number; upload_bps: number };
 export type NICRates = { total?: ByteRates; links: Record<string, ByteRates> };
 
@@ -134,7 +137,9 @@ export interface EngineSnapshot {
   core_connected: boolean;
   core_version?: string;
   core_elevated: boolean;
+  rate_source?: RateSource;
   nic?: NICRates;
+  tun?: ByteRates;
   download_bps: number;
   upload_bps: number;
   connections: number;
@@ -259,6 +264,7 @@ export interface WFPCompatibilityState {
 export interface TrafficPoint {
   at: string;
   nic?: NICRates;
+  tun?: ByteRates;
   download_bps: number;
   upload_bps: number;
   links: Record<string, number>;
@@ -268,6 +274,8 @@ export interface AgentView {
   agent_id?: string;
   sequence: number;
   snapshot: EngineSnapshot;
+  /** Number of points to retain from the end of the requested view. Absent on older Agents. */
+  history_keep?: number;
   history?: TrafficPoint[];
 }
 

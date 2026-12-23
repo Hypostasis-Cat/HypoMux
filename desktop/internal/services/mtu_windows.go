@@ -68,7 +68,7 @@ func readMTU(ctx context.Context, id string) (MTUInfo, error) {
 		return info, err
 	}
 	link := windows.MibIfRow2{InterfaceIndex: uint32(iface.Index)}
-	if err := windows.GetIfEntry2Ex(windows.MibIfEntryNormalWithoutStatistics, &link); err != nil {
+	if err := readInterfaceRow(windows.MibIfEntryNormalWithoutStatistics, &link); err != nil {
 		return info, fmt.Errorf("读取网卡标识失败：%w", err)
 	}
 	if link.InterfaceGuid == (windows.GUID{}) || (guidErr == nil && link.InterfaceGuid != stable) ||

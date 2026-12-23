@@ -45,13 +45,12 @@ const NotificationPreview = import.meta.env.DEV && new URLSearchParams(location.
   : null;
 
 const pauseSubscription = () => () => {};
-function WithAdapters({ runtime, live, children }: {
-  live: boolean;
+function WithAdapters({ runtime, children }: {
   runtime: ReturnType<typeof createAdapterRuntime>;
   children: (adapters: HomeAdapter[] | undefined) => ReactNode;
 }) {
   const active = usePageActive();
-  const adapters = useSyncExternalStore(active ? runtime.subscribe : pauseSubscription, live ? runtime.getSnapshot : runtime.getInventory);
+  const adapters = useSyncExternalStore(active ? runtime.subscribe : pauseSubscription, runtime.getInventory);
   return children(adapters);
 }
 
@@ -141,7 +140,7 @@ function HypoMuxWindow() {
             onShowHome={() => navigate("home")}
             initialAdapter={connectionsNavigation.adapter}
             adapterRevision={connectionsNavigation.revision}
-            adapterRuntime={connectionAdapters ?? []}
+            adapterRuntime={runtime}
           />
         );
       case "routing":
@@ -180,8 +179,8 @@ function HypoMuxWindow() {
           }
           renderPage={target => (
             <Suspense fallback={loading}>
-              {target === "connections" || target === "settings" || target === "health"
-                ? <WithAdapters runtime={runtime} live={target === "connections"}>{links => renderPage(target, links)}</WithAdapters>
+              {target === "settings" || target === "health"
+                ? <WithAdapters runtime={runtime}>{links => renderPage(target, links)}</WithAdapters>
                 : renderPage(target)}
             </Suspense>
           )}

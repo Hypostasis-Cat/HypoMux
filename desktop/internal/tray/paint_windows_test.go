@@ -20,9 +20,9 @@ func TestTrayEmbeddedAssets(t *testing.T) {
 		t.Fatal("application mark failed to decode")
 	}
 	for _, english := range []bool{false, true} {
-		s := Status{English: english}
-		face := menuFace{status: s, theme: defaultAppearance()}
 		for _, dpi := range []int{96, 120, 144, 168, 192} {
+			s := Status{English: english, Phase: "running", Mode: "tun"}
+			face := menuFace{status: s, theme: defaultAppearance()}
 			c := &canvas{scale: float64(dpi) / 96}
 			l := layout(s, face.theme, dpi, box{0, 0, 1920, 1080})
 			width := l.rows[heading].w()
@@ -35,6 +35,18 @@ func TestTrayEmbeddedAssets(t *testing.T) {
 			}
 			check("HypoMux", fontKey{menuLatin, 16, 600}, 116)
 			check("128.6", face.font(21, 600, true), 80)
+			for id := sourceAggregate; id <= sourceNIC; id++ {
+				_, label, _ := s.sourceOption(id)
+				for _, weight := range []int{450, 600} {
+					check(label, face.font(12, weight, false), l.rows[id].w()-24)
+				}
+			}
+			for _, source := range []string{"aggregate", "tun", "nic"} {
+				s.source = source
+				down, up := s.rateHeadings()
+				check(down, face.font(12, 450, false), 100)
+				check(up, face.font(12, 450, false), 100)
+			}
 			for _, phase := range []string{"repair", "stopped", "running", "degraded", "starting", "stopping", "waiting_network", "failed", "unknown"} {
 				s.Phase = phase
 				// Leave room for the title and the status dot plus padding.
@@ -114,6 +126,24 @@ func TestNativeTrayRendering(t *testing.T) {
 	}
 	en := live
 	en.English, en.Mode, en.SystemProxyTakeover, en.Strategy = true, "proxy", true, "round-robin"
+	tun, nic := live, en
+	tun.source, nic.source = "tun", "nic"
+	tunNIC := live
+	tunNIC.source = "nic"
+	for i := range live.History {
+		pt := &live.History[i]
+		pt.NIC = &observe.NICRates{Total: &observe.Rate{Download: pt.Download, Upload: pt.Upload}}
+		if i != 15 {
+			pt.TUN = &observe.Rate{Download: pt.Download, Upload: pt.Upload}
+		}
+	}
+	waiting := FromView(observe.View{Snapshot: observe.EngineSnapshot{Phase: "running", Mode: "tun", RateSource: "tun"}}, false, false)
+	directView := observe.View{Snapshot: observe.EngineSnapshot{
+		Phase: "running", Mode: "tun", RateSource: "tun", TUN: &observe.Rate{Download: 8 << 20},
+	}}
+	for i := range 31 {
+		directView.History = append(directView.History, observe.Point{At: time.Unix(int64(i), 0), TUN: directView.Snapshot.TUN})
+	}
 	for _, tc := range []struct {
 		name         string
 		pref         appearance
@@ -135,6 +165,12 @@ func TestNativeTrayRendering(t *testing.T) {
 		{"graphite-live", graphite, live, 120, 0, 0},
 		{"graphite-hidpi", graphite, live, 192, openApp, 0},
 		{"running", pref, live, 96, 0, 0},
+		{"tun-rates", pref, tun, 144, 0, 0},
+		{"tun-direct", pref, FromView(directView, false, false), 144, 0, 0},
+		{"nic-rates", dark, nic, 144, 0, 0},
+		{"nic-selected", pref, tunNIC, 120, 0, 0},
+		{"source-focus", dark, tun, 120, sourceNIC, 0},
+		{"missing-rates", pref, waiting, 144, 0, 0},
 		{"dark", dark, live, 120, 0, 0},
 		{"dark-hidpi", dark, live, 192, 0, 0},
 		{"english", custom, en, 144, openApp, 0},

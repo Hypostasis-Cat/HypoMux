@@ -1,25 +1,17 @@
 import { useEffect } from "react";
+import { useAppearance } from "../../theme/appearance.store";
 import { useMotionMode } from "../../theme/motion";
+import { cardLightRadius, createCardLight } from "./cardLight";
 
-const REFLECTION_RADIUS = 210;
 const FADE_CLEANUP_DELAY = 320;
+type Light = NonNullable<ReturnType<typeof createCardLight>> & { fadeTimer?: number };
 
-const clearCardLight = (card: HTMLElement) => {
-  card.classList.remove("is-glow-lit", "is-glow-source");
-  card.style.removeProperty("--hm-card-light-x");
-  card.style.removeProperty("--hm-card-light-y");
-  card.style.removeProperty("--hm-card-light-strength");
-};
-
-/**
- * Adds a restrained pointer light to cards and lets nearby card edges catch a
- * small amount of reflected light. The work is frame-throttled and limited to
- * visible cards inside the reflection radius.
- */
-export function useCardGlowField() {
+/** One small canvas per illuminated card, retained only through its exit fade. */
+export function useCardGlowField(page?: string) {
   const motion = useMotionMode();
+  const { settings, accent, resolvedMode } = useAppearance();
   useEffect(() => {
-    if (motion !== "standard") return;
+    if (motion !== "standard" || settings.cardGlow === false) return;
     const finePointer = window.matchMedia("(hover: hover) and (pointer: fine)");
     const forcedColors = window.matchMedia("(forced-colors: active)");
     if (!finePointer.matches) return;
@@ -28,77 +20,66 @@ export function useCardGlowField() {
     let pointerX = 0;
     let pointerY = 0;
     let sourceCard: HTMLElement | null = null;
-    let litCards = new Set<HTMLElement>();
-    const fadeTimers = new Map<HTMLElement, number>();
+    const lights = new Map<HTMLElement, Light>();
+    const shared: { fill?: CanvasPattern } = {};
 
-    const cancelFade = (card: HTMLElement) => {
-      const timer = fadeTimers.get(card);
-      if (timer !== undefined) window.clearTimeout(timer);
-      fadeTimers.delete(card);
+    const dispose = (light: Light, card: HTMLElement) => {
+      window.clearTimeout(light.fadeTimer);
+      light.dispose();
+      lights.delete(card);
+      if (!lights.size) shared.fill = undefined;
     };
-
-    const fadeCardLight = (card: HTMLElement) => {
-      cancelFade(card);
-      card.classList.remove("is-glow-source");
-      // Keep the last pointer coordinates while opacity fades. Removing them
-      // immediately makes the remaining glow jump back to the card centre.
-      card.style.setProperty("--hm-card-light-strength", "0");
-      fadeTimers.set(card, window.setTimeout(() => {
-        clearCardLight(card);
-        fadeTimers.delete(card);
-      }, FADE_CLEANUP_DELAY));
+    const fade = (light: Light, card: HTMLElement) => {
+      if (light.fadeTimer !== undefined) return;
+      light.fade();
+      light.fadeTimer = window.setTimeout(() => dispose(light, card), FADE_CLEANUP_DELAY);
     };
-
     const clear = () => {
-      if (frame) cancelAnimationFrame(frame);
+      cancelAnimationFrame(frame);
       frame = 0;
-      litCards.forEach(fadeCardLight);
-      litCards = new Set();
       sourceCard = null;
+      lights.forEach(fade);
+    };
+    const reset = () => {
+      cancelAnimationFrame(frame);
+      frame = 0;
+      sourceCard = null;
+      lights.forEach(dispose);
     };
 
     const render = () => {
       frame = 0;
-      if (!sourceCard?.isConnected) {
-        clear();
+      if (!sourceCard?.isConnected || document.hidden || forcedColors.matches) {
+        reset();
         return;
       }
-
-      const nextLitCards = new Set<HTMLElement>();
       const cards = document.querySelectorAll<HTMLElement>(".hm-card:not([inert] *, [hidden] *)");
+      const lit = new Set<HTMLElement>();
+      // Read every rectangle before drawing or moving any light.
+      const measurements = Array.from(cards, card => ({ card, rect: card.getBoundingClientRect() }));
+      for (const { card, rect } of measurements) {
+        if (card !== sourceCard && card.contains(sourceCard)) continue;
+        if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > window.innerHeight) continue;
 
-      // Read every rectangle before updating styles to avoid repeated layout
-      // work as the pointer crosses multiple translucent surfaces.
-      const measurements = Array.from(cards, (card) => ({ card, rect: card.getBoundingClientRect() }));
-      measurements.forEach(({ card, rect }) => {
-        // Nested interactive cards own the light; their containing surface
-        // stays neutral so a hover never resembles a selected page section.
-        if (card !== sourceCard && card.contains(sourceCard)) return;
-
-        if (rect.width === 0 || rect.height === 0 || rect.bottom < 0 || rect.top > window.innerHeight) return;
-
-        const nearestX = Math.max(rect.left, Math.min(pointerX, rect.right));
-        const nearestY = Math.max(rect.top, Math.min(pointerY, rect.bottom));
-        const distance = Math.hypot(pointerX - nearestX, pointerY - nearestY);
-        const isSource = card === sourceCard;
-        if (!isSource && distance > REFLECTION_RADIUS) return;
-
-        const falloff = Math.max(0, 1 - distance / REFLECTION_RADIUS);
-        const strength = isSource ? 1 : 0.46 * falloff * falloff;
-
-        cancelFade(card);
-        card.classList.add("is-glow-lit");
-        card.classList.toggle("is-glow-source", isSource);
-        card.style.setProperty("--hm-card-light-x", `${pointerX - rect.left}px`);
-        card.style.setProperty("--hm-card-light-y", `${pointerY - rect.top}px`);
-        card.style.setProperty("--hm-card-light-strength", strength.toFixed(3));
-        nextLitCards.add(card);
-      });
-
-      litCards.forEach((card) => {
-        if (!nextLitCards.has(card)) fadeCardLight(card);
-      });
-      litCards = nextLitCards;
+        const dx = Math.max(rect.left - pointerX, 0, pointerX - rect.right);
+        const dy = Math.max(rect.top - pointerY, 0, pointerY - rect.bottom);
+        const distance = Math.hypot(dx, dy);
+        if (distance >= cardLightRadius) continue;
+        const strength = card === sourceCard ? 1 : .46 * (1 - distance / cardLightRadius) ** 2;
+        let light = lights.get(card);
+        if (!light) {
+          light = createCardLight(card, shared);
+          if (!light) continue;
+          lights.set(card, light);
+        }
+        if (light.fadeTimer !== undefined) {
+          window.clearTimeout(light.fadeTimer);
+          light.fadeTimer = undefined;
+        }
+        light.draw(pointerX - rect.left, pointerY - rect.top, rect.width, rect.height, strength);
+        lit.add(card);
+      }
+      lights.forEach((light, card) => { if (!lit.has(card)) fade(light, card); });
     };
 
     const schedule = () => {
@@ -106,42 +87,38 @@ export function useCardGlowField() {
     };
 
     const onPointerMove = (event: PointerEvent) => {
-      if (document.documentElement.dataset.glow === "false" || forcedColors.matches) {
-        if (sourceCard || litCards.size) clear();
-        return;
-      }
       if (event.pointerType && event.pointerType !== "mouse" && event.pointerType !== "pen") return;
       pointerX = event.clientX;
       pointerY = event.clientY;
       sourceCard = (event.target as Element | null)?.closest<HTMLElement>(".hm-card") ?? null;
       if (sourceCard) schedule();
-      else clear();
+      else if (frame || lights.size) clear();
     };
 
-    const onScrollOrResize = () => {
+    const onScroll = () => {
       if (!sourceCard) return;
       sourceCard = document.elementFromPoint(pointerX, pointerY)?.closest<HTMLElement>(".hm-card") ?? null;
       if (sourceCard) schedule();
       else clear();
     };
 
+    forcedColors.addEventListener?.("change", reset);
     document.addEventListener("pointermove", onPointerMove, { passive: true });
     document.addEventListener("pointerleave", clear);
-    window.addEventListener("blur", clear);
-    window.addEventListener("resize", onScrollOrResize, { passive: true });
-    window.addEventListener("scroll", onScrollOrResize, { capture: true, passive: true });
+    document.addEventListener("visibilitychange", reset);
+    window.addEventListener("blur", reset);
+    window.addEventListener("resize", reset);
+    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
 
     return () => {
+      forcedColors.removeEventListener?.("change", reset);
       document.removeEventListener("pointermove", onPointerMove);
       document.removeEventListener("pointerleave", clear);
-      window.removeEventListener("blur", clear);
-      window.removeEventListener("resize", onScrollOrResize);
-      window.removeEventListener("scroll", onScrollOrResize, true);
-      if (frame) cancelAnimationFrame(frame);
-      const cardsToReset = new Set<HTMLElement>([...litCards, ...fadeTimers.keys()]);
-      fadeTimers.forEach((timer) => window.clearTimeout(timer));
-      fadeTimers.clear();
-      cardsToReset.forEach(clearCardLight);
+      document.removeEventListener("visibilitychange", reset);
+      window.removeEventListener("blur", reset);
+      window.removeEventListener("resize", reset);
+      window.removeEventListener("scroll", onScroll, true);
+      reset();
     };
-  }, [motion]);
+  }, [motion, settings.cardGlow, settings.radius, accent, resolvedMode, page]);
 }

@@ -5,9 +5,10 @@ import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
 import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
 import { useEngineState, type EnginePhase, type HomeAdapter } from "../state/useEngineState";
+import { useRateSource } from "../state/useRateSource";
 import { useCloseBehaviorNotice } from "../state/useCloseBehaviorNotice";
 import { EngineHero } from "../components/home/EngineHero";
-import { nicHistory, type RateSource } from "../components/home/timeline";
+import { nicHistory } from "../components/home/timeline";
 import { SessionOptions } from "../components/home/SessionOptions";
 import { RuntimeStatusBar } from "../components/home/RuntimeStatusBar";
 import { usePageActive } from "../components/shell/PageActivity";
@@ -76,17 +77,25 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
 }) {
   const en = useI18n().locale === "en";
   const text = (zh: string, english: string) => en ? english : zh;
-  // Only the home presentation switches sources. Connections, the tray and
-  // session accounting continue to describe traffic handled by the Core.
-  const [source, setSource] = useState<RateSource>("aggregate");
+  const { notify } = useAppNotifications();
+  const [selectedSource, selectSource] = useRateSource(engine.mode, engine.rateSource, error => {
+    notify({
+      title: text("无法保存速率来源", "Could not save speed source"),
+      message: error instanceof Error ? error.message : String(error),
+      intent: "error", dedupeKey: "home:rate-source",
+    });
+  });
   const [retrying, setRetrying] = useState(false);
-  const showNIC = source === "nic" && (engine.phase === "running" || engine.phase === "degraded");
-  const history = useMemo(() => showNIC ? nicHistory(engine.history) : engine.history, [showNIC, engine.history]);
+  const live = engine.phase === "running" || engine.phase === "degraded";
+  const source = live ? selectedSource : "aggregate";
   // The selection can change before the Agent publishes the next sample.
-  const nicTotal = showNIC && engine.nic?.total && Object.keys(engine.nic.links).length === engine.selected.length &&
+  const nicTotal = source === "nic" && engine.nic?.total && Object.keys(engine.nic.links).length === engine.selected.length &&
     engine.selected.every(link => engine.nic?.links[link.id]) ? engine.nic.total : undefined;
-  const download = showNIC ? nicTotal?.download_bps : engine.totalDownload;
-  const upload = showNIC ? nicTotal?.upload_bps : engine.totalUpload;
+  const core = { download_bps: engine.totalDownload, upload_bps: engine.totalUpload };
+  const showNIC = source !== "aggregate";
+  const history = useMemo(() => source === "aggregate" ? engine.history : nicHistory(engine.history, source),
+    [source, engine.history]);
+  const rates = source === "tun" ? engine.tun : source === "nic" ? nicTotal : core;
   const options = {
     mode: engine.mode, phase: engine.phase, weighted: engine.weighted, selectedStrategy: engine.strategy,
     transitioning: engine.transitioning || engine.changingEgress || engine.cleanupPending,
@@ -102,9 +111,10 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
         cleanupPending={engine.cleanupPending}
         links={engine.selected}
         rateSource={source}
-        onRateSourceChange={setSource}
-        download={download === undefined ? undefined : download / (1024 * 1024)}
-        upload={upload === undefined ? undefined : upload / (1024 * 1024)}
+        tunMode={engine.mode === "tun"}
+        onRateSourceChange={selectSource}
+        download={rates && rates.download_bps / (1024 * 1024)}
+        upload={rates && rates.upload_bps / (1024 * 1024)}
         startedAt={engine.startedAt}
         history={history}
         transitioning={engine.transitioning || engine.changingEgress}

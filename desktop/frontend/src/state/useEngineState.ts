@@ -6,6 +6,7 @@ import { currentDiagnostic, useDiagnosticIndex } from "./diagnosticEvidence";
 import {
   appServices,
   type AdapterView,
+  type AgentView,
   type DiagnosticResult,
   type EngineSnapshot,
   type TrafficPoint,
@@ -19,6 +20,7 @@ import { adapterListKey, lastLinkNotice, type HealthUpdate } from "./adapterRunt
 import { PROXY_PREFERENCES_EVENT } from "./systemProxyTakeover";
 import type { ProxySettings } from "../platform/contracts";
 import { ADAPTER_VISIBILITY_EVENT, selectVisibleAdapters, visibleHomeAdapters } from "./adapterVisibility";
+import { emptyHistory, readHistory, sameIdleSnapshot } from "./telemetry";
 
 export type EnginePhase = "stopped" | "waiting_network" | "starting" | "running" | "degraded" | "stopping" | "failed";
 export type EngineMode = "proxy" | "tun";
@@ -195,7 +197,7 @@ export function useEngineState(
   const [strategy, setStrategyState] = useState("round-robin");
   const strategyRef = useRef(strategy);
   const [phase, setPhase] = useState<EnginePhase>("stopped");
-  const [snapshot, setSnapshot] = useState<EngineSnapshot>(emptySnapshot());
+  const [snapshot, setSnapshot] = useState<EngineSnapshot>(() => emptySnapshot());
   const [telemetryError, setTelemetryError] = useState("");
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
   const [loading, setLoading] = useState(true);
@@ -208,8 +210,8 @@ export function useEngineState(
   const [ports, setPorts] = useState({ socks: 10800, http: 10801 });
   const [systemProxyTakeover, setSystemProxyTakeover] = useState(true);
   const [hideVirtualAdapters, setHideVirtualAdapters] = useState(true);
-  const [history, setHistory] = useState<TrafficPoint[]>([]);
-  const sequence = useRef(0);
+  const [history, setHistory] = useState<TrafficPoint[]>(emptyHistory);
+  const lastView = useRef<AgentView | undefined>(undefined);
   const [diagnostics, setDiagnostics] = useState<DiagnosticResult[]>([]);
   const mounted = useRef(true);
   const modeRef = useRef<EngineMode>(mode);
@@ -265,7 +267,7 @@ export function useEngineState(
     next: EngineSnapshot,
     acceptDuringOperation = false,
     requestEpoch = snapshotEpoch.current,
-    samples: TrafficPoint[] = [],
+    samples: TrafficPoint[] = emptyHistory,
   ) => {
     if (
       !mounted.current ||
@@ -275,7 +277,7 @@ export function useEngineState(
     const nextPhase = (Object.prototype.hasOwnProperty.call(phaseText, next.phase)
       ? next.phase
       : "failed") as EnginePhase;
-    setSnapshot(next);
+    setSnapshot(previous => sameIdleSnapshot(previous, next) ? previous : next);
     setTelemetryError(next.stale ? next.reason || "Agent sample is stale" : "");
     setPhase(nextPhase);
     // A failed idle sample can be older than an acknowledged settings save.
@@ -305,15 +307,19 @@ export function useEngineState(
     const requestEpoch = snapshotEpoch.current;
     const requestID = ++telemetryRequest.current;
     try {
-      const request = wait && sequence.current ? appServices.engine.wait(sequence.current) : appServices.engine.view();
+      const base = wait ? lastView.current : undefined;
+      const request = base?.sequence
+        ? appServices.engine.wait(base.sequence, base.history_keep === undefined ? undefined : base.agent_id)
+        : appServices.engine.view();
       const view = await withServiceTimeout(request, 8_000, "读取聚合遥测 / Loading engine telemetry");
       if (requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && mounted.current &&
           !operationActive.current && !adapterSaveQueue.isPending()) {
+        const samples = readHistory(view, base);
         const reattached = missedFirstView.current || (view.agent_id && agentID.current && agentID.current !== view.agent_id);
         missedFirstView.current = false;
         agentID.current = view.agent_id;
-        sequence.current = view.sequence;
-        applySnapshot(view.snapshot, false, requestEpoch, view.history);
+        lastView.current = { ...view, history: samples };
+        applySnapshot(view.snapshot, false, requestEpoch, samples);
         if (reattached) {
           // Refresh saved ports, inventory and subscribed pages once. Pending
           // routing drafts keep their existing conflict handling.
@@ -325,7 +331,7 @@ export function useEngineState(
     } catch (error) {
       if (mounted.current && requestID === telemetryRequest.current && requestEpoch === snapshotEpoch.current && !operationActive.current) {
         if (!agentID.current) missedFirstView.current = true;
-        sequence.current = 0;
+        lastView.current = undefined;
         setTelemetryError(error instanceof Error ? error.message : String(error));
       }
     }
@@ -347,7 +353,10 @@ export function useEngineState(
         at: new Date(Date.now() - (throughputFixture.length - 1 - i) * 1000).toISOString(),
         download_bps: rate * unit, upload_bps: (i === throughputFixture.length - 1 ? 4.6 : (6 + 3 * Math.sin(i / 1.45) + (i > 26 && i < 40 ? 12 * Math.sin((i - 26) / 14 * Math.PI) : 0))) * unit,
         links: { Ethernet: rate * unit * (0.66 + Math.sin(i / 2) * .07), WLAN: rate * unit * (0.34 - Math.sin(i / 2) * .07) },
-      })).map((point, i) => ({ ...point, nic: previewNIC(point.links, point.upload_bps, i) })) : [];
+      })).map((point, i) => ({
+        ...point, nic: previewNIC(point.links, point.upload_bps, i),
+        tun: { download_bps: point.download_bps, upload_bps: point.upload_bps },
+      })) : [];
       const latest = history[history.length - 1];
       applySnapshot({
         ...emptySnapshot(new URLSearchParams(location.search).get("modeType") === "proxy" ? "proxy" : "tun"),
@@ -358,6 +367,7 @@ export function useEngineState(
         download_bps: latest?.download_bps ?? 0,
         upload_bps: latest?.upload_bps ?? 0,
         nic: latest?.nic,
+        tun: latest?.tun,
         connections: traffic ? 36 : 0,
         session_bytes: traffic ? 18.6 * 1024 ** 3 : 0,
         adapters: traffic ? Object.entries(latest.links).map(([id, rate], index) => ({
@@ -445,7 +455,7 @@ export function useEngineState(
       )) {
         await refreshTelemetry(true);
         // state.wait blocks at the Agent. Back off locally only while disconnected.
-        if (sequence.current) nextPoll = 48;
+        if (lastView.current?.sequence) nextPoll = 48;
       }
     }, () => nextPoll);
     const stopAdapterPoll = startSerialPoll(async () => {
@@ -725,7 +735,7 @@ export function useEngineState(
       );
       if (!current()) return;
       applySnapshot(next, true, operationEpoch);
-      sequence.current = 0;
+      lastView.current = undefined;
       operationActive.current = null;
       void load(false);
     } catch (error) {
@@ -748,21 +758,18 @@ export function useEngineState(
       if (operationActive.current === ticket) operationActive.current = null;
       if (operationFailed && mounted.current && !preview && operationEpoch === snapshotEpoch.current) {
         ++snapshotEpoch.current;
-        sequence.current = 0;
+        lastView.current = undefined;
         await refreshTelemetry();
       }
     }
   }, [adapters, applySnapshot, cleanupPending, load, mode, onError, onTunPreflight, phase, preview, refreshTelemetry]);
 
   const selected = useMemo(() => adapters.filter((adapter) => adapter.selected), [adapters]);
-  const runtimeByID = useMemo(
-    () => new Map((snapshot.adapters ?? []).map((adapter) => [adapter.id, adapter])),
-    [snapshot.adapters],
-  );
   const diagnosticByID = useDiagnosticIndex(diagnostics);
-  const homeAdapters: HomeAdapter[] = useMemo(
+  // Keep configuration and diagnostic results stable across traffic samples.
+  // Links absent from the running session can reuse the complete idle row.
+  const idleAdapters = useMemo<HomeAdapter[]>(
     () => adapters.map((adapter, index) => {
-      const runtime = runtimeByID.get(adapter.id);
       const metricFixture = isBrowserPreview() && new URLSearchParams(window.location.search).get("metrics") === "demo";
       const diagnostic = metricFixture ? {
         status: "available", received: 4, sent: 4,
@@ -771,21 +778,33 @@ export function useEngineState(
       } : currentDiagnostic(adapter, diagnosticByID.get(adapter.id));
       return {
         ...adapter,
-        downloadBPS: runtime?.download_bps ?? 0,
-        uploadBPS: runtime?.upload_bps ?? 0,
-        connections: runtime?.connections ?? 0,
-        bytesDown: runtime?.bytes_down ?? 0,
-        bytesUp: runtime?.bytes_up ?? 0,
-        health: healthValue(runtime?.health_state),
-        ipv4Health: runtime?.ipv4_health?.state,
-        ipv6Health: runtime?.ipv6_health?.state,
+        downloadBPS: 0, uploadBPS: 0, connections: 0, bytesDown: 0, bytesUp: 0, health: "idle",
         latencyMS: diagnostic && diagnostic.received > 0 ? diagnostic.avg_latency_ms : undefined,
         jitterMS: diagnostic && diagnostic.received > 1 ? diagnostic.jitter_ms : undefined,
         lossRate: diagnostic && diagnostic.sent > 0 && diagnostic.loss_rate >= 0 ? diagnostic.loss_rate : undefined,
       };
     }),
-    [adapters, diagnosticByID, runtimeByID],
+    [adapters, diagnosticByID],
   );
+  const homeAdapters = useMemo(() => {
+    if (!snapshot.adapters?.length) return idleAdapters;
+    const runtimeByID = new Map(snapshot.adapters.map(link => [link.id, link]));
+    return idleAdapters.map(adapter => {
+      const runtime = runtimeByID.get(adapter.id);
+      if (!runtime) return adapter;
+      return {
+        ...adapter,
+        downloadBPS: runtime.download_bps ?? 0,
+        uploadBPS: runtime.upload_bps ?? 0,
+        connections: runtime.connections ?? 0,
+        bytesDown: runtime.bytes_down ?? 0,
+        bytesUp: runtime.bytes_up ?? 0,
+        health: healthValue(runtime.health_state),
+        ipv4Health: runtime.ipv4_health?.state,
+        ipv6Health: runtime.ipv6_health?.state,
+      };
+    });
+  }, [idleAdapters, snapshot.adapters]);
   const totalWeight = selected.reduce((sum, adapter) => sum + adapter.weight, 0);
   const activeProxy = (phase === "running" || phase === "degraded") && snapshot.mode === "proxy"
     ? snapshot.active_proxy : undefined;
@@ -805,6 +824,8 @@ export function useEngineState(
     ports: activeProxy ? { http: activeProxy.http_port, socks: activeProxy.socks_port } : ports,
     systemProxyTakeover: activeProxy?.system_proxy_takeover ?? systemProxyTakeover,
     nic: snapshot.nic,
+    tun: snapshot.tun,
+    rateSource: snapshot.rate_source,
     history,
     totalDownload: snapshot.download_bps,
     telemetryError, refreshTelemetry,

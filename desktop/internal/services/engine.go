@@ -324,12 +324,24 @@ func shouldRecordPerformance(
 	last time.Time,
 	downloadBPS float64,
 	uploadBPS float64,
+	alternatives ...*observe.Rate,
 ) bool {
 	const minimumThroughput = 10 * 1024 * 1024
-	if downloadBPS+uploadBPS < minimumThroughput {
+	if downloadBPS+uploadBPS >= minimumThroughput {
+		return last.IsZero() || now.Sub(last) >= 5*time.Second
+	}
+	// A quiet Core used to suppress the very samples needed to diagnose
+	// a direct download. Keep these comparisons infrequent on busy LANs.
+	if !last.IsZero() && now.Sub(last) < 30*time.Second {
 		return false
 	}
-	return last.IsZero() || now.Sub(last) >= 5*time.Second
+	for _, rate := range alternatives {
+		if rate != nil && ((downloadBPS < 8*1024 && rate.Download >= 64*1024) ||
+			(uploadBPS < 8*1024 && rate.Upload >= 64*1024)) {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *EngineService) recordStartStage(stage string, fields map[string]any) {

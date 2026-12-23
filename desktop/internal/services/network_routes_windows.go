@@ -38,7 +38,7 @@ func newNetworkRouteReader(reportMetadataErrors bool) *networkRouteReader {
 		metadata: map[uint32]windows.MibIfRow2{}, metadataErrors: map[uint32]error{},
 		reportMetadataErrors: reportMetadataErrors,
 		getTable:             windows.GetIpForwardTable2, freeTable: windows.FreeMibTable,
-		getInterface: windows.GetIpInterfaceEntry, getAdapter: windows.GetIfEntry2Ex,
+		getInterface: windows.GetIpInterfaceEntry, getAdapter: readInterfaceRow,
 	}
 }
 

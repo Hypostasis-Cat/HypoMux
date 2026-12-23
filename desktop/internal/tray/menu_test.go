@@ -74,16 +74,28 @@ func TestTrayCannotReverseStaleIntent(t *testing.T) {
 func TestTrayFitsMonitorWorkArea(t *testing.T) {
 	for _, work := range []box{{0, 0, 1920, 1032}, {-1920, -900, 0, 128}, {48, -1600, 2560, 0}, {0, 72, 800, 600}} {
 		for _, dpi := range []int{96, 120, 144, 168, 192, 216, 384} {
-			for _, s := range []Status{{Phase: "running"}, {Phase: "degraded", English: true}, {Phase: "repair"}, {Phase: "stopped", English: true}} {
+			for _, s := range []Status{{Phase: "running", Mode: "tun"}, {Phase: "degraded", Mode: "proxy", English: true}, {Phase: "repair"}, {Phase: "stopped", English: true}} {
 				for _, density := range []string{"standard", "compact", "comfortable"} {
 					l := layout(s, appearance{Density: density}, dpi, work)
 					if l.scale < .85 || l.rows[primary].h() < 38 || (l.rows[openApp].h() == 0) != (s.Phase == "repair") || l.rows[quitApp].bottom > l.height {
 						t.Fatal(s, l)
 					}
 					open, quit := l.bounds(openApp), l.bounds(quitApp)
-					if l.bounds(heading).bottom != l.bounds(primary).top || l.bounds(primary).bottom >= quit.top ||
+					if l.bounds(primary).bottom >= quit.top ||
 						quit.right != l.bounds(primary).right || quit.bottom >= l.px(l.height) {
 						t.Fatalf("action boundary mismatch at %d DPI: %+v", dpi, l)
+					}
+					first, middle, last := l.bounds(sourceAggregate), l.bounds(sourceTUN), l.bounds(sourceNIC)
+					if s.live() {
+						if first.top != l.bounds(heading).bottom || first.bottom >= l.bounds(primary).top ||
+							first.left != l.bounds(primary).left || last.right != l.bounds(primary).right ||
+							first.top != last.top || first.bottom != last.bottom || first.right >= last.left ||
+							(middle.h() > 0) != (s.Mode == "tun") || (middle.h() > 0 &&
+							(middle.left <= first.right || middle.right >= last.left || middle.top != first.top || middle.bottom != first.bottom)) {
+							t.Fatalf("source buttons overlap or drift at %d DPI: %+v", dpi, l)
+						}
+					} else if first.h()+middle.h()+last.h() != 0 || l.bounds(heading).bottom != l.bounds(primary).top {
+						t.Fatalf("inactive menu reserved space for the picker: %+v", l)
 					}
 					if s.enabled(openApp) && (open.top != quit.top || open.bottom != quit.bottom ||
 						open.right >= quit.left || open.left != l.bounds(primary).left || math.Abs(float64(open.w()-quit.w())) > 1) {

@@ -55,7 +55,9 @@ export const appServices = {
     setSteamCDNEnabled: (enabled: boolean) => invoke<T.CompleteAppSettings>("steam.enable", enabled),
     snapshot: () => invoke<T.EngineSnapshot>("state.get"),
     view: () => invoke<T.AgentView>("state.view"),
-    wait: (sequence: number) => invoke<T.AgentView>("state.wait", sequence),
+    wait: (sequence: number, previousAgentID?: string) => previousAgentID
+      ? invoke<T.AgentView>("state.wait", sequence, previousAgentID)
+      : invoke<T.AgentView>("state.wait", sequence),
     connections: () => invoke<T.ConnectionListSnapshot>("connections.list"),
     start: (mode: string, confirmationID?: string) => confirmationID
       ? invoke<T.EngineSnapshot>("network.start", mode, confirmationID)
@@ -110,7 +112,7 @@ export const appServices = {
   },
   settings: {
     get: () => invoke<T.CompleteAppSettings>("config.get"),
-    update: (settings: T.CompleteAppSettings, fields: string[]) =>
+    update: (settings: Partial<T.CompleteAppSettings>, fields: string[]) =>
       invoke<T.CompleteAppSettings>("config.patch", Object.fromEntries(
         fields.map(field => [field, settings[field as keyof T.CompleteAppSettings]]),
       ), fields),

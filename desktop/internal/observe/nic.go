@@ -6,6 +6,8 @@ import "time"
 // LUID means the selected interface could not be read in this sample.
 type NICCounters struct {
 	LUID, Received, Sent uint64
+	// A change in counter family needs a new baseline, even on the same device.
+	SplitReceived, SplitSent bool
 }
 
 type nicReading struct {
@@ -18,6 +20,7 @@ func (prev nicReading) next(at time.Time, c NICCounters) nicReading {
 	next := nicReading{NICCounters: c, at: at}
 	elapsed := at.Sub(prev.at)
 	if c.LUID == 0 || prev.LUID != c.LUID || elapsed >= 30*time.Second ||
+		c.SplitReceived != prev.SplitReceived || c.SplitSent != prev.SplitSent ||
 		c.Received < prev.Received || c.Sent < prev.Sent {
 		return next
 	}

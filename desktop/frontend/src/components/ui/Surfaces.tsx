@@ -1,6 +1,10 @@
 import { AlertDialog, Card, Modal } from "@heroui/react";
 import type { ComponentProps, HTMLAttributes } from "react";
 
+export function CardLight() {
+  return <span className="hm-card-light" aria-hidden="true" />;
+}
+
 // Preserve the section or article landmark while HeroUI owns the card and its field context.
 type PanelProps = HTMLAttributes<HTMLElement> & { as?: "section" | "article" | "aside" };
 export function Panel({ as: Element = "section", className = "", children, ...props }: PanelProps) {
@@ -8,6 +12,7 @@ export function Panel({ as: Element = "section", className = "", children, ...pr
     <Card className={("hm-card " + className).trim()}
       render={cardProps => <Element {...cardProps} {...props} />}>
       {children}
+      <CardLight />
     </Card>
   );
 }

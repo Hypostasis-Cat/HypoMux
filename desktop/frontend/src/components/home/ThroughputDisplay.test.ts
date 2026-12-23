@@ -6,6 +6,18 @@ const point = (secs: number, down = 5, up = 1) => ({
 });
 
 describe("traffic history", () => {
+  it("leaves a gap in TUN history on disconnect and never uses an adapter or Core total to fill it", () => {
+    const rate = { download_bps: 8192, upload_bps: 10 };
+    const history = [1, 2, 3].map(i => ({
+      ...point(i), tun: i === 2 ? undefined : rate, nic: { total: rate, links: { wifi: rate } },
+    }));
+    const projected = nicHistory(history, "tun");
+    expect(timeline(projected, 15).groups.map(g => g.length)).toEqual([1, 1]);
+    expect(projected[1].download_bps).toBeNaN();
+    expect(projected[1].links.wifi).toBe(8192);
+    expect(history[1].download_bps).toBe(5);
+  });
+
   it("leaves a gap for an incomplete NIC sample and preserves the other link's history", () => {
     const rate = { download_bps: 537, upload_bps: 72 };
     const history = [1, 2, 3].map(i => ({

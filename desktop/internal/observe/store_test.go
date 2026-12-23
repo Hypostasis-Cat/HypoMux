@@ -2,12 +2,105 @@ package observe
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 )
+
+func TestHistoryAfterPreservesExactlyTheSharedWindow(t *testing.T) {
+	stamp := time.Unix(1700000000, 0)
+	s := New(EngineSnapshot{Phase: "stopped"})
+	point := EngineSnapshot{Phase: "running", StartedAt: stamp}
+	publish := func() {
+		point.SampledAt = stamp.Add(time.Duration(point.SessionBytes+1) * time.Second)
+		point.SessionBytes++
+		point.DownloadBPS = float64(point.SessionBytes)
+		s.Publish(point)
+	}
+	for range HistorySize {
+		publish()
+	}
+	before := s.Read()
+	s.Refresh()
+	s.UpdateScheduling("proxy", "weighted", true)
+	unchanged := s.Read().HistoryAfter(before.Sequence)
+	if unchanged.HistoryKeep != HistorySize || len(unchanged.History) != 0 {
+		t.Fatal("metadata-only updates should reuse the entire window")
+	}
+	publish()
+	publish()
+	after := s.Read()
+	got := after.HistoryAfter(before.Sequence)
+	if got.HistoryKeep != HistorySize-2 || len(got.History) != 2 ||
+		got.History[0].Download != HistorySize+1 || got.History[1].Download != HistorySize+2 {
+		t.Fatal("missed or repeated samples", got)
+	}
+	if len(after.History) != HistorySize || before.History[0].Download != 1 || after.History[0].Download != 3 {
+		t.Fatal("a reader changed the shared history")
+	}
+	for range HistorySize {
+		publish()
+	}
+	for _, seq := range []uint64{0, before.Sequence, s.Read().Sequence + 1} {
+		full := s.Read().HistoryAfter(seq)
+		if full.HistoryKeep != 0 || len(full.History) != HistorySize {
+			t.Fatalf("expected a full window for cursor %d", seq)
+		}
+	}
+	// Even identical timestamps must not splice together two counter epochs.
+	before = s.Read()
+	point.SessionBytes = 0
+	publish()
+	reset := s.Read().HistoryAfter(before.Sequence)
+	if reset.HistoryKeep != 0 || len(reset.History) != 1 || reset.History[0].Download != 1 {
+		t.Fatal("reused samples after counter rollback", reset)
+	}
+	s.Publish(EngineSnapshot{Phase: "stopped"})
+	if stopped := s.Read().HistoryAfter(reset.Sequence); stopped.HistoryKeep != 0 || len(stopped.History) != 0 {
+		t.Fatal("stop must clear client history", stopped)
+	}
+}
+
+func BenchmarkViewEncoding(b *testing.B) {
+	start := time.Unix(1700000000, 0).UTC()
+	s := New(EngineSnapshot{})
+	for i := range HistorySize + 1 {
+		s.Publish(EngineSnapshot{
+			Phase: "running", Mode: "proxy", StartedAt: start, SampledAt: start.Add(time.Duration(i) * time.Second),
+			DownloadBPS: 3100000, UploadBPS: 41000, SessionBytes: int64(i) * 3141000,
+			Adapters: []AdapterRuntime{{ID: "Ethernet", DownloadBPS: 2100000}, {ID: "WLAN", DownloadBPS: 1000000}},
+			NIC: &NICRates{Total: &Rate{3200000, 42000}, Links: map[string]Rate{
+				"Ethernet": {2150000, 32000}, "WLAN": {1050000, 10000},
+			}},
+		})
+	}
+	v := s.Read()
+	for _, full := range []bool{true, false} {
+		name := "Incremental"
+		if full {
+			name = "Full"
+		}
+		b.Run(name, func(b *testing.B) {
+			var size int
+			b.ReportAllocs()
+			for b.Loop() {
+				view := v
+				if !full {
+					view = v.HistoryAfter(v.Sequence - 1)
+				}
+				buf, err := json.Marshal(view)
+				if err != nil {
+					b.Fatal(err)
+				}
+				size = len(buf)
+			}
+			b.ReportMetric(float64(size), "wire-B/op")
+		})
+	}
+}
 
 func TestSamplerTracksDemandWithoutMultiplyingReaders(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {

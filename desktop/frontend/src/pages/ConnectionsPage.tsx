@@ -5,7 +5,7 @@ import { IconAction } from "../components/ui/IconAction";
 import { Notice } from "../components/ui/Notice";
 import { Choice } from "../components/ui/Choice";
 import { AppWindow, ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Cloud, Ellipsis, Gamepad2, Globe, ListFilter, ListTree, MessagesSquare, Plug, Plus, RefreshCw, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { VirtualRows, type VirtualRow } from "../components/VirtualRows";
 import { EgressIcon } from "../components/EgressIcon";
 import { useListShortcuts } from "../components/shell/useListShortcuts";
@@ -13,6 +13,7 @@ import { usePageActive } from "../components/shell/PageActivity";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { useI18n } from "../i18n/i18n";
+import { createClockFormatter } from "../i18n/clock";
 import {
   appServices,
   type ConnectionListSnapshot,
@@ -24,8 +25,9 @@ import {
 } from "../platform/services";
 import { startSerialPoll } from "../platform/serialPoll";
 import { isDesktopRuntime } from "../platform/runtime";
-import type { HomeAdapter } from "../state/useEngineState";
+import type { createAdapterRuntime } from "../state/adapterRuntime";
 import { groupConnectionsByAdapter, groupConnectionsByProcess } from "./connectionGroups";
+import { ConnectionDuration, createDurationClock } from "./ConnectionDuration";
 import {
   selectConnections,
   type ConnectionOutboundFilter,
@@ -99,39 +101,6 @@ const formatBytes = (value: number) => {
   return `${Math.max(0, value)} B`;
 };
 
-const formatDuration = (startedAt: string, now: number) => {
-  const started = new Date(startedAt).getTime();
-  if (!Number.isFinite(started)) return "—";
-  const seconds = Math.max(0, Math.floor((now - started) / 1000));
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const remaining = seconds % 60;
-  return hours > 0
-    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(remaining).padStart(2, "0")}`
-    : `${minutes}:${String(remaining).padStart(2, "0")}`;
-};
-
-// Only this small cell ticks; scrolling and telemetry do not rebuild the page each second.
-function ConnectionDuration({ startedAt }: { startedAt: string }) {
-  const active = usePageActive();
-  const ref = useRef<HTMLElement>(null);
-  const visible = useRef(true);
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    if (!active) return;
-    const tick = () => { if (visible.current && !document.hidden) setNow(Date.now()); };
-    tick();
-    const observer = typeof IntersectionObserver === "undefined" ? null : new IntersectionObserver(entries => {
-      visible.current = entries.some(entry => entry.isIntersecting);
-      tick();
-    });
-    if (ref.current) observer?.observe(ref.current);
-    const timer = window.setInterval(tick, 1000);
-    return () => { window.clearInterval(timer); observer?.disconnect(); };
-  }, [active]);
-  return <strong ref={ref}>{formatDuration(startedAt, now)}</strong>;
-}
-
 // Render bundled symbols without requesting any executable or file-system resource.
 function ProcessMark({ name }: { name?: string }) {
   const stem = name?.trim().replace(/\.exe$/i, "").toLowerCase() ?? "";
@@ -143,19 +112,24 @@ function ProcessMark({ name }: { name?: string }) {
   return <span className="connection-process-icon" aria-hidden="true"><Icon size={18} /></span>;
 }
 
+const pauseSubscription = () => () => {};
+const noAdapters = () => undefined;
+
 export function ConnectionsPage({
   onShowHome,
   initialAdapter = "",
   adapterRevision = 0,
-  adapterRuntime = [],
+  adapterRuntime,
 }: {
   onShowHome?: () => void;
   initialAdapter?: string;
   adapterRevision?: number;
-  adapterRuntime?: readonly HomeAdapter[];
+  adapterRuntime?: Pick<ReturnType<typeof createAdapterRuntime>, "subscribe" | "getSnapshot">;
 }) {
   const pageActive = usePageActive();
+  const durationClock = useMemo(createDurationClock, []);
   const { locale } = useI18n();
+  const formatClock = useMemo(() => createClockFormatter(locale), [locale]);
   const text = useCallback((zh: string, en: string) => locale === "en" ? en : zh, [locale]);
   const [snapshot, setSnapshot] = useState<ConnectionListSnapshot>(emptySnapshot);
   const [hasSnapshot, setHasSnapshot] = useState(false);
@@ -266,13 +240,14 @@ export function ConnectionsPage({
     [adapterFilter, outboundFilter, query, snapshot.connections, sort],
   );
 
-  const totals = useMemo(() => snapshot.connections.reduce(
-    (current, connection) => ({
-      up: current.up + connection.bytes_up,
-      down: current.down + connection.bytes_down,
-    }),
-    { up: 0, down: 0 },
-  ), [snapshot.connections]);
+  const totals = useMemo(() => {
+    let up = 0, down = 0;
+    for (const connection of snapshot.connections) {
+      up += connection.bytes_up;
+      down += connection.bytes_down;
+    }
+    return { up, down };
+  }, [snapshot.connections]);
 
   const hasSingleAdapterRouting = useMemo(
     () => snapshot.connections.some((connection) => connection.outbound === "adapter"),
@@ -285,9 +260,13 @@ export function ConnectionsPage({
     }
   }, [hasSingleAdapterRouting, loading, outboundFilter]);
 
+  // Only the adapter heading consumes live rates. The normal connection list
+  // has its own refresh cadence and needs no work on a Home telemetry tick.
+  const rates = pageActive && groupedByAdapter ? adapterRuntime : undefined;
+  const adapters = useSyncExternalStore(rates?.subscribe ?? pauseSubscription, rates?.getSnapshot ?? noAdapters);
   const groups = useMemo(
-    () => groupedByAdapter ? groupConnectionsByAdapter(filtered, adapterRuntime) : [],
-    [adapterRuntime, filtered, groupedByAdapter],
+    () => groupedByAdapter ? groupConnectionsByAdapter(filtered, adapters ?? []) : [],
+    [adapters, filtered, groupedByAdapter],
   );
 
   // An exact adapter filter already limits the list to one adapter. Reuse
@@ -579,8 +558,8 @@ export function ConnectionsPage({
           <span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(connection.bytes_down)}</span>
         </div>
         <div className="connection-duration">
-          <ConnectionDuration startedAt={connection.started_at} />
-          <small>{new Date(connection.started_at).toLocaleTimeString(locale === "en" ? "en-US" : "zh-CN", { hour12: false })}</small>
+          <ConnectionDuration startedAt={connection.started_at} clock={durationClock} />
+          <small>{formatClock(Date.parse(connection.started_at))}</small>
         </div>
       </article>
     );
@@ -629,7 +608,7 @@ export function ConnectionsPage({
             <small title={adapters.join(" / ")}>{adapters.join(" / ") || text("出口待建立", "Egress pending")}</small>
           </span>
           <span className="connection-traffic"><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
-          <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} /><small>{text("最长连接", "Longest")}</small></span>
+          <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} clock={durationClock} /><small>{text("最长连接", "Longest")}</small></span>
         </Button>
       </section>
     ) }, ...expanded ? connectionRows(group.connections, key, true) : []];
@@ -685,7 +664,7 @@ export function ConnectionsPage({
         <span><ArrowUp size={17} /> <strong>{hasSnapshot ? formatBytes(totals.up) : "—"}</strong> {text("上传", "uploaded")}</span>
         <span><ArrowDown size={17} /> <strong>{hasSnapshot ? formatBytes(totals.down) : "—"}</strong> {text("下载", "downloaded")}</span>
         <small>{snapshot.sampled_at
-          ? text(`采样于 ${new Date(snapshot.sampled_at).toLocaleTimeString("zh-CN", { hour12: false })}`, `Sampled ${new Date(snapshot.sampled_at).toLocaleTimeString("en-US")}`)
+          ? locale === "en" ? `Sampled ${new Date(snapshot.sampled_at).toLocaleTimeString("en-US")}` : `采样于 ${formatClock(Date.parse(snapshot.sampled_at))}`
           : text("等待 Core 遥测", "Waiting for Core telemetry")}</small>
       </footer>
 

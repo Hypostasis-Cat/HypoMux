@@ -53,7 +53,7 @@
   min-height: calc(64px * var(--hm-density-multiplier));
   padding: clamp(10px, 1.6vh, 15px) var(--inset);
 }
-.pref-list > * + *::before, .settings-resolver-card + .settings-resolver-card::before {
+.pref-list > * + :not(.hm-card-light)::before, .settings-resolver-card + .settings-resolver-card::before {
   content: "";
   position: absolute;
   top: 0;

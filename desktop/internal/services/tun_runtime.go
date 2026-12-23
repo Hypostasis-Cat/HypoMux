@@ -10,6 +10,7 @@ import (
 // later launch must not change the active session's probing policy.
 type tunRuntime struct {
 	clash                    clashAPIConfig
+	traffic                  *tunTraffic
 	endpoint                 string
 	dns                      dnsResolveResult
 	outbound                 string
@@ -20,7 +21,11 @@ type tunRuntime struct {
 	cancelProbe                context.CancelFunc
 }
 
-func (t *tunRuntime) cancelCheck() {
+func (t *tunRuntime) cancelObservers() {
+	if t.traffic != nil {
+		t.traffic.cancel()
+		t.traffic = nil
+	}
 	if t.cancelProbe != nil {
 		t.cancelProbe()
 		t.cancelProbe = nil

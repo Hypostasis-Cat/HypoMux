@@ -34,6 +34,16 @@ func (s *Store) UpdateFields(values Settings, fields []string) (Settings, error)
 			next.DefaultOutbound = values.DefaultOutbound
 		case "language":
 			next.Language = values.Language
+		case "proxy_rate_source":
+			if !validRateSource(values.ProxyRateSource, false) {
+				return Settings{}, errors.New("代理模式下的速率来源无效")
+			}
+			next.ProxyRateSource = values.ProxyRateSource
+		case "tun_rate_source":
+			if !validRateSource(values.TUNRateSource, true) {
+				return Settings{}, errors.New("TUN 模式下的速率来源无效")
+			}
+			next.TUNRateSource = values.TUNRateSource
 		case "update_channel":
 			next.UpdateChannel = values.UpdateChannel
 		case "socks_port":

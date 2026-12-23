@@ -89,14 +89,23 @@ it("uses the HeroUI surface palette for stacked notices without a second wallpap
   expect(glass).toContain("backdrop-filter: blur(var(--glass-blur))");
 });
 
-it("keeps the accent hover visible on fine pointers without forcing a strength or radius", () => {
-  const hover = rules.flatMap(rule => rule instanceof CSSMediaRule &&
-    /hover:\s*hover/.test(rule.conditionText) && /pointer:\s*fine/.test(rule.conditionText)
-    ? Array.from(rule.cssRules) : []);
-  const strength = Number(value(".hm-card:hover:not(:has(.hm-card:hover))", "--hm-card-light-strength", hover));
-  expect(strength).toBeGreaterThan(0);
-  expect(strength).toBeLessThanOrEqual(1);
+it("lets the stopped route preview settle without disabling active status updates", () => {
+  const pulse = '.control-deck[data-phase="stopped"] .route-pulse';
+  const count = Number(value(pulse, "animation-iteration-count"));
+  expect(Number.isFinite(count) && count > 0).toBe(true);
+  expect(value(pulse, "animation-fill-mode")).toBe("forwards");
+  expect(value(".route-pulse", "animation")).toContain("infinite");
+});
+
+it("clips the accent light to a non-interactive layer without filtering the whole card", () => {
   expect(value(":root", "--hm-card-glow-border")).toContain("var(--hm-accent)");
-  expect(value(".hm-card::before", "--test-background")).toContain("--hm-card-glow-border");
-  expect(value(".hm-card::after", "filter")).toContain("--hm-card-glow-far");
+  expect(value(".hm-card-light", "pointer-events")).toBe("none");
+  expect(value(".hm-card-light", "overflow")).toBe("clip");
+  expect(value(".hm-card-light", "color")).toBe("var(--hm-card-glow-border)");
+  expect(value(".hm-card-light", "opacity")).toBe("0");
+  expect(value(".hm-card-light canvas", "position")).toBe("absolute");
+  expect(css).not.toContain("--hm-card-light-x");
+  const reduced = rules.flatMap(rule => rule instanceof CSSMediaRule &&
+    /prefers-reduced-motion:\s*reduce/.test(rule.conditionText) ? Array.from(rule.cssRules) : []);
+  expect(value(".hm-card-light", "display", reduced)).toBe("none");
 });

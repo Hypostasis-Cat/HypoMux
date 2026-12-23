@@ -6,14 +6,37 @@ type itemID int
 
 const (
 	heading itemID = iota
+	sourceAggregate
+	sourceTUN
+	sourceNIC
 	primary
 	openApp
 	quitApp
 	itemCount
 )
 
+func (id itemID) isSource() bool { return id >= sourceAggregate && id <= sourceNIC }
+
+func (s Status) sourceOption(id itemID) (value, label string, selected bool) {
+	switch id {
+	case sourceAggregate:
+		return "aggregate", s.text("聚合速率", "Aggregation"), s.source == "" || s.source == "aggregate"
+	case sourceTUN:
+		return "tun", "TUN", s.source == "tun"
+	case sourceNIC:
+		return "nic", s.text("网卡实际速率", "Adapters"), s.source == "nic"
+	}
+	return "", "", false
+}
+
 func (s Status) caption(id itemID) string {
 	switch id {
+	case sourceAggregate, sourceTUN, sourceNIC:
+		_, label, selected := s.sourceOption(id)
+		if selected {
+			label += s.text(" · 已选中", " · Selected")
+		}
+		return label
 	case primary:
 		_, cmd, _, _ := s.label()
 		return cmd
@@ -32,14 +55,34 @@ func (s Status) caption(id itemID) string {
 	return label
 }
 
+func (s Status) rateHeadings() (string, string) {
+	switch s.source {
+	case "tun":
+		return s.text("TUN 下载", "TUN download"), s.text("TUN 上传", "TUN upload")
+	case "nic":
+		return s.text("网卡下载", "Adapter down"), s.text("网卡上传", "Adapter up")
+	}
+	return s.text("下载", "Download"), s.text("上传", "Upload")
+}
+
 func (s Status) rateLabel() string {
-	down, du := rate(s.Download)
-	up, uu := rate(s.Upload)
-	return s.text("下载 ", "Download ") + down + " " + du + s.text(" · 上传 ", " · Upload ") + up + " " + uu
+	format := func(bps float64) string {
+		value, unit := rate(bps)
+		if unit == "" {
+			return value
+		}
+		return value + " " + unit
+	}
+	down, up := s.rateHeadings()
+	return down + " " + format(s.Download) + " · " + up + " " + format(s.Upload)
 }
 
 func (s Status) enabled(id itemID) bool {
 	switch id {
+	case sourceAggregate, sourceNIC:
+		return s.live() && (s.Mode == "tun" || s.Mode == "proxy")
+	case sourceTUN:
+		return s.live() && s.Mode == "tun"
 	case primary:
 		return s.Phase != "stopping"
 	case openApp:
@@ -64,6 +107,11 @@ func (a Actions) invoke(shown Status, id itemID) {
 		return
 	}
 	switch id {
+	case sourceAggregate, sourceTUN, sourceNIC:
+		if a.SetRateSource != nil && shown.sameActions(a.Current()) {
+			value, _, _ := shown.sourceOption(id)
+			a.SetRateSource(shown.Mode, value)
+		}
 	case openApp:
 		a.Show()
 	case primary:
@@ -82,8 +130,8 @@ func (s Status) nextItem(current itemID, step int) itemID {
 	for {
 		current += itemID(step)
 		if current >= itemCount {
-			current = primary
-		} else if current < primary {
+			current = sourceAggregate
+		} else if current < sourceAggregate {
 			current = quitApp
 		}
 		if s.enabled(current) {
@@ -146,6 +194,19 @@ func layout(s Status, pref appearance, dpi int, work box) menuLayout {
 	}
 	l := menuLayout{width: width}
 	l.rows[heading] = box{inset, top, width - inset, head}
+	if s.enabled(sourceAggregate) {
+		const gap = 4
+		bottom := head + row - 8
+		left, right := width/2-gap/2, width/2+gap/2
+		if s.enabled(sourceTUN) {
+			const half = 30
+			left, right = width/2-half-gap, width/2+half+gap
+			l.rows[sourceTUN] = box{left + gap, head, right - gap, bottom}
+		}
+		l.rows[sourceAggregate] = box{inset, head, left, bottom}
+		l.rows[sourceNIC] = box{right, head, width - inset, bottom}
+		head = bottom + 12
+	}
 	l.rows[primary] = box{inset, head, width - inset, head + row}
 	y := head + row + 6
 	bottom := y + row - 4
