@@ -26,7 +26,9 @@
 
 [窗口框架](../../desktop/frontend/src/components/shell/AppShell.tsx)用一个 HeroUI `Surface` 包裹标题栏、侧栏和工作区。页面切换只更新内容，背景图放在窗口表面与内容之间。[玻璃样式](../../desktop/frontend/src/theme/glass.css)在现有 HeroUI 组件上按 [HeroUI 的 Glass 主题说明](https://heroui.pro/docs/react/getting-started/theming#glass)定义 `glass-light` 和 `glass-dark`。透明度只影响背景和卡片填充。高斯模糊通过 `backdrop-filter` 采样下方的壁纸。
 
-新配置默认使用白色不透明背景。支持原生材质时，Wails 创建可透明合成的 WebView2。前端等 [Windows 主机](../../desktop/internal/platform/wails/appearance_windows.go)确认材质后再露出系统背景。云母优先使用 Mica Alt。亚克力在 0 px 时使用 Desktop Acrylic，Windows x64 上的 1–96 px 使用 [Windows Composition](../../desktop/internal/platform/wails/acrylic/layer_windows_amd64.go) 模糊窗口后方的内容，并由窗口底色补足对比度。自定义模糊不可用时回退到标准亚克力。浏览器和原生请求失败时保留应用内背景。检查外观迁移时，核对旧配置中的配色与本地图片，切换风格时确认草稿、滚动位置与焦点保持不变。
+新配置默认使用白色不透明背景。支持原生材质时，Wails 创建可透明合成的 WebView2。前端等 [Windows 主机](../../desktop/internal/platform/wails/appearance_windows.go)确认材质后再露出系统背景。Windows 11 22H2 起，云母优先使用 Mica Alt。亚克力在 0 px 时使用 Desktop Acrylic，Windows x64 上的 1–96 px 使用 [Windows Composition](../../desktop/internal/platform/wails/acrylic/layer_windows_amd64.go) 模糊窗口后方的内容，并由窗口底色补足对比度。自定义模糊不可用时回退到标准亚克力。
+
+Windows 10 1803 至 Windows 11 21H2 使用透明 WebView2，避开 Wails 在旧系统上默认启用的普通模糊。仅当用户选择亚克力且系统允许透明效果时才请求 `ACCENT_ENABLE_ACRYLICBLURBEHIND`。该策略未公开保证兼容性，调用成功才返回 `fixedBlur`，切换材质时清除旧策略。浏览器和原生请求失败时保留应用内背景。检查外观迁移时，核对旧配置中的配色与本地图片，切换风格时确认草稿、滚动位置与焦点保持不变。
 
 | 场景 | 现有组件和检查项 |
 | --- | --- |

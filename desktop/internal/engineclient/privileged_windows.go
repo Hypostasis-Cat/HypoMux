@@ -93,7 +93,7 @@ func (privilegedLauncher) Launch(ctx context.Context, path string) (*coreSession
 	}
 	connection, err := pipe.accept(ctx, process.pid, path)
 	if err != nil {
-		// The desktop cannot terminate an elevated process (ACCESS_DENIED) and
+		// A standard desktop cannot terminate an elevated process and
 		// a wedged core may never exit on its own. Never wait indefinitely
 		// here: the startGate slot would stay occupied and every future Ensure
 		// call would time out until the desktop restarts.
@@ -458,9 +458,8 @@ func (p *windowsCoreProcess) Kill() error {
 	}
 	err := windows.TerminateProcess(p.handle, 1)
 	if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
-		// The desktop UI runs unelevated and can never terminate an elevated
-		// core; pretending success let callers wait forever for a process that
-		// is still running.
+		// A standard desktop cannot terminate an elevated core. Reporting
+		// success here could leave the caller waiting indefinitely.
 		return fmt.Errorf("终止管理员核心：%w", err)
 	}
 	return err

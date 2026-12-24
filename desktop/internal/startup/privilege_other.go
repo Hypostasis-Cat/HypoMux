@@ -7,3 +7,5 @@ package startup
 func PrepareDesktopLaunch([]string) DesktopLaunchSecurity {
 	return DesktopLaunchSecurity{}
 }
+
+func CheckProxyRecovery() error { return nil }

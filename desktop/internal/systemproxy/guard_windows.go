@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/startup"
 	"golang.org/x/sys/windows"
 )
 
@@ -121,17 +122,58 @@ func startGuard(owner string, cmd *exec.Cmd) (*Guard, error) {
 // RunGuard is a narrow child entry point. It never opens a network service,
 // loads settings, acquires the Agent pipe or attempts to elevate.
 func RunGuard() error {
-	if windows.GetCurrentProcessToken().IsElevated() {
-		return errors.New("系统代理恢复助手必须以普通用户权限运行")
-	}
 	in, err := os.Stdin.Stat()
 	if err != nil || in.Mode()&os.ModeNamedPipe == 0 {
 		return errors.New("missing guard control pipe")
+	}
+	if err := startup.CheckProxyRecovery(); err != nil {
+		return err
 	}
 	return watchOwner(os.Stdin, os.Stdout, func(owner string) error {
 		_, err := restoreForOwner(owner)
 		return err
 	})
+}
+
+// Use the inherited process handle, not a fresh lookup by PID. An elevated
+// helper is only valid for its own elevated Agent in the same user session.
+func checkGuardParent(handle windows.Handle, pid uint32) error {
+	var ownerSession, session uint32
+	if err := windows.ProcessIdToSessionId(pid, &ownerSession); err != nil {
+		return err
+	}
+	if err := windows.ProcessIdToSessionId(uint32(os.Getpid()), &session); err != nil {
+		return err
+	}
+	if session != ownerSession {
+		return errors.New("proxy helper session mismatch")
+	}
+	var parent windows.Token
+	if err := windows.OpenProcessToken(handle, windows.TOKEN_QUERY, &parent); err != nil {
+		return err
+	}
+	defer parent.Close()
+	self := windows.GetCurrentProcessToken()
+	user, err := self.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	owner, err := parent.GetTokenUser()
+	if err != nil {
+		return err
+	}
+	elevated, err := startup.TokenElevation(self)
+	if err != nil {
+		return err
+	}
+	ownerElevated, err := startup.TokenElevation(parent)
+	if err != nil {
+		return err
+	}
+	if !user.User.Sid.Equals(owner.User.Sid) || elevated != ownerElevated {
+		return errors.New("proxy helper identity or privilege mismatch")
+	}
+	return nil
 }
 
 func watchOwner(input io.Reader, output io.Writer, recoverOwner func(string) error) error {
@@ -157,6 +199,9 @@ func watchOwner(input io.Reader, output io.Writer, recoverOwner func(string) err
 	}
 	defer windows.CloseHandle(req.Parent)
 	defer windows.CloseHandle(req.Cancel)
+	if err := checkGuardParent(req.Parent, id); err != nil {
+		return err
+	}
 	handles := []windows.Handle{req.Cancel, req.Parent}
 	if state, err := windows.WaitForMultipleObjects(handles, false, 0); err != nil || state != uint32(windows.WAIT_TIMEOUT) {
 		return errors.New("proxy owner unavailable")

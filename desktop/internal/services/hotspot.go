@@ -150,7 +150,10 @@ func launchHotspotObserved(ctx context.Context, command *exec.Cmd, config Hotspo
 		_ = output.Close()
 		return nil, err
 	}
-	h := &hotspotSession{id: rand.Text(), config: config, input: input, done: make(chan struct{}), stopping: make(chan struct{}), status: HotspotStatus{State: "starting", SSID: config.SSID, Band: config.Band, HotspotAdapterID: config.AdapterID}}
+	h := &hotspotSession{
+		id: rand.Text(), config: config, input: input, done: make(chan struct{}), stopping: make(chan struct{}),
+		status: HotspotStatus{State: "starting", SSID: config.SSID, Band: config.Band, HotspotAdapterID: config.AdapterID, CompatibilityMode: config.CompatibilityMode},
+	}
 	if onCreated != nil {
 		onCreated(h)
 	}
@@ -379,6 +382,7 @@ func hotspotPerformanceFields(status HotspotStatus) map[string]any {
 	return map[string]any{
 		"state": status.State, "requested_band": status.Band,
 		"configured_band": status.ConfiguredBand, "band_fallback": status.BandFallback,
+		"compatibility_mode": status.CompatibilityMode, "configured_auth": status.ConfiguredAuth,
 		"clients": status.Clients, "sharing_verified": status.SharingVerified,
 		"transmit_link_mbps": status.TransmitLinkMbps, "receive_link_mbps": status.ReceiveLinkMbps,
 		"idle_timeout": status.IdleTimeout, "stop_reason": status.StopReason,

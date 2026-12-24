@@ -12,7 +12,56 @@ import (
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
+
+func TestAdministratorAgentChecksProxyIdentityAndClientPrivileges(t *testing.T) {
+	for _, safe := range []bool{true, false} {
+		t.Run(map[bool]string{true: "same_user", false: "unverified"}[safe], func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv("HYPOMUX_DATA_DIR", dir)
+			marker := filepath.Join(dir, "proxy-owned")
+			if err := os.Mkdir(marker, 0700); err != nil {
+				t.Fatal(err)
+			}
+			shown := 0
+			a, err := New(Host{
+				Privilege: services.HostPrivilegeCompatibility{Elevated: true, ProxySafe: safe},
+				Show:      func() error { shown++; return nil },
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer a.Close()
+			if a.State().Snapshot.CleanupPending != safe {
+				t.Fatal("startup recovery must only inspect a verified user's marker")
+			}
+			if err := os.Remove(marker); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := a.Command(t.Context(), false, "proxy"); err != nil {
+				t.Fatal(err)
+			}
+			for _, role := range []control.Role{control.Launcher, control.CLI, control.Desktop, control.MCP} {
+				response := a.Handle(t.Context(), control.Peer{Role: role}, reqFor(a, "agent.quit"))
+				if response.Error == nil || response.Error.Code != "forbidden" {
+					t.Fatalf("unprivileged %s reached administrator controls", role)
+				}
+			}
+			for _, method := range []string{"agent.show", "agent.ping"} {
+				if out := a.Handle(t.Context(), control.Peer{Role: control.Launcher}, reqFor(a, method)); out.Error != nil {
+					t.Fatal(out.Error)
+				}
+			}
+			if shown != 1 {
+				t.Fatal("second launch did not show the UI exactly once")
+			}
+			if out := a.Handle(t.Context(), control.Peer{Role: control.Desktop, Elevated: true}, reqFor(a, "hello")); out.Error != nil {
+				t.Fatal(out.Error)
+			}
+		})
+	}
+}
 
 // An unreadable marker exercises the actual restore path without ever
 // presenting valid proxy credentials or accessing registry values.

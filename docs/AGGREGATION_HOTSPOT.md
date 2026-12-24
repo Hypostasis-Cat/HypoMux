@@ -4,6 +4,20 @@
 
 先在首页选好物理网卡并以 TUN 模式启动聚合，再设置热点名称、密码与频段并开启。手机正常连接 Wi-Fi，不需要代理配置或客户端。Windows 自动管理热点、地址分配与共享；不开放 HypoMux 的本机代理端口。
 
+## 旧设备兼容模式
+
+旧设备搜不到热点或无法完成认证时，先关闭热点，在「网络设置」中开启「旧设备兼容模式」，再打开热点。这个开关默认关闭，和原频段偏好一起加密保存。关闭兼容模式后会恢复之前选择的频段。使用工具箱快捷开关时，应用读取上次保存的配置。
+
+| 系统能力 | 开启兼容模式后的行为 |
+| --- | --- |
+| Windows 10 2004 以前，缺少频段接口 | 提示系统无法指定 2.4 GHz。关闭兼容模式后仍可用自动频段。 |
+| 支持指定频段，缺少认证方式接口 | 请求 2.4 GHz，认证方式由 Windows 选择。 |
+| Windows 11 24H2 起，支持指定认证方式 | 检查网卡能力并请求 2.4 GHz 与 WPA2。若网卡拒绝，提示更换发射网卡或关闭兼容模式。 |
+
+应用在开始发射前读回热点配置，配置不匹配就停止启动并尝试恢复原设置。兼容模式不会重试其他频段。正常关闭后恢复原 Windows 热点配置，包括认证方式。诊断中的 `configured_band` 和 `configured_auth` 表示热点配置，`system` 表示系统自行选择认证方式。
+
+Windows 的[移动热点接口](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.networkoperatortetheringaccesspointconfiguration)可以选择频段和[认证方式](https://learn.microsoft.com/en-us/uwp/api/windows.networking.networkoperators.tetheringwifiauthenticationkind)，没有提供指定 Wi-Fi 4、5、6 或 7 的选项。兼容模式可能降低峰值速度，WPA2 也放弃了 WPA3 的额外保护。应用不会切换无线网卡的全局协议或重启网卡。若旧设备仍无法连接，可更换热点发射网卡。
+
 ## 实现范围
 
 数据路径：手机 → Windows 移动热点/ICS → HypoMux-Tun → 现有 sing-box 路由 → 现有多网卡聚合引擎。此功能共享现有引擎的多连接分流能力；没有新增远端汇合服务器，不承诺单连接带宽叠加。

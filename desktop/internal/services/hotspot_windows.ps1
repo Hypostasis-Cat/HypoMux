@@ -31,6 +31,7 @@ $privateNetworkDetail = ''
 $gatewayAddress = ''
 $configuredBand = 'auto'
 $bandFallback = ''
+$configuredAuth = ''
 $transmitLinkMbps = 0
 $receiveLinkMbps = 0
 $hotspotAdapter = ''
@@ -55,6 +56,7 @@ function Publish-State([string]$state, [string]$message, [bool]$verified) {
     }
     $ssid = ''; $band = 'auto'; $adapterID = ''
     if ($null -ne $config) { $ssid = [string]$config.ssid; $band = [string]$config.band; $adapterID = [string]$config.adapter_id }
+    if ($config.compatibility_mode) { $band = '2.4' }
     [Console]::WriteLine((@{
         state = $state; ssid = $ssid; band = $band; clients = $clients
         shared_adapter = 'HypoMux-Tun'; sharing_verified = $verified; message = $message
@@ -65,6 +67,7 @@ function Publish-State([string]$state, [string]$message, [bool]$verified) {
         diagnostics = $sharingDetail
         gateway_address = $gatewayAddress
         configured_band = $configuredBand; band_fallback = $bandFallback
+        compatibility_mode = [bool]$config.compatibility_mode; configured_auth = $configuredAuth
         hotspot_adapter = $hotspotAdapter; hotspot_adapter_id = $adapterID
         transmit_link_mbps = $transmitLinkMbps; receive_link_mbps = $receiveLinkMbps
         devices = $devices; devices_available = $devicesAvailable
@@ -402,15 +405,47 @@ function Select-StartupBand($desired, [string]$requested, [bool]$available) {
     return $requested
 }
 
-function Start-ConfiguredHotspot($desired, [string]$requested, [bool]$available) {
+function Set-CompatibleAuthentication($desired, [bool]$authAvailable) {
+    # Windows 11 24H2 introduced authentication selection. Earlier versions
+    # keep their default. Never change the adapter's global 802.11 mode.
+    if (-not $authAvailable) { return 'system' }
+    $kind = [Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind, Windows.Networking.NetworkOperators, ContentType=WindowsRuntime]
+    if (-not $desired.IsAuthenticationKindSupported($kind::Wpa2)) {
+        throw '当前网卡无法为热点启用 WPA2，请更换发射网卡或关闭旧设备兼容模式。'
+    }
+    $desired.AuthenticationKind = $kind::Wpa2
+    return 'wpa2'
+}
+
+function Start-ConfiguredHotspot($desired, [string]$requested, [bool]$available, [bool]$compatible = $false, [bool]$authAvailable = $false) {
     if ($stopSignal.IsCompleted) { throw 'Desktop closed before hotspot configuration' }
+    if ($compatible) {
+        if (-not $available) { throw '旧设备兼容模式需要 Windows 10 2004 或更高版本才能指定 2.4 GHz。' }
+        $requested = '2.4'
+    }
     $script:configuredBand = Select-StartupBand $desired $requested $available
     $script:bandFallback = ''
-    Set-HotspotBand $desired $script:configuredBand $available
+    $script:configuredAuth = ''
+    try { Set-HotspotBand $desired $script:configuredBand $available }
+    catch {
+        if (-not $compatible) { throw }
+        throw '当前网卡无法设置 2.4 GHz 热点，请更换发射网卡或关闭旧设备兼容模式。'
+    }
+    if ($compatible) { $auth = Set-CompatibleAuthentication $desired $authAvailable }
     $script:configured = $true
     $script:configurationRestored = $false
     Await-Action ($manager.ConfigureAccessPointAsync($desired))
     if ($stopSignal.IsCompleted) { throw 'Desktop closed before hotspot startup' }
+    if ($compatible) {
+        # Confirm the persisted AP settings before broadcasting. They describe
+        # configuration, not the PHY negotiated with any individual client.
+        $ap = $manager.GetCurrentAccessPointConfiguration()
+        if ($ap.Band -ne $desired.Band -or ($authAvailable -and $ap.AuthenticationKind -ne $desired.AuthenticationKind)) {
+            throw 'Windows 未应用旧设备兼容设置，请检查网卡驱动或更换热点发射网卡。'
+        }
+        $script:configuredAuth = $auth
+        if ($stopSignal.IsCompleted) { throw 'Desktop closed during hotspot verification' }
+    }
     $script:attempted = $true
     $script:hotspotOffConfirmed = $false
     $result = Await-Operation ($manager.StartTetheringAsync()) $resultType
@@ -428,6 +463,9 @@ function Start-ConfiguredHotspot($desired, [string]$requested, [bool]$available)
         $result = Await-Operation ($manager.StartTetheringAsync()) $resultType
     }
     $script:sharingDetail += '; requested_band=' + $requested + '; configured_band=' + $script:configuredBand + '; fallback=' + $script:bandFallback + '; start_status=' + [string]$result.Status
+    if ($compatible -and [string]$result.Status -in @('WiFiDeviceOff', 'RadioRestriction', 'BandInterference')) {
+        throw ('Windows 无法开启 2.4 GHz 兼容热点（' + [string]$result.Status + '）。请检查 Wi-Fi 开关，或选择另一张热点发射网卡。')
+    }
     if ([string]$result.Status -ne 'Success') { throw (Get-StartFailure ([string]$result.Status) $script:configuredBand) }
 }
 
@@ -477,7 +515,7 @@ function Complete-HotspotCleanup {
     }
     if ($configured -and $null -ne $original -and $hotspotOffConfirmed -eq $true) {
         try { Await-Action ($manager.ConfigureAccessPointAsync($original)); $script:configurationRestored = $true }
-        catch { $script:cleanupFailed = $true; $script:cleanupError += ' 原热点配置未能恢复，请在 Windows 设置中检查名称、密码和频段。'; $script:failure += ' Original hotspot configuration could not be restored.' }
+        catch { $script:cleanupFailed = $true; $script:cleanupError += ' 原热点配置未能恢复，请在 Windows 设置中检查名称、密码、频段和安全类型。'; $script:failure += ' Original hotspot configuration could not be restored.' }
     }
     # Restoring power saving cannot affect a stopped AP; report without failing.
     if ($restoreIdleTimeout) {
@@ -524,12 +562,14 @@ public static class HypoMuxHotspotLifetime {
     $apiInformation = [Windows.Foundation.Metadata.ApiInformation, Windows.Foundation, ContentType=WindowsRuntime]
     $configurationType = 'Windows.Networking.NetworkOperators.NetworkOperatorTetheringAccessPointConfiguration'
     $bandAvailable = $apiInformation::IsPropertyPresent($configurationType, 'Band') -and $apiInformation::IsMethodPresent($configurationType, 'IsBandSupported')
+    $compatible = [bool]$config.compatibility_mode
+    $authAvailable = $compatible -and $apiInformation::IsPropertyPresent($configurationType, 'AuthenticationKind') -and $apiInformation::IsMethodPresent($configurationType, 'IsAuthenticationKindSupported')
     if ($stopSignal.IsCompleted) { throw 'Desktop closed before hotspot startup' }
     $phase = 'network baseline'
     Save-NetworkBaseline
     $phase = 'access point configuration'
     Disable-IdleTimeout
-    Start-ConfiguredHotspot $desired ([string]$config.band) $bandAvailable
+    Start-ConfiguredHotspot $desired ([string]$config.band) $bandAvailable $compatible $authAvailable
     $phase = 'shared egress verification'
     $networkReady = $false
     $verificationDeadline = [DateTime]::UtcNow.AddSeconds(20)

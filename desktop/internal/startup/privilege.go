@@ -4,14 +4,25 @@ import "strings"
 
 const standardUIRelaunchArgument = "--hypomux-standard-ui-relaunch"
 
-// DesktopLaunchSecurity describes the privilege boundary established before
-// Wails, WebView2, startup cleanup, or the single-instance mutex is created.
+// Elevated describes the current process, never a request to elevate.
+// Only a verified interactive process may host an administrator session.
 type DesktopLaunchSecurity struct {
 	Relaunched           bool
 	Elevated             bool
 	ProxyCompatible      bool
+	Blocked              error
 	Detail               string
 	LegacyTaskRepairNote string
+}
+
+// The Agent has already tried the standard desktop. Its UI must inherit
+// the same privilege level to talk to it. The marker cannot grant rights.
+func (s DesktopLaunchSecurity) WindowArguments() []string {
+	args := []string{"--from-agent"}
+	if s.Elevated {
+		return standardUIRelaunchArguments(args)
+	}
+	return args
 }
 
 func hasStandardUIRelaunchArgument(arguments []string) bool {

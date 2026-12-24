@@ -129,7 +129,9 @@ export function HotspotPanel() {
   const settingsRef = useContentTransition(loadingConfig ? "loading" : active ? "active" : "editable");
   const connectionState = qrVisible ? "qr" : pollError ? "unavailable" : !status ? "loading" : `${status.state}-${status.ready}-${!!status.devices_available}-${!!status.devices?.length}`;
   const connectionRef = useContentTransition(connectionState);
-  const band = (active ? status?.band : config.band) ?? "auto";
+  const compatible = !!(active ? status?.compatibility_mode : config.compatibility_mode);
+  const band = compatible ? "2.4" : (active ? status?.band : config.band) ?? "auto";
+  const compatibilityLabel = text("旧设备兼容模式", "Legacy device compatibility");
   const validName = config.ssid.trim().length > 0 && new TextEncoder().encode(config.ssid).length <= 32 && !/[\0\r\n]/.test(config.ssid);
   const validPassword = /^[\x20-\x7e]{8,63}$/.test(config.password);
   const save = async () => {
@@ -213,13 +215,24 @@ export function HotspotPanel() {
         <Description>{text("在手机 Wi-Fi 列表中显示的名称", "The name shown in your phone’s Wi-Fi list")}</Description>
         <FieldError>{text("请输入 1–32 个 UTF-8 字节，不能包含换行。", "Enter 1–32 UTF-8 bytes without line breaks.")}</FieldError>
       </TextField>
-      <Choice className="hotspot-band-dropdown" value={band} disabled={loadingConfig || pending || active}
+      <Choice className="hotspot-band-dropdown" value={band} disabled={loadingConfig || pending || active || compatible}
         label={text("Wi-Fi 频段", "Wi-Fi band")} caption={text("Wi-Fi 频段", "Wi-Fi band")}
-        hint={text("自动优先尝试 5 GHz，频段受限时回退；旧设备可手动选择 2.4 GHz", "Automatic prefers 5 GHz and falls back on band restrictions; choose 2.4 GHz for older devices")}
+        hint={compatible ? text("关闭兼容模式可恢复原频段", "Turn off compatibility to restore your band")
+          : text("自动优先尝试 5 GHz，受限时回退", "Automatic prefers 5 GHz when available")}
         items={[{ id: "auto", label: text("自动", "Automatic") }, { id: "5", label: "5 GHz" }, { id: "2.4", label: "2.4 GHz" }]}
         onChange={band => {
           if (band === "auto" || band === "5" || band === "2.4") setConfig(value => ({ ...value, band }));
         }} />
+      <div className="hotspot-compatibility">
+        <Toggle label={compatibilityLabel} descriptionId="hotspot-compatibility-hint"
+          checked={compatible} disabled={loadingConfig || pending || active}
+          onChange={compatibility_mode => setConfig(value => ({ ...value, compatibility_mode }))}>{compatibilityLabel}</Toggle>
+        <p id="hotspot-compatibility-hint">{active && compatible && status?.configured_auth === "system"
+          ? text("已设为 2.4 GHz。当前 Windows 不支持指定认证方式，由系统选择。", "Set to 2.4 GHz. This version of Windows chooses the security type.")
+          : active && compatible && status?.configured_auth === "wpa2"
+            ? text("已设为 2.4 GHz 和 WPA2。", "Configured for 2.4 GHz and WPA2.")
+            : text("旧设备搜不到或连不上热点时试用。固定 2.4 GHz，系统支持时使用 WPA2，速度可能降低。", "Try this if older devices can’t find or join the hotspot. Uses 2.4 GHz and WPA2 where supported. Speeds may be lower.")}</p>
+      </div>
       <div className="hotspot-wide-field">
         <Choice className="hotspot-band-dropdown" value={(selectedAdapter?.id ?? adapterID) || "auto"}
           label={text("热点发射网卡", "Hotspot adapter")} caption={text("热点发射网卡", "Hotspot adapter")}
@@ -271,7 +284,7 @@ export function HotspotPanel() {
     <div className="hotspot-feedback" tabIndex={0} aria-label={text("操作与状态提示", "Operation and status messages")}>
     {notice && <p className="hotspot-notice" role="status">{notice}</p>}
     {status?.state === "failed" && !status.cleanup_complete && <p className="hotspot-error" role="alert">{status.hotspot_off_confirmed === true
-      ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码和频段。", "The hotspot is off, but its original settings were not fully restored. Check the name, password and band in Windows Mobile hotspot settings.")
+      ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码、频段和安全类型。", "The hotspot is off, but its original settings were not fully restored. Check the name, password, band and security type in Windows Mobile hotspot settings.")
       : text("尚未确认热点已关闭。请在 Windows 设置中检查并关闭移动热点，然后重新开启聚合热点。", "Hotspot shutdown is unconfirmed. Check and turn off Mobile hotspot in Windows Settings before starting again.")}</p>}
     {(error || pollError || (status?.state === "failed" && status.message)) && <p className="hotspot-error" role={error || pollError || status?.state === "failed" ? "alert" : "status"}>{error || pollError || status?.message}</p>}
     {!error && !pollError && status?.stop_reason === "windows_off" && status.message && <p className="hotspot-notice" role="status">{status.message}</p>}
@@ -315,7 +328,7 @@ export function HotspotPanel() {
       <p>{status?.diagnostics || text("暂无共享诊断，开启热点后将在这里显示。", "Sharing diagnostics will appear here after starting the hotspot.")}</p>
       <Button
         isDisabled={!status?.diagnostics}
-        onPress={() => status && void copy(JSON.stringify({ state: status.state, sampled_at: status.updated_at, requested_band: status.band, configured_band: status.configured_band, band_fallback: status.band_fallback, transmit_link_mbps: status.transmit_link_mbps, receive_link_mbps: status.receive_link_mbps, sharing_verified: status.sharing_verified, gateway: status.gateway_address, idle_timeout: status.idle_timeout, stop_reason: status.stop_reason, diagnostics: status.diagnostics }, null, 2))}
+        onPress={() => status && void copy(JSON.stringify({ state: status.state, sampled_at: status.updated_at, requested_band: status.band, configured_band: status.configured_band, band_fallback: status.band_fallback, compatibility_mode: status.compatibility_mode, configured_auth: status.configured_auth, transmit_link_mbps: status.transmit_link_mbps, receive_link_mbps: status.receive_link_mbps, sharing_verified: status.sharing_verified, gateway: status.gateway_address, idle_timeout: status.idle_timeout, stop_reason: status.stop_reason, diagnostics: status.diagnostics }, null, 2))}
         variant="secondary"
         size="sm">{text("复制诊断", "Copy diagnostics")}</Button>
     </Disclosure.Body></Disclosure.Content>
@@ -324,6 +337,7 @@ export function HotspotPanel() {
       <Disclosure.Heading><Disclosure.Trigger>{text("使用说明与共享规则", "Usage and sharing details")}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>
       <Disclosure.Content><Disclosure.Body><div>
       {active && status?.gateway_address && <p>{text("热点网关", "Hotspot gateway")}: {status.gateway_address}</p>}
+      <p>{text("使用 Wi-Fi 6 或 Wi-Fi 7 网卡时，兼容模式只调整热点频段和认证方式。无线协议由 Windows 和驱动决定。如果旧设备仍无法连接，可尝试另一张热点发射网卡。", "On Wi-Fi 6 or Wi-Fi 7 adapters, compatibility mode adjusts the band and security type. Windows and the driver choose the Wi-Fi generation. If an older device still can’t connect, try another hotspot adapter.")}</p>
       <p>{text("手机连接上面的 Wi-Fi 即可，无需安装客户端或设置代理。停止聚合或退出 HypoMux 时，热点会自动关闭。", "Connect your phone to this Wi-Fi network. No client or proxy settings are needed. The hotspot closes when aggregation stops or HypoMux exits.")}</p>
       <p>{text("沿用当前聚合线路和分流规则，多连接可利用多条线路，单连接速度不保证叠加。首次使用请在手机上验证网页、视频和下载。", "Uses your current aggregation links and routing rules. Multiple connections can use multiple links; single-connection bonding is not guaranteed. Verify browsing, video and downloads on your phone on first use.")}</p>
       <p>{text("无线网卡同时接收上游 Wi-Fi 和发送热点时会共享无线资源。对比速度时，请在电脑和手机使用相同下载源及多连接方式，并避免同时测速。", "A Wi-Fi adapter shares radio resources between its upstream connection and hotspot. Compare PC and phone speeds using the same source and multiple connections, one test at a time.")}</p>

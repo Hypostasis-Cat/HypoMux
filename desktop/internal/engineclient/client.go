@@ -208,8 +208,8 @@ func (c *Client) Ensure(ctx context.Context) (Hello, error) {
 	return c.ensure(ctx, false)
 }
 
-// EnsureElevated starts or reuses an authenticated elevated Core. The desktop
-// UI process itself is never elevated.
+// EnsureElevated starts or reuses an authenticated elevated Core. This
+// operation never changes the privilege level of the desktop process.
 func (c *Client) EnsureElevated(ctx context.Context) (Hello, error) {
 	return c.ensure(ctx, true)
 }

@@ -296,7 +296,11 @@ func runHotspotFunctions(t *testing.T, body string) {
 		t.Fatal(err)
 	}
 	// Execute production functions against fakes, without changing networking.
-	functions := strings.Split(strings.ReplaceAll(hotspotScript, "\r\n", "\n"), "\ntry {\n")[0]
+	// Match the entry point explicitly since nested try blocks lose indentation.
+	functions, _, found := strings.Cut(hotspotCommandScript(), "\ntry {\n$config = [Console]::ReadLine()")
+	if !found {
+		t.Fatal("embedded hotspot worker entry point not found")
+	}
 	script := functions + "\nfunction Test-ReadyNetwork { 1..2 | ForEach-Object { $null = Test-PrivateNetwork }; Test-PrivateNetwork }\n" + body
 	path := filepath.Join(t.TempDir(), "hotspot-test.ps1")
 	if err := os.WriteFile(path, append([]byte{0xef, 0xbb, 0xbf}, []byte(script)...), 0600); err != nil {
@@ -439,6 +443,54 @@ $modern | Add-Member -Force ScriptMethod IsBandSupported { param($band) return $
 $rejected = $false
 try { Set-HotspotBand $modern '5' $true } catch { $rejected = $true }
 if (-not $rejected) { throw 'unsupported hardware band accepted' }
+`)
+}
+
+func TestHotspotWindowsLegacyDeviceCompatibility(t *testing.T) {
+	runHotspotFunctions(t, `
+$resultType = [object]
+$stopSignal = [PSCustomObject]@{ IsCompleted = $false }
+function Await-Action($operation) { }
+function Await-Operation($operation, [Type]$resultType) { return $operation }
+$manager = [PSCustomObject]@{ TetheringOperationalState = 'Off' }
+$manager | Add-Member ScriptMethod ConfigureAccessPointAsync { param($value) $script:written = $value }
+$manager | Add-Member ScriptMethod GetCurrentAccessPointConfiguration { return $script:written }
+$manager | Add-Member ScriptMethod StartTetheringAsync { $script:starts++; return [PSCustomObject]@{ Status = $script:resultStatus } }
+$desired = [PSCustomObject]@{ Band = $null; AuthenticationKind = 'untouched' }
+$desired | Add-Member ScriptMethod IsBandSupported { param($band) return [string]$band -eq 'TwoPointFourGigahertz' }
+$desired | Add-Member ScriptMethod IsAuthenticationKindSupported { param($auth) return [string]$auth -eq 'Wpa2' }
+$script:resultStatus = 'Success'
+$script:starts = 0
+Start-ConfiguredHotspot $desired '5' $true $true $false
+if ($starts -ne 1 -or $configuredBand -ne '2.4' -or [string]$written.Band -ne 'TwoPointFourGigahertz' -or $configuredAuth -ne 'system' -or $written.AuthenticationKind -ne 'untouched') { throw 'legacy system must use 2.4 GHz and leave authentication alone' }
+$info = [Windows.Foundation.Metadata.ApiInformation, Windows.Foundation, ContentType=WindowsRuntime]
+if ($info::IsTypePresent('Windows.Networking.NetworkOperators.TetheringWiFiAuthenticationKind')) {
+    Start-ConfiguredHotspot $desired 'auto' $true $true $true
+    if ($starts -ne 2 -or $configuredBand -ne '2.4' -or [string]$written.AuthenticationKind -ne 'Wpa2' -or $configuredAuth -ne 'wpa2') { throw 'WPA2 or 2.4 GHz was not selected' }
+    $desired | Add-Member -Force ScriptMethod IsAuthenticationKindSupported { param($auth) return $false }
+    $message = ''
+    try { Start-ConfiguredHotspot $desired 'auto' $true $true $true } catch { $message = $_.Exception.Message }
+    if ($starts -ne 2 -or $message -notlike '*WPA2*') { throw 'unsupported WPA2 must be reported before starting' }
+}
+$script:starts = 0
+$script:resultStatus = 'BandInterference'
+$message = ''
+try { Start-ConfiguredHotspot $desired 'auto' $true $true $false } catch { $message = $_.Exception.Message }
+if ($starts -ne 1 -or $configuredBand -ne '2.4' -or $bandFallback -or $message -notlike '*2.4 GHz*BandInterference*') { throw 'compatibility must not retry on another band' }
+$script:starts = 0
+$script:written = $null
+$message = ''
+try { Start-ConfiguredHotspot $desired 'auto' $false $true $false } catch { $message = $_.Exception.Message }
+if ($message -notlike '*Windows 10 2004*' -or $null -ne $written) { throw 'missing band API did not stop before configuration' }
+$script:hotspotOffConfirmed = $true
+$original = [PSCustomObject]@{ Band = 'Auto'; AuthenticationKind = 'Wpa3' }
+$manager | Add-Member -Force ScriptMethod GetCurrentAccessPointConfiguration { return $original }
+$message = ''
+try { Start-ConfiguredHotspot $desired 'auto' $true $true $false } catch { $message = $_.Exception.Message }
+if ($starts -or $message -notlike '*Windows*' -or $configuredAuth) { throw 'mismatched readback allowed a start' }
+$script:attempted = $false
+Complete-HotspotCleanup
+if ($written -ne $original -or -not $configurationRestored) { throw 'original band and security must be restored' }
 `)
 }
 

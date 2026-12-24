@@ -295,11 +295,7 @@ func (a *startAttempt) begin() error {
 		return fmt.Errorf("请先重试恢复网络设置：%s", s.recovery.pending)
 	}
 	if a.takeover && s.hostElevated && !s.elevatedProxySafe {
-		detail := s.hostPrivilegeDetail
-		if detail == "" {
-			detail = "无法验证管理员进程与当前桌面用户属于同一身份"
-		}
-		return fmt.Errorf("管理员兼容模式已阻止系统代理：%s；请恢复普通权限后重试", detail)
+		return errors.New("管理员兼容模式已阻止系统代理接管。无法确认当前账户是桌面登录用户，可关闭系统代理接管，仅使用本地代理端口。")
 	}
 	if s.recoveryIntent != a.intent {
 		return context.Canceled

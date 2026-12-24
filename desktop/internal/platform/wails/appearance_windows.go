@@ -31,6 +31,14 @@ func systemDark() bool { return w32.IsCurrentlyDarkMode() }
 
 func supportsBackdrop() bool { return w32.SupportsBackdropTypes() }
 
+var windowCompositionAttribute = windows.NewLazySystemDLL("user32.dll").NewProc("SetWindowCompositionAttribute")
+
+func supportsLegacyAcrylic() bool {
+	// ACCENT_ENABLE_ACRYLICBLURBEHIND appeared in Windows 10 1803.
+	// The accent policy is undocumented, so check both the export and result.
+	return w32.IsWindowsVersionAtLeast(10, 0, 17134) && windowCompositionAttribute.Find() == nil
+}
+
 func transparencyDisabled() bool {
 	key, err := registry.OpenKey(registry.CURRENT_USER, `Software\Microsoft\Windows\CurrentVersion\Themes\Personalize`, registry.QUERY_VALUE)
 	if err != nil {
@@ -68,8 +76,16 @@ func nativeResult(err error) platform.NativeAppearanceResult {
 
 func (d *DesktopHost) applyMaterial(material string, blur int) platform.NativeAppearanceResult {
 	hwnd := d.window.NativeWindow()
-	if !supportsBackdrop() || hwnd == nil {
+	if hwnd == nil {
 		return platform.NativeAppearanceResult{Fallback: true, Reason: "Windows backdrop unavailable"}
+	}
+	if !supportsBackdrop() {
+		if !supportsLegacyAcrylic() {
+			return platform.NativeAppearanceResult{Fallback: true, Reason: "Windows backdrop unavailable"}
+		}
+		return applyLegacyMaterial(material, transparencyDisabled(), func(policy w32.ACCENT_POLICY) bool {
+			return setLegacyAccent(w32.HWND(uintptr(hwnd)), policy)
+		})
 	}
 	// Keep the standard DWM recipe for zero additional blur. For larger
 	// values, Windows Composition filters the host backdrop underneath WebView2.
@@ -100,6 +116,35 @@ func (d *DesktopHost) applyMaterial(material string, blur int) platform.NativeAp
 	disabled := uint32(0)
 	_ = setDWMAttribute(hwnd, dwmUseHostBackdropBrush, &disabled)
 	return setNativeMaterial(hwnd, material)
+}
+
+func setLegacyAccent(hwnd w32.HWND, policy w32.ACCENT_POLICY) bool {
+	data := w32.WINDOWCOMPOSITIONATTRIBDATA{
+		Attrib: w32.WCA_ACCENT_POLICY,
+		PvData: unsafe.Pointer(&policy),
+		CbData: unsafe.Sizeof(policy),
+	}
+	ok, _, _ := windowCompositionAttribute.Call(uintptr(hwnd), uintptr(unsafe.Pointer(&data)))
+	return ok != 0
+}
+
+func applyLegacyMaterial(material string, disabled bool, apply func(w32.ACCENT_POLICY) bool) platform.NativeAppearanceResult {
+	value, known := nativeMaterialValue(material)
+	if known && value == dwmBackdropAcrylic && !disabled {
+		// A zero alpha disables acrylic on Windows 10. Use a light neutral
+		// tint and let the existing WebView theme control the opacity.
+		policy := w32.ACCENT_POLICY{AccentState: w32.ACCENT_ENABLE_ACRYLICBLURBEHIND, AccentFlags: 2, GradientColor: 0x30808080}
+		if apply(policy) {
+			return platform.NativeAppearanceResult{Applied: true, FixedBlur: true}
+		}
+	}
+	// Clear the previous effect on every exit, including a request for
+	// unsupported Mica or a rejected acrylic update.
+	cleared := apply(w32.ACCENT_POLICY{AccentState: w32.ACCENT_DISABLED})
+	if cleared && known && value == dwmBackdropNone {
+		return nativeResult(nil)
+	}
+	return platform.NativeAppearanceResult{Fallback: true, Reason: "Windows backdrop unavailable"}
 }
 
 func setNativeMaterial(hwnd unsafe.Pointer, material string) platform.NativeAppearanceResult {

@@ -1,4 +1,4 @@
-// hypomux.exe is the ordinary-user background owner. A second launch
+// hypomux.exe is the signed-in user's background owner. A second launch
 // connects to this instance instead of reconstructing network services.
 package main
 
@@ -54,16 +54,18 @@ func main() {
 	if launchSecurity.Relaunched {
 		return
 	}
-	if launchSecurity.Elevated {
-		log.Printf("unable to obtain ordinary user token: %s", launchSecurity.Detail)
-		platform.ShowErrorMessage("HypoMux", "无法切换到普通用户权限，请以普通用户身份启动。")
-		return
-	}
 	silent := hasArgument(os.Args[1:], "--silent")
 	background := hasArgument(os.Args[1:], "--background")
-	err := runAgent(silent, background)
+	if launchSecurity.Blocked != nil {
+		log.Print(launchSecurity.Blocked)
+		if !silent && !background {
+			platform.ShowErrorMessage("HypoMux", launchSecurity.Blocked.Error())
+		}
+		os.Exit(1)
+	}
+	err := runAgent(silent, background, launchSecurity)
 	for errors.Is(err, errRetryProfile) {
-		err = runAgent(false, false)
+		err = runAgent(false, false, launchSecurity)
 	}
 	if err != nil {
 		log.Print(err)
@@ -75,6 +77,9 @@ func main() {
 }
 
 func recoverOffline() error {
+	if err := startup.CheckProxyRecovery(); err != nil {
+		return err
+	}
 	release, err := storage.Claim()
 	if err != nil {
 		return err
@@ -84,7 +89,17 @@ func recoverOffline() error {
 	return err
 }
 
-func runAgent(silent, background bool) error {
+func notifyExistingAgent(quiet bool) error {
+	method := "agent.show"
+	if quiet {
+		method = "agent.ping"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	defer cancel()
+	return agentclient.LocalClient().Call(ctx, method, nil)
+}
+
+func runAgent(silent, background bool, launch startup.DesktopLaunchSecurity) error {
 	if err := maintenance.Check(); err != nil {
 		return err
 	}
@@ -92,13 +107,7 @@ func runAgent(silent, background bool) error {
 	if err != nil {
 		// The first process reserves the pipe before opening any user files. It
 		// may still be starting, so allow time for the first request to complete.
-		method := "agent.show"
-		if silent || background {
-			method = "agent.ping"
-		}
-		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		defer cancel()
-		if connectErr := agentclient.LocalClient().Call(ctx, method, nil); connectErr != nil {
+		if connectErr := notifyExistingAgent(silent || background); connectErr != nil {
 			return fmt.Errorf("无法启动或连接后台：%w", errors.Join(err, connectErr))
 		}
 		return nil
@@ -132,8 +141,13 @@ func runAgent(silent, background bool) error {
 			a.SetWaitingForNetwork(false)
 		}
 	}
-	show := func() error { return agentclient.LaunchSibling("hypomux-ui.exe", "--from-agent") }
-	a, err = agent.New(agent.Host{Show: show, Quit: quit, CancelBoot: cancelStartup, Approve: tray.Approve})
+	show := func() error { return agentclient.LaunchSibling("hypomux-ui.exe", launch.WindowArguments()...) }
+	a, err = agent.New(agent.Host{
+		Show: show, Quit: quit, CancelBoot: cancelStartup, Approve: tray.Approve,
+		Privilege: services.HostPrivilegeCompatibility{
+			Elevated: launch.Elevated, ProxySafe: launch.ProxyCompatible, Detail: launch.Detail,
+		},
+	})
 	if err != nil {
 		return err
 	}

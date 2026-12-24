@@ -14,10 +14,10 @@ func TestHotspotPreferencesEncryptedRoundTrip(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", dir)
 	s := &EngineService{lifecycleGate: make(chan struct{}, 1)}
 	config, err := s.HotspotPreferences()
-	if err != nil || config.SSID != "HypoMux" || config.Password != "" {
+	if err != nil || config.SSID != "HypoMux" || config.Password != "" || config.CompatibilityMode {
 		t.Fatalf("defaults: %v %v", config.SSID, err)
 	}
-	want := HotspotConfig{SSID: "Test hotspot", Password: "test-secret-123", Band: "5", AdapterID: "{00000000-0000-0000-0000-000000000001}"}
+	want := HotspotConfig{SSID: "Test hotspot", Password: "test-secret-123", Band: "5", CompatibilityMode: true, AdapterID: "{00000000-0000-0000-0000-000000000001}"}
 	if err := s.SaveHotspotPreferences(want); err != nil {
 		t.Fatal(err)
 	}
@@ -33,6 +33,7 @@ func TestHotspotPreferencesEncryptedRoundTrip(t *testing.T) {
 		t.Fatal("encrypted preferences did not round trip", err)
 	}
 	s.hotspot = &hotspotSession{done: make(chan struct{})}
+	want.CompatibilityMode = false // also read the old format without compatibility_mode
 	if err := s.SaveHotspotPreferences(want); err != nil {
 		t.Fatal("could not persist preferences while worker is active", err)
 	}

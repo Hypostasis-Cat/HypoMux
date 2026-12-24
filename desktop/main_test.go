@@ -91,17 +91,23 @@ func TestOrdinaryStartupDoesNotRunDestructiveRecovery(t *testing.T) {
 	}
 }
 
-func TestPrivilegedLaunchCannotBecomeAgent(t *testing.T) {
+func TestAgentReceivesVerifiedHostPrivilege(t *testing.T) {
 	sourceBytes, err := os.ReadFile("main.go")
 	if err != nil {
 		t.Fatal(err)
 	}
 	source := string(sourceBytes)
-	if strings.Contains(source, "ShowElevationCompatibilityMessage") || strings.Contains(source, "MessageBoxW") {
-		t.Fatal("startup compatibility fallback must not show a modal message box")
+	for _, required := range []string{"runAgent(silent, background, launchSecurity)", "runAgent(false, false, launchSecurity)", "launch.WindowArguments()", "Elevated: launch.Elevated", "ProxySafe: launch.ProxyCompatible"} {
+		if !strings.Contains(source, required) {
+			t.Fatalf("desktop privilege decision lost at %q", required)
+		}
 	}
-	if !strings.Contains(source, "if launchSecurity.Elevated") || strings.Index(source, "launchSecurity.Elevated") > strings.Index(source, "runAgent(silent") {
-		t.Fatal("a privileged user agent must not start")
+	ui, err := os.ReadFile("cmd/hypomux-ui/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(source, "if launchSecurity.Elevated {") || strings.Contains(string(ui), "if launch.Elevated {") {
+		t.Fatal("an elevated interactive launch must not be rejected solely for its privilege")
 	}
 }
 

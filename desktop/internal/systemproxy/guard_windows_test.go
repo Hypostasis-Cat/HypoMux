@@ -12,8 +12,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"golang.org/x/sys/windows"
 )
 
 const testOwner = "first-session-1234567890abcdef"
@@ -41,7 +39,15 @@ func TestMain(m *testing.M) {
 				}
 				defer release()
 				_, err = restoreJournal(owner, func(record proxySnapshot) (string, error) {
-					// Never open the registry. Record which journal was selected.
+					// Run the actual rollback against a private in-memory registry.
+					key := &fakeProxyRegistry{values: proxyOwnedValues(record)}
+					_, err := restoreProxySnapshot(key, record, proxyRecoveryActions{
+						save: saveProxySnapshot, notify: func() error { return nil },
+						remove: func() error { return os.Remove(proxyMarkerPath()) },
+					})
+					if err != nil || key.values != proxyOriginalValues(record) {
+						return "", fmt.Errorf("fixture rollback failed: %v", err)
+					}
 					return "", os.WriteFile(filepath.Join(filepath.Dir(proxyMarkerPath()), "restored"), []byte(record.Owner), 0600)
 				})
 				return err
@@ -58,9 +64,6 @@ func TestMain(m *testing.M) {
 }
 
 func TestGuardHandshakeAndDismissal(t *testing.T) {
-	if windows.GetCurrentProcessToken().IsElevated() {
-		t.Skip("ordinary user helper rejects elevated launch")
-	}
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	g, err := Arm()
 	if err != nil {
@@ -92,7 +95,9 @@ func TestGuardRequiresHandshakeBeforeTakingOwnership(t *testing.T) {
 func TestGuardNotifiesOnlyAfterOwnerExits(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HYPOMUX_DATA_DIR", dir)
-	key := &fakeProxyRegistry{}
+	key := &fakeProxyRegistry{values: proxyRegistryValues{
+		HasEnable: true, Enable: 0, HasServer: true, Server: "previous.invalid:3128", HasOverride: true, Override: "<local>",
+	}}
 	if err := claimProxy(key, testOwner, 10081, 10080, saveProxySnapshot, func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
@@ -113,6 +118,9 @@ func TestGuardNotifiesOnlyAfterOwnerExits(t *testing.T) {
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		if got, err := os.ReadFile(path); err == nil && string(got) == testOwner {
+			if _, err := os.Stat(proxyMarkerPath()); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("successful crash recovery did not retire the proxy journal")
+			}
 			return
 		}
 		time.Sleep(20 * time.Millisecond)

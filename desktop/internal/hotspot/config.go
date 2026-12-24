@@ -14,6 +14,8 @@ type Config struct {
 	SSID      string `json:"ssid"`
 	Password  string `json:"password"`
 	Band      string `json:"band"`
+	// Keep the preferred band so turning compatibility off restores it.
+	CompatibilityMode bool `json:"compatibility_mode,omitempty"`
 }
 
 type Status struct {
@@ -22,6 +24,8 @@ type Status struct {
 	SessionID             string   `json:"session_id,omitempty"`
 	ConfiguredBand        string   `json:"configured_band,omitempty"`
 	BandFallback          string   `json:"band_fallback,omitempty"`
+	CompatibilityMode     bool     `json:"compatibility_mode,omitempty"`
+	ConfiguredAuth        string   `json:"configured_auth,omitempty"`
 	TransmitLinkMbps      float64  `json:"transmit_link_mbps,omitempty"`
 	ReceiveLinkMbps       float64  `json:"receive_link_mbps,omitempty"`
 	Devices               []Device `json:"devices,omitempty"`

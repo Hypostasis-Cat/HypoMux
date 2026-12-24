@@ -181,7 +181,6 @@ type EngineService struct {
 	recovery               networkRecovery
 	hostElevated           bool
 	elevatedProxySafe      bool
-	hostPrivilegeDetail    string
 	closing                bool
 }
 
@@ -244,10 +243,9 @@ func newEngineService(
 		rules: rulepublish.New(filepath.Dir(settings.ConfigPath()), nil),
 		logs:  supportLogs, tun: NewTunService(settings, adapters),
 		blockedDomains: blockedDomains, lifecycleGate: make(chan struct{}, 1),
-		recovery:            networkRecovery{notice: recoveryNotice},
-		hostElevated:        hostPrivilege.Elevated,
-		elevatedProxySafe:   hostPrivilege.ProxySafe,
-		hostPrivilegeDetail: strings.TrimSpace(hostPrivilege.Detail),
+		recovery:          networkRecovery{notice: recoveryNotice},
+		hostElevated:      hostPrivilege.Elevated,
+		elevatedProxySafe: hostPrivilege.ProxySafe,
 	}
 	if blockedDomains != nil {
 		blockedDomains.evictRuntime = service.evictDomainQuarantines

@@ -5,13 +5,22 @@ import (
 	"github.com/wailsapp/wails/v3/pkg/application"
 )
 
-// Only opt into transparent WebView2 composition when DWM supports both
-// materials. On older Windows, Wails would otherwise enable legacy blur.
+// The WebView composition mode is fixed at creation. On older Windows use a
+// transparent surface: Wails' translucent mode forces ordinary blur even for
+// an opaque theme. The document stays opaque until a native request succeeds.
 func WindowBackgroundType() application.BackgroundType {
-	if supportsBackdrop() {
+	return windowBackgroundType(supportsBackdrop(), supportsLegacyAcrylic())
+}
+
+func windowBackgroundType(systemBackdrop, legacyAcrylic bool) application.BackgroundType {
+	switch {
+	case systemBackdrop:
 		return application.BackgroundTypeTranslucent
+	case legacyAcrylic:
+		return application.BackgroundTypeTransparent
+	default:
+		return application.BackgroundTypeSolid
 	}
-	return application.BackgroundTypeSolid
 }
 
 func (d *DesktopHost) SetWindowMaterial(material string, blur int) platform.NativeAppearanceResult {

@@ -25,40 +25,57 @@ var (
 	launchWithInteractiveShellToken = launchStandardUIWithInteractiveShellToken
 	launchWithExplorerParent        = launchStandardUIWithExplorerParent
 	removeLegacyAutostartTask       = repairLegacyAutostartTask
+	queryShellToken                 = shellTokenWithAccess
+	querySessionOwner               = sessionOwnerSID
+	queryLinkedToken                = windows.Token.GetLinkedToken
 )
 
-// PrepareDesktopLaunch normalises an accidentally elevated UI before any
-// WebView2 or application state is created. The elevated process is only a
-// short-lived bootstrap; the replacement process is verified as non-elevated
-// before it is resumed.
+// Prefer a genuine standard user token. When there is none, keep the
+// signed-in user's existing rights. This path never requests elevation.
 func PrepareDesktopLaunch(arguments []string) DesktopLaunchSecurity {
-	currentToken := windows.GetCurrentProcessToken()
-	currentElevated, currentElevationErr := tokenElevation(currentToken)
-	if currentElevationErr == nil && !currentElevated {
+	token, err := windows.OpenCurrentProcessToken()
+	if err != nil {
+		return DesktopLaunchSecurity{Blocked: fmt.Errorf("无法读取当前 Windows 账户：%w", err)}
+	}
+	defer token.Close()
+	return prepareDesktopLaunch(token, arguments)
+}
+
+func prepareDesktopLaunch(currentToken windows.Token, arguments []string) DesktopLaunchSecurity {
+	elevated, err := TokenElevation(currentToken)
+	if err != nil {
+		return DesktopLaunchSecurity{Blocked: fmt.Errorf("无法确认当前 Windows 进程权限：%w", err)}
+	}
+	if !elevated {
 		return DesktopLaunchSecurity{}
 	}
+	if err := checkDesktopUser(currentToken); err != nil {
+		return DesktopLaunchSecurity{Blocked: err}
+	}
+	return prepareElevatedDesktopLaunch(currentToken, arguments)
+}
 
+func prepareElevatedDesktopLaunch(currentToken windows.Token, arguments []string) DesktopLaunchSecurity {
 	result := DesktopLaunchSecurity{Elevated: true}
-	if currentElevationErr != nil {
-		result.Detail = "could not verify the HypoMux token elevation state: " + currentElevationErr.Error()
+	if hasStandardUIRelaunchArgument(arguments) {
+		result.ProxyCompatible, _ = desktopAccountMatches(currentToken)
+		result.Detail = "keeping the existing desktop privilege level after a relaunch"
+		return result
 	}
 	if err := removeLegacyAutostartTask(); err != nil {
 		result.LegacyTaskRepairNote = "legacy autostart cleanup failed: " + err.Error()
 	}
-
-	shellToken, sameUser, shellPID, shellErr := interactiveShellToken(currentToken)
+	// Only the duplicate needs TOKEN_ASSIGN_PRIMARY, never the original.
+	shellToken, sameUser, shellPID, shellErr := queryShellToken(currentToken, windows.TOKEN_QUERY|windows.TOKEN_DUPLICATE)
 	if shellToken != 0 {
 		defer shellToken.Close()
 	}
-	result.ProxyCompatible = shellErr == nil && sameUser
-
-	if hasStandardUIRelaunchArgument(arguments) {
-		result.Detail = combineLaunchDetails(
-			"the standard-permission relaunch remained elevated; automatic relaunch was stopped to avoid a loop",
-			result.LegacyTaskRepairNote,
-		)
-		return result
+	ownerKnown := shellErr == nil
+	if shellErr != nil {
+		sameUser, ownerKnown = desktopAccountMatches(currentToken)
 	}
+	result.ProxyCompatible = sameUser
+
 	executable, err := os.Executable()
 	if err == nil {
 		executable, err = filepath.Abs(executable)
@@ -73,12 +90,16 @@ func PrepareDesktopLaunch(arguments []string) DesktopLaunchSecurity {
 	// Firefox-style first choice: an elevated UAC token normally has a linked
 	// medium-integrity token for the same account. Normalize it as a primary
 	// token before process creation instead of assuming its original token type.
-	if linkedToken, linkedErr := currentToken.GetLinkedToken(); linkedErr == nil {
+	if ownerKnown && !sameUser {
+		// An over-the-shoulder admin's linked token owns a different HKCU.
+		// Prefer the actual interactive user's standard shell in this case.
+		launchDetails = append(launchDetails, "desktop and elevated account differ")
+	} else if linkedToken, linkedErr := queryLinkedToken(currentToken); linkedErr == nil {
 		defer linkedToken.Close()
 		currentSID, currentSIDErr := tokenUserSID(currentToken)
 		linkedSID, linkedSIDErr := tokenUserSID(linkedToken)
 		sameLinkedUser := currentSIDErr == nil && linkedSIDErr == nil && strings.EqualFold(currentSID, linkedSID)
-		linkedElevated, linkedElevationErr := tokenElevation(linkedToken)
+		linkedElevated, linkedElevationErr := TokenElevation(linkedToken)
 		if linkedElevationErr == nil && !linkedElevated && sameLinkedUser {
 			if launchErr := launchWithInteractiveShellToken(linkedToken, executable, relaunchArguments); launchErr == nil {
 				result.Relaunched = true
@@ -97,46 +118,33 @@ func PrepareDesktopLaunch(arguments []string) DesktopLaunchSecurity {
 	}
 
 	if shellErr != nil {
-		result.Detail = combineLaunchDetails(
-			strings.Join(launchDetails, "; "),
-			"could not obtain the interactive desktop token: "+shellErr.Error(),
-			result.LegacyTaskRepairNote,
-		)
-		return result
-	}
-	shellElevated, shellElevationErr := tokenElevation(shellToken)
-	if shellElevationErr != nil || shellElevated {
-		result.Detail = combineLaunchDetails(
-			strings.Join(launchDetails, "; "),
-			fmt.Sprintf("the interactive Windows shell is not a verified standard token: elevated=%t error=%v", shellElevated, shellElevationErr),
-			result.LegacyTaskRepairNote,
-		)
-		return result
-	}
-	if launchErr := launchWithInteractiveShellToken(shellToken, executable, relaunchArguments); launchErr == nil {
+		launchDetails = append(launchDetails, "desktop token unavailable: "+shellErr.Error())
+	} else if elevated, err := TokenElevation(shellToken); err != nil || elevated {
+		launchDetails = append(launchDetails, fmt.Sprintf("desktop token not standard: elevated=%t error=%v", elevated, err))
+	} else if launchErr := launchWithInteractiveShellToken(shellToken, executable, relaunchArguments); launchErr == nil {
 		result.Relaunched = true
 		return result
 	} else {
 		launchDetails = append(launchDetails, "shell-token launch failed: "+launchErr.Error())
+		// Explorer can supply its standard token even if token assignment is denied.
+		if err := launchWithExplorerParent(shellPID, shellToken, executable, relaunchArguments); err == nil {
+			result.Relaunched = true
+			return result
+		} else {
+			launchDetails = append(launchDetails, "Explorer-parent launch failed: "+err.Error())
+		}
 	}
 
-	// PowerToys-style fallback: make Explorer the logical parent. Windows then
-	// creates the replacement with Explorer's standard token and outside a
-	// legacy Task Scheduler job, without requiring token-assignment privileges.
-	if launchErr := launchWithExplorerParent(shellPID, shellToken, executable, relaunchArguments); launchErr == nil {
-		result.Relaunched = true
-		return result
-	} else {
-		launchDetails = append(launchDetails, "Explorer-parent launch failed: "+launchErr.Error())
-	}
+	// A filtered substitute may start successfully but be unable to open the
+	// user's profile or WebView data. Continue in the verified original process.
 	result.Detail = combineLaunchDetails(
-		"could not start the standard-permission UI: "+strings.Join(launchDetails, "; "),
+		result.Detail, strings.Join(launchDetails, "; "),
 		result.LegacyTaskRepairNote,
 	)
 	return result
 }
 
-func interactiveShellToken(currentToken windows.Token) (windows.Token, bool, uint32, error) {
+func shellTokenWithAccess(currentToken windows.Token, access uint32) (windows.Token, bool, uint32, error) {
 	hwnd, _, callErr := getShellWindow.Call()
 	if hwnd == 0 {
 		if callErr != nil && !errors.Is(callErr, windows.ERROR_SUCCESS) {
@@ -170,7 +178,6 @@ func interactiveShellToken(currentToken windows.Token) (windows.Token, bool, uin
 	}
 	defer windows.CloseHandle(process)
 	var shellToken windows.Token
-	access := uint32(windows.TOKEN_QUERY | windows.TOKEN_DUPLICATE | windows.TOKEN_ASSIGN_PRIMARY)
 	if err := windows.OpenProcessToken(process, access, &shellToken); err != nil {
 		return 0, false, 0, fmt.Errorf("open Windows shell token: %w", err)
 	}
@@ -194,7 +201,8 @@ func tokenUserSID(token windows.Token) (string, error) {
 	return user.User.Sid.String(), nil
 }
 
-func tokenElevation(token windows.Token) (bool, error) {
+// TokenElevation distinguishes a standard token from a failed query.
+func TokenElevation(token windows.Token) (bool, error) {
 	var elevation uint32
 	var returned uint32
 	if err := windows.GetTokenInformation(
@@ -268,6 +276,9 @@ func launchStandardUIWithInteractiveShellToken(token windows.Token, executable s
 				environment, workingDirectory, &startupInfo, &processInfo,
 			)
 			return processInfo, createErr
+		}
+		if err := createProcessWithTokenW.Find(); err != nil {
+			return windows.ProcessInformation{}, err
 		}
 		const logonWithoutProfile = 0
 		success, _, callErr := createProcessWithTokenW.Call(
@@ -385,12 +396,21 @@ func launchStandardUIWithExplorerParent(
 }
 
 func verifyAndResumeReplacement(processInfo windows.ProcessInformation, expectedSID string) error {
+	var parentSession, childSession uint32
+	if err := windows.ProcessIdToSessionId(uint32(os.Getpid()), &parentSession); err != nil {
+		_ = windows.TerminateProcess(processInfo.Process, 1)
+		return fmt.Errorf("read bootstrap session: %w", err)
+	}
+	if err := windows.ProcessIdToSessionId(processInfo.ProcessId, &childSession); err != nil || childSession != parentSession {
+		_ = windows.TerminateProcess(processInfo.Process, 1)
+		return fmt.Errorf("replacement desktop session mismatch: expected=%d actual=%d error=%v", parentSession, childSession, err)
+	}
 	var childToken windows.Token
 	if err := windows.OpenProcessToken(processInfo.Process, windows.TOKEN_QUERY, &childToken); err != nil {
 		_ = windows.TerminateProcess(processInfo.Process, 1)
 		return fmt.Errorf("verify replacement UI token: %w", err)
 	}
-	childElevated, childElevationErr := tokenElevation(childToken)
+	childElevated, childElevationErr := TokenElevation(childToken)
 	childSID, childSIDErr := tokenUserSID(childToken)
 	childToken.Close()
 	if childElevationErr != nil {

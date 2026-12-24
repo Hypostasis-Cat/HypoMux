@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/startup"
 	"golang.org/x/sys/windows"
 )
 
@@ -90,7 +91,14 @@ func identifyProcess(pid uint32) (control.Peer, error) {
 		return control.Peer{}, err
 	}
 	role, err := RoleForImage(filepath.Dir(own), path)
-	return control.Peer{Role: role, PID: pid}, err
+	if err != nil {
+		return control.Peer{}, err
+	}
+	elevated, err := startup.TokenElevation(token)
+	if err != nil {
+		return control.Peer{}, err
+	}
+	return control.Peer{Role: role, PID: pid, Elevated: elevated}, nil
 }
 
 func RoleForImage(root, path string) (control.Role, error) {

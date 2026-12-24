@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os/exec"
+	"strings"
 )
 
 //go:embed hotspot_windows.ps1
@@ -41,6 +42,21 @@ func listHotspotAdapters(ctx context.Context) ([]HotspotAdapter, error) {
 	return adapters, nil
 }
 
+// Leave room for the executable path and argument escaping under the 32K
+// CreateProcess limit. The fixed script has no significant leading whitespace
+// or # directives, including in its embedded C# helper.
+func hotspotCommandScript() string {
+	var script strings.Builder
+	for line := range strings.SplitSeq(hotspotScript, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			script.WriteString(line)
+			script.WriteByte('\n')
+		}
+	}
+	return script.String()
+}
+
 func hotspotCommand() (*exec.Cmd, error) {
 	executable, err := resolveWindowsPowerShellExecutable()
 	if err != nil {
@@ -49,5 +65,5 @@ func hotspotCommand() (*exec.Cmd, error) {
 	// exec passes UTF-16 arguments directly to CreateProcess. Base64-encoding
 	// UTF-16 inflated the fixed script beyond Windows' 32K command-line limit.
 	// Credentials remain exclusively on stdin, never interpolated into code.
-	return exec.Command(executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", hotspotScript), nil
+	return exec.Command(executable, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", hotspotCommandScript()), nil
 }

@@ -16,6 +16,8 @@ func systemDark() bool { return false }
 
 func supportsBackdrop() bool { return false }
 
+func supportsLegacyAcrylic() bool { return false }
+
 func (d *DesktopHost) applyMaterial(_ string, _ int) platform.NativeAppearanceResult {
 	return unsupportedAppearance()
 }

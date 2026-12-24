@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/build"
@@ -28,8 +29,9 @@ func main() {
 	if launch.Relaunched {
 		return
 	}
-	if launch.Elevated {
-		platform.ShowErrorMessage("HypoMux", "请使用普通用户权限打开界面。")
+	if launch.Blocked != nil {
+		log.Print(launch.Blocked)
+		platform.ShowErrorMessage("HypoMux", launch.Blocked.Error())
 		return
 	}
 	if err := maintenance.Check(); err != nil {
@@ -41,7 +43,9 @@ func main() {
 	client := agentclient.LocalClient()
 	session, hello, err := agentclient.Connect(ctx, client)
 	if err != nil {
-		if len(os.Args) == 1 {
+		// A direct launch can carry the internal privilege relaunch marker.
+		// Only an Agent-initiated window must avoid starting its parent again.
+		if !slices.Contains(os.Args[1:], "--from-agent") {
 			if launchErr := agentclient.LaunchSibling("hypomux.exe"); launchErr == nil {
 				return
 			}

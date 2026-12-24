@@ -19,6 +19,7 @@ import (
 )
 
 type Host struct {
+	Privilege  services.HostPrivilegeCompatibility
 	Show       func() error
 	Quit       func()
 	CancelBoot func()
@@ -67,7 +68,7 @@ func New(host Host) (*Agent, error) {
 	}
 	logs := services.NewSupportLogStore()
 	blocked := services.NewBlockedDomainService(settings)
-	engine := services.NewEngineServiceWithDomains(settings, adapters, blocked, logs)
+	engine := services.NewEngineServiceWithDomainsAndHostPrivilege(settings, adapters, blocked, host.Privilege, logs)
 	d := services.NewDiagnosticsService(settings, adapters, logs, engine)
 	mtu := services.NewMTUService(engine, settings)
 	initial, err := engine.Snapshot()
@@ -108,6 +109,13 @@ func New(host Host) (*Agent, error) {
 }
 
 func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) control.Response {
+	// An ordinary second launch may wake an existing administrator session.
+	// Do not let a lower-privilege client issue commands through that Agent.
+	if a.host.Privilege.Elevated && !p.Elevated &&
+		!(p.Role == control.Launcher && (r.Method == "agent.show" || r.Method == "agent.ping")) {
+		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version,
+			Error: control.Failure("forbidden", "后台正在以管理员权限运行，当前客户端只能通过主程序打开窗口")}
+	}
 	if a.closing.Load() {
 		return control.Response{ID: r.ID, AgentID: a.router.id, Version: control.Version, Error: control.Failure("closing", "后台正在退出")}
 	}

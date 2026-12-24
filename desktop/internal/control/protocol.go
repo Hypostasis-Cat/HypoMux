@@ -33,8 +33,9 @@ const (
 
 // Peer is provided by the transport, never deserialized from a request.
 type Peer struct {
-	Role Role
-	PID  uint32
+	Role     Role
+	PID      uint32
+	Elevated bool
 }
 
 type Request struct {

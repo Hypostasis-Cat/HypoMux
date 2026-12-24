@@ -9,7 +9,7 @@ vi.mock("../platform/services", () => ({ appServices: { engine: { hotspotStatus:
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 const off = { state: "stopped", ready: true, clients: 0 };
 const on = { ...off, state: "running", clients: 2, sharing_verified: false };
-const config = { ssid: "Saved", password: "saved-password", band: "5" as const };
+const config = { ssid: "Saved", password: "saved-password", band: "5" as const, compatibility_mode: true };
 beforeEach(() => { vi.resetAllMocks(); mocks.status.mockResolvedValue(off); mocks.preferences.mockResolvedValue(config); mocks.start.mockResolvedValue(on); mocks.stop.mockResolvedValue(off); });
 afterEach(cleanup);
 

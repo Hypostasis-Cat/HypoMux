@@ -13,6 +13,40 @@ beforeEach(() => { vi.resetAllMocks(); mocks.adapters.mockResolvedValue([]); moc
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 describe("HotspotPanel", () => {
+  it("keeps the preferred band and applies compatibility to save and start", async () => {
+    const preferred = { ssid: "My hotspot", password: "saved-pass", band: "5" };
+    const compatible = { ...preferred, compatibility_mode: true };
+    mocks.preferences.mockResolvedValue(preferred);
+    mocks.sessionConfig.mockResolvedValue(compatible);
+    mocks.start.mockResolvedValue({ ...running, compatibility_mode: true, configured_band: "2.4", configured_auth: "wpa2" });
+    render(<HotspotPanel />);
+    await screen.findByText("Hotspot is off");
+    const toggle = screen.getByRole("switch", { name: "Legacy device compatibility" });
+    const band = screen.getByRole("button", { name: /Wi-Fi band$/ });
+    expect(toggle).toHaveProperty("checked", false);
+    fireEvent.click(toggle);
+    expect(band.textContent).toContain("2.4 GHz");
+    expect(band).toHaveProperty("disabled", true);
+    fireEvent.click(toggle);
+    expect(band.textContent).toContain("5 GHz");
+    expect(band).toHaveProperty("disabled", false);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(compatible));
+    await waitFor(() => expect(toggle).toHaveProperty("disabled", false));
+    fireEvent.click(screen.getByRole("switch", { name: "Aggregation hotspot" }));
+    await screen.findByText("Configured for 2.4 GHz and WPA2.");
+    expect(mocks.start).toHaveBeenCalledWith(compatible);
+    expect(toggle).toHaveProperty("disabled", true);
+  });
+  it("shows system-managed security for a live session even with an incompatible draft", async () => {
+    hotspotDraft.current = { ssid: "Draft", password: "draft-pass", band: "5" };
+    mocks.status.mockResolvedValue({ ...running, compatibility_mode: true, configured_band: "2.4", configured_auth: "system" });
+    render(<HotspotPanel />);
+    await screen.findByText(/This version of Windows chooses the security type/);
+    expect(screen.getByRole("switch", { name: "Legacy device compatibility" })).toHaveProperty("checked", true);
+    expect(screen.getByRole("button", { name: /Wi-Fi band$/ }).textContent).toContain("2.4 GHz");
+  });
   it("saves a dedicated radio and returns to Windows automatic selection", async () => {
     const id = "{00000000-0000-0000-0000-000000000001}";
     mocks.adapters.mockResolvedValue([{ id, name: "Spare Wi-Fi", description: "USB radio", status: "Disconnected", upstream: false }]);
@@ -303,11 +337,12 @@ describe("HotspotPanel", () => {
     mocks.stop.mockImplementation(async () => { rejectStart(new Error("已取消开启热点")); return { ...stopped, stop_reason: "windows_off", message: "Windows closed the idle hotspot" }; });
     render(<HotspotPanel />);
     await screen.findByText("Hotspot is off");
-    await waitFor(() => expect(screen.getByRole("switch").hasAttribute("disabled")).toBe(false));
-    fireEvent.click(screen.getByRole("switch"));
+    const toggle = screen.getByRole("switch", { name: "Aggregation hotspot" });
+    await waitFor(() => expect(toggle.hasAttribute("disabled")).toBe(false));
+    fireEvent.click(toggle);
     await waitFor(() => expect(mocks.start).toHaveBeenCalledOnce());
-    expect(screen.getByRole("switch").hasAttribute("disabled")).toBe(false);
-    fireEvent.click(screen.getByRole("switch"));
+    expect(toggle.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(toggle);
     await screen.findByText("Windows turned off the hotspot");
     expect(mocks.stop).toHaveBeenCalledOnce();
     expect(screen.getAllByText("Windows closed the idle hotspot").some(node => node.classList.contains("hotspot-notice"))).toBe(true);
