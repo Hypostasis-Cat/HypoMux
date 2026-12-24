@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "3.0.0-beta.3",
-  "name": "HypoMux 3.0.0-beta.3",
-  "notes": "## v3.0.0-beta.3 更新日志\n\n> **HypoMux 3.0 Beta 3** · Windows 10/11 x64 · [English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-beta.3/.github/release-notes/v3.0.0-beta.3.en.md)\n>\n> 本版本仅通过「预览版」渠道推送。建议升级前备份配置。切回「正式版」渠道不会自动降级。\n\nBeta 3 新增了 TUN 速率。现在可以直接在托盘菜单里切换速率来源，首页会同步显示。代理和 TUN 模式会分别记住你的选择。新版还修复了关窗后立即重开偶尔没有响应的问题，并将内置 sing-box 更新至 1.14.10。\n\n### 下载还在继续，为什么聚合速率是零？\n\n有些下载会绕过 HypoMux 核心。右键点击托盘图标，在速率图下方切换来源，就能对比同一时段的读数。\n\n- **聚合速率**只统计 HypoMux 核心转发的流量，也是默认选项。\n- **TUN** 仅在 TUN 模式下可选，统计当前 sing-box 会话的流量，包括由它直接转发的流量。下方各网卡的速率仍由 Windows 提供。\n- **网卡实际速率**统计所选网卡的全部收发流量，包括局域网和其他应用的流量。\n\n三个来源的统计范围会重叠，请勿相加。读数暂时缺失时，数字显示为「—」，趋势图对应位置留空。切换来源不会改变路由、调度策略、本次聚合流量或命令行统计。\n\n### 窗口与性能\n\n- 关闭窗口的动画或设置保存尚未结束时，再次打开主界面的请求会保留到关窗完成。\n- 首页按需接收新增的速率采样。连接列表只刷新当前可见行的连接时长，切到其他页面后暂停刷新时长。\n- TCP 转发的上传和下载缓冲区分别按需扩容，减少短连接和单向传输占用的缓冲区内存。\n\n### 升级与反馈\n\n请使用完整安装包同步更新桌面端、后台、网络核心和命令行工具。从 2.x 直接升级前，建议先阅读 [Beta 1 升级说明](https://github.com/Hypostasis-Cat/HypoMux/releases/tag/v3.0.0-beta.1)。\n\n如遇速率显示异常，请在 [GitHub Issues](https://github.com/Hypostasis-Cat/HypoMux/issues) 中注明运行模式、所选网卡和速率来源，并说明看到的是零还是「—」。上传截图或日志前请隐去个人信息。\n\n感谢 SignPath.io 和 SignPath Foundation 为 HypoMux 提供 Windows 代码签名支持。\n\n### 本次更新贡献者\n\n- [@Hypostasis-Cat](https://github.com/Hypostasis-Cat)\n",
+  "version": "3.0.0-beta.4",
+  "name": "HypoMux 3.0.0-beta.4",
+  "notes": "## v3.0.0-beta.4 更新日志\n\n修复部分 Windows 用户因「无法切换到普通用户权限」而无法启动 HypoMux 的问题，完善管理员权限下的系统代理恢复。聚合热点新增「旧设备兼容模式」，改善旧款手机等设备的连接兼容性。Windows 10 现可使用亚克力窗口背景。\n\n### 启动与系统代理\n\n- 修复关闭 UAC 或系统无法提供普通用户令牌时，打开 HypoMux 报错退出的问题。程序优先以普通权限运行，降权失败时沿用已有的管理员权限，无需手动切换账户。\n- 修复直接打开桌面界面时，切换权限后后台未能随之启动的问题。重复打开主程序可唤起已运行的窗口。\n- 修复管理员权限下系统代理恢复助手无法启动的问题。停止聚合、后台异常退出或下次启动时，可恢复接管前的代理开关、服务器地址和绕过列表。保留用户或其他软件随后修改的设置。\n- 资源管理器尚未启动时，可通过 Windows 登录会话核对代理所属账户。无法确认账户一致时，仍可打开程序，系统代理设置保持不变。\n\n### 聚合热点（实验性）\n\n- 新增「旧设备兼容模式」（工具箱 → 聚合热点 → 网络设置）。旧设备搜不到 Wi-Fi 6／7 网卡发出的热点，或输入正确密码仍无法连接时，可先关闭热点，开启兼容模式后再重新共享。\n- 兼容模式固定使用 2.4 GHz，系统和网卡支持时使用 WPA2。启动前核对 Windows 实际保存的配置，无法应用时提示原因，避免自动切回 5 GHz。\n- 工具箱快捷开关沿用已保存的兼容设置。关闭兼容模式后恢复原先选择的频段。共享诊断新增兼容模式和认证方式信息。\n\n### 界面显示\n\n- Windows 10 1803 及以上版本和 Windows 11 早期版本支持亚克力窗口背景，可调节透明度，模糊强度由系统控制。\n- 修复切换窗口材质时旧效果残留的问题。关闭系统透明效果或当前系统不支持所选材质时，自动恢复不透明背景。\n\n### 升级与使用说明\n\n- 本次为 **v3.0.0-beta.4 预览版**，支持 Windows 10／11 x64，仅通过「预览版」渠道推送。建议升级前备份配置。切回「正式版」渠道不会自动降级。\n- 旧版无法启动时，可直接下载完整安装包覆盖安装，同步更新桌面端、后台、网络核心和命令行工具。从 2.x 升级前请参阅 [3.0 升级说明](https://github.com/Hypostasis-Cat/HypoMux/releases/tag/v3.0.0-beta.1)。\n- 兼容模式需要 Windows 10 2004 或更高版本。2.4 GHz 的峰值速度可能较低，无线协议仍由 Windows 和网卡驱动决定。\n\n> 感谢 SignPath.io 为 HypoMux 提供 Windows 代码签名服务，并感谢 SignPath Foundation 为本项目颁发开源代码签名证书。\n\n### 本次更新贡献者\n\n- [@Hypostasis-Cat](https://github.com/Hypostasis-Cat)\n",
   "installer": {
-    "name": "HypoMux_Setup_3.0.0-beta.3.exe",
-    "size": 52334216,
-    "sha256": "10e330e35d66355b988588f1e0643c3a8397b43dbac1d4c8fbd54965bdef8d7a",
+    "name": "HypoMux_Setup_3.0.0-beta.4.exe",
+    "size": 52362488,
+    "sha256": "fcb293887b9f3f8017a04fa70ab9fb2d3df9174426e9e033595de49e1a045d80",
     "urls": [
-      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0-beta.3/HypoMux_Setup_3.0.0-beta.3.exe",
-      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0-beta.3/HypoMux_Setup_3.0.0-beta.3.exe"
+      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0-beta.4/HypoMux_Setup_3.0.0-beta.4.exe",
+      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0-beta.4/HypoMux_Setup_3.0.0-beta.4.exe"
     ]
   }
 }
