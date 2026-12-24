@@ -1,7 +1,7 @@
 {
   "name": "hypomux-desktop",
   "private": true,
-  "version": "3.0.0-beta.3",
+  "version": "3.0.0-beta.4",
   "type": "module",
   "scripts": {
     "dev": "vite",

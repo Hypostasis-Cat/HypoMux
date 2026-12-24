@@ -26,7 +26,7 @@ import (
 )
 
 const (
-	CurrentVersion           = "3.0.0-beta.3"
+	CurrentVersion           = "3.0.0-beta.4"
 	githubRepositoryURL      = "https://github.com/Hypostasis-Cat/HypoMux"
 	releaseDownloadURL       = githubRepositoryURL + "/releases/download/"
 	githubLatestManifestURL  = "https://raw.githubusercontent.com/Hypostasis-Cat/HypoMux/update-channel/latest.json"
