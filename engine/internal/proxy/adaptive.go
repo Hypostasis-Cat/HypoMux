@@ -384,6 +384,7 @@ func (p *performanceTable) run(ctx context.Context, afterSample func()) {
 }
 
 type SchedulingTelemetry struct {
+	GameMode             bool                      `json:"game_mode,omitempty"`
 	UDPState             string                    `json:"udp_state,omitempty"`
 	UDPDecisions         map[string]uint64         `json:"udp_decisions,omitempty"`
 	UDPLinks             []SchedulingLinkTelemetry `json:"udp_links,omitempty"`
@@ -418,6 +419,7 @@ func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
 	defer s.mu.Unlock()
 	strategy, _ := NormalizeStrategy(s.strategy, s.weighted)
 	result := SchedulingTelemetry{Strategy: strategy, EffectiveTCPStrategy: strategy, UDPStrategy: strategy, State: "legacy", Decisions: map[string]uint64{}}
+	result.GameMode = s.game != nil
 	if adaptiveStrategy(strategy) {
 		result.UDPStrategy = StrategyRoundRobin
 		result.State = "warming-up"

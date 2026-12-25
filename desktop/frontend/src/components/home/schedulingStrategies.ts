@@ -33,8 +33,8 @@ export const schedulingStrategies = [
     id: "elastic-throughput", strategy: "elastic-throughput", weighted: false,
     label: { zh: "弹性聚合（试用）", en: "Elastic aggregation (beta)" },
     description: {
-      zh: "按各网卡的实际交付速度和活跃下载数分配新 TCP 连接。适合快慢线路混用，已有连接保持原出口，UDP 沿用自适应策略。",
-      en: "Distribute new TCP connections using measured throughput and active downloads. Existing connections stay bound. UDP uses adaptive scheduling.",
+      zh: "按各网卡的实际交付速度和活跃下载数分配新 TCP 连接，已有连接保持原出口。UDP 默认使用自适应策略，可在「聚合策略」单独开启游戏优化。",
+      en: "Place new TCP connections by throughput and active downloads. Existing connections stay bound. UDP uses adaptive scheduling by default. Enable Game mode separately in Policies.",
     },
   },
   {

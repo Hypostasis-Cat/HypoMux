@@ -76,6 +76,7 @@ func Capabilities() []string {
 }
 
 type HelloResult struct {
+	GameMode             bool                `json:"game_mode,omitempty"`
 	LocalPolicy          bool                `json:"local_policy,omitempty"`
 	Engine               string              `json:"engine"`
 	EngineVersion        string              `json:"engine_version"`
@@ -110,6 +111,7 @@ func NewHelloResult(
 		Capabilities:         Capabilities(),
 		SchedulingStrategies: []string{proxy.StrategyRoundRobin, proxy.StrategyWeighted, proxy.StrategyAdaptive, proxy.StrategyLatency, proxy.StrategyElastic},
 		LocalPolicy:          true,
+		GameMode:             true,
 		Modes:                []string{"proxy", "tun_tcp_pool"},
 		ModeFeatures: map[string][]string{
 			"proxy": {

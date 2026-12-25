@@ -154,6 +154,11 @@ func (v latencySample) score() float64 {
 // Compare the same probe destination across NICs; never mix game and reference
 // scores, or interpret arbitrary encrypted UDP packet spacing as RTT.
 func (p *latencyTable) selectAdapter(candidates []Adapter, target string) Adapter {
+	a, _ := p.pick(candidates, target)
+	return a
+}
+
+func (p *latencyTable) pick(candidates []Adapter, target string) (Adapter, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
@@ -205,10 +210,10 @@ func (p *latencyTable) selectAdapter(candidates []Adapter, target string) Adapte
 			reason = "target-icmp"
 		}
 		p.reasons[reason]++
-		return best
+		return best, reason
 	}
 	p.reasons["learning-stable-fallback"]++
-	return candidates[0]
+	return candidates[0], "learning-stable-fallback"
 }
 
 // Only repeated comparative failures on a previously responsive target count.
@@ -257,13 +262,15 @@ func (s *scheduler) watchLatencyAddr(addr netip.Addr) {
 	}
 }
 
-func (s *scheduler) latencyFailover(current Adapter, addr netip.Addr, host string) bool {
-	if s.latencyWatch.Load() == nil || !latencyWatchable(addr) {
+func (s *scheduler) latencyFailover(current Adapter, dst netip.AddrPort, host string) bool {
+	addr := dst.Addr()
+	if s.udpLatency(dst.Port()) == nil || !latencyWatchable(addr) {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.strategy != StrategyLatency || s.latency == nil {
+	table := s.udpLatency(dst.Port())
+	if table == nil {
 		return false
 	}
 	network := "udp4"
@@ -271,7 +278,7 @@ func (s *scheduler) latencyFailover(current Adapter, addr netip.Addr, host strin
 		network = "udp6"
 	}
 	for _, other := range s.candidatesLocked(map[string]struct{}{current.Name: {}}, "") {
-		if adapterSupportsNetwork(other, network) && s.latency.failedAgainst(current, other, host) {
+		if adapterSupportsNetwork(other, network) && table.failedAgainst(current, other, host) {
 			return true
 		}
 	}
@@ -293,7 +300,7 @@ func (p *latencyTable) run(ctx context.Context, scheduler *scheduler) {
 
 func (p *latencyTable) round(ctx context.Context, s *scheduler) {
 	cfg := s.snapshot()
-	if cfg.Strategy != StrategyLatency || ctx.Err() != nil {
+	if (cfg.Strategy != StrategyLatency && s.game == nil) || ctx.Err() != nil {
 		return
 	}
 	now := p.now()

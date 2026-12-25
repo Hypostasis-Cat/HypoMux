@@ -24,6 +24,24 @@ function panel(links: AdapterRuntime[], stale = false) {
 }
 
 describe("TCP scheduling status", () => {
+  it("shows active game routes separately from download shares, even without TCP telemetry", () => {
+    const wired = link("有线");
+    wired.game_udp = {target: 2, reference: 1, fallback: 1};
+    const snapshot = {game_mode: true, scheduling_state: "warming-up", adapters: [wired]} as EngineSnapshot;
+    const {rerender} = render(<SchedulingStatus snapshot={snapshot} adapters={[]} />);
+    expect(screen.getByText("4 条 UDP 流")).toBeTruthy();
+    expect(screen.getByText("目标探测 2 条")).toBeTruthy();
+    expect(screen.getByText("参考估计 1 条")).toBeTruthy();
+    expect(screen.getByText("缺少可比样本 1 条")).toBeTruthy();
+    expect(screen.getByText("TCP 调度")).toBeTruthy();
+    language.locale = "en";
+    rerender(<SchedulingStatus snapshot={{...snapshot, scheduling_state: "legacy", adapters: []}} adapters={[]} />);
+    expect(screen.getByText("Waiting for eligible UDP traffic.")).toBeTruthy();
+    expect(screen.queryByText("TCP scheduling")).toBeNull();
+    rerender(<SchedulingStatus snapshot={{...snapshot, stale: true}} adapters={[]} />);
+    expect(screen.queryByText(/Game mode/)).toBeNull();
+  });
+
   it("separates downloads from dials and hides shares while a helper is waiting", () => {
     const cell = link("手机", "busy");
     const { rerender } = render(panel([link("有线"), cell]));

@@ -10,6 +10,7 @@ import (
 )
 
 type AdapterTelemetry struct {
+	GameUDP             *GameActivity        `json:"game_udp,omitempty"`
 	Quota               string               `json:"quota,omitempty"`
 	Name                string               `json:"name"`
 	SourceIP            string               `json:"source_ip"`
@@ -74,10 +75,11 @@ type TelemetrySnapshot struct {
 }
 
 type adapterCounters struct {
-	adapter   Adapter
-	active    atomic.Uint64
-	bytesUp   atomic.Uint64
-	bytesDown atomic.Uint64
+	gameTarget, gameReference, gameFallback atomic.Int64
+	adapter                                 Adapter
+	active                                  atomic.Uint64
+	bytesUp                                 atomic.Uint64
+	bytesDown                               atomic.Uint64
 }
 
 type connection struct {
@@ -282,6 +284,7 @@ func (r *registry) Snapshot(includeConnections bool) TelemetrySnapshot {
 	for _, name := range r.order {
 		counters := r.adapters[name]
 		item := AdapterTelemetry{
+			GameUDP:     counters.gameActivity(),
 			Name:        counters.adapter.Name,
 			SourceIP:    counters.adapter.SourceIP,
 			IfIndex:     counters.adapter.IfIndex,

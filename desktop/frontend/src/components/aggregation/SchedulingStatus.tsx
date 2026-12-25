@@ -20,11 +20,42 @@ const standbyReasons: Record<string, [string, string]> = {
   unavailable: ["暂不分配新连接", "Temporarily unavailable for new connections"],
 };
 
-export function SchedulingStatus({ snapshot, adapters }: {snapshot: EngineSnapshot; adapters: AdapterView[]}) {
+type StatusProps = {snapshot: EngineSnapshot; adapters: AdapterView[]};
+
+function GameStatus({snapshot, adapters}: StatusProps) {
+  const en = useI18n().locale === "en";
+  const active = (snapshot.adapters ?? []).filter(link => link.game_udp);
+  return <Panel className="scheduling-status">
+    <h2>{en ? "Game mode · UDP" : "游戏优化 · UDP"}</h2>
+    {!active.length && <p>{en ? "Waiting for eligible UDP traffic." : "已开启，等待符合条件的 UDP 流量。"}</p>}
+    {active.map(link => {
+      const {target, reference, fallback} = link.game_udp!;
+      const count = target + reference + fallback;
+      return <div key={link.id} className="schedule-row">
+        <strong>{adapters.find(a => a.id === link.id)?.name ?? link.id}</strong>
+        <span>{en ? `${count} UDP flows` : `${count} 条 UDP 流`}</span>
+        {target > 0 && <span>{en ? `Destination probes · ${target}` : `目标探测 ${target} 条`}</span>}
+        {reference > 0 && <span>{en ? `Reference probes · ${reference}` : `参考估计 ${reference} 条`}</span>}
+        {fallback > 0 && <span>{en ? `No comparable samples · ${fallback}` : `缺少可比样本 ${fallback} 条`}</span>}
+      </div>;
+    })}
+    {active.length > 0 && <p>{en ? "Counts reflect how each open flow chose its link. Probes do not measure in-game ping." : "按当前连接建立时的选路依据统计。探测延迟与游戏内延迟可能不同。"}</p>}
+  </Panel>;
+}
+
+export function SchedulingStatus(props: StatusProps) {
+  if (props.snapshot.stale) return null;
+  return <>
+    {props.snapshot.game_mode && <GameStatus {...props} />}
+    <TCPStatus {...props} />
+  </>;
+}
+
+function TCPStatus({ snapshot, adapters }: StatusProps) {
   const en = useI18n().locale === "en";
   const state = snapshot.scheduling_state;
   const links = (snapshot.adapters ?? []).filter(l => l.scheduling);
-  if (!state || !reasons[state] || !links.length || snapshot.stale) return null;
+  if (!state || !reasons[state] || !links.length) return null;
   const available = links.filter(l => !l.quota && !l.scheduling?.activity?.standby).length;
   const summary = available === 0
     ? (en ? "No link can take new connections." : "暂无可接收新连接的线路。")

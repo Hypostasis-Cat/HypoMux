@@ -120,6 +120,10 @@ func New(config Config) (*Server, error) {
 	server.performance.reuseRecent = normalized.Local.ReuseRecent
 	server.udpPerformance = newUDPPerformanceTable()
 	server.scheduler.setLatency(newLatencyTable())
+	if normalized.Local.GameMode {
+		// Only the shared pool opts in. Explicit NIC channels retain their binding.
+		server.scheduler.game = server.scheduler.latency
+	}
 	server.scheduler.setStrategy(normalized.Strategy)
 	server.scheduler.performance = server.performance
 	server.scheduler.udpPerformance = server.udpPerformance

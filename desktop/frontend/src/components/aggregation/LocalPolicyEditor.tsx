@@ -118,6 +118,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   ];
   const title = tr("聚合策略", "Policies");
   const only = tr("仅聚合以下应用", "Only aggregate these apps");
+  const game = tr("游戏优化", "Game mode");
   const startup = tr("首次下载选路", "First download");
   const reuse = tr("短时复用下载速度", "Reuse recent throughput");
   const role = tr("参与方式", "Role");
@@ -168,6 +169,18 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
           </div>;
         })}
         <p className="policy-help">{tr("0 表示不限。只统计已设策略线路经 HypoMux 转发的估计用量。达到上限后停止分配新连接，已有连接可能继续耗流量。", "0 means unlimited. Estimates cover configured HypoMux links. At the limit, new connections stop. Existing transfers may continue.")}</p>
+        <div className="policy-toggle policy-reference">
+          <div><strong>{game}</strong>
+            <p id="policy-game-description">{tr("为游戏和语音优先选择延迟低、抖动小的线路。适用于进入聚合的 UDP，按端口判断，TCP 和 UDP 53、443 仍按原策略分配。",
+              "Prefer a low, stable latency for games and calls. Applies to aggregated UDP by port. TCP and UDP ports 53 and 443 keep your selected strategy.")}</p>
+            {data.game_mode && <p>{tr("建议使用 TUN。会向目标和参考地址发送 ICMP 探测。正常对局保持原线路，故障切换时可能需要重连。",
+              "Use TUN for system-wide coverage. ICMP probes check destinations and reference hosts. Healthy sessions stay on their link. Failover may require a reconnect.")}</p>}
+            {data.game_mode && data.only_apps && <p>{tr("已开启仅聚合指定应用，请确认游戏或语音应用也在名单内。",
+              "Only listed apps use aggregation. Check that your game or voice app is on the list.")}</p>}
+          </div>
+          <Toggle label={game} descriptionId="policy-game-description" disabled={locked} checked={!!data.game_mode}
+            onChange={game_mode => setData({...data, game_mode})} />
+        </div>
         <div className="policy-toggle policy-reference">
           <div><strong>{startup}</strong>
             <p id="policy-start-description">{tr("双线路弹性聚合根据首批连接判断，部分新连接最多等 200 毫秒。参考下行填平时的实际网速，相差至少 4 倍时优先验证快线。留空为自动，不限速。网速频繁互换时建议关闭。",

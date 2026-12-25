@@ -102,6 +102,7 @@ type Client struct {
 }
 
 type Hello struct {
+	GameMode             bool                `json:"game_mode,omitempty"`
 	LocalPolicy          bool                `json:"local_policy,omitempty"`
 	Engine               string              `json:"engine"`
 	EngineVersion        string              `json:"engine_version"`

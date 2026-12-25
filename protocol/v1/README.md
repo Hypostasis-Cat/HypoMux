@@ -60,6 +60,21 @@ Check `engine.hello.local_policy` before using the following extensions.
 An absent policy leaves startup defaults unchanged. The desktop maps stable
 adapter IDs to current Core names before sending `engine.start.local_policy`.
 
+- `game_mode` defaults to false and also requires `engine.hello.game_mode`.
+  It applies at startup to shared-pool UDP except destination ports 53 and
+  443. These flows use latency selection and evidence-based failover.
+  The selected strategy continues to govern TCP and the remaining UDP ports.
+  Direct and explicit NIC channels keep their routes. The policy uses ports
+  and does not identify processes or inspect game payloads.
+  An `engine.scheduling` update preserves this setting until the next start.
+  With `latency-first` selected, all pool traffic still uses latency selection.
+  `scheduling.game_mode` indicates the active override. `udp_strategy` continues
+  to describe ordinary UDP. Each adapter with open optimized flows reports
+  `game_udp` counts by the evidence used at creation. `target` counts destination
+  probes, `reference` counts reference estimates and `fallback` counts choices
+  without comparable samples. These are flow counts, not latency measurements.
+  Game mode alone does not publish probe targets or add TCP targets to the
+  probe list. Active flows retain their binding across strategy changes.
 - `disable_startup` defaults to false. With elastic TCP and two eligible
   adapters, the first transfers to the same endpoint can inform up to four
   initial placements. Some arrivals can wait within a shared 200 ms budget.

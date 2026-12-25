@@ -11,6 +11,7 @@ import (
 // These overrides are independent of the manual and subscribed routing files.
 // Removing them restores the original unmatched action and application rules.
 type LocalPolicy struct {
+	GameMode       bool        `json:"game_mode,omitempty"`
 	DisableStartup bool        `json:"disable_startup,omitempty"`
 	ReuseRecent    bool        `json:"reuse_recent,omitempty"`
 	OnlyApps       bool        `json:"only_apps,omitempty"`
@@ -40,10 +41,11 @@ func (p LocalPolicy) Clone() LocalPolicy {
 	return p
 }
 func (p LocalPolicy) Equal(q LocalPolicy) bool {
-	return p.DisableStartup == q.DisableStartup && p.ReuseRecent == q.ReuseRecent && p.OnlyApps == q.OnlyApps && slices.Equal(p.Apps, q.Apps) && slices.Equal(p.Sticky, q.Sticky) && slices.Equal(p.Links, q.Links)
+	return p.GameMode == q.GameMode && p.DisableStartup == q.DisableStartup && p.ReuseRecent == q.ReuseRecent &&
+		p.OnlyApps == q.OnlyApps && slices.Equal(p.Apps, q.Apps) && slices.Equal(p.Sticky, q.Sticky) && slices.Equal(p.Links, q.Links)
 }
 func (p LocalPolicy) Empty() bool {
-	return !p.DisableStartup && !p.ReuseRecent && !p.OnlyApps && len(p.Apps)+len(p.Links)+len(p.Sticky) == 0
+	return !p.GameMode && !p.DisableStartup && !p.ReuseRecent && !p.OnlyApps && len(p.Apps)+len(p.Links)+len(p.Sticky) == 0
 }
 
 func policyDomain(d string) bool {

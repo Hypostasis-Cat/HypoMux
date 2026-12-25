@@ -29,7 +29,14 @@ type TCPLinkActivity struct {
 	NoReply     bool   `json:"no_reply,omitempty"`
 }
 
+type GameActivity struct {
+	Target    int64 `json:"target"`
+	Reference int64 `json:"reference"`
+	Fallback  int64 `json:"fallback"`
+}
+
 type AdapterRuntime struct {
+	GameUDP     *GameActivity       `json:"game_udp,omitempty"`
 	Quota       string              `json:"quota,omitempty"`
 	Scheduling  *LinkScheduling     `json:"scheduling,omitempty"`
 	ID          string              `json:"id"`
@@ -59,6 +66,7 @@ type ProxySession struct {
 }
 
 type EngineSnapshot struct {
+	GameMode             bool             `json:"game_mode,omitempty"`
 	SchedulingState      string           `json:"scheduling_state,omitempty"`
 	EffectiveTCPStrategy string           `json:"effective_tcp_strategy,omitempty"`
 	EffectiveUDPStrategy string           `json:"effective_udp_strategy,omitempty"`

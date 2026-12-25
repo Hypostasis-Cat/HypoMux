@@ -528,6 +528,9 @@ func (a *startAttempt) payload() (map[string]any, error) {
 		"domain_isolation_expiry": settings.BlockedDomainExpiry,
 	}
 	if !settings.Local.Empty() {
+		if settings.Local.GameMode && !hello.GameMode {
+			return nil, errors.New("当前 Core 不支持游戏优化，请更新核心或在聚合策略中关闭游戏优化")
+		}
 		if !hello.LocalPolicy {
 			return nil, errors.New("当前 Core 不支持本地聚合策略，请更新核心或清空自定义策略")
 		}

@@ -157,6 +157,7 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		snapshot.SchedulingState = telemetry.Scheduling.State
 		snapshot.EffectiveTCPStrategy = telemetry.Scheduling.EffectiveTCPStrategy
 		snapshot.EffectiveUDPStrategy = telemetry.Scheduling.UDPStrategy
+		snapshot.GameMode = telemetry.Scheduling.GameMode
 		snapshot.ElasticAlternatives = telemetry.Scheduling.Decisions["elastic-alternative"]
 		snapshot.Weighted = snapshot.Strategy == "weighted"
 	}
@@ -178,7 +179,8 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 			id = item.Name
 		}
 		runtime := AdapterRuntime{
-			ID: id, Quota: item.Quota, Connections: item.Connections, BytesDown: item.BytesDown,
+			GameUDP: item.GameUDP,
+			ID:      id, Quota: item.Quota, Connections: item.Connections, BytesDown: item.BytesDown,
 			BytesUp: item.BytesUp, HealthState: item.HealthState, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
 		}
 		for i := range telemetry.Scheduling.Links {

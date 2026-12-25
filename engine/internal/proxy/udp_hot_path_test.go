@@ -39,7 +39,7 @@ func (c *udpHotPathConn) Write(payload []byte) (int, error) {
 }
 
 func TestUDPExistingFlowForwardDoesNotAllocate(t *testing.T) {
-	for _, strategy := range []string{StrategyRoundRobin, StrategyAdaptive, StrategyLatency} {
+	for _, strategy := range []string{StrategyRoundRobin, StrategyAdaptive, StrategyLatency, StrategyElastic} {
 		for _, silent := range []bool{false, true} {
 			name := strategy + "/responsive"
 			if silent {
@@ -50,6 +50,10 @@ func TestUDPExistingFlowForwardDoesNotAllocate(t *testing.T) {
 				s := newScheduler([]Adapter{{Name: "a", SourceIP: "127.0.0.1"}, {Name: "b", SourceIP: "127.0.0.2"}}, false)
 				s.setLatency(newLatencyTable())
 				s.setStrategy(strategy)
+				if strategy == StrategyElastic {
+					s.game = s.latency
+					addr = netip.AddrPortFrom(addr.Addr(), 27015)
+				}
 				conn := &udpHotPathConn{}
 				a := &udpAssociation{
 					server:    &Server{registry: newRegistry(nil)},

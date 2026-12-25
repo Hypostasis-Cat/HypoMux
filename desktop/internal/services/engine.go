@@ -68,16 +68,17 @@ type tunLifecycleResult struct {
 }
 
 type adapterTelemetry struct {
-	Quota       string              `json:"quota,omitempty"`
-	Name        string              `json:"name"`
-	Connections int                 `json:"connections"`
-	BytesUp     int64               `json:"bytes_up"`
-	BytesDown   int64               `json:"bytes_down"`
-	HealthState string              `json:"health_state"`
-	IPv4Health  FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
-	IPv6Health  FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
-	HealthFails int64               `json:"health_failures"`
-	HealthOK    int64               `json:"health_successes"`
+	GameUDP     *observe.GameActivity `json:"game_udp,omitempty"`
+	Quota       string                `json:"quota,omitempty"`
+	Name        string                `json:"name"`
+	Connections int                   `json:"connections"`
+	BytesUp     int64                 `json:"bytes_up"`
+	BytesDown   int64                 `json:"bytes_down"`
+	HealthState string                `json:"health_state"`
+	IPv4Health  FamilyRuntimeHealth   `json:"ipv4_health,omitempty"`
+	IPv6Health  FamilyRuntimeHealth   `json:"ipv6_health,omitempty"`
+	HealthFails int64                 `json:"health_failures"`
+	HealthOK    int64                 `json:"health_successes"`
 }
 
 type connectionTelemetry struct {
@@ -96,6 +97,7 @@ type connectionTelemetry struct {
 
 type telemetryResult struct {
 	Scheduling struct {
+		GameMode  bool              `json:"game_mode,omitempty"`
 		State     string            `json:"state"`
 		Decisions map[string]uint64 `json:"decisions"`
 		Links     []struct {

@@ -21,12 +21,13 @@ type scheduler struct {
 	performance    *performanceTable
 	udpPerformance *performanceTable
 	latency        *latencyTable
+	game           *latencyTable // optional UDP-only view of latency, fixed at startup
 	weighted       bool
 	next           int
 	currentWeight  map[string]int
 	health         *healthTable
 
-	// latencyWatch mirrors "strategy == StrategyLatency && latency != nil" so the
+	// latencyWatch publishes the pool-wide latency strategy, independently of game, so the
 	// per-datagram path can read it without taking mu. It is republished by
 	// setStrategy/setLatency, the only writers of those two fields.
 	latencyWatch atomic.Pointer[latencyTable]

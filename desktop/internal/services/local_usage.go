@@ -105,6 +105,9 @@ func (s *EngineService) LocalUsage() (map[string]LinkUsage, error) {
 }
 func (s *EngineService) localPolicyPayload(p config.LocalPolicy, links []AdapterView, proxy bool) (map[string]any, error) {
 	local := map[string]any{}
+	if p.GameMode {
+		local["game_mode"] = true
+	}
 	if p.DisableStartup {
 		local["disable_startup"] = true
 	}

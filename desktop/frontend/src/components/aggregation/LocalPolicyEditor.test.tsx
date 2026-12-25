@@ -25,6 +25,25 @@ vi.mock("../../platform/services", () => ({
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("local application policies", () => {
+  it("keeps game mode opt-in and saves it alongside app rules", async () => {
+    const { rerender } = render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const toggle = await screen.findByRole("switch", {name: "Game mode"}) as HTMLInputElement;
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    expect(screen.getByText(/ICMP probes/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", {name: "Discard edits"}));
+    expect(toggle.checked).toBe(false);
+    fireEvent.click(toggle);
+    fireEvent.click(screen.getByRole("button", {name: "Save changes"}));
+    await screen.findByText("Saved for the next aggregation session.");
+    expect(appServices.settings.update).toHaveBeenCalledWith({
+      local_policy: expect.objectContaining({game_mode: true, apps: expect.arrayContaining([expect.objectContaining({process: "chat.exe"})])}),
+    }, ["local_policy"]);
+    rerender(<LocalPolicyEditor adapters={[]} live liveTun preview={false} />);
+    expect(toggle.checked).toBe(true);
+    expect(toggle.disabled).toBe(true);
+  });
+
   async function openApps(liveTun: boolean) {
     render(<LocalPolicyEditor adapters={[]} live liveTun={liveTun} preview={false} />);
     fireEvent.click(await screen.findByRole("tab", {name: "App limits"}));

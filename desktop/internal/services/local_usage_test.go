@@ -23,6 +23,34 @@ func TestLocalReferenceFollowsStableLinkID(t *testing.T) {
 	}
 }
 
+func TestGameModeRequiresSupportAndRestart(t *testing.T) {
+	a := startAttempt{service: &EngineService{}, mode: "proxy"}
+	a.hello.LocalPolicy = true
+	if wire, err := a.payload(); err != nil || wire["local_policy"] != nil {
+		t.Fatal(wire, err)
+	}
+	p := config.LocalPolicy{GameMode: true}
+	a.settings.Local = p
+	if p.Empty() || p.Equal(config.LocalPolicy{}) || !p.Equal(p.Clone()) {
+		t.Fatal("lost game mode in local settings")
+	}
+	if _, err := a.payload(); err == nil {
+		t.Fatal("an old Core would silently ignore game mode")
+	}
+	if _, err := liveRateChanges(config.LocalPolicy{}, p); err == nil {
+		t.Fatal("live limit edit changed game policy")
+	}
+	a.hello.GameMode = true
+	payload, err := a.payload()
+	if err != nil || payload["local_policy"].(map[string]any)["game_mode"] != true {
+		t.Fatal(payload, err)
+	}
+	tun, err := a.service.localPolicyPayload(p, nil, false)
+	if err != nil || tun["game_mode"] != true {
+		t.Fatal(tun, err)
+	}
+}
+
 func TestLocalReuseRecentIsOptIn(t *testing.T) {
 	service := &EngineService{}
 	recent := config.LocalPolicy{ReuseRecent: true, DisableStartup: true}

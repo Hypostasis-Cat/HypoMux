@@ -54,6 +54,7 @@ type udpFlow struct {
 	connection  net.Conn
 	session     *connection
 	lease       *performanceLease
+	gameCount   *atomic.Int64
 	lastActive  atomic.Int64
 	lastReply   atomic.Int64
 	closeOnce   sync.Once
@@ -189,7 +190,9 @@ func (a *udpAssociation) serve(controlDone <-chan struct{}) error {
 
 func (a *udpAssociation) forward(clientAddress netip.AddrPort, packet socksUDPPacket) {
 	if a.scheduler != nil {
-		a.scheduler.watchLatencyAddr(packet.addr.Addr())
+		if table := a.scheduler.udpLatency(packet.addr.Port()); table != nil {
+			table.watchAddr(packet.addr.Addr())
+		}
 	}
 	exclude := ""
 	a.mu.Lock()
@@ -203,7 +206,7 @@ func (a *udpAssociation) forward(clientAddress netip.AddrPort, packet socksUDPPa
 		// Outbound writes are not proof of connectivity. Require missing replies
 		// AND comparative probes before retiring a silent flow. Never replay a
 		// datagram already written to the old path.
-		if a.scheduler != nil && time.Since(time.Unix(0, flow.lastReply.Load())) >= 3*time.Second && a.scheduler.latencyFailover(flow.adapter, flow.addr.Addr(), flow.host) {
+		if a.scheduler != nil && time.Since(time.Unix(0, flow.lastReply.Load())) >= 3*time.Second && a.scheduler.latencyFailover(flow.adapter, flow.addr, flow.host) {
 			exclude = flow.adapter.Name
 			flow.close()
 		} else {
@@ -291,7 +294,7 @@ func (a *udpAssociation) createFlow(
 	}
 	var failures []error
 	for range attempts {
-		adapter, lease, ok := a.scheduler.acquireUDP(excluded, target)
+		adapter, lease, reason, ok := a.scheduler.routeUDP(excluded, target, addr.Port())
 		if !ok {
 			break
 		}
@@ -368,6 +371,7 @@ func (a *udpAssociation) createFlow(
 		a.server.registry.AddUp(telemetry, uint64(len(firstPayload)))
 		flow := &udpFlow{
 			association: a,
+			gameCount:   telemetry.counters.Load().trackGame(reason),
 			addr:        addr,
 			host:        host,
 			adapter:     adapter,
@@ -514,6 +518,9 @@ func (f *udpFlow) lastActivity() time.Time {
 
 func (f *udpFlow) close() {
 	f.closeOnce.Do(func() {
+		if f.gameCount != nil {
+			f.gameCount.Add(-1)
+		}
 		f.lease.finish()
 		_ = f.connection.Close()
 		f.association.mu.Lock()
@@ -642,7 +649,7 @@ func (f *udpFlow) recordFailure(err error) {
 	if s == nil || !isLocalConnectFailure(err) {
 		return
 	}
-	if s.snapshot().Strategy == StrategyLatency {
+	if s.udpLatency(f.addr.Port()) != nil {
 		if remote, ok := f.connection.RemoteAddr().(*net.UDPAddr); ok {
 			s.health.recordFamily(f.adapter, networkForIP("udp", remote.IP), false)
 		}

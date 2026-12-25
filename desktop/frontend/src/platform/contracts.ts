@@ -18,6 +18,7 @@ export interface TransferStatus {
 }
 
 export interface AdapterRuntime {
+  game_udp?: { target: number; reference: number; fallback: number };
   quota?: string;
   scheduling?: {
     active_downloads: number;
@@ -63,7 +64,15 @@ export interface AdapterView {
 export interface LocalLink { id: string; reference_mbps?: number; role: "always" | "busy" | "backup"; daily_mib?: number; monthly_mib?: number }
 export interface LinkUsage { day_bytes: number; month_bytes: number }
 export interface LocalApp { process: string; domain?: string; port?: number; download_kib?: number; upload_kib?: number }
-export interface LocalPolicy { apps?: LocalApp[]; links?: LocalLink[]; sticky?: string[]; only_apps?: boolean; disable_startup?: boolean; reuse_recent?: boolean }
+export interface LocalPolicy {
+  apps?: LocalApp[];
+  links?: LocalLink[];
+  sticky?: string[];
+  only_apps?: boolean;
+  disable_startup?: boolean;
+  reuse_recent?: boolean;
+  game_mode?: boolean;
+}
 
 export interface CompleteAppSettings {
   local_policy?: LocalPolicy;
@@ -154,6 +163,7 @@ export type ByteRates = { download_bps: number; upload_bps: number };
 export type NICRates = { total?: ByteRates; links: Record<string, ByteRates> };
 
 export interface EngineSnapshot {
+  game_mode?: boolean;
   scheduling_state?: string;
   effective_tcp_strategy?: string;
   effective_udp_strategy?: string;

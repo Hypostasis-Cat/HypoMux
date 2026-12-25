@@ -10,6 +10,7 @@ import (
 )
 
 type LocalPolicy struct {
+	GameMode       bool                `json:"game_mode,omitempty"`
 	DisableStartup bool                `json:"disable_startup,omitempty"`
 	ReuseRecent    bool                `json:"reuse_recent,omitempty"`
 	Limits         map[string]AppLimit `json:"limits,omitempty"`
