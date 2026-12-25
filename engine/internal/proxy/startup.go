@@ -28,6 +28,7 @@ type tcpBurst struct {
 	blocked           [2]int64
 	prior             [2]float64
 	reference         [2]float64
+	peak              float64
 	primary           int // -1 compares both links, otherwise verify a local preference
 	selected          int
 	arrivals          int
@@ -174,7 +175,7 @@ func (a *adaptiveAllocation) startChoice(req *tcpArrival, policies map[string]*p
 	}
 	if b.trial != nil {
 		if dt := now.Sub(b.sampleAt); dt < startupWindow && now.Before(req.limit) {
-			req.wait = min(20*time.Millisecond, req.limit.Sub(now))
+			req.wait = min(startupWindow-dt, req.limit.Sub(now))
 			return -1
 		}
 		choice := b.confirmTrial(a, now)
@@ -198,13 +199,38 @@ func (a *adaptiveAllocation) startChoice(req *tcpArrival, policies map[string]*p
 			return i
 		}
 	}
-	// If both samples can no longer fit, release the reservations early.
-	if !now.Before(req.limit) || b.sampleAt.IsZero() && req.limit.Sub(now) < 2*startupWindow {
+	// Poll while waiting for the connections to attach. Once sampling,
+	// wake at the next usable boundary, shared by all waiting callers.
+	// A silent or insufficient window still needs two full successors.
+	at := b.sampleAt
+	if at.IsZero() {
+		at = now
+		req.wait = 20 * time.Millisecond
+	} else {
+		req.wait = startupWindow - now.Sub(at)
+	}
+	needed := startupWindow
+	if !b.usableWindow(b.prior) {
+		needed += startupWindow
+	}
+	if req.limit.Sub(at) < needed {
 		b.done = true
+		b.issued++
+		b.leases = [2]*performanceLease{}
+		req.wait = 0
 		return -1
 	}
-	req.wait = min(20*time.Millisecond, req.limit.Sub(now))
 	return -1
+}
+
+func (b *tcpBurst) usableWindow(rate [2]float64) bool {
+	if i := b.primary; i >= 0 {
+		// A preference is a hint. A weak first connection must not
+		// capture the remaining reservations.
+		floor := max(1024*1024, 1.5*b.reference[1-i], min(0.4*b.reference[i], 6*1024*1024))
+		return rate[i] >= floor
+	}
+	return min(rate[0], rate[1]) >= 128*1024 && max(rate[0], rate[1]) >= 1024*1024
 }
 
 // Demand must be sustained in two common time windows. Handshake time,
@@ -244,21 +270,16 @@ func (b *tcpBurst) measure(a *adaptiveAllocation, now time.Time) bool {
 	b.bytes, b.sampleAt = current, now
 	prev := b.prior
 	b.prior = rate
+	if !b.usableWindow(prev) || !b.usableWindow(rate) {
+		return false
+	}
 	if b.primary >= 0 {
 		i := b.primary
-		// A preferred link is a hint, not a pin. A weak or unresponsive
-		// first connection must not capture the other initial reservations.
-		floor := max(1024*1024, 1.5*b.reference[1-i], min(0.4*b.reference[i], 6*1024*1024))
-		if min(prev[i], rate[i]) < floor {
-			return false
-		}
 		b.verified, b.selected = true, i
+		b.peak = max(prev[i], rate[i])
 		b.prior[i] = min(prev[i], rate[i])
 		a.seedStream(i, b.prior[i], b.started, now)
 		return true
-	}
-	if min(rate[0], rate[1], prev[0], prev[1]) < 128*1024 || min(max(rate[0], rate[1]), max(prev[0], prev[1])) < 1024*1024 {
-		return false
 	}
 	for i := range rate {
 		a.seedStream(i, min(prev[i], rate[i]), b.started, now)
@@ -292,12 +313,22 @@ func (b *tcpBurst) confirmTrial(a *adaptiveAllocation, now time.Time) int {
 		i = 1
 	}
 	dt := now.Sub(b.sampleAt)
-	previous := b.prior[i]
+	previous, peer := b.prior[i], b.prior[1-i]
 	if b.trial.attached && !b.trial.finished && dt >= startupWindow && now.Sub(b.started) <= startupBudget &&
-
-		a.slots[i].open == a.slots[1-i].open+1 && b.measure(a, now) && b.selected == i &&
-		b.prior[i] >= .95*previous && float64(b.trial.bytes.Load()) >= .5*previous*dt.Seconds() {
-		return i
+		a.slots[i].open == a.slots[1-i].open+1 && b.measure(a, now) && b.selected == i {
+		trial := float64(b.trial.bytes.Load()) / dt.Seconds()
+		current := b.prior[i]
+		if current >= .95*previous && trial >= .5*previous {
+			return i
+		}
+		// If the original stream missed a batch, the new stream must
+		// independently sustain 95% of the old rate. Charge the dip to
+		// every existing stream and subtract the other path's yield.
+		loss := float64(a.slots[1-i].open) * (previous - current)
+		gain := min(trial, current) - loss - max(peer, b.prior[1-i])
+		if current >= .90*previous && trial >= .95*previous && gain >= .5*previous {
+			return i
+		}
 	}
 	return 1 - i
 }
@@ -313,7 +344,9 @@ func (b *tcpBurst) shareStart(slots []tcpOccupancy) int {
 	}
 	total := slots[0].open + slots[1].open + remaining
 	want := (total + 1) / 2
-	if b.verified && total >= 2*startupSlots && total%2 == 0 && b.prior[i]*float64(want) < b.reference[i]*.95 {
+	// A partial first window can understate demand. Both windows must
+	// leave room under the configured reference for an extra stream.
+	if b.verified && total >= 2*startupSlots && total%2 == 0 && b.peak*float64(want) < b.reference[i]*.95 {
 		want++
 	}
 	if slots[i].open < want {

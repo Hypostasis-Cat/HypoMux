@@ -17,14 +17,20 @@ func TestElasticConcurrentStart(t *testing.T) {
 		{"saturated", [2]int{8, 1}, 4},
 		{"blocked", [2]int{8, 1}, 4},
 		{"new-stream-idle", [2]int{8, 1}, 4},
+		{"small-dip", [2]int{100, 4}, 5},
+		{"both-decline", [2]int{100, 4}, 4},
+		{"dip-expensive-peer", [2]int{100, 40}, 4},
+		{"dip-weak-trial", [2]int{100, 4}, 4},
+		{"large-dip", [2]int{100, 4}, 4},
 		{"verified-spare", [2]int{8, 1}, 5},
 		{"verified-full", [2]int{8, 1}, 4},
+		{"partial-first", [2]int{8, 1}, 4},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, p, now := startupFixture()
-			if tc.name == "verified-spare" || tc.name == "verified-full" {
+			if tc.name == "verified-spare" || tc.name == "verified-full" || tc.name == "partial-first" {
 				mbps := 480
-				if tc.name == "verified-full" {
+				if tc.name != "verified-spare" {
 					mbps = 240
 				}
 				s.links = map[string]*policyLink{
@@ -75,6 +81,9 @@ func TestElasticConcurrentStart(t *testing.T) {
 						idx = 1
 					}
 					rate := tc.rates[idx]
+					if tc.name == "partial-first" && *now == start && idx == 0 {
+						rate = 6
+					}
 					if b := p.allocation.burst; b != nil && b.trial != nil {
 						switch tc.name {
 						case "saturated":
@@ -88,6 +97,18 @@ func TestElasticConcurrentStart(t *testing.T) {
 						case "new-stream-idle":
 							if l == b.trial {
 								rate = 0
+							}
+						case "small-dip", "both-decline", "dip-expensive-peer", "dip-weak-trial", "large-dip":
+							if idx == 0 {
+								rate = 92
+								if l == b.trial && tc.name != "both-decline" {
+									rate = 98
+								} else if tc.name == "large-dip" {
+									rate = 89
+								}
+								if tc.name == "dip-weak-trial" && l == b.trial {
+									rate = 70
+								}
 							}
 						}
 					}

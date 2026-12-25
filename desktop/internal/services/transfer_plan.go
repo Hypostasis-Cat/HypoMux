@@ -25,6 +25,7 @@ type rangePlan struct {
 	mu        sync.Mutex
 	links     []rangeLink
 	active    map[*rangeAttempt]struct{}
+	balance   rangeBalance
 }
 
 type rangeLink struct {
@@ -180,13 +181,16 @@ func worthMoving(rate, fast float64, remaining int64) bool {
 	return rate > 0 && fast >= 3*rate && float64(remaining)*(1/rate-1/fast) >= 1.5
 }
 
-func (p *rangePlan) fetch(ctx context.Context, link int, m transferMeta, start int64, block []byte) error {
+func (p *rangePlan) fetch(ctx context.Context, worker int, m transferMeta, start int64, block []byte) error {
 	p.mu.Lock()
 	now := time.Now()
+	link := worker % len(p.clients)
 	if now.Before(p.links[link].avoidUntil) {
 		if alt := p.alternate(link, now); alt >= 0 {
 			link = alt
 		}
+	} else if len(p.clients) == 2 && start >= rangeWorkers*downloadBlock && int64(len(block)) == downloadBlock {
+		link = p.chooseWorkerLink(worker, (p.size-start-1)/downloadBlock+1, now)
 	}
 	p.mu.Unlock()
 
@@ -219,6 +223,9 @@ func (p *rangePlan) fetch(ctx context.Context, link int, m transferMeta, start i
 		if err == nil {
 			pos += n
 			p.observe(link, n, begin)
+			if len(p.clients) == 2 && int64(n) == downloadBlock && pos == len(block) {
+				p.balance.record(worker, link, begin, p.links[link].sampled)
+			}
 			if pos == len(block) {
 				p.mu.Unlock()
 				return nil

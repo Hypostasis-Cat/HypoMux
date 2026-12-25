@@ -186,6 +186,8 @@ func readBlock(ctx context.Context, c *http.Client, m transferMeta, start int64,
 	return total, nil
 }
 
+const rangeWorkers = 8
+
 // A worker owns a whole checkpoint until it has committed a single WriteAt.
 // The downloader may change HTTP ranges inside it. Comparisons use a fixed
 // number of requests and never use the download planner.
@@ -197,7 +199,7 @@ func (t *localTransfers) ranges(parent context.Context, clients []*http.Client, 
 	}
 	var next, completed atomic.Int64
 	total := (size-1)/block + 1
-	workers := min(int64(8), total)
+	workers := min(int64(rangeWorkers), total)
 	next.Store(workers)
 	var plan *rangePlan
 	if retry && len(clients) > 1 {
@@ -226,12 +228,11 @@ func (t *localTransfers) ranges(parent context.Context, clients []*http.Client, 
 					t.update(func(s *TransferStatus) { s.Downloaded += n; s.Resumed += n })
 					continue
 				}
-				ix := i % len(clients)
 				var err error
 				if plan != nil {
-					err = plan.fetch(ctx, ix, m, start, part)
+					err = plan.fetch(ctx, i, m, start, part)
 				} else {
-					_, err = readBlock(ctx, clients[ix], m, start, part, nil)
+					_, err = readBlock(ctx, clients[i%len(clients)], m, start, part, nil)
 				}
 				if err != nil {
 					cancel(err)

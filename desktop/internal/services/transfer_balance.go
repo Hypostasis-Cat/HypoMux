@@ -1,0 +1,113 @@
+package services
+
+import "time"
+
+// A two-link download starts with four workers on each interface. Lend at
+// most two workers, one at a time, only when they need a new checkpoint.
+// All state belongs to this download and is protected by rangePlan.mu.
+type rangeBalance struct {
+	recent    [2][2]blockSample
+	borrowers [2]int
+	count     int
+	trial     rangeTrial
+	retryAt   [2]time.Time
+}
+
+type blockSample struct {
+	at   time.Time
+	rate float64
+}
+
+type rangeTrial struct {
+	started time.Time
+	link    int
+	before  float64
+	elapsed time.Duration
+	samples int
+	seen    [rangeWorkers]bool
+}
+
+// Only complete, first-attempt blocks are comparable. In particular, short
+// suffixes, saved blocks and periods of stalled reads cannot earn a worker.
+func (b *rangeBalance) record(worker, link int, started, end time.Time) {
+	elapsed := max(end.Sub(started), time.Millisecond)
+	recent := &b.recent[link]
+	recent[1], recent[0] = recent[0], blockSample{end, float64(downloadBlock) / elapsed.Seconds()}
+	trial := &b.trial
+	if trial.started.IsZero() || link != trial.link || started.Before(trial.started) || trial.seen[worker] {
+		return
+	}
+	// A single fast worker finishing repeatedly cannot stand in for
+	// the newly assigned one, or hide another worker losing throughput.
+	trial.seen[worker] = true
+	trial.elapsed += elapsed
+	trial.samples++
+	parallel := rangeWorkers/2 + b.count
+	if trial.samples < parallel {
+		return
+	}
+	// Estimate the receiver's aggregate gain at the new concurrency.
+	// It must pay for the displaced worker and leave a margin for noise.
+	after := float64(parallel) * float64(trial.samples) * float64(downloadBlock) / trial.elapsed.Seconds()
+	if after < 1.03*trial.before {
+		b.count--
+		b.retryAt[link] = end.Add(30 * time.Second)
+	}
+	b.trial = rangeTrial{}
+}
+
+func (p *rangePlan) chooseWorkerLink(worker int, pending int64, now time.Time) int {
+	b := &p.balance
+	home := worker % 2
+	fast := 0
+	if b.recent[1][0].rate > b.recent[0][0].rate {
+		fast = 1
+	}
+	slow := 1 - fast
+	// The last few blocks may run out before a second slow worker
+	// finishes. Only use a single slower sample for a short, clear tail.
+	shortTail := pending <= rangeWorkers && b.recent[slow][1].at.IsZero()
+	for i, samples := range b.recent {
+		oldest := samples[1].at
+		if shortTail && i == slow {
+			oldest = samples[0].at
+		}
+		if oldest.IsZero() || now.Sub(oldest) > 5*time.Second || oldest.Before(p.links[i].avoidUntil) {
+			b.count, b.trial = 0, rangeTrial{}
+			return home
+		}
+	}
+	high := min(b.recent[fast][0].rate, b.recent[fast][1].rate)
+	low := max(b.recent[slow][0].rate, b.recent[slow][1].rate)
+	if high < 2*low || b.count > 0 && b.borrowers[0]%2 != slow {
+		b.count, b.trial = 0, rangeTrial{}
+		return home
+	}
+	if home == fast || p.alternate(home, now) != fast {
+		return home
+	}
+	for _, id := range b.borrowers[:b.count] {
+		if id == worker {
+			return fast
+		}
+	}
+	if high < 3*low || shortTail && high < 4*low {
+		return home
+	}
+	// With only the last wave left, compare a whole slow block against
+	// draining the queued and in-flight work on the original fast workers.
+	if pending <= 2*rangeWorkers && high*float64(rangeWorkers/2) > 1.15*low*float64(pending+rangeWorkers/2) {
+		return fast
+	}
+	if pending <= rangeWorkers {
+		return home
+	}
+	if b.count == len(b.borrowers) || !b.trial.started.IsZero() || now.Before(b.retryAt[fast]) {
+		return home
+	}
+	before := float64(rangeWorkers/2+b.count)*max(b.recent[fast][0].rate, b.recent[fast][1].rate) + low
+	b.trial = rangeTrial{started: now, link: fast, before: before}
+	b.borrowers[b.count] = worker
+	b.count++
+	return fast
+}
