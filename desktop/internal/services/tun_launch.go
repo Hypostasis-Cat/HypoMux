@@ -111,14 +111,17 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 	}
 	ipv4FallbackPath := ""
 	ipv4FallbackDigest := ""
-	if configOptions.IPv6Available && !configOptions.IPv4Unavailable {
+	dualStack := configOptions.IPv6Available && !configOptions.IPv4Unavailable
+	fallbackDNS, hasIPv4DNS := t.prepared.ipv4Fallback(dnsEgress.Adapter, effectiveDNSPolicy)
+	if dualStack && hasIPv4DNS {
 		fallbackOptions := configOptions
 		fallbackOptions.IPv6Available = false
+		fallbackOptions.DNSUpstreams = fallbackDNS.Pool
 		fallbackOptions.ConfigName = "sing-box-ipv4.json"
 		fallbackOptions.ClashAPI = &clashAPI
 		fallbackOptions.ConfigSHA256 = &ipv4FallbackDigest
 		_, ipv4FallbackPath, _, configErr = writeSingBoxConfigWithOptions(
-			started.Endpoints.Channels, dnsEgress.Adapter, dnsResult, routingRules, compatibility,
+			started.Endpoints.Channels, dnsEgress.Adapter, fallbackDNS.Result, routingRules, compatibility,
 			effectiveStrictRoute, fallbackOptions,
 		)
 		if configErr != nil {
@@ -129,6 +132,11 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 		}
 	}
 	if s.logs != nil {
+		if dualStack && !hasIPv4DNS {
+			s.logs.RecordEvent("tun_dns", "ipv4_fallback_skipped", map[string]any{
+				"adapter_id": dnsEgress.Adapter.ID, "reason": "no_ipv4_dns_upstream",
+			})
+		}
 		s.logs.RecordEvent("tun_egress", "system_direct_bound", map[string]any{
 			"adapter": systemDirectEgress.Adapter.Name,
 			"source":  systemDirectEgress.Source,

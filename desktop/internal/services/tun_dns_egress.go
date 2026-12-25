@@ -7,15 +7,17 @@ import (
 	"strings"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/networkplan"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 type tunDNSEgressDecision struct {
-	Adapter   AdapterView
-	Mode      string
-	Source    string
-	Ambiguous bool
-	Detail    string
+	Adapter       AdapterView
+	Mode          string
+	Source        string
+	Ambiguous     bool
+	Detail        string
+	preferredKind string // Set only for routes targeting a whole group.
 }
 
 // The alias comes from the route's Windows interface LUID. An IPv6 interface
@@ -72,7 +74,7 @@ func resolveTUNDNSEgress(
 			Adapter: adapter, Mode: config.DNSEgressSystem, Source: "system_default_route",
 		}, nil
 	case "", config.DNSEgressAuto:
-		return resolveAutomaticTUNDNSEgress(selected, rules, systemDefaultID, systemDefaultErr), nil
+		return resolveAutomaticTUNDNSEgress(selected, rules, settings.DefaultOutbound, systemDefaultID, systemDefaultErr), nil
 	default:
 		return tunDNSEgressDecision{}, fmt.Errorf("不支持的 DNS 出口模式：%s", settings.DNSEgressMode)
 	}
@@ -81,50 +83,44 @@ func resolveTUNDNSEgress(
 func resolveAutomaticTUNDNSEgress(
 	selected []AdapterView,
 	rules []routing.Rule,
+	defaultOutbound string,
 	systemDefaultID string,
 	systemDefaultErr error,
 ) tunDNSEgressDecision {
-	var ipv4Default, ipv6Default *AdapterView
+	var ipv4, ipv6 string
 	for _, rule := range rules {
 		if rule.Disabled || rule.MatchType != routing.MatchIP {
 			continue
 		}
-		var target **AdapterView
 		switch rule.Value {
 		case "0.0.0.0/0":
-			target = &ipv4Default
+			ipv4 = rule.Outbound
 		case "::/0":
-			target = &ipv6Default
-		default:
-			continue
-		}
-		if adapter, ok := selectedAdapterForOutbound(selected, rule.Outbound); ok {
-			copy := adapter
-			*target = &copy
+			ipv6 = rule.Outbound
 		}
 	}
 
-	if ipv4Default != nil {
-		decision := tunDNSEgressDecision{
-			Adapter: *ipv4Default, Mode: config.DNSEgressAuto, Source: "ipv4_default_rule",
+	v4, ok4 := dnsForDefaultChannel(selected, ipv4, systemDefaultID, "ipv4_default_rule")
+	v6, ok6 := dnsForDefaultChannel(selected, ipv6, systemDefaultID, "ipv6_default_rule")
+	if ok4 {
+		if ok6 && !strings.EqualFold(v4.Adapter.ID, v6.Adapter.ID) {
+			v4.Ambiguous = true
+			v4.Detail = fmt.Sprintf("IPv4 与 IPv6 默认分流出口不同；DNS 查询优先跟随 IPv4 出口 %s", v4.Adapter.Name)
 		}
-		if ipv6Default != nil && !strings.EqualFold(ipv4Default.ID, ipv6Default.ID) {
-			decision.Ambiguous = true
-			decision.Detail = fmt.Sprintf(
-				"IPv4 与 IPv6 默认分流出口不同；DNS 查询优先跟随 IPv4 出口 %s",
-				ipv4Default.Name,
-			)
-		}
-		return decision
+		return v4
 	}
-	if ipv6Default != nil {
-		return tunDNSEgressDecision{
-			Adapter: *ipv6Default, Mode: config.DNSEgressAuto, Source: "ipv6_default_rule",
-		}
+	if ok6 {
+		return v6
 	}
-	// A dedicated link enters automatic DNS selection only through an explicit default rule.
+	// Only an explicit catch-all may opt a dedicated link into automatic DNS.
+	// An aggregation/direct/reject catch-all also takes precedence over final.
 	if members := poolMembers(selected); len(members) > 0 {
 		selected = members
+		if ipv4 == "" && ipv6 == "" {
+			if d, ok := dnsForDefaultChannel(members, defaultOutbound, systemDefaultID, "global_default_rule"); ok {
+				return d
+			}
+		}
 	}
 	if adapter, ok := adapterForSystemRoute(selected, systemDefaultID); ok {
 		return tunDNSEgressDecision{
@@ -143,11 +139,32 @@ func resolveAutomaticTUNDNSEgress(
 	}
 }
 
-func selectedAdapterForOutbound(selected []AdapterView, outbound string) (AdapterView, bool) {
-	if !strings.HasPrefix(outbound, "nic_") {
-		return AdapterView{}, false
+// nic_wifi and nic_ethernet are channel names, not stable device IDs.
+// Match the route compiler's group before choosing a physical DNS binding.
+func dnsForDefaultChannel(links []AdapterView, outbound, systemDefaultID, source string) (tunDNSEgressDecision, bool) {
+	d := tunDNSEgressDecision{Mode: config.DNSEgressAuto, Source: source}
+	id, ok := strings.CutPrefix(outbound, "nic_")
+	if !ok {
+		return d, false
 	}
-	return selectedAdapterByID(selected, strings.TrimPrefix(outbound, "nic_"))
+	if outbound != networkplan.Wired && outbound != networkplan.Wireless {
+		d.Adapter, ok = selectedAdapterByID(links, id)
+		return d, ok
+	}
+	var group []AdapterView
+	for _, target := range networkplan.Targets(routing.Links(links))[outbound] {
+		if a, found := selectedAdapterByID(links, target); found {
+			group = append(group, a)
+		}
+	}
+	if len(group) == 0 {
+		return d, false
+	}
+	if d.Adapter, ok = adapterForSystemRoute(group, systemDefaultID); !ok {
+		d.Adapter = lowestMetricAdapter(group)
+	}
+	d.preferredKind = d.Adapter.Kind
+	return d, true
 }
 
 // Only a fresh OS route can identify its interface by the current alias.
@@ -181,6 +198,11 @@ func selectedAdapterByID(selected []AdapterView, id string) (AdapterView, bool) 
 
 func lowestMetricAdapter(selected []AdapterView) AdapterView {
 	candidates := append([]AdapterView(nil), selected...)
+	sortByAdapterMetric(candidates)
+	return candidates[0]
+}
+
+func sortByAdapterMetric(candidates []AdapterView) {
 	sort.SliceStable(candidates, func(i, j int) bool {
 		left, right := candidates[i].Metric, candidates[j].Metric
 		if left < 0 {
@@ -194,5 +216,4 @@ func lowestMetricAdapter(selected []AdapterView) AdapterView {
 		}
 		return strings.ToLower(candidates[i].Name) < strings.ToLower(candidates[j].Name)
 	})
-	return candidates[0]
 }

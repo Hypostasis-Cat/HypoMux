@@ -107,26 +107,65 @@ func usableTUNDNSAddress(adapter AdapterView, address string) bool {
 	return err == nil && !ip.IsUnspecified() && !ip.IsMulticast() && ((ip.Unmap().Is4() && adapter.Address != "") || (ip.Is6() && !ip.Is4In6() && adapter.SourceIPv6 != ""))
 }
 
-// sing-box 1.14 evaluate/respond rules give every query the same ordered
-// fallback semantics as the Core. Two encrypted endpoints race per batch;
-// traditional DNS is evaluated only after the encrypted batches fail.
-func buildTUNDNSPool(adapter AdapterView, options tunConfigOptions) (map[string]any, error) {
+func usableTUNDNSUpstream(adapter AdapterView, result dnsResolveResult) bool {
+	// A local DoH relay still needs the original upstream's address family.
+	host := result.Server
+	if _, address, ok := strings.Cut(host, "@"); ok {
+		host = address
+	}
+	ip, _, err := splitEndpoint(host, 53)
+	return err == nil && usableTUNDNSAddress(adapter, ip)
+}
+
+// A dual-stack TUN may have only IPv6 DNS. Never abandon a working primary
+// or change resolver policy just to stage an optional IPv4 retry. Filter a
+// private copy so the primary's verified result and route exclusions survive.
+func (p preparedTUNDNS) ipv4Fallback(adapter AdapterView, policy string) (preparedTUNDNS, bool) {
+	if policy == "system" {
+		return p, true
+	}
+	adapter.SourceIPv6 = ""
+	if len(p.Pool) == 0 {
+		return p, usableTUNDNSUpstream(adapter, p.Result)
+	}
+	var pool []dnsResolveResult
+	for _, result := range p.Pool {
+		if usableTUNDNSUpstream(adapter, result) {
+			pool = append(pool, result)
+		}
+	}
+	if len(pool) == 0 {
+		return preparedTUNDNS{}, false
+	}
+	p.Pool = pool
+	if !usableTUNDNSUpstream(adapter, p.Result) {
+		p.Result = pool[0]
+	}
+	return p, true
+}
+
+// Constrain the resolver's copy only. The system-direct outbound is bound
+// independently and must retain the physical adapter's original addresses.
+func (options tunConfigOptions) dnsBinding(adapter AdapterView) AdapterView {
 	if !options.IPv6Available {
 		adapter.SourceIPv6 = ""
 	}
 	if options.IPv4Unavailable {
 		adapter.Address = ""
 	}
+	return adapter
+}
+
+// sing-box 1.14 evaluate/respond rules give every query the same ordered
+// fallback semantics as the Core. Two encrypted endpoints race per batch;
+// traditional DNS is evaluated only after the encrypted batches fail.
+func buildTUNDNSPool(adapter AdapterView, options tunConfigOptions) (map[string]any, error) {
+	adapter = options.dnsBinding(adapter)
 	var servers, rules []any
 	var tags []string
 	var encrypted []bool
 	for _, result := range options.DNSUpstreams {
-		host := result.Server
-		if parts := strings.SplitN(host, "@", 2); len(parts) == 2 {
-			host = parts[1]
-		}
-		ip, _, err := splitEndpoint(host, 53)
-		if err != nil || !usableTUNDNSAddress(adapter, ip) {
+		if !usableTUNDNSUpstream(adapter, result) {
 			continue
 		}
 		upstream, err := buildDNSUpstreamForPolicy(adapter, result, options.DNSPolicy)

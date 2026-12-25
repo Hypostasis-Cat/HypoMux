@@ -102,8 +102,8 @@ type preparedTUNDNS struct {
 	Pool   []dnsResolveResult
 }
 
-// Preserve the preferred route first, then try the other selected, operational
-// adapters by metric. Explicit egress modes never silently change interfaces.
+// Verify the preferred route, then other selected members of its group
+// before unrelated links. Explicit egress modes never change interfaces.
 func prepareTUNDNSEgress(ctx context.Context, preferred tunDNSEgressDecision, selected []AdapterView,
 	prepare func(context.Context, AdapterView) (preparedTUNDNS, error),
 	record func(tunDNSEgressDecision, error),
@@ -112,27 +112,26 @@ func prepareTUNDNSEgress(ctx context.Context, preferred tunDNSEgressDecision, se
 	defer cancel()
 	candidates := []tunDNSEgressDecision{preferred}
 	if preferred.Mode == config.DNSEgressAuto {
-		remaining := make([]AdapterView, 0, len(selected))
+		var sameGroup, other []AdapterView
 		seen := map[string]bool{strings.ToLower(preferred.Adapter.ID): true}
 		for _, adapter := range selected {
 			id := strings.ToLower(adapter.ID)
 			if adapter.Selected && adapter.Operational && !seen[id] {
-				remaining = append(remaining, adapter)
+				if preferred.preferredKind != "" && adapter.Kind == preferred.preferredKind {
+					sameGroup = append(sameGroup, adapter)
+				} else {
+					other = append(other, adapter)
+				}
 				seen[id] = true
 			}
 		}
-		for len(remaining) > 0 {
-			adapter := lowestMetricAdapter(remaining)
+		sortByAdapterMetric(sameGroup)
+		sortByAdapterMetric(other)
+		for _, adapter := range append(sameGroup, other...) {
 			candidates = append(candidates, tunDNSEgressDecision{
 				Adapter: adapter, Mode: config.DNSEgressAuto, Source: "verified_fallback",
 				Detail: fmt.Sprintf("首选 DNS 出口 %s 验证失败，已切换至 %s", preferred.Adapter.Name, adapter.Name),
 			})
-			for i := range remaining {
-				if remaining[i].ID == adapter.ID {
-					remaining = append(remaining[:i], remaining[i+1:]...)
-					break
-				}
-			}
 		}
 	}
 	var failures []error

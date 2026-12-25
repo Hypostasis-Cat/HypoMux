@@ -142,7 +142,7 @@ func writeSingBoxConfigWithOptions(
 	if dnsPolicy == "system" {
 		upstream = map[string]any{"type": "local", "tag": "dns-local"}
 	} else {
-		upstream, err = buildDNSUpstreamForPolicy(dnsAdapter, dnsResult, dnsPolicy)
+		upstream, err = buildDNSUpstreamForPolicy(options.dnsBinding(dnsAdapter), dnsResult, dnsPolicy)
 		if err != nil {
 			return "", "", clashAPIConfig{}, err
 		}

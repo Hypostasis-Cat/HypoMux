@@ -87,7 +87,7 @@ func compileNetwork(settings config.Profile, inventory []AdapterView, tun bool, 
 	if err = routing.ValidateRuleSetOutbounds(settings.RuleSets, result.bindings); err != nil {
 		return networkPlan{}, err
 	}
-	result.bypass = resolveAutomaticTUNDNSEgress(poolMembers(result.bindings), nil, alias, routeErr)
+	result.bypass = resolveAutomaticTUNDNSEgress(poolMembers(result.bindings), nil, "", alias, routeErr)
 	result.dns, err = resolveTUNDNSEgress(settings, result.bindings, result.rules, alias, routeErr)
 	if err != nil {
 		return networkPlan{}, err
