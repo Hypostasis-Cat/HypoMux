@@ -87,6 +87,27 @@ describe("local application policies", () => {
     }, ["local_policy"]);
   });
 
+  it("keeps the primary estimate available for on-demand links without startup sampling", async () => {
+    const current = await appServices.settings.get();
+    vi.mocked(appServices.settings.get).mockResolvedValueOnce({...current, local_policy: {
+      disable_startup: true, links: [{id: "cell", role: "busy"}],
+    }});
+    const adapters = ["primary", "cell"].map(id => ({id, name: id, selected: true, address: "192.0.2.1"} as import("../../platform/services").AdapterView));
+    render(<LocalPolicyEditor adapters={adapters} live={false} liveTun={false} preview={false} />);
+    const [primary, helper] = await screen.findAllByLabelText("Downlink (Mbps)") as HTMLInputElement[];
+    expect(primary.disabled).toBe(false);
+    expect(helper.disabled).toBe(true);
+    expect(screen.getByText(/leave it blank to use recent traffic/)).toBeTruthy();
+    fireEvent.focus(primary);
+    fireEvent.input(primary, {target: {value: "200"}});
+    fireEvent.blur(primary);
+    fireEvent.click(screen.getByRole("button", {name: "Save changes"}));
+    expect(await screen.findByText("Saved for the next aggregation session.")).toBeTruthy();
+    expect(appServices.settings.update).toHaveBeenCalledWith({local_policy: expect.objectContaining({
+      disable_startup: true, links: [{id: "cell", role: "busy"}, {id: "primary", role: "always", reference_mbps: 200}],
+    })}, ["local_policy"]);
+  });
+
   it("persists recent throughput only when opted in", async () => {
     render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
     const reuse = await screen.findByRole("switch", {name: "Reuse recent throughput"}) as HTMLInputElement;

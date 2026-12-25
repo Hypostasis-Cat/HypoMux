@@ -115,6 +115,7 @@ func New(config Config) (*Server, error) {
 	}
 	server.initLocalPolicy()
 	server.performance = newPerformanceTable()
+	server.performance.demandRates = demandReferences(normalized.Local.Links)
 	server.performance.disableStartup = normalized.Local.DisableStartup
 	server.performance.reuseRecent = normalized.Local.ReuseRecent
 	server.udpPerformance = newUDPPerformanceTable()
@@ -251,9 +252,9 @@ func (s *Server) startWorkers() {
 	s.wg.Add(1)
 	go func(ctx context.Context) { defer s.wg.Done(); s.scheduler.latency.run(ctx, s.scheduler) }(s.ctx)
 	s.wg.Add(1)
-	go func(ctx context.Context) { defer s.wg.Done(); s.performance.run(ctx) }(s.ctx)
+	go func(ctx context.Context) { defer s.wg.Done(); s.performance.run(ctx, s.scheduler.expireTargets) }(s.ctx)
 	s.wg.Add(1)
-	go func(ctx context.Context) { defer s.wg.Done(); s.udpPerformance.run(ctx) }(s.ctx)
+	go func(ctx context.Context) { defer s.wg.Done(); s.udpPerformance.run(ctx, nil) }(s.ctx)
 }
 
 func (s *Server) Stop(ctx context.Context) error {

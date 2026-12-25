@@ -59,6 +59,7 @@ func (s *Server) dialUpstream(
 	var comparativeFailures []string
 	var timedOut []Adapter
 	var miss *literalMiss
+	trackTarget := channelScheduler == s.scheduler && targetIP != nil && len(adapters) == 2 && budget == s.config.ConnectTimeout
 	started := channelScheduler.health.now()
 	var pending *performanceLease
 	defer func() {
@@ -87,13 +88,16 @@ func (s *Server) dialUpstream(
 		var connection net.Conn
 		var err error
 		plan := literalRetry{}
-		if attempt == 0 && attempts == 2 && channelScheduler == s.scheduler && targetIP != nil && budget == s.config.ConnectTimeout {
+		if attempt == 0 && attempts == 2 && trackTarget {
 			plan = channelScheduler.literalPlan(ctx, adapter, excluded, networkForIP("tcp", targetIP), target)
 		}
 		if plan.overlap {
 			var triedBoth bool
 			connection, adapter, pending, triedBoth, err = s.dialElasticPair(ctx, adapter, pending, targetIP, port, tuneTCP, plan, started)
 			if triedBoth && err != nil {
+				if ctx.Err() == nil {
+					channelScheduler.targetResult(target, Adapter{}, Adapter{}, started)
+				}
 				return nil, Adapter{}, err
 			}
 		} else if !plan.at.IsZero() {
@@ -109,6 +113,13 @@ func (s *Server) dialUpstream(
 		if err == nil {
 			channelScheduler.MarkSuccess(adapter.Name, domain)
 			channelScheduler.remember(domain, adapter)
+			if trackTarget {
+				var failed Adapter
+				if len(timedOut) == 1 {
+					failed = timedOut[0]
+				}
+				channelScheduler.targetResult(target, adapter, failed, started)
+			}
 			for _, failedAdapter := range comparativeFailures {
 				channelScheduler.health.recordComparativeDomainFailure(failedAdapter, domain)
 			}
@@ -137,6 +148,9 @@ func (s *Server) dialUpstream(
 	}
 	if miss != nil && len(failures) >= 2 && !errors.Is(ctx.Err(), context.Canceled) {
 		channelScheduler.rememberMiss(miss)
+	}
+	if trackTarget && len(failures) >= 2 && !errors.Is(ctx.Err(), context.Canceled) {
+		channelScheduler.targetResult(target, Adapter{}, Adapter{}, started)
 	}
 	if len(failures) == 0 {
 		return nil, Adapter{}, errors.New("no adapter available")

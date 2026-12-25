@@ -160,7 +160,7 @@ func (s *scheduler) policyCandidates(excluded map[string]struct{}, domain string
 	if s.explicit || len(candidates) < 2 {
 		return candidates
 	}
-	primary, secondary, busy := false, false, false
+	primary, secondary, busy := false, false, true
 	for _, a := range candidates {
 		if l := s.links[a.Name]; l != nil {
 			if l.rule.Role == "backup" {
@@ -172,8 +172,10 @@ func (s *scheduler) policyCandidates(excluded map[string]struct{}, domain string
 			}
 		}
 		primary = true
-		if s.performance != nil && s.performance.busy(a) {
-			busy = true
+		// One saturated interface is not enough if another eligible primary
+		// can still take new connections without using an on-demand link.
+		if busy && (s.performance == nil || !s.performance.busy(a)) {
+			busy = false
 		}
 	}
 	if !primary && !secondary {

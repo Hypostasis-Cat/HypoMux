@@ -44,9 +44,8 @@ func performanceKey(a Adapter) bindingKey {
 // States are retained by leases, never looked up by adapter name at release.
 // Removing/rebinding a NIC retires the state; old transfers cannot debit a new one.
 type linkPerformance struct {
+	downloadDemand
 	uploaders         int
-	busySamples       int
-	busyUntil         time.Time
 	finishedTransfers int
 	windowTransfers   int
 	windowBlocked     bool
@@ -63,6 +62,7 @@ type linkPerformance struct {
 	updated           time.Time
 }
 type performanceTable struct {
+	demandRates    map[string]float64
 	disableStartup bool
 	reuseRecent    bool
 	udp            bool
@@ -235,6 +235,9 @@ func (l *performanceLease) finish() {
 	l.setOccupied(false)
 	if delta := l.bytes.Load() - l.lastBytes; delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
 		l.link.finishedTransfers++
+		if l.attached && l.table.demandRates != nil {
+			l.link.completed.add(delta)
+		}
 		if l.slot != nil && l.attached {
 			// A short chunk can finish entirely between two ticks. It shows
 			// demand in this window but must not hold a slot after close.
@@ -252,7 +255,7 @@ func (p *performanceTable) sample() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	now := p.now()
-	for _, link := range p.links {
+	for key, link := range p.links {
 		dt := now.Sub(link.lastSample)
 		if dt <= 0 {
 			continue
@@ -265,6 +268,8 @@ func (p *performanceTable) sample() {
 		link.lastBytes, link.lastBlocked, link.lastSample = b, blocked, now
 		link.windowRate, link.windowBlocked, link.windowTransfers = rate, backpressure, link.finishedTransfers
 		link.finishedTransfers = 0
+		demand := link.completed
+		link.completed = demandWindow{}
 		link.load = 0
 		link.uploaders = 0
 		for l := range link.leases {
@@ -284,6 +289,9 @@ func (p *performanceTable) sample() {
 			if delta > 0 {
 				if delta >= 64*1024 {
 					link.windowTransfers++
+					if l.attached && p.demandRates != nil {
+						demand.add(delta)
+					}
 				}
 				l.activeUntil = now.Add(3 * time.Second)
 			}
@@ -293,13 +301,8 @@ func (p *performanceTable) sample() {
 				link.load++
 			}
 		}
-		if !p.udp && !backpressure && link.windowTransfers >= 2 && rate >= 256*1024 {
-			link.busySamples = min(3, link.busySamples+1)
-			if link.busySamples >= 3 {
-				link.busyUntil = now.Add(10 * time.Second)
-			}
-		} else {
-			link.busySamples = 0
+		if p.demandRates != nil {
+			link.downloadDemand.observe(now, dt, demand, backpressure, p.demandRates[key.name])
 		}
 		// Idle/blocked windows are not evidence of a slower network.
 		if valid && !backpressure {
@@ -326,7 +329,7 @@ func (p *performanceTable) sample() {
 	p.allocation.elastic.reuseRecent = p.reuseRecent
 	p.allocation.observe(p.links, now, p.udp)
 }
-func (p *performanceTable) run(ctx context.Context) {
+func (p *performanceTable) run(ctx context.Context, afterSample func()) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
@@ -335,6 +338,9 @@ func (p *performanceTable) run(ctx context.Context) {
 			return
 		case <-ticker.C:
 			p.sample()
+			if afterSample != nil {
+				afterSample()
+			}
 		}
 	}
 }

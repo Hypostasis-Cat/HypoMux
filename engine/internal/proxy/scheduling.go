@@ -57,6 +57,11 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	if reflect.DeepEqual(previous, config) {
 		return previous
 	}
+	for key := range s.targets.entries {
+		s.targets.forget(key)
+	}
+	s.targets.resetAt = s.health.now()
+	s.retryMiss = nil
 	for _, table := range []*performanceTable{s.performance, s.udpPerformance} {
 		if table == nil {
 			continue

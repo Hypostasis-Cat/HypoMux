@@ -100,6 +100,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
     finally { setBusy(false); }
   }
   const links = data?.links ?? [];
+  const hasOnDemand = links.some(link => link.role === "busy");
   const apps = data?.apps ?? [];
   const visible = [...adapters.filter(a => a.selected || links.some(l => l.id === a.id)).map(a => a.id),
     ...links.filter(l => !adapters.some(a => a.id === l.id)).map(l => l.id)];
@@ -112,7 +113,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   const tabs = [["links", tr("线路与用量", "Link usage")], ["apps", tr("应用与限速", "App limits")], ["sites", tr("站点出口", "Sites")]];
   const roles = [
     {id: "always", label: tr("始终参与", "Always")},
-    {id: "busy", label: tr("按需加入", "On demand"), description: tr("主线持续多流下载时加入", "Join sustained parallel downloads")},
+    {id: "busy", label: tr("按需加入", "On demand"), description: tr("主线持续高负载下载时加入", "Join sustained heavy downloads")},
     {id: "backup", label: tr("仅故障备用", "Backup"), description: tr("其他线路不可用时接管", "Take over when other links fail")},
   ];
   const title = tr("聚合策略", "Policies");
@@ -138,11 +139,13 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
           <h2>{tr("线路参与方式", "Link participation")}</h2>
           <Chip size="sm" variant="soft">{tr("用量上限", "Usage limits")} · MiB</Chip>
         </div>
-        <p>{tr("按需线路在主线持续多流下载时加入。备用线路只在其他线路不可用时接管。", "On-demand links join sustained parallel downloads. Backups take over when other links fail.")}</p>
+        <p>{tr("主线持续忙于多路下载时，按需线路会分担新连接。其他线路无法连接目标时，备用线路才接管。", "On-demand links share new connections when parallel downloads keep the primary links busy. Backups take over when other links cannot reach the destination.")}</p>
+        {hasOnDemand && <p className="policy-help">{tr("可为主线填写平时的实际下行速度，帮助判断何时加入。留空时根据近期流量自动判断。负载下降后停止分配新连接，已有连接继续传输。", "Enter the usual download speed of each primary link, or leave it blank to use recent traffic. When demand drops, existing transfers continue and new connections stay on the primary links.")}</p>}
         {!visible.length && <Notice>{tr("请先在「网络聚合」选择网卡。", "Select links on Aggregate first.")}</Notice>}
         {visible.map(id => {
           const adapter = adapters.find(a => a.id === id);
           const v = links.find(l => l.id === id);
+          const estimatesDemand = hasOnDemand && (v?.role ?? "always") === "always";
           const u = usage[id];
           const over = !!u && (!!v?.daily_mib && u.day_bytes >= v.daily_mib * 1048576 || !!v?.monthly_mib && u.month_bytes >= v.monthly_mib * 1048576);
           return <div className="policy-link" key={id}>
@@ -157,7 +160,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
               label={k === "daily_mib" ? tr("日上限", "Daily") : tr("月上限", "Monthly")}
               max={1 << 30} value={v?.[k]} disabled={locked} onChange={n => changeLink(id, {[k]: n})} />)}
             <NumericSetting label={tr("参考下行 (Mbps)", "Downlink (Mbps)")} value={v?.reference_mbps} max={1000000}
-              placeholder={tr("自动", "Auto")} disabled={locked || !!data.disable_startup} onChange={n => changeLink(id, {reference_mbps: n})} />
+              placeholder={tr("自动", "Auto")} disabled={locked || (!!data.disable_startup && !estimatesDemand)} onChange={n => changeLink(id, {reference_mbps: n})} />
             <div className="policy-usage">
               {over && <Chip size="sm" color="warning" variant="soft">{tr("已达上限", "Limit reached")}</Chip>}
               {u ? tr(`今日 ${mib(u.day_bytes)} MiB　·　本月 ${mib(u.month_bytes)} MiB`, `Today ${mib(u.day_bytes)} MiB · Month ${mib(u.month_bytes)} MiB`) : tr("暂无用量记录", "No usage yet")}

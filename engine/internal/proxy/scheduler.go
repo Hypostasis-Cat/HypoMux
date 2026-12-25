@@ -12,6 +12,7 @@ type scheduler struct {
 	policyPoolSize int // only set for an unfiltered set of role-eligible links, under mu
 	sticky         map[string]stickyEntry
 	retryMiss      *literalMiss
+	targets        targetHistory
 	mu             sync.Mutex
 	adapters       []Adapter
 	scratch        []Adapter // Candidate storage, only valid while mu is held.
@@ -155,6 +156,11 @@ func (s *scheduler) tcpAttempt(req *tcpArrival, excluded map[string]struct{}, do
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if req != nil && domain == "" && len(excluded) == 0 {
+		if peer, ok := s.targetPeer(req.target); ok {
+			return s.acquireLocked(s.performance, []Adapter{peer}, target...)
+		}
+	}
 	pool := s.candidatesLocked(excluded, domain)
 	if v, ok := s.sticky[domain]; ok && time.Now().Before(v.until) {
 		for i, a := range pool {

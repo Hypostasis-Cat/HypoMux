@@ -14,6 +14,7 @@ type literalRetry struct {
 	at      time.Time
 	other   bindingKey
 	overlap bool
+	target  string
 }
 
 // Remember at most the last unsuccessful deadline split. Do not repeatedly
@@ -64,8 +65,7 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 	h := s.health
 	h.mu.Lock()
 	now := h.now()
-	family := h.families[familyHealthKey{performanceKey(peer), networkFamily(network)}]
-	ready := !h.adapters[peer.Name].cooldownUntil.After(now) && !family.CooldownUntil.After(now)
+	ready := h.peerReadyLocked(peer, network, now)
 	state := h.adapters[first.Name]
 	weakened := state.timeoutFailures >= 2 && now.Sub(state.firstTimeoutAt) < 30*time.Second
 	h.mu.Unlock()
@@ -80,7 +80,7 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 		if weakened {
 			delay = connectionAttemptDelay
 		}
-		return literalRetry{at: time.Now().Add(min(delay, remaining/2)), other: performanceKey(peer), overlap: true}
+		return literalRetry{at: time.Now().Add(min(delay, remaining/2)), other: performanceKey(peer), overlap: true, target: target}
 	}
 	// Backups, on-demand and metered paths can only start after failure.
 	// Keep most of the original budget for an unproven slow primary.
@@ -179,6 +179,11 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 	if ctx.Err() == nil {
 		s.scheduler.recordHandshakeFailure(first, err, otherErr == nil, ip, started)
 		s.scheduler.recordHandshakeFailure(peer.adapter, otherErr, err == nil, ip, started)
+		if err == nil && isConnectTimeout(otherErr) {
+			s.scheduler.targetResult(plan.target, first, peer.adapter, started)
+		} else if otherErr == nil && isConnectTimeout(err) {
+			s.scheduler.targetResult(plan.target, peer.adapter, first, started)
+		}
 	}
 	if err == nil {
 		peer.lease.finish()

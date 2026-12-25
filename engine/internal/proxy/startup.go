@@ -12,6 +12,7 @@ const startupWindow = 50 * time.Millisecond
 const startupSlots = 4 // Includes the initial streams. Excess callers never wait.
 
 type tcpArrival struct {
+	target   string // Kept even when the remaining budget disables startup sampling.
 	endpoint string
 	observed *tcpBurst
 	wait     time.Duration
@@ -43,7 +44,7 @@ type tcpBurst struct {
 // Never sleep while holding the scheduler or performance lock. Revalidate
 // routing, eligibility and binding identity after each wait.
 func (s *scheduler) dialSelection(ctx context.Context, excluded map[string]struct{}, domain, host, endpoint string) (Adapter, *performanceLease, bool) {
-	req := tcpArrival{endpoint: endpoint}
+	req := tcpArrival{endpoint: endpoint, target: endpoint}
 	if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < 2*startupBudget {
 		req.endpoint = ""
 	}
