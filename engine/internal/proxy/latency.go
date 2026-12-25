@@ -282,10 +282,7 @@ func (p *latencyTable) run(ctx context.Context, scheduler *scheduler) {
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
 	for {
-		cfg := scheduler.snapshot()
-		if cfg.Strategy == StrategyLatency {
-			p.round(ctx, cfg.Adapters)
-		}
+		p.round(ctx, scheduler)
 		select {
 		case <-ctx.Done():
 			return
@@ -294,9 +291,15 @@ func (p *latencyTable) run(ctx context.Context, scheduler *scheduler) {
 	}
 }
 
-func (p *latencyTable) round(ctx context.Context, adapters []Adapter) {
-	p.mu.Lock()
+func (p *latencyTable) round(ctx context.Context, s *scheduler) {
+	cfg := s.snapshot()
+	if cfg.Strategy != StrategyLatency || ctx.Err() != nil {
+		return
+	}
 	now := p.now()
+	pool := s.probePool(cfg.Adapters, now)
+	adapters := pool.adapters
+	p.mu.Lock()
 	targets := append([]string(nil), latencyReferences[:]...)
 	keep := map[string]bool{latencyReferences[0]: true, latencyReferences[1]: true}
 	targets = append(targets, latencyReferencesIPv6[:]...)
@@ -322,7 +325,11 @@ func (p *latencyTable) round(ctx context.Context, adapters []Adapter) {
 			delete(p.values, k)
 		}
 	}
+	skip := p.standbySkipsLocked(pool, now)
 	p.mu.Unlock()
+	if len(adapters) == 0 {
+		return
+	}
 	// Bounded workers and per-probe deadlines; all probes join before shutdown.
 	type job struct {
 		adapter Adapter
@@ -351,7 +358,7 @@ func (p *latencyTable) round(ctx context.Context, adapters []Adapter) {
 	}
 	for _, target := range targets {
 		for _, a := range adapters {
-			if !adapterSupportsNetwork(a, networkForIP("tcp", net.ParseIP(target))) {
+			if !adapterSupportsNetwork(a, networkForIP("tcp", net.ParseIP(target))) || skip[latencyKey{performanceKey(a), target}] {
 				continue
 			}
 			select {

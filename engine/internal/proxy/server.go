@@ -664,6 +664,8 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 	if session.limit != nil {
 		paceCtx, stopPacing = context.WithCancel(ctx)
 		defer stopPacing()
+	} else if tracked, ok := upstream.(*leasedConn); ok {
+		tracked.lease.trackUpload(&session.bytesUp)
 	}
 	var relay sync.WaitGroup
 	relay.Add(2)

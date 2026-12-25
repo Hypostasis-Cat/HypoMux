@@ -44,6 +44,7 @@ func performanceKey(a Adapter) bindingKey {
 // States are retained by leases, never looked up by adapter name at release.
 // Removing/rebinding a NIC retires the state; old transfers cannot debit a new one.
 type linkPerformance struct {
+	uploaders         int
 	busySamples       int
 	busyUntil         time.Time
 	finishedTransfers int
@@ -73,17 +74,20 @@ type performanceTable struct {
 	reasons        map[string]uint64
 }
 type performanceLease struct {
-	table       *performanceTable
-	link        *linkPerformance
-	bytes       atomic.Uint64
-	lastBytes   uint64
-	started     time.Time
-	activeUntil time.Time
-	slot        *tcpOccupancy // Points into one allocation generation, never a replacement pool.
-	attached    bool
-	finished    bool
-	counted     bool
-	occupied    bool
+	table         *performanceTable
+	link          *linkPerformance
+	upload        *atomic.Uint64
+	lastUpload    uint64
+	uploadSamples int
+	bytes         atomic.Uint64
+	lastBytes     uint64
+	started       time.Time
+	activeUntil   time.Time
+	slot          *tcpOccupancy // Points into one allocation generation, never a replacement pool.
+	attached      bool
+	finished      bool
+	counted       bool
+	occupied      bool
 }
 
 func newPerformanceTable() *performanceTable {
@@ -224,6 +228,10 @@ func (l *performanceLease) finish() {
 		return
 	}
 	l.finished = true
+	if l.uploadSamples == activeUploadSamples {
+		l.link.uploaders--
+	}
+	l.upload = nil
 	l.setOccupied(false)
 	if delta := l.bytes.Load() - l.lastBytes; delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
 		l.link.finishedTransfers++
@@ -258,7 +266,11 @@ func (p *performanceTable) sample() {
 		link.windowRate, link.windowBlocked, link.windowTransfers = rate, backpressure, link.finishedTransfers
 		link.finishedTransfers = 0
 		link.load = 0
+		link.uploaders = 0
 		for l := range link.leases {
+			if l.upload != nil {
+				l.sampleUpload(dt)
+			}
 			b := l.bytes.Load()
 			delta := b - l.lastBytes
 			if l.slot != nil {
@@ -313,15 +325,6 @@ func (p *performanceTable) sample() {
 	p.allocation.elastic.disableStartup = p.disableStartup
 	p.allocation.elastic.reuseRecent = p.reuseRecent
 	p.allocation.observe(p.links, now, p.udp)
-}
-func (p *performanceTable) receiving(a Adapter) bool {
-	if p == nil {
-		return false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	l := p.links[performanceKey(a)]
-	return l != nil && l.windowRate > 0 && !l.windowBlocked && p.now().Sub(l.updated) <= 2*time.Second
 }
 func (p *performanceTable) run(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)

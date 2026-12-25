@@ -90,7 +90,8 @@ func (s *Server) dialUpstream(
 				channelScheduler.health.recordComparativeDomainFailure(failedAdapter, domain)
 			}
 			for _, failedAdapter := range timedOut {
-				channelScheduler.health.recordTimeoutSince(failedAdapter.Name, timeoutTargetKey(host, targetIP), started, channelScheduler.performance.receiving(failedAdapter))
+				activity := channelScheduler.performance.activity(failedAdapter)
+				channelScheduler.health.recordTimeoutSince(failedAdapter.Name, timeoutTargetKey(host, targetIP), started, activity)
 			}
 			if pending != nil {
 				pending.attach()

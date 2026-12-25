@@ -182,19 +182,22 @@ func TestLatencyProbeLifecycleBoundedAndPruned(t *testing.T) {
 	if len(p.targets) != latencyTargetLimit {
 		t.Fatal("target cap exceeded")
 	}
-	p.round(context.Background(), a)
+	s := newScheduler(a, false)
+	s.setStrategy(StrategyLatency)
+	p.round(context.Background(), s)
 	if calls.Load() != int64((latencyTargetLimit+2)*len(a)) {
 		t.Fatal(calls.Load())
 	}
 	*now = now.Add(latencyTargetTTL + time.Second)
-	p.round(context.Background(), a[:1])
+	s.update(SchedulingConfig{Strategy: StrategyLatency, Adapters: a[:1]})
+	p.round(context.Background(), s)
 	if len(p.targets) != 0 || len(p.values) != 2 {
 		t.Fatal("stale bindings/targets retained")
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	before := calls.Load()
-	p.round(ctx, a)
+	p.round(ctx, s)
 	if calls.Load() != before {
 		t.Fatal("probed after shutdown")
 	}

@@ -38,6 +38,7 @@ var adapterFailureBackoff = [...]time.Duration{
 type adapterHealth struct {
 	consecutiveFailures int
 	timeoutFailures     int
+	firstTimeoutAt      time.Time
 	timeoutTargets      map[string]struct{}
 	successes           uint64
 	failures            uint64
@@ -222,9 +223,9 @@ func (h *healthTable) recordLocalFailure(name string) {
 // such as an unreachable destination, never reach this method. target is the
 // destination key from timeoutTargetKey.
 func (h *healthTable) recordComparativeTimeout(name string, target string) {
-	h.recordTimeoutSince(name, target, time.Time{}, false)
+	h.recordTimeoutSince(name, target, time.Time{}, tcpIdle)
 }
-func (h *healthTable) recordTimeoutSince(name, target string, started time.Time, busy bool) {
+func (h *healthTable) recordTimeoutSince(name, target string, started time.Time, activity tcpActivity) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	state := h.adapters[name]
@@ -234,6 +235,9 @@ func (h *healthTable) recordTimeoutSince(name, target string, started time.Time,
 	if !started.IsZero() && state.lastSuccessAt.After(started) {
 		return
 	}
+	if state.timeoutFailures == 0 {
+		state.firstTimeoutAt = h.now()
+	}
 	state.timeoutFailures++
 	// Only the count up to the threshold matters, so the set stays bounded.
 	if len(state.timeoutTargets) < adapterTimeoutTargetThreshold {
@@ -242,11 +246,18 @@ func (h *healthTable) recordTimeoutSince(name, target string, started time.Time,
 		}
 		state.timeoutTargets[target] = struct{}{}
 	}
-	// Incoming payload can outlive the ability to dial. Permit at most
-	// two extra comparative failures before cooling a busy adapter.
+	// Incoming payload can outlive the ability to dial. A sustained upload
+	// is weaker evidence: allow one extra failure only during a short burst.
 	threshold := adapterTimeoutFailureThreshold
-	if busy && state.consecutiveFailures == 0 {
-		threshold += 2
+	if state.consecutiveFailures == 0 {
+		switch activity {
+		case tcpReceiving:
+			threshold += 2
+		case tcpUploading:
+			if age := h.now().Sub(state.firstTimeoutAt); age >= 0 && age <= 2*time.Second {
+				threshold++
+			}
+		}
 	}
 	if state.timeoutFailures < threshold ||
 		len(state.timeoutTargets) < adapterTimeoutTargetThreshold {
@@ -280,6 +291,7 @@ func (h *healthTable) recordSuccess(name string, domain string) {
 	state.successes++
 	state.consecutiveFailures = 0
 	state.timeoutFailures = 0
+	state.firstTimeoutAt = time.Time{}
 	state.timeoutTargets = nil
 	state.cooldownUntil = time.Time{}
 	state.lastSuccessAt = now
