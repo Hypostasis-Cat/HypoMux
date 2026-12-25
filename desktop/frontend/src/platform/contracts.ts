@@ -1,6 +1,23 @@
 // JSON payloads shared with the Agent. This file deliberately has no dependency
 // on Wails bindings or Go service instances. Times are encoded as RFC 3339.
+export interface TransferStatus {
+  resumed?: number;
+  handoffs?: number;
+  probe_link?: string;
+  state: string;
+  compare: boolean;
+  downloaded: number;
+  total: number;
+  single: boolean;
+  file?: string;
+  error?: string;
+  results?: {name: string; bps: number; aggregate: boolean}[];
+  gain?: number;
+}
+
 export interface AdapterRuntime {
+  quota?: string;
+  scheduling?: { active_downloads: number; allocation_share?: number; sample_age_ms: number };
   id: string;
   download_bps: number;
   upload_bps: number;
@@ -36,7 +53,13 @@ export interface AdapterView {
   is_virtual?: boolean;
 }
 
+export interface LocalLink { id: string; reference_mbps?: number; role: "always" | "busy" | "backup"; daily_mib?: number; monthly_mib?: number }
+export interface LinkUsage { day_bytes: number; month_bytes: number }
+export interface LocalApp { process: string; domain?: string; port?: number; download_kib?: number; upload_kib?: number }
+export interface LocalPolicy { apps?: LocalApp[]; links?: LocalLink[]; sticky?: string[]; only_apps?: boolean; disable_startup?: boolean; reuse_recent?: boolean }
+
 export interface CompleteAppSettings {
+  local_policy?: LocalPolicy;
   default_outbound?: string;
   steam_cdn_enabled?: boolean;
   mode: string;
@@ -124,6 +147,10 @@ export type ByteRates = { download_bps: number; upload_bps: number };
 export type NICRates = { total?: ByteRates; links: Record<string, ByteRates> };
 
 export interface EngineSnapshot {
+  scheduling_state?: string;
+  effective_tcp_strategy?: string;
+  effective_udp_strategy?: string;
+  elastic_alternatives?: number;
   binding_refresh?: BindingRefresh;
   cleanup_pending?: boolean;
   active_proxy?: ProxySettings;

@@ -17,6 +17,7 @@ const (
 // Settings is the desktop preference view. The routing table and subscription
 // metadata travel only through their dedicated, revisioned endpoints.
 type Settings struct {
+	Local                  LocalPolicy           `json:"local_policy,omitzero"`
 	DefaultOutbound        string                `json:"default_outbound"`
 	SteamCDNEnabled        bool                  `json:"steam_cdn_enabled"`
 	Mode                   string                `json:"mode"`
@@ -95,6 +96,7 @@ func Defaults() Profile {
 
 func (value Settings) clone() Settings {
 	result := value
+	result.Local = value.Local.Clone()
 	if value.DNSServers != nil {
 		result.DNSServers = append([]string{}, value.DNSServers...)
 	}

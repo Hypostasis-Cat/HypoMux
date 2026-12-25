@@ -3,9 +3,14 @@ package proxy
 import (
 	"sync"
 	"sync/atomic"
+	"time"
 )
 
 type scheduler struct {
+	links          map[string]*policyLink
+	explicit       bool
+	policyPoolSize int // only set for an unfiltered set of role-eligible links, under mu
+	sticky         map[string]stickyEntry
 	mu             sync.Mutex
 	adapters       []Adapter
 	scratch        []Adapter // Candidate storage, only valid while mu is held.
@@ -83,6 +88,9 @@ func (s *scheduler) SelectForDomain(
 }
 
 func (s *scheduler) candidatesLocked(excluded map[string]struct{}, domain string) []Adapter {
+	if len(s.links) > 0 {
+		return s.policyCandidates(excluded, domain)
+	}
 	return s.health.candidates(s.scratch, s.adapters, excluded, domain)
 }
 
@@ -138,9 +146,26 @@ func (s *scheduler) selectWeighted(candidates []Adapter) Adapter {
 }
 
 func (s *scheduler) acquireTCP(excluded map[string]struct{}, domain string, target ...string) (Adapter, *performanceLease, bool) {
+	return s.tcpAttempt(nil, excluded, domain, target...)
+}
+func (s *scheduler) tcpAttempt(req *tcpArrival, excluded map[string]struct{}, domain string, target ...string) (Adapter, *performanceLease, bool) {
+	if req != nil {
+		req.wait = 0
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.acquireLocked(s.performance, s.candidatesLocked(excluded, domain), target...)
+	pool := s.candidatesLocked(excluded, domain)
+	if v, ok := s.sticky[domain]; ok && time.Now().Before(v.until) {
+		for i, a := range pool {
+			if performanceKey(a) == v.key {
+				return s.acquireLocked(s.performance, pool[i:i+1], target...)
+			}
+		}
+	}
+	if req != nil && req.endpoint != "" && s.strategy == StrategyElastic && s.performance != nil && !s.performance.disableStartup && !s.explicit && len(excluded) == 0 && len(pool) == 2 && len(s.adapters) == 2 {
+		return s.burstTCP(req, pool)
+	}
+	return s.acquireLocked(s.performance, pool, target...)
 }
 
 // Only new UDP flows follow changed shares. Established sockets stay bound
@@ -157,6 +182,10 @@ func (s *scheduler) acquireLocked(table *performanceTable, candidates []Adapter,
 	if !ok || table == nil {
 		return fallback, nil, ok
 	}
-	adapter, lease := table.acquire(candidates, s.strategy == StrategyAdaptive, fallback, s.adapters)
+	pool := s.adapters
+	if len(s.links) > 0 && s.policyPoolSize == len(candidates) {
+		pool = candidates
+	}
+	adapter, lease := table.acquireMode(candidates, adaptiveStrategy(s.strategy), s.strategy == StrategyElastic, fallback, pool)
 	return adapter, lease, true
 }

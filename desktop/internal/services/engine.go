@@ -68,6 +68,7 @@ type tunLifecycleResult struct {
 }
 
 type adapterTelemetry struct {
+	Quota       string              `json:"quota,omitempty"`
 	Name        string              `json:"name"`
 	Connections int                 `json:"connections"`
 	BytesUp     int64               `json:"bytes_up"`
@@ -95,6 +96,12 @@ type connectionTelemetry struct {
 
 type telemetryResult struct {
 	Scheduling struct {
+		State     string            `json:"state"`
+		Decisions map[string]uint64 `json:"decisions"`
+		Links     []struct {
+			Name string `json:"name"`
+			observe.LinkScheduling
+		} `json:"links"`
 		Strategy             string `json:"strategy"`
 		EffectiveTCPStrategy string `json:"effective_tcp_strategy"`
 		UDPStrategy          string `json:"udp_strategy"`
@@ -140,6 +147,7 @@ type HostPrivilegeCompatibility struct {
 }
 
 type EngineService struct {
+	usage                  usageBook
 	rules                  *rulepublish.Publisher
 	hotspot                *hotspotSession
 	hotspotLifecycle       hotspot.Lifecycle
@@ -162,6 +170,7 @@ type EngineService struct {
 	runtimeBindings        []AdapterView
 	runtimePool            []AdapterView
 	runtimeFixedCount      int
+	runtimeLocal           config.LocalPolicy
 	runtimeBindingMode     string
 	runtimeProxy           *ProxySession
 	runtimeDomainIsolation bool
@@ -240,6 +249,7 @@ func newEngineService(
 	}
 	service := &EngineService{
 		client: engineclient.New(), settings: settings, adapters: adapters,
+		usage: usageBook{path: filepath.Join(filepath.Dir(settings.ConfigPath()), "link-usage.json")},
 		rules: rulepublish.New(filepath.Dir(settings.ConfigPath()), nil),
 		logs:  supportLogs, tun: NewTunService(settings, adapters),
 		blockedDomains: blockedDomains, lifecycleGate: make(chan struct{}, 1),
@@ -380,6 +390,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	// another Core merely to stop an idle or already lost session.
 	var request requestCore
 	if connected {
+		s.finalUsage(ctx)
 		if slices.Contains(hello.Capabilities, "steam_cdn.configure") && s.logs != nil {
 			if status, err := s.steamForLog(ctx); err == nil {
 				s.logs.RecordEvent("steam_cdn", "before_stop", map[string]any{"status": status})

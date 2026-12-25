@@ -1,0 +1,8 @@
+.local-transfer.card { padding: 8px 12px; font-size: 13px; }
+.local-transfer .transfer-trigger { width: 100%; height: auto; padding: 8px; justify-content: start; font-size: 14px; font-weight: 600; white-space: normal; }
+.transfer-trigger > :last-child { margin-inline-start: auto; }
+.local-transfer .transfer-body { display: grid; gap: 12px; padding: 10px 8px; }
+.transfer-choice { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
+.local-transfer p { margin: 0; line-height: 1.65; color: var(--ink-muted); overflow-wrap: anywhere; }
+.local-transfer-row { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; }
+.local-transfer [role="status"] { font-variant-numeric: tabular-nums; line-height: 1.75; }

@@ -15,7 +15,15 @@ type NICRates struct {
 	Links map[string]Rate `json:"links"`
 }
 
+type LinkScheduling struct {
+	ActiveDownloads int     `json:"active_downloads"`
+	AllocationShare float64 `json:"allocation_share,omitempty"`
+	SampleAgeMS     int64   `json:"sample_age_ms"`
+}
+
 type AdapterRuntime struct {
+	Quota       string              `json:"quota,omitempty"`
+	Scheduling  *LinkScheduling     `json:"scheduling,omitempty"`
 	ID          string              `json:"id"`
 	DownloadBPS float64             `json:"download_bps"`
 	UploadBPS   float64             `json:"upload_bps"`
@@ -43,28 +51,32 @@ type ProxySession struct {
 }
 
 type EngineSnapshot struct {
-	BindingRefresh   string           `json:"binding_refresh,omitempty"`
-	CleanupPending   bool             `json:"cleanup_pending,omitempty"`
-	ActiveProxy      *ProxySession    `json:"active_proxy,omitempty"`
-	StartedAt        time.Time        `json:"started_at"`
-	Stale            bool             `json:"stale,omitempty"`
-	Phase            string           `json:"phase"`
-	Mode             string           `json:"mode"`
-	Strategy         string           `json:"strategy,omitempty"`
-	Weighted         bool             `json:"weighted"`
-	Reason           string           `json:"reason,omitempty"`
-	CoreConnected    bool             `json:"core_connected"`
-	CoreVersion      string           `json:"core_version,omitempty"`
-	CoreElevated     bool             `json:"core_elevated"`
-	DownloadBPS      float64          `json:"download_bps"`
-	UploadBPS        float64          `json:"upload_bps"`
-	RateSource       string           `json:"rate_source,omitempty"`
-	NIC              *NICRates        `json:"nic,omitempty"`
-	TUN              *Rate            `json:"tun,omitempty"`
-	Connections      int              `json:"connections"`
-	SessionBytes     int64            `json:"session_bytes"`
-	TCPProfile       string           `json:"tcp_profile,omitempty"`
-	IPv4OnlyFallback bool             `json:"ipv4_only_fallback,omitempty"`
-	Adapters         []AdapterRuntime `json:"adapters"`
-	SampledAt        time.Time        `json:"sampled_at"`
+	SchedulingState      string           `json:"scheduling_state,omitempty"`
+	EffectiveTCPStrategy string           `json:"effective_tcp_strategy,omitempty"`
+	EffectiveUDPStrategy string           `json:"effective_udp_strategy,omitempty"`
+	ElasticAlternatives  uint64           `json:"elastic_alternatives,omitempty"`
+	BindingRefresh       string           `json:"binding_refresh,omitempty"`
+	CleanupPending       bool             `json:"cleanup_pending,omitempty"`
+	ActiveProxy          *ProxySession    `json:"active_proxy,omitempty"`
+	StartedAt            time.Time        `json:"started_at"`
+	Stale                bool             `json:"stale,omitempty"`
+	Phase                string           `json:"phase"`
+	Mode                 string           `json:"mode"`
+	Strategy             string           `json:"strategy,omitempty"`
+	Weighted             bool             `json:"weighted"`
+	Reason               string           `json:"reason,omitempty"`
+	CoreConnected        bool             `json:"core_connected"`
+	CoreVersion          string           `json:"core_version,omitempty"`
+	CoreElevated         bool             `json:"core_elevated"`
+	DownloadBPS          float64          `json:"download_bps"`
+	UploadBPS            float64          `json:"upload_bps"`
+	RateSource           string           `json:"rate_source,omitempty"`
+	NIC                  *NICRates        `json:"nic,omitempty"`
+	TUN                  *Rate            `json:"tun,omitempty"`
+	Connections          int              `json:"connections"`
+	SessionBytes         int64            `json:"session_bytes"`
+	TCPProfile           string           `json:"tcp_profile,omitempty"`
+	IPv4OnlyFallback     bool             `json:"ipv4_only_fallback,omitempty"`
+	Adapters             []AdapterRuntime `json:"adapters"`
+	SampledAt            time.Time        `json:"sampled_at"`
 }

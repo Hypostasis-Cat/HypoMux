@@ -20,18 +20,30 @@ func (s *Server) handleSOCKS(reader *bufio.Reader, client net.Conn, session *con
 	if _, err := io.ReadFull(reader, methods); err != nil {
 		return nil
 	}
-	supportsNoAuth := false
+	supportsNoAuth, tagged := false, false
 	for _, method := range methods {
 		if method == 0 {
 			supportsNoAuth = true
-			break
+		} else if method == 2 && session.channel == ChannelAggregation && len(s.limits) > 0 {
+			tagged = true
 		}
 	}
-	if !supportsNoAuth {
+	if tagged {
+		if _, err := client.Write([]byte{5, 2}); err != nil {
+			return nil
+		}
+		session.limit = s.readAppTag(reader)
+		if session.limit == nil {
+			_, _ = client.Write([]byte{1, 1})
+			return nil
+		}
+		if _, err := client.Write([]byte{1, 0}); err != nil {
+			return nil
+		}
+	} else if !supportsNoAuth {
 		_, _ = client.Write([]byte{5, 0xff})
 		return nil
-	}
-	if _, err := client.Write([]byte{5, 0}); err != nil {
+	} else if _, err := client.Write([]byte{5, 0}); err != nil {
 		return nil
 	}
 
@@ -49,6 +61,10 @@ func (s *Server) handleSOCKS(reader *bufio.Reader, client net.Conn, session *con
 		return nil
 	}
 	port := int(binary.BigEndian.Uint16(portBytes))
+	if session.limit != nil && request[1] != 1 {
+		writeSOCKSReply(client, 7)
+		return nil
+	}
 	if request[1] == 3 {
 		started, err := s.handleUDPAssociation(reader, client, session, host, port)
 		if err != nil && !started {
@@ -73,7 +89,7 @@ func (s *Server) handleSOCKS(reader *bufio.Reader, client net.Conn, session *con
 		return nil
 	}
 	cdnHost := host
-	if session.channel != ChannelDirect && s.cdn.active() {
+	if session.limit == nil && session.channel != ChannelDirect && s.cdn.active() {
 		if net.ParseIP(host) != nil {
 			cdnHost = sniffSteamHost(reader, client, strconv.Itoa(port))
 		} else if port == 80 && steamDownloadHost(host) {
@@ -87,6 +103,30 @@ func (s *Server) handleSOCKS(reader *bufio.Reader, client net.Conn, session *con
 	return &adapter
 }
 
+// RFC 1929 framing carries a non-secret policy label on the existing
+// loopback TUN listener. Only preconfigured limits can be selected.
+func (s *Server) readAppTag(r *bufio.Reader) *appPacer {
+	ver, err := r.ReadByte()
+	if err != nil || ver != 1 {
+		return nil
+	}
+	read := func() string {
+		n, e := r.ReadByte()
+		if e != nil || n == 0 || n > 64 {
+			return ""
+		}
+		buf := make([]byte, int(n))
+		if _, e := io.ReadFull(r, buf); e != nil {
+			return ""
+		}
+		return string(buf)
+	}
+	id := read()
+	if id == "" || read() != "local-rate" {
+		return nil
+	}
+	return s.limits[id]
+}
 func socksConnectFailureReply(err error) byte {
 	// Multiple adapters can fail for different reasons. Do not claim the
 	// destination refused the connection when only one attempt did.

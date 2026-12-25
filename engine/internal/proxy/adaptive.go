@@ -14,6 +14,7 @@ const (
 	StrategyRoundRobin = "round-robin"
 	StrategyWeighted   = "weighted"
 	StrategyAdaptive   = "adaptive-throughput"
+	StrategyElastic    = "elastic-throughput"
 )
 
 func NormalizeStrategy(strategy string, weighted bool) (string, error) {
@@ -24,7 +25,7 @@ func NormalizeStrategy(strategy string, weighted bool) (string, error) {
 		return StrategyRoundRobin, nil
 	}
 	switch strategy {
-	case StrategyRoundRobin, StrategyWeighted, StrategyAdaptive, StrategyLatency:
+	case StrategyRoundRobin, StrategyWeighted, StrategyAdaptive, StrategyElastic, StrategyLatency:
 		return strategy, nil
 	default:
 		return "", fmt.Errorf("unknown scheduling strategy %q", strategy)
@@ -43,6 +44,8 @@ func performanceKey(a Adapter) bindingKey {
 // States are retained by leases, never looked up by adapter name at release.
 // Removing/rebinding a NIC retires the state; old transfers cannot debit a new one.
 type linkPerformance struct {
+	busySamples       int
+	busyUntil         time.Time
 	finishedTransfers int
 	windowTransfers   int
 	windowBlocked     bool
@@ -59,13 +62,15 @@ type linkPerformance struct {
 	updated           time.Time
 }
 type performanceTable struct {
-	udp        bool
-	allocation adaptiveAllocation
-	mu         sync.Mutex
-	links      map[bindingKey]*linkPerformance
-	now        func() time.Time
-	decisions  uint64
-	reasons    map[string]uint64
+	disableStartup bool
+	reuseRecent    bool
+	udp            bool
+	allocation     adaptiveAllocation
+	mu             sync.Mutex
+	links          map[bindingKey]*linkPerformance
+	now            func() time.Time
+	decisions      uint64
+	reasons        map[string]uint64
 }
 type performanceLease struct {
 	table       *performanceTable
@@ -117,8 +122,14 @@ func (p *performanceTable) retain(adapters []Adapter) {
 
 // Selection and reservation share a lock. Legacy selection is never overridden.
 func (p *performanceTable) acquire(candidates []Adapter, adaptive bool, fallback Adapter, pools ...[]Adapter) (Adapter, *performanceLease) {
+	return p.acquireMode(candidates, adaptive, false, fallback, pools...)
+}
+func (p *performanceTable) acquireMode(candidates []Adapter, adaptive, elastic bool, fallback Adapter, pools ...[]Adapter) (Adapter, *performanceLease) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.acquireModeLocked(candidates, adaptive, elastic, fallback, -1, pools...)
+}
+func (p *performanceTable) acquireModeLocked(candidates []Adapter, adaptive, elastic bool, fallback Adapter, startup int, pools ...[]Adapter) (Adapter, *performanceLease) {
 	chosen, reason := fallback, "legacy-or-single"
 	var slot *tcpOccupancy
 	if adaptive && len(candidates) > 1 {
@@ -134,12 +145,28 @@ func (p *performanceTable) acquire(candidates []Adapter, adaptive bool, fallback
 		// A shorter list uses legacy rotation without training the full pool.
 		if len(candidates) == len(pool) {
 			chosen = p.allocation.choose(candidates, fallback)
-			if !p.udp {
-				slot = p.allocation.slotFor(chosen.Name)
-			}
+
 			reason = p.allocation.state
 			if p.allocation.balancingTCP() {
 				reason = "tcp-replenish"
+			}
+			if !p.udp {
+				if suggested, ok := p.allocation.elasticChoice(chosen, candidates, p.now()); ok {
+					if suggested.Name != chosen.Name {
+						p.reasons["elastic-alternative"]++
+					}
+					if elastic {
+						chosen, reason = suggested, "elastic-refill"
+						if p.allocation.elastic.resuming {
+							reason = "elastic-resume"
+							p.allocation.elastic.resumed++
+						}
+					}
+				}
+				if elastic && startup >= 0 {
+					chosen, reason = candidates[startup], "elastic-start"
+				}
+				slot = p.allocation.slotFor(chosen.Name)
 			}
 		} else {
 			reason = "constrained-pool"
@@ -254,6 +281,14 @@ func (p *performanceTable) sample() {
 				link.load++
 			}
 		}
+		if !p.udp && !backpressure && link.windowTransfers >= 2 && rate >= 256*1024 {
+			link.busySamples = min(3, link.busySamples+1)
+			if link.busySamples >= 3 {
+				link.busyUntil = now.Add(10 * time.Second)
+			}
+		} else {
+			link.busySamples = 0
+		}
 		// Idle/blocked windows are not evidence of a slower network.
 		if valid && !backpressure {
 			if link.samples == 0 {
@@ -266,7 +301,27 @@ func (p *performanceTable) sample() {
 			link.updated = now
 		}
 	}
+	if b := p.allocation.burst; b != nil {
+		// Drop short-lived endpoint and lease references even if the next
+		// request is for an unrelated target.
+		age := now.Sub(b.started)
+		idle := age > 3*time.Second && now.Sub(p.allocation.elastic.lastDemand) > 3*time.Second
+		if age < 0 || !b.verified && age > startupBudget+startupWindow || age > 5*time.Minute || idle {
+			p.allocation.burst = nil
+		}
+	}
+	p.allocation.elastic.disableStartup = p.disableStartup
+	p.allocation.elastic.reuseRecent = p.reuseRecent
 	p.allocation.observe(p.links, now, p.udp)
+}
+func (p *performanceTable) receiving(a Adapter) bool {
+	if p == nil {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	l := p.links[performanceKey(a)]
+	return l != nil && l.windowRate > 0 && !l.windowBlocked && p.now().Sub(l.updated) <= 2*time.Second
 }
 func (p *performanceTable) run(ctx context.Context) {
 	ticker := time.NewTicker(time.Second)
@@ -298,6 +353,7 @@ type SchedulingLinkTelemetry struct {
 	Name            string  `json:"name"`
 	DownloadBPS     float64 `json:"download_bps"`
 	Load            int     `json:"load"`
+	ActiveDownloads int     `json:"active_downloads"`
 	Samples         int     `json:"samples"`
 	SampleAgeMS     int64   `json:"sample_age_ms"`
 }
@@ -307,7 +363,7 @@ func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
 	defer s.mu.Unlock()
 	strategy, _ := NormalizeStrategy(s.strategy, s.weighted)
 	result := SchedulingTelemetry{Strategy: strategy, EffectiveTCPStrategy: strategy, UDPStrategy: strategy, State: "legacy", Decisions: map[string]uint64{}}
-	if strategy == StrategyAdaptive {
+	if adaptiveStrategy(strategy) {
 		result.UDPStrategy = StrategyRoundRobin
 		result.State = "warming-up"
 		result.EffectiveTCPStrategy = StrategyRoundRobin
@@ -323,15 +379,15 @@ func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
 	}
 	if s.udpPerformance != nil {
 		result.UDPState, result.UDPDecisions, result.UDPLinks, _ = s.udpPerformance.snapshot(s.adapters, strategy)
-		if strategy == StrategyAdaptive && result.UDPState == "adapting" {
+		if adaptiveStrategy(strategy) && result.UDPState == "adapting" {
 			result.UDPStrategy = StrategyAdaptive
 		}
 	}
 	if s.performance != nil {
 		var replenishing bool
 		result.State, result.Decisions, result.Links, replenishing = s.performance.snapshot(s.adapters, strategy)
-		if strategy == StrategyAdaptive && (result.State == "adapting" || replenishing) {
-			result.EffectiveTCPStrategy = StrategyAdaptive
+		if adaptiveStrategy(strategy) && (result.State == "adapting" || replenishing) {
+			result.EffectiveTCPStrategy = strategy
 		}
 	}
 	return result
@@ -341,10 +397,10 @@ func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	state := "legacy"
-	if strategy == StrategyAdaptive {
+	if adaptiveStrategy(strategy) {
 		state = "warming-up"
 	}
-	if strategy == StrategyAdaptive && len(p.allocation.keys) > 1 {
+	if adaptiveStrategy(strategy) && len(p.allocation.keys) > 1 {
 		state = p.allocation.state
 	}
 	decisions := make(map[string]uint64, len(p.reasons))
@@ -353,14 +409,20 @@ func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string
 	}
 	links := make([]SchedulingLinkTelemetry, 0, len(adapters))
 	now := p.now()
-	for i, adapter := range adapters {
+	for _, adapter := range adapters {
 		key := performanceKey(adapter)
 		l := p.links[key]
 		item := SchedulingLinkTelemetry{Name: adapter.Name, SampleAgeMS: -1}
-		if strategy == StrategyAdaptive {
-			item.AllocationShare = 1 / float64(len(adapters))
-			if i < len(p.allocation.keys) && p.allocation.keys[i] == key {
-				item.AllocationShare = p.allocation.shares[i]
+		if adaptiveStrategy(strategy) {
+			if len(p.allocation.keys) == 0 {
+				item.AllocationShare = 1 / float64(len(adapters))
+			}
+			for i, active := range p.allocation.keys {
+				if active == key {
+					item.AllocationShare = p.allocation.shares[i]
+					item.ActiveDownloads = p.allocation.slots[i].open
+					break
+				}
 			}
 		}
 		if l != nil {
@@ -370,6 +432,24 @@ func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string
 			}
 		}
 		links = append(links, item)
+	}
+	e := &p.allocation.elastic
+	if strategy == StrategyElastic && !now.Before(p.allocation.cooldownUntil) && e.resuming && e.resumed > 0 && !now.Before(e.updated) && now.Sub(e.updated) <= 2*time.Second {
+		if _, ok := e.recentFast(now); ok {
+			for i := range links {
+				links[i].AllocationShare = 0
+			}
+			return "elastic-resume", decisions, links, true
+		}
+	}
+	if strategy == StrategyElastic && e.usable(now) && !now.Before(p.allocation.cooldownUntil) {
+		for i := range links {
+			links[i].AllocationShare = 0
+		}
+		if !p.allocation.elastic.ready {
+			return "elastic-warmup", decisions, links, true
+		}
+		return "elastic-refill", decisions, links, true
 	}
 	return state, decisions, links, p.allocation.balancingTCP()
 }

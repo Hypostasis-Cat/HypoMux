@@ -30,6 +30,8 @@ func (s *Store) UpdateFields(values Settings, fields []string) (Settings, error)
 	next.Settings = next.Settings.clone()
 	for _, field := range fields {
 		switch field {
+		case "local_policy":
+			next.Local = values.Local.Clone()
 		case "default_outbound":
 			next.DefaultOutbound = values.DefaultOutbound
 		case "language":
@@ -113,6 +115,9 @@ func (s *Store) updateLocked(next Profile) error {
 	// A legacy request may have no explicit default outbound.
 	if next.DefaultOutbound == "" {
 		next.DefaultOutbound = s.settings.DefaultOutbound
+	}
+	if err := next.Local.Validate(next.DefaultOutbound); err != nil {
+		return err
 	}
 	if next.DNSEgressMode == "" {
 		next.DNSEgressMode = DNSEgressAuto

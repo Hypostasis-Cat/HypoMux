@@ -9,6 +9,8 @@ import (
 // TCP downloads this is a target for active transfers, otherwise new arrivals.
 // All state is protected by performanceTable.mu.
 type adaptiveAllocation struct {
+	burst         *tcpBurst
+	elastic       elasticAllocation
 	keys          []bindingKey
 	shares        []float64
 	credit        []float64
@@ -139,6 +141,7 @@ func (a *adaptiveAllocation) observe(links map[bindingKey]*linkPerformance, now 
 	if udp {
 		minimumTransfers = 1
 	} else {
+		a.observeElastic(links, now)
 		a.sampleOccupancy(links)
 	}
 	for _, key := range a.keys {

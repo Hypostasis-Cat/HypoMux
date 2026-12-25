@@ -329,18 +329,23 @@ type allocationSimulationResult struct {
 }
 
 type downloadWorkload struct {
-	name              string
-	capacity          [2]float64
-	startup, rotating bool
-	swapAt            int
-	parallel          int
-	chunkMB           float64
-	ticksPerSecond    int
+	reference                        [2]int // optional locally configured downlink rates in Mbps
+	countStartup, disableStartup     bool
+	repeat, reuseRecent, swapBetween bool
+	name                             string
+	capacity                         [2]float64
+	startup, rotating                bool
+	swapAt                           int
+	parallel                         int
+	chunkMB                          float64
+	ticksPerSecond                   int
 }
 
 func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload) allocationSimulationResult {
 	t.Helper()
 	p, adapters, now := adaptiveFixture()
+	p.reuseRecent = workload.reuseRecent
+	p.disableStartup = workload.disableStartup
 	secondName := adapters[1].Name
 	if strategy == "single" {
 		if workload.capacity[1] > workload.capacity[0] {
@@ -356,9 +361,17 @@ func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload
 		workload.chunkMB = 64
 	}
 	s := newScheduler(adapters, false)
+	if workload.reference != [2]int{} && len(adapters) == 2 {
+		s.links = map[string]*policyLink{}
+		for i, x := range adapters {
+			s.links[x.Name] = &policyLink{rule: LinkRule{Role: "always", ReferenceMbps: workload.reference[i]}}
+		}
+	}
 	s.performance = p
 	if strategy == "adaptive" {
 		s.setStrategy(StrategyAdaptive)
+	} else if strategy == "elastic" {
+		s.setStrategy(StrategyElastic)
 	}
 	type stream struct {
 		lease     *performanceLease
@@ -368,7 +381,9 @@ func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload
 	var streams []*stream
 	oldSelected := map[string]time.Time{}
 	result := allocationSimulationResult{}
-	spawn := func() {
+	arrival := tcpArrival{endpoint: "download.test:443"}
+	var nextCheck time.Time
+	spawn := func() bool {
 		var chosen Adapter
 		var lease *performanceLease
 		if strategy == "old" {
@@ -404,7 +419,23 @@ func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload
 			_, lease = p.acquire(adapters, false, chosen)
 			oldSelected[chosen.Name] = *now
 		} else {
-			chosen, lease, _ = s.acquireTCP(nil, "")
+			if strategy == "elastic" {
+				if now.Before(nextCheck) {
+					return false
+				}
+				var ok bool
+				chosen, lease, ok = s.tcpAttempt(&arrival, nil, "download.test", "download.test")
+				if !ok {
+					if arrival.wait > 0 {
+						nextCheck = now.Add(arrival.wait)
+						return false
+					}
+					t.Fatal("eligible pair lost all routes")
+				}
+				arrival = tcpArrival{endpoint: "download.test:443"}
+			} else {
+				chosen, lease, _ = s.acquireTCP(nil, "")
+			}
 		}
 		lease.attach()
 		idx := 0
@@ -412,16 +443,40 @@ func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload
 			idx = 1
 		}
 		streams = append(streams, &stream{lease: lease, link: idx, remaining: workload.chunkMB})
+		return true
 	}
 	ticks := max(1, workload.ticksPerSecond)
-	for tick := range 180 * ticks {
-		second := tick / ticks
+	duration := 180 * ticks
+	total := duration
+	if workload.repeat {
+		total *= 2
+	}
+	for tick := range total {
+		// Reuse the same scheduler after a short idle gap. Only the second
+		// download contributes to the reported result.
+		if tick == duration {
+			for _, f := range streams {
+				f.lease.finish()
+			}
+			streams = nil
+			for range 6 {
+				*now = now.Add(time.Second)
+				p.sample()
+			}
+			result = allocationSimulationResult{}
+			if workload.swapBetween {
+				workload.capacity[0], workload.capacity[1] = workload.capacity[1], workload.capacity[0]
+			}
+		}
+		second := (tick % duration) / ticks
 		desired := min(4, workload.parallel)
 		if second >= 6 {
 			desired = workload.parallel
 		}
 		for len(streams) < desired {
-			spawn()
+			if !spawn() {
+				break
+			}
 		}
 		counts := [2]int{}
 		for _, f := range streams {
@@ -443,7 +498,7 @@ func simulateAllocation(t *testing.T, strategy string, workload downloadWorkload
 			amount := uint64(delivered * 1000000)
 			f.lease.bytes.Add(amount)
 			f.lease.link.bytes.Add(amount)
-			if second >= 30 {
+			if second >= 30 || workload.countStartup {
 				result.bytes += float64(amount)
 				result.perLink[f.link] += float64(amount)
 			}

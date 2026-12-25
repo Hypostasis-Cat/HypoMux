@@ -81,6 +81,9 @@ func decodeProfile(data []byte) (profileFile, error) {
 		return profileFile{}, fmt.Errorf("设置文件格式无效：%w", err)
 	}
 	loaded := disk.Profile
+	if err := loaded.Local.Validate(loaded.DefaultOutbound); err != nil {
+		return profileFile{}, err
+	}
 	defaults := Defaults()
 	var err error
 	loaded.DefaultOutbound, err = NormalizeDefaultOutbound(loaded.DefaultOutbound)

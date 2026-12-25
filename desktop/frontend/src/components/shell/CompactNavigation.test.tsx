@@ -11,12 +11,14 @@ afterEach(cleanup);
 it("exposes the network workspaces and marks the current destination", () => {
   const nav = vi.fn();
   render(<CompactNavigation page="blocked-domains" onPageChange={nav} />);
-  for (const name of ["Aggregate", "Connections", "Routing", "Tools", "Diagnostics", "Settings"]) {
+  for (const name of ["Aggregate", "Policies", "Connections", "Routing", "Tools", "Diagnostics", "Settings"]) {
     fireEvent.click(screen.getByRole("button", { name }));
   }
-  expect(nav.mock.calls.flat()).toEqual(["home", "connections", "routing", "tools", "health", "settings"]);
+  expect(nav.mock.calls.flat()).toEqual(["home", "policy", "connections", "routing", "tools", "health", "settings"]);
   expect(screen.getByRole("button", { name: "Settings" }).getAttribute("aria-current")).toBe("page");
   expect(screen.queryByRole("button", { name: /assistant/i })).toBeNull();
+  fireEvent.keyDown(window, { key: "7", ctrlKey: true });
+  expect(nav).toHaveBeenLastCalledWith("policy");
 });
 
 it("moves focus separately from activation and leaves shortcuts to open dialogs", () => {

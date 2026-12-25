@@ -1,3 +1,5 @@
+import { designPreviewEnabled } from "../preview/enabled";
+import { LocalTransfer } from "../components/aggregation/LocalTransfer";
 import { CardLight, Panel } from "../components/ui/Surfaces";
 import { Accordion, Button, Checkbox, Chip, ProgressBar, Spinner, Tabs, Tooltip } from "@heroui/react";
 import { CircleAlert, CircleCheck, CircleMinus, CircleX, Activity, RefreshCw, Square, X } from "lucide-react";
@@ -566,6 +568,7 @@ export function HealthPage({
         )}
           </Panel>
 
+          <LocalTransfer adapters={adapters} locked={loading || running || preparing || syncing || refreshing} engineRunning={engineRunning} preview={preview || designPreviewEnabled()} />
           <section className={`health-results${results.length === 0 ? " is-empty" : ""}`} aria-live="polite">
         <div className="health-results-heading">
           <div>

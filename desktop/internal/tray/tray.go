@@ -133,6 +133,8 @@ func (s Status) strategyLabel() string {
 	switch s.Strategy {
 	case "weighted":
 		return s.text("按照权重调度", "Schedule by weight")
+	case "elastic-throughput":
+		return s.text("弹性聚合", "Elastic aggregation")
 	case "adaptive-throughput":
 		return s.text("自适应速度", "Adaptive speed")
 	case "latency-first":

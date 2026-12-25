@@ -33,6 +33,13 @@ export async function withServiceTimeout<T>(
 }
 
 export const appServices = {
+  transfers: {
+    usage: () => invoke<Record<string, T.LinkUsage>>("local.usage"),
+    start: (url: string, adapters: string[], compare: boolean, probeAlternate = false) =>
+      invoke<T.TransferStatus>("transfer.start", { url, adapters, compare, probe_alternate: probeAlternate }),
+    status: () => invoke<T.TransferStatus>("transfer.status"),
+    action: (action: string) => invoke<T.TransferStatus>("transfer.action", action),
+  },
   adapters: {
     list: () => invoke<T.AdapterView[] | null>("adapters.list"),
     refresh: () => invoke<T.AdapterView[] | null>("adapters.refresh"),

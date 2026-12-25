@@ -74,6 +74,8 @@ type diagnosticProbe interface {
 }
 
 type DiagnosticsService struct {
+	transfers      localTransfers
+	usage          *usageBook
 	mu             sync.Mutex
 	settings       *config.Store
 	adapters       *AdapterService
@@ -106,6 +108,7 @@ func NewDiagnosticsService(
 	}
 	if engine != nil {
 		service.natAcquireIdle = engine.acquireIdle
+		service.usage = &engine.usage
 	}
 	return service
 }

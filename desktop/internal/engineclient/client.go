@@ -102,6 +102,7 @@ type Client struct {
 }
 
 type Hello struct {
+	LocalPolicy          bool                `json:"local_policy,omitempty"`
 	Engine               string              `json:"engine"`
 	EngineVersion        string              `json:"engine_version"`
 	Commit               string              `json:"commit"`

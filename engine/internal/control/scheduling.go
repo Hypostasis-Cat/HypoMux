@@ -19,6 +19,19 @@ func (c *Controller) UpdateScheduling(config proxy.SchedulingConfig) (proxy.Sche
 	if c.proxy == nil || !c.proxy.Running() {
 		return proxy.SchedulingConfig{}, ErrInvalidState
 	}
+	if config.Exhausted != nil {
+		if err := c.proxy.NoteExhaustion(config); err != nil {
+			return proxy.SchedulingConfig{}, fmt.Errorf("%w: %w", ErrInvalidScheduling, err)
+		}
+		return proxy.SchedulingConfig{}, nil
+	}
+	if config.Limits != nil {
+		old, err := c.proxy.UpdateLimits(config)
+		if err != nil {
+			return proxy.SchedulingConfig{}, fmt.Errorf("%w: %w", ErrInvalidScheduling, err)
+		}
+		return old, nil
+	}
 	next, err := proxy.ValidateScheduling(config)
 	if err != nil {
 		return proxy.SchedulingConfig{}, fmt.Errorf("%w: %w", ErrInvalidScheduling, err)

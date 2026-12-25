@@ -34,7 +34,7 @@ type Revisions struct {
 }
 
 func (r Revisions) advance(a, b Profile) Revisions {
-	if a.Mode != b.Mode || a.SOCKSPort != b.SOCKSPort || a.HTTPPort != b.HTTPPort ||
+	if !a.Local.Equal(b.Local) || a.Mode != b.Mode || a.SOCKSPort != b.SOCKSPort || a.HTTPPort != b.HTTPPort ||
 		a.SystemProxyTakeover != b.SystemProxyTakeover || a.StrictRoute != b.StrictRoute ||
 		a.TUNStack != b.TUNStack || a.ForceTUNBypass != b.ForceTUNBypass ||
 		a.SteamCDNEnabled != b.SteamCDNEnabled || a.BlockedDomainBypass != b.BlockedDomainBypass ||

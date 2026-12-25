@@ -1,6 +1,15 @@
-import type { HomeAdapter } from "./useEngineState";
-import type { AdapterView, DiagnosticResult } from "../platform/services";
+import type { HomeAdapter, EnginePhase, EngineMode } from "./useEngineState";
+import type { AdapterView, DiagnosticResult, EngineSnapshot } from "../platform/services";
 import type { SaveHandle } from "../platform/latestSaveQueue";
+
+export type PolicySession = {
+  phase: EnginePhase;
+  mode: EngineMode;
+  preview: boolean;
+  transitioning: boolean;
+  cleanupPending: boolean;
+  snapshot?: EngineSnapshot;
+};
 
 export type HealthUpdate =
   | { kind: "diagnostics"; results: DiagnosticResult[] }
@@ -37,11 +46,17 @@ export const adapterListKey = (items: readonly AdapterView[]) => JSON.stringify(
 // visible workspace that consumes link data needs to hear about them.
 export function createAdapterRuntime() {
   let current: HomeAdapter[] | undefined;
+  let policy: PolicySession | undefined;
   let inventory: HomeAdapter[] | undefined;
   let inventoryKey: string | undefined;
   const listeners = new Set<() => void>();
   const healthListeners = new Set<(update: HealthUpdate) => void>();
   return {
+    getPolicySession: () => policy,
+    publishPolicySession(next: PolicySession) {
+      policy = next;
+      listeners.forEach(listener => listener());
+    },
     publishHealth(update: HealthUpdate) {
       healthListeners.forEach(listener => listener(update));
     },

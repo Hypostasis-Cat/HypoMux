@@ -1,0 +1,59 @@
+// @vitest-environment jsdom
+
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, expect, it, vi } from "vitest";
+import { appServices, type AdapterView } from "../../platform/services";
+import { LocalTransfer } from "./LocalTransfer";
+
+vi.mock("../../i18n/i18n", () => ({ useI18n: () => ({locale: "en"}) }));
+vi.mock("../../platform/services", () => ({
+  appServices: {transfers: {
+    status: vi.fn(async () => ({state: ""})),
+    start: vi.fn(async () => ({state: "done", downloaded: 0, total: 0})),
+  }},
+}));
+
+afterEach(() => { cleanup(); vi.clearAllMocks(); });
+
+const url = "https://example.test/file.bin";
+const probeLabel = /Allow a second link/;
+async function openTransfer() {
+  const adapters = ["LAN", "Wi-Fi"].map(id => ({id, name: id, operational: true, selected: true})) as AdapterView[];
+  render(<LocalTransfer adapters={adapters} locked={false} engineRunning={false} preview={false} />);
+  fireEvent.click(screen.getByRole("button", {name: "Compare links and download a file"}));
+  const input = await screen.findByRole("textbox");
+  fireEvent.change(input, {target: {value: url}});
+  fireEvent.click(screen.getByRole("checkbox", {name: "LAN"}));
+  expect(screen.queryByRole("checkbox", {name: probeLabel})).toBeNull();
+  fireEvent.click(screen.getByRole("checkbox", {name: "Wi-Fi"}));
+  return {input, probe: screen.getByRole("checkbox", {name: probeLabel}) as HTMLInputElement};
+}
+
+it("requires fresh permission after editing the file link or adapter selection", async () => {
+  const {input, probe} = await openTransfer();
+  expect(probe.checked).toBe(false);
+  fireEvent.click(probe);
+  expect(probe.checked).toBe(true);
+  fireEvent.change(input, {target: {value: url + "?other"}});
+  expect(probe.checked).toBe(false);
+  fireEvent.click(probe);
+  fireEvent.click(screen.getByRole("checkbox", {name: "Wi-Fi"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: "Wi-Fi"}));
+  expect((screen.getByRole("checkbox", {name: probeLabel}) as HTMLInputElement).checked).toBe(false);
+});
+
+it("sends the probe option only for the requested download", async () => {
+  const {input, probe} = await openTransfer();
+  fireEvent.click(probe);
+  fireEvent.click(screen.getByRole("button", {name: "Download file"}));
+  await waitFor(() => expect(appServices.transfers.start).toHaveBeenCalledWith(url, ["LAN", "Wi-Fi"], false, true));
+  await waitFor(() => expect((input as HTMLInputElement).value).toBe(""));
+  expect(probe.checked).toBe(false);
+});
+
+it("never adds the extra probe to a link comparison", async () => {
+  const {probe} = await openTransfer();
+  fireEvent.click(probe);
+  fireEvent.click(screen.getByRole("button", {name: "Compare links"}));
+  await waitFor(() => expect(appServices.transfers.start).toHaveBeenCalledWith(url, ["LAN", "Wi-Fi"], true, false));
+});

@@ -61,15 +61,30 @@ func (s *EngineService) watchRuntimeBindings() {
 	defer close(s.bindingMonitorDone)
 	ticker := time.NewTicker(runtimeBindingPollInterval)
 	defer ticker.Stop()
-	s.runRuntimeBindingMonitor(s.client.Done(), ticker.C)
+	events, stop := subscribeBindingChanges()
+	defer stop()
+	s.monitorBindingEvents(s.client.Done(), ticker.C, events)
 }
 
 func (s *EngineService) runRuntimeBindingMonitor(done <-chan struct{}, ticks <-chan time.Time) {
+	s.monitorBindingEvents(done, ticks, nil)
+}
+func (s *EngineService) monitorBindingEvents(done <-chan struct{}, ticks <-chan time.Time, events <-chan struct{}) {
+	// Bound latency even if a driver emits events continuously.
+	var due <-chan time.Time
 	for {
 		select {
 		case <-done:
 			return
+		case <-events:
+			if due == nil {
+				due = time.After(350 * time.Millisecond)
+			}
+		case <-due:
+			due = nil
+			s.scheduleRuntimeBindingRefresh()
 		case <-ticks:
+			due = nil
 			s.scheduleRuntimeBindingRefresh()
 		}
 	}

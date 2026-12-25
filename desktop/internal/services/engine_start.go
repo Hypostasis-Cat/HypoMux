@@ -498,7 +498,7 @@ func (a *startAttempt) connect(ctx context.Context) error {
 		})
 		return err
 	}
-	if (config.EffectiveStrategy(settings) == "adaptive-throughput" || config.EffectiveStrategy(settings) == "latency-first") && !slices.Contains(hello.SchedulingStrategies, config.EffectiveStrategy(settings)) {
+	if (config.EffectiveStrategy(settings) == "elastic-throughput" || config.EffectiveStrategy(settings) == "adaptive-throughput" || config.EffectiveStrategy(settings) == "latency-first") && !slices.Contains(hello.SchedulingStrategies, config.EffectiveStrategy(settings)) {
 		return errors.New("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
 	}
 	if settings.SteamCDNEnabled && !slices.Contains(hello.Capabilities, "steam_cdn.configure") {
@@ -526,6 +526,16 @@ func (a *startAttempt) payload() (map[string]any, error) {
 		"steam_cdn_enabled":       settings.SteamCDNEnabled,
 		"domain_isolation":        settings.BlockedDomainBypass,
 		"domain_isolation_expiry": settings.BlockedDomainExpiry,
+	}
+	if !settings.Local.Empty() {
+		if !hello.LocalPolicy {
+			return nil, errors.New("当前 Core 不支持本地聚合策略，请更新核心或清空自定义策略")
+		}
+		local, err := s.localPolicyPayload(settings.Local, plan.bindings, mode == "proxy")
+		if err != nil {
+			return nil, err
+		}
+		startPayload["local_policy"] = local
 	}
 	if settings.BlockedDomainBypass && s.blockedDomains != nil {
 		snapshot, err := s.blockedDomains.List()
@@ -573,6 +583,7 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 		s.activeTUN.lastCheck = time.Now()
 	}
 	s.rememberRuntimeBindingsLocked(mode, a.network.bindings, a.network.dns.Adapter)
+	s.runtimeLocal = settings.Local.Clone()
 	s.runtimeDomainIsolation = settings.BlockedDomainBypass
 	s.runtimeProxy = nil
 	var proxy *ProxySession

@@ -162,7 +162,20 @@ func (windowsDiagnosticProbe) BoundEgress(ctx context.Context, adapter AdapterVi
 	if sourceIP == nil || ifIndex <= 0 {
 		return diagnosticEgressResult{Detail: "所选网卡缺少有效源地址或接口索引，无法验证绑定出口"}
 	}
-	dialer := net.Dialer{
+	dial := boundDiagnosticDial(network, sourceIP, ifIndex)
+	result := probeDiagnosticTargets(ctx, targets, func(ctx context.Context, target diagnosticTLSTarget) diagnosticEgressResult {
+		return probeDiagnosticTLS(ctx, target, dial, nil)
+	})
+	if network == "tcp6" && result.Reason == "access_denied" && ctx.Err() == nil && ipv6LoopbackDenied(ctx) {
+		result.Reason = "local_ipv6_denied"
+		result.Detail += " | [::1] TCP: WSAEACCES (10013)"
+	}
+	result.Detail = fmt.Sprintf("ifIndex %d: %s", ifIndex, result.Detail)
+	return result
+}
+
+func boundDiagnosticDial(network string, sourceIP net.IP, ifIndex int) func(context.Context, string) (net.Conn, error) {
+	dialer := net.Dialer{Timeout: 12 * time.Second,
 		LocalAddr: &net.TCPAddr{IP: sourceIP},
 		Control: func(_, _ string, raw syscall.RawConn) error {
 			var optionErr error
@@ -191,17 +204,9 @@ func (windowsDiagnosticProbe) BoundEgress(ctx context.Context, adapter AdapterVi
 		}
 		return conn, nil
 	}
-	result := probeDiagnosticTargets(ctx, targets, func(ctx context.Context, target diagnosticTLSTarget) diagnosticEgressResult {
-		return probeDiagnosticTLS(ctx, target, dial, nil)
-	})
-	if network == "tcp6" && result.Reason == "access_denied" && ctx.Err() == nil && ipv6LoopbackDenied(ctx) {
-		result.Reason = "local_ipv6_denied"
-		result.Detail += " | [::1] TCP: WSAEACCES (10013)"
-	}
-	result.Detail = fmt.Sprintf("ifIndex %d: %s", ifIndex, result.Detail)
-	return result
-}
 
+	return dial
+}
 func diagnosticDialFailure(err error) string {
 	switch {
 	case errors.Is(err, windows.WSAEACCES):

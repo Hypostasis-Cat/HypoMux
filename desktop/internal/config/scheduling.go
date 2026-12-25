@@ -12,7 +12,7 @@ func NormalizeStrategy(strategy string, weighted bool) (string, error) {
 		return "round-robin", nil
 	}
 	switch strategy {
-	case "round-robin", "weighted", "adaptive-throughput", "latency-first":
+	case "round-robin", "weighted", "adaptive-throughput", "elastic-throughput", "latency-first":
 		return strategy, nil
 	}
 	return "", fmt.Errorf("未知调度策略：%s", strategy)

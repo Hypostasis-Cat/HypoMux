@@ -90,8 +90,13 @@ func (s *Store) StartupErrorPath() string {
 	return s.path
 }
 
-// Published slices and maps are immutable. Copy the profile header and
-// version while locked; make caller-owned copies after releasing the lock.
+// UsageLinks avoids cloning the routing database on every traffic sample.
+func (s *Store) UsageLinks() []LocalLink {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return append([]LocalLink(nil), s.settings.Local.Links...)
+}
+
 func (s *Store) Cached() Profile {
 	profile, _ := s.Read()
 	return profile

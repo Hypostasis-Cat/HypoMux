@@ -10,6 +10,7 @@ import (
 )
 
 type AdapterTelemetry struct {
+	Quota               string               `json:"quota,omitempty"`
 	Name                string               `json:"name"`
 	SourceIP            string               `json:"source_ip"`
 	IfIndex             int                  `json:"if_index"`
@@ -80,6 +81,7 @@ type adapterCounters struct {
 }
 
 type connection struct {
+	limit             *appPacer
 	cdnResponseFailed bool
 	cdnTrial          bool
 	cdnObserver       *steamHTTPObserver

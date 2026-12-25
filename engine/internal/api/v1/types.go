@@ -76,6 +76,7 @@ func Capabilities() []string {
 }
 
 type HelloResult struct {
+	LocalPolicy          bool                `json:"local_policy,omitempty"`
 	Engine               string              `json:"engine"`
 	EngineVersion        string              `json:"engine_version"`
 	Commit               string              `json:"commit"`
@@ -107,7 +108,8 @@ func NewHelloResult(
 		ProtocolVersion:      protocol.Version,
 		Transport:            protocol.Transport,
 		Capabilities:         Capabilities(),
-		SchedulingStrategies: []string{proxy.StrategyRoundRobin, proxy.StrategyWeighted, proxy.StrategyAdaptive, proxy.StrategyLatency},
+		SchedulingStrategies: []string{proxy.StrategyRoundRobin, proxy.StrategyWeighted, proxy.StrategyAdaptive, proxy.StrategyLatency, proxy.StrategyElastic},
+		LocalPolicy:          true,
 		Modes:                []string{"proxy", "tun_tcp_pool"},
 		ModeFeatures: map[string][]string{
 			"proxy": {
@@ -180,6 +182,7 @@ func (p DiagnosticRunParams) Config() diagnostic.Config {
 }
 
 type EngineStartParams struct {
+	Local                 proxy.LocalPolicy            `json:"local_policy,omitzero"`
 	SparseNICChannels     bool                         `json:"sparse_nic_channels,omitempty"`
 	SteamCDNEnabled       bool                         `json:"steam_cdn_enabled,omitempty"`
 	Mode                  string                       `json:"mode"`
@@ -222,6 +225,7 @@ func (p EngineStartParams) ProxyConfig() proxy.Config {
 	// them: proxy.normalizeConfig owns the nil -> true default, and duplicating
 	// it here is how the two would drift apart.
 	return proxy.Config{
+		Local:                 p.Local,
 		SparseNICChannels:     p.SparseNICChannels,
 		SteamCDNEnabled:       p.SteamCDNEnabled,
 		ListenHost:            p.ListenHost,

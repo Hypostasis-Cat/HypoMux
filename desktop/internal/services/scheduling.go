@@ -159,11 +159,12 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	if !slices.Contains(hello.Capabilities, "engine.scheduling") {
 		return nil, fmt.Errorf("当前核心不支持运行中修改聚合配置，请更新核心")
 	}
-	if (strategy == "adaptive-throughput" || strategy == "latency-first") && !slices.Contains(hello.SchedulingStrategies, strategy) {
+	if (strategy == "elastic-throughput" || strategy == "adaptive-throughput" || strategy == "latency-first") && !slices.Contains(hello.SchedulingStrategies, strategy) {
 		return nil, fmt.Errorf("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
 	}
 	s.mu.Lock()
 	bound := routing.Links(s.runtimeBindings)
+	initial := slices.Clone(s.runtimeBindings)
 	selected := s.runtimePool // immutable copy of the last acknowledged scheduler pool
 	s.mu.Unlock()
 	if expected != nil {
@@ -181,6 +182,11 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	}
 	if err := networkplan.ValidateLiveIdentities(bound, routing.Links(selected)); err != nil {
 		return nil, err
+	}
+	for _, rule := range current.Local.Links {
+		if slices.ContainsFunc(selected, func(a AdapterView) bool { return a.ID == rule.ID }) && !slices.ContainsFunc(initial, func(a AdapterView) bool { return a.ID == rule.ID }) {
+			return nil, fmt.Errorf("新增网卡已设置参与条件或用量上限，请停止后重新启动聚合")
+		}
 	}
 	err = commitScheduling(ctx, s.client.Request, map[string]any{
 		"strategy": strategy, "weighted": weighted, "adapters": engineAdapters(selected),

@@ -1,5 +1,5 @@
 import { Kbd, ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
-import { Activity, Gauge, Info, Layers, LayoutGrid, Monitor, Moon, Settings2, Sun, Waypoints, type LucideIcon } from "lucide-react";
+import { Activity, Gauge, Info, Layers, LayoutGrid, Monitor, Moon, Settings2, SlidersHorizontal, Sun, Waypoints, type LucideIcon } from "lucide-react";
 import { SelectionHighlight } from "../ui/SelectionHighlight";
 import { memo, useEffect, useId } from "react";
 import { useI18n } from "../../i18n/i18n";
@@ -7,11 +7,12 @@ import { useAppearance } from "../../theme/appearance.store";
 import { ChromeButton } from "./ChromeButton";
 import { overlayOwnsKeyboard } from "./useListShortcuts";
 
-export type AppPage = "home" | "tools" | "routing" | "health" | "connections" | "settings" | "blocked-domains" | "about" | "appearance";
+export type AppPage = "home" | "policy" | "tools" | "routing" | "health" | "connections" | "settings" | "blocked-domains" | "about" | "appearance";
 
 type Destination = readonly [id: AppPage, zh: string, english: string, icon: LucideIcon, shortcut: string];
 const workspace: readonly Destination[] = [
   ["home", "网络聚合", "Aggregate", Layers, "1"],
+  ["policy", "聚合策略", "Policies", SlidersHorizontal, "7"],
   ["connections", "活动连接", "Connections", Activity, "2"],
   ["routing", "分流规则", "Routing", Waypoints, "3"],
 ];

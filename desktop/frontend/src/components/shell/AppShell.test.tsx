@@ -95,6 +95,9 @@ it("keeps navigation keyboard accessible without stealing modal shortcuts", () =
   expect(home.getAttribute("aria-current")).toBe("page");
   home.focus();
   fireEvent.keyDown(home, { key: "ArrowDown" });
+  const policies = screen.getByRole("button", { name: "Policies" });
+  expect(document.activeElement).toBe(policies);
+  fireEvent.keyDown(policies, { key: "ArrowDown" });
   expect(document.activeElement).toBe(screen.getByRole("button", { name: "Connections" }));
   fireEvent.keyDown(window, { ctrlKey: true, key: "3" });
   expect(jump).toHaveBeenCalledWith("routing");

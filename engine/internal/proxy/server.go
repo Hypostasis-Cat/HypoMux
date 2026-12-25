@@ -7,14 +7,17 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
 )
 
 type Server struct {
+	limits           map[string]*appPacer
 	cdn              *steamCDN
 	config           Config
 	tcpTuningMode    tcpTuningMode
@@ -110,7 +113,10 @@ func New(config Config) (*Server, error) {
 			health,
 		)
 	}
+	server.initLocalPolicy()
 	server.performance = newPerformanceTable()
+	server.performance.disableStartup = normalized.Local.DisableStartup
+	server.performance.reuseRecent = normalized.Local.ReuseRecent
 	server.udpPerformance = newUDPPerformanceTable()
 	server.scheduler.setLatency(newLatencyTable())
 	server.scheduler.setStrategy(normalized.Strategy)
@@ -328,6 +334,9 @@ func (s *Server) Snapshot(includeConnections bool) TelemetrySnapshot {
 	health, quarantines := s.health.snapshot()
 	for index := range result.Adapters {
 		telemetry := result.Adapters[index]
+		if link := s.scheduler.links[telemetry.Name]; link != nil {
+			result.Adapters[index].Quota = link.exhausted(time.Now())
+		}
 		adapter := Adapter{Name: telemetry.Name, SourceIP: telemetry.SourceIP, IfIndex: telemetry.IfIndex, SourceIPv6: telemetry.SourceIPv6, IPv6IfIndex: telemetry.IPv6IfIndex}
 		result.Adapters[index].IPv4Health = s.health.familySnapshot(adapter, "tcp4")
 		result.Adapters[index].IPv6Health = s.health.familySnapshot(adapter, "tcp6")
@@ -608,8 +617,28 @@ func (s *Server) dialDirectTCP(ctx context.Context, target string) (net.Conn, er
 
 func (s *Server) relay(clientReader io.Reader, client net.Conn, upstream net.Conn, session *connection) {
 	s.relayTransfers(client, upstream, session,
-		func(writer io.Writer) error { return copyTCPRelay(writer, clientReader) },
-		func(writer io.Writer) error { return copyTCPRelay(writer, upstream) })
+		func(writer io.Writer) error { return copyTunnel(writer, clientReader) },
+		func(writer io.Writer) error { return copyTunnel(writer, upstream) })
+}
+
+// A FIN would turn a truncated close-delimited response into a success.
+// An abortive close can discard queued bytes (especially on Windows). Give
+// the local receiver a bounded chance to consume the last successful write.
+func closeFailedTunnel(ctx context.Context, client net.Conn, failure *tunnelFailure) {
+	defer client.Close()
+	tcp, ok := client.(*net.TCPConn)
+	if !ok || !failure.reading || errors.Is(failure, net.ErrClosed) ||
+		errors.Is(failure, context.Canceled) || errors.Is(failure, context.DeadlineExceeded) ||
+		errors.Is(failure, os.ErrDeadlineExceeded) {
+		return
+	}
+	select {
+	case <-ctx.Done():
+	case <-time.After(50 * time.Millisecond):
+		if ctx.Err() == nil {
+			_ = tcp.SetLinger(0)
+		}
+	}
 }
 
 // HTTP framing and byte tunnels share the same accounting and CDN observation
@@ -625,6 +654,17 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 		s.cdn.trafficChange(session.cdnKey, session.cdnGeneration, 1, 0, false, session.cdnTrial)
 		defer s.cdn.trafficChange(session.cdnKey, session.cdnGeneration, -1, 0, false, session.cdnTrial)
 	}
+	ctx := s.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var clientAborted atomic.Bool
+	paceCtx := ctx
+	stopPacing := context.CancelFunc(func() {})
+	if session.limit != nil {
+		paceCtx, stopPacing = context.WithCancel(ctx)
+		defer stopPacing()
+	}
 	var relay sync.WaitGroup
 	relay.Add(2)
 	go func() {
@@ -633,10 +673,20 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 		if session.cdnObserver != nil {
 			writer = steamObserverWriter{Writer: upstream, observer: session.cdnObserver, up: true}
 		}
-		_ = upload(accountingWriter{
+		if limit := session.limit; limit != nil {
+			writer = pacedWriter{paceCtx, &limit.up, writer}
+		}
+		err := upload(accountingWriter{
 			Writer: writer,
 			add:    func(amount uint64) { s.registry.AddUp(session, amount) },
 		})
+		if failure, ok := err.(*tunnelFailure); ok && failure.reading {
+			// A client reset, unlike a half-close, cannot receive a reply.
+			clientAborted.Store(true)
+			stopPacing()
+			_ = upstream.Close()
+			return
+		}
 		closeWrite(upstream)
 	}()
 	go func() {
@@ -667,7 +717,10 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 		if session.cdnKey.domain != "" {
 			writer = steamTimedWriter{Writer: steamObserverWriter{Writer: client, observer: session.cdnObserver}, blocked: &blocked, failed: &clientWriteFailed}
 		}
-		if tracked, ok := upstream.(*leasedConn); ok {
+		if limit := session.limit; limit != nil {
+			// The application ceiling is not a sample of network capacity.
+			writer = pacedWriter{paceCtx, &limit.down, writer}
+		} else if tracked, ok := upstream.(*leasedConn); ok {
 			writer = performanceWriter{writer: writer, lease: tracked.lease}
 		}
 		copyErr := download(accountingWriter{
@@ -695,6 +748,9 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 				}
 			},
 		})
+		if clientAborted.Load() || ctx.Err() != nil {
+			clientWriteFailed = true
+		}
 		if session.cdnKey.domain != "" {
 			failed := steamUpstreamFailed(copyErr, clientWriteFailed, session.cdnResponseFailed) && session.cdnTrial
 			s.cdn.accountTransfer(session.cdnKey, session.cdnGeneration, 0, 0, session.cdnTrial, failed)
@@ -706,6 +762,16 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 			if !clientWriteFailed || failed {
 				s.cdn.finishTransfer(session.cdnKey, session.cdnGeneration, transferBytes, failed)
 			}
+		}
+		if failure, ok := copyErr.(*tunnelFailure); ok {
+			stopPacing()
+			_ = upstream.SetWriteDeadline(time.Now())
+			if clientAborted.Load() {
+				_ = client.Close()
+			} else {
+				closeFailedTunnel(ctx, client, failure)
+			}
+			return
 		}
 		closeWrite(client)
 	}()

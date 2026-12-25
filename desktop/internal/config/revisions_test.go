@@ -53,7 +53,11 @@ func TestAllProfileFieldsHaveOneRevisionOwner(t *testing.T) {
 		case reflect.Map:
 			field.Set(reflect.ValueOf(map[string]int{"x": 1}))
 		case reflect.Struct:
-			field.Field(0).SetString("changed")
+			if field.Type() == reflect.TypeFor[LocalPolicy]() {
+				field.Set(reflect.ValueOf(LocalPolicy{Apps: []LocalApp{{Process: "app.exe"}}}))
+			} else {
+				field.Field(0).SetString("changed")
+			}
 		default:
 			t.Fatal("missing test fixture for " + property.Name)
 		}

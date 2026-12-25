@@ -72,6 +72,12 @@ func (a *Agent) SetRateSource(mode, source string) error {
 // Both entry points notify the open menu and state.wait readers only after
 // persistence succeeds. No new traffic sample is needed to change the view.
 func (a *Agent) updateSettings(values config.Settings, fields []string) (config.Settings, error) {
+	if slices.Contains(fields, "local_policy") {
+		if len(fields) != 1 {
+			return config.Settings{}, control.Failure("invalid", "本地策略需要单独保存")
+		}
+		return a.Engine.SaveLocalPolicy(values.Local)
+	}
 	current, err := a.Settings.UpdateFields(values, fields)
 	if err == nil && (slices.Contains(fields, "proxy_rate_source") || slices.Contains(fields, "tun_rate_source")) {
 		a.state.DisplayChanged()

@@ -154,6 +154,10 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	snapshot.TCPProfile = telemetry.TCPProfile
 	if telemetry.Scheduling.Strategy != "" {
 		snapshot.Strategy = telemetry.Scheduling.Strategy
+		snapshot.SchedulingState = telemetry.Scheduling.State
+		snapshot.EffectiveTCPStrategy = telemetry.Scheduling.EffectiveTCPStrategy
+		snapshot.EffectiveUDPStrategy = telemetry.Scheduling.UDPStrategy
+		snapshot.ElasticAlternatives = telemetry.Scheduling.Decisions["elastic-alternative"]
 		snapshot.Weighted = snapshot.Strategy == "weighted"
 	}
 	snapshot.Connections = telemetry.Total.Connections
@@ -174,8 +178,15 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 			id = item.Name
 		}
 		runtime := AdapterRuntime{
-			ID: id, Connections: item.Connections, BytesDown: item.BytesDown,
+			ID: id, Quota: item.Quota, Connections: item.Connections, BytesDown: item.BytesDown,
 			BytesUp: item.BytesUp, HealthState: item.HealthState, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
+		}
+		for i := range telemetry.Scheduling.Links {
+			scheduled := &telemetry.Scheduling.Links[i]
+			if scheduled.Name == item.Name {
+				runtime.Scheduling = &scheduled.LinkScheduling
+				break
+			}
 		}
 		snapshot.Adapters = append(snapshot.Adapters, runtime)
 	}
@@ -202,6 +213,15 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		s.lastPerformanceLog = performanceNow
 	}
 	s.mu.Unlock()
+	if sample {
+		if err := s.meterRuntime(telemetry.StartedAt, snapshot.Adapters, false); err != nil {
+			snapshot.Reason = "用量记录不可用，请检查设置目录"
+		} else if hello.LocalPolicy {
+			if err := s.syncQuota(ctx, bindingIDs, telemetry); err != nil {
+				snapshot.Reason = "用量上限尚未同步到聚合核心，正在重试"
+			}
+		}
+	}
 	if shouldLogPerformance && s.logs != nil {
 		adapters := make([]map[string]any, 0, len(snapshot.Adapters))
 		for _, adapter := range snapshot.Adapters {

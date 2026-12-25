@@ -36,6 +36,7 @@ type Channel struct {
 }
 
 type Config struct {
+	Local                 LocalPolicy            `json:"local_policy,omitzero"`
 	SparseNICChannels     bool                   `json:"sparse_nic_channels,omitempty"`
 	SteamCDNEnabled       bool                   `json:"steam_cdn_enabled,omitempty"`
 	ListenHost            string                 `json:"listen_host"`
@@ -65,6 +66,9 @@ type Endpoints struct {
 }
 
 func normalizeConfig(config Config) (Config, error) {
+	if err := config.Local.validate(); err != nil {
+		return Config{}, err
+	}
 	strategy, err := NormalizeStrategy(config.Strategy, config.Weighted)
 	if err != nil {
 		return Config{}, err

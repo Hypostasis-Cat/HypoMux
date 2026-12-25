@@ -8,7 +8,7 @@ When using an older Core that omits it, wait for the first telemetry sample.
 ## Experimental adaptive scheduling
 
 `engine.hello.scheduling_strategies` advertises `round-robin`, `weighted`,
-`adaptive-throughput`, and [`latency-first`](../../docs/architecture/latency-first.md).
+`adaptive-throughput`, `elastic-throughput`, and [`latency-first`](../../docs/architecture/latency-first.md).
 The optional strategy list is separate from the RPC methods in `capabilities`.
 Missing strategy support means legacy boolean scheduling only.
 
@@ -16,7 +16,7 @@ Both `engine.start` and `engine.scheduling` accept optional `strategy`. If omitt
 `weighted: true` means weighted and false means round-robin. An explicit strategy
 is authoritative; unknown values fail validation. Returned scheduling configuration
 includes the strategy and a normalized `weighted` flag for rollback. Clients must
-check support before requesting `adaptive-throughput` or `latency-first`.
+check support before requesting `adaptive-throughput`, `elastic-throughput`, or `latency-first`.
 
 Adaptive TCP scheduling starts with uniform rotation, then slowly adjusts shares
 using sustained observations and sufficient natural connection arrivals. Half of
@@ -29,8 +29,59 @@ does not estimate physical capacity or establish causality of speed changes.
 `effective_tcp_strategy` is `adaptive-throughput` only while adjusting shares,
 otherwise `round-robin`. States include `warming-up`, `insufficient-demand`,
 `balanced`, `adapting` and `throughput-guard`. Per-link `allocation_share` is a new-connection
-share, not a bandwidth guarantee. UDP remains round-robin and existing TCP
-connections are not migrated. Decision counters and observed rates remain available.
+share, not a bandwidth guarantee. UDP follows its own adaptive observations. Existing TCP connections keep their
+original binding. Decision counters and observed rates remain available.
+
+The opt-in `elastic-throughput` strategy estimates delivery per active TCP stream
+and reserves a slot on each natural arrival. It uses the adaptive fallback when
+evidence is stale, constrained or blocked. During `elastic-warmup`, `elastic-resume` and
+`elastic-refill`, `allocation_share` is omitted because the next decision is
+load dependent. Per-link `active_downloads` includes pending dials. The
+`elastic-alternative` counter records differences from the adaptive candidate.
+
+## Optional local policies
+
+Check `engine.hello.local_policy` before using the following extensions.
+An absent policy leaves startup defaults unchanged. The desktop maps stable
+adapter IDs to current Core names before sending `engine.start.local_policy`.
+
+- `disable_startup` defaults to false. With elastic TCP and two eligible
+  adapters, the first transfers to the same endpoint can inform up to four
+  initial placements. Some arrivals can wait within a shared 200 ms budget.
+  Setting this field disables startup sampling and the new refill adjustments.
+  It does not change `reuse_recent` or migrate an existing connection.
+- `reference_mbps` on each link is an optional integer estimate of typical
+  download throughput in decimal Mbps (0 or absent means unknown, up to
+  1,000,000). Two always-participating links with a gap of at least 4×
+  qualify for a first-stream check. The faster estimate gets one initial
+  connection. Later placements require actual payload evidence. These
+  estimates do not impose limits or override routing, quotas or health.
+- `reuse_recent` defaults to false. When enabled for elastic TCP, a large
+  recent throughput disparity can steer up to four new reservations after a
+  short idle gap on the same two bindings. The last active burst must be
+  within one minute. Estimates stay in process memory. A speed reversal may
+  leave those initial connections on the slower path until they finish.
+- `links` maps each configured adapter name to a role (`always`, `busy`,
+  `backup`), daily and monthly soft limits in MiB (`daily_mib`, `monthly_mib`)
+  and initial `day_bytes` and `month_bytes`. A zero limit is unlimited.
+  Roles govern the aggregation pool. Limits also apply to explicit NIC channels.
+  New connections are gated while existing transfers can finish.
+- `sticky` lists exact proxy hostnames that prefer the last successful eligible
+  binding for 15 minutes. IP literals cannot establish hostname affinity.
+- `limits` maps provisioned TUN TCP application classes to `download_kib` and
+  `upload_kib` rates. The SOCKS class tag identifies a shared queue in the
+  local relay. It is never a security credential. Manual and subscribed rules
+  retain priority. Matching aggregated TCP flows also receive the rate class.
+  Direct, rejected and pinned routes bypass application limits. An explicit
+  application allowlist may select aggregation for otherwise unmatched traffic
+  under a direct default. Reject and pinned defaults cannot be overridden.
+- A rate-only `engine.scheduling` request carries `app_limits` with changed
+  provisioned classes. It returns the previous rates for rollback. A separate
+  `quota_exhausted` notice contains `started_at`, a local YYYY-MM-DD `date`,
+  and `links` mapping names to `day` or `month`. This only closes admission.
+  Core rejects stale sessions, unconfigured periods and mixed requests.
+  Per-adapter telemetry acknowledges the exclusion in `quota`. The Agent
+  retries on a later sample if measured direct downloads spent the balance.
 
 See [design and implementation scope](../../docs/architecture/adaptive-scheduling-implementation.md).
 

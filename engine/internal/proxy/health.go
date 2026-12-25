@@ -222,10 +222,16 @@ func (h *healthTable) recordLocalFailure(name string) {
 // such as an unreachable destination, never reach this method. target is the
 // destination key from timeoutTargetKey.
 func (h *healthTable) recordComparativeTimeout(name string, target string) {
+	h.recordTimeoutSince(name, target, time.Time{}, false)
+}
+func (h *healthTable) recordTimeoutSince(name, target string, started time.Time, busy bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	state := h.adapters[name]
 	if state == nil {
+		return
+	}
+	if !started.IsZero() && state.lastSuccessAt.After(started) {
 		return
 	}
 	state.timeoutFailures++
@@ -236,7 +242,13 @@ func (h *healthTable) recordComparativeTimeout(name string, target string) {
 		}
 		state.timeoutTargets[target] = struct{}{}
 	}
-	if state.timeoutFailures < adapterTimeoutFailureThreshold ||
+	// Incoming payload can outlive the ability to dial. Permit at most
+	// two extra comparative failures before cooling a busy adapter.
+	threshold := adapterTimeoutFailureThreshold
+	if busy && state.consecutiveFailures == 0 {
+		threshold += 2
+	}
+	if state.timeoutFailures < threshold ||
 		len(state.timeoutTargets) < adapterTimeoutTargetThreshold {
 		return
 	}

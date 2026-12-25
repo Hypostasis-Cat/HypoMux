@@ -21,34 +21,48 @@ import (
 // Run the bundled router with loopback-only SOCKS endpoints.
 // No TUN interface, system proxy, external DNS or destination is used.
 func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
-	cases := []struct {
+	type routeCase struct {
 		name            string
 		compat          bool
 		rules           []routing.Rule
 		target, want    string
 		defaultOutbound string
-	}{
-		{"ip-domain-plain", false, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", ""},
-		{"ip-domain-compat", true, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", ""},
-		{"ip-literal-compat", true, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "203.0.113.7:443", "nic_wifi", ""},
-		{"subdomain-specific", false, []routing.Rule{{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "nic_wifi"}, {MatchType: routing.MatchDomain, Value: "www.example.com", Outbound: "nic_ethernet"}}, "www.example.com:443", "nic_ethernet", ""},
-		{"default-legacy", false, nil, "audit.example:443", "aggregation", ""},
-		{"default-direct", false, nil, "audit.example:443", "direct", "direct"},
-		{"default-nic", false, nil, "audit.example:443", "nic_wifi", "nic_wifi"},
-		{"default-reject", false, nil, "audit.example:443", routing.OutboundReject, routing.OutboundReject},
+		local           config.LocalPolicy
 	}
+	cases := []routeCase{
+		{"ip-domain-plain", false, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", "", config.LocalPolicy{}},
+		{"ip-domain-compat", true, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "audit.example:443", "nic_wifi", "", config.LocalPolicy{}},
+		{"ip-literal-compat", true, []routing.Rule{{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 2}}, "203.0.113.7:443", "nic_wifi", "", config.LocalPolicy{}},
+		{"subdomain-specific", false, []routing.Rule{{MatchType: routing.MatchDomain, Value: "example.com", Outbound: "nic_wifi"}, {MatchType: routing.MatchDomain, Value: "www.example.com", Outbound: "nic_ethernet"}}, "www.example.com:443", "nic_ethernet", "", config.LocalPolicy{}},
+		{"default-legacy", false, nil, "audit.example:443", "aggregation", "", config.LocalPolicy{}},
+		{"default-direct", false, nil, "audit.example:443", "direct", "direct", config.LocalPolicy{}},
+		{"default-nic", false, nil, "audit.example:443", "nic_wifi", "nic_wifi", config.LocalPolicy{}},
+		{"default-reject", false, nil, "audit.example:443", routing.OutboundReject, routing.OutboundReject, config.LocalPolicy{}},
+	}
+	// Exercise the real process matcher, combined rule sets and rate class.
+	// All outbounds below are replaced with local listeners before startup.
+	local := config.LocalPolicy{Apps: []config.LocalApp{{Process: filepath.Base(os.Args[0]), Domain: "audit.example", Port: 443, Download: 256}}}
+	for _, dest := range []string{"aggregation", "direct", "nic_wifi", routing.OutboundReject} {
+		want := dest
+		if dest == "aggregation" {
+			want = "app-0"
+		}
+		cases = append(cases, routeCase{
+			name: "app-rule-" + dest, local: local, target: "audit.example:443", want: want,
+			rules: []routing.Rule{{MatchType: routing.MatchDomain, Value: "audit.example", Outbound: dest}},
+		})
+		cases = append(cases, routeCase{
+			name: "app-default-" + dest, local: local, target: "audit.example:443", want: want, defaultOutbound: dest,
+		})
+	}
+	local.OnlyApps = true
+	cases = append(cases, routeCase{name: "app-list-direct", local: local, target: "audit.example:443", want: "app-0", defaultOutbound: "direct"})
 	orders := [][]string{{routing.MatchProcess, routing.MatchDomain, routing.MatchIP}, {routing.MatchProcess, routing.MatchIP, routing.MatchDomain}, {routing.MatchDomain, routing.MatchProcess, routing.MatchIP}, {routing.MatchDomain, routing.MatchIP, routing.MatchProcess}, {routing.MatchIP, routing.MatchProcess, routing.MatchDomain}, {routing.MatchIP, routing.MatchDomain, routing.MatchProcess}}
 	destinations := map[string]string{routing.MatchProcess: "nic_ethernet", routing.MatchDomain: "direct", routing.MatchIP: "nic_wifi"}
 	for i, order := range orders {
 		for _, compat := range []bool{false, true} {
 			rules := routing.WithMatchOrder([]routing.Rule{{MatchType: routing.MatchProcess, Value: filepath.Base(os.Args[0]), Outbound: "nic_ethernet"}, {MatchType: routing.MatchDomain, Value: "audit.example", Outbound: "direct"}, {MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi"}}, order)
-			cases = append(cases, struct {
-				name            string
-				compat          bool
-				rules           []routing.Rule
-				target, want    string
-				defaultOutbound string
-			}{fmt.Sprintf("order-%d-compat-%v", i, compat), compat, rules, "audit.example:443", destinations[order[0]], ""})
+			cases = append(cases, routeCase{name: fmt.Sprintf("order-%d-compat-%v", i, compat), compat: compat, rules: rules, target: "audit.example:443", want: destinations[order[0]]})
 		}
 	}
 	for _, tc := range cases {
@@ -59,7 +73,7 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			if tc.compat {
 				compat.ProcessNames = []string{filepath.Base(os.Args[0])}
 			}
-			executable, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, tc.rules, compat, true, tunConfigOptions{DNSPolicy: "auto", DefaultOutbound: tc.defaultOutbound})
+			executable, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, tc.rules, compat, true, tunConfigOptions{DNSPolicy: "auto", DefaultOutbound: tc.defaultOutbound, Local: tc.local})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -219,6 +233,9 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 				t.Fatal(err)
 			}
 			wantDisabled, _ := config.NormalizeDefaultOutbound(tc.defaultOutbound)
+			if len(tc.local.Apps) > 0 && (tc.local.OnlyApps || wantDisabled == "aggregation") {
+				wantDisabled = "app-0"
+			}
 			if tc.compat {
 				wantDisabled = "system-direct"
 			}

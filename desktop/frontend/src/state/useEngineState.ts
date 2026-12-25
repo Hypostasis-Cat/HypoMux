@@ -823,6 +823,7 @@ export function useEngineState(
     coreElevated: snapshot.core_elevated,
     ports: activeProxy ? { http: activeProxy.http_port, socks: activeProxy.socks_port } : ports,
     systemProxyTakeover: activeProxy?.system_proxy_takeover ?? systemProxyTakeover,
+    snapshot,
     nic: snapshot.nic,
     tun: snapshot.tun,
     rateSource: snapshot.rate_source,

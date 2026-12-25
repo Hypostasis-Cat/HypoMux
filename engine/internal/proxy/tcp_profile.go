@@ -87,10 +87,32 @@ func tuneTCPConnection(connection net.Conn) {
 	_ = tcp.SetNoDelay(true)
 }
 
+// Only unframed tunnels use a transport error as their end-of-stream signal.
+// Keep the failing side explicit even if both sockets report the same errno.
+type tunnelFailure struct {
+	error
+	reading bool
+}
+
+func (e *tunnelFailure) Unwrap() error { return e.error }
+
+func copyTunnel(dst io.Writer, src io.Reader) error {
+	err, reading := copyTCPStream(dst, src)
+	if err != nil {
+		return &tunnelFailure{err, reading}
+	}
+	return nil
+}
+
+func copyTCPRelay(dst io.Writer, src io.Reader) error {
+	err, _ := copyTCPStream(dst, src)
+	return err
+}
+
 // Grow each direction independently. A busy download need not keep a second
 // large buffer pinned while the upload is waiting for the next request.
 // Read directly so WriterTo cannot bypass sizing or the accounting writer.
-func copyTCPRelay(dst io.Writer, src io.Reader) error {
+func copyTCPStream(dst io.Writer, src io.Reader) (err error, readFailed bool) {
 	pool := smallRelayBuffers
 	buf := pool.Get().(*[]byte)
 	defer func() { pool.Put(buf) }()
@@ -100,17 +122,17 @@ func copyTCPRelay(dst io.Writer, src io.Reader) error {
 		if n > 0 {
 			written, err := dst.Write((*buf)[:n])
 			if err != nil {
-				return err
+				return err, false
 			}
 			if written != n {
-				return io.ErrShortWrite
+				return io.ErrShortWrite, false
 			}
 		}
 		if readErr == io.EOF {
-			return nil
+			return nil, false
 		}
 		if readErr != nil {
-			return readErr
+			return readErr, true
 		}
 		if pool == smallRelayBuffers && n == len(*buf) {
 			fullReads++

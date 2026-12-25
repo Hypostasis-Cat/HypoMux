@@ -86,6 +86,7 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 	configOptions := tunConfigOptions{
 		Rules:               &tunRulePlan{publisher: s.rules, validate: func() error { return t.check(ctx) }},
 		DefaultOutbound:     settings.DefaultOutbound,
+		Local:               settings.Local,
 		ForceStart:          settings.ForceTUNBypass,
 		IPv4Address:         tunAddress,
 		Stack:               settings.TUNStack,

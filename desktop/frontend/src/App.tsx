@@ -34,6 +34,7 @@ import { AppNotificationCenter, AppNotificationProvider } from "./components/not
 const AppearanceLab = lazy(() => import("./pages/AppearanceLab").then((module) => ({ default: module.AppearanceLab })));
 const AboutPage = lazy(() => import("./pages/AboutPage").then((module) => ({ default: module.AboutPage })));
 const BlockedDomainsPage = lazy(() => import("./pages/BlockedDomainsPage").then((module) => ({ default: module.BlockedDomainsPage })));
+const PolicyPage = lazy(() => import("./pages/PolicyPage").then(module => ({ default: module.PolicyPage })));
 const HealthPage = lazy(() => import("./pages/HealthPage").then((module) => ({ default: module.HealthPage })));
 const ConnectionsPage = lazy(() => import("./pages/ConnectionsPage").then((module) => ({ default: module.ConnectionsPage })));
 const RoutingPage = lazy(() => import("./pages/RoutingPage").then((module) => ({ default: module.RoutingPage })));
@@ -59,7 +60,7 @@ function HypoMuxWindow() {
   const [page, setPage] = useState<AppPage>(() => {
     const requested = new URLSearchParams(window.location.search).get("page");
     if (import.meta.env.DEV && (
-      requested === "tools" || requested === "appearance" || requested === "routing" ||
+      requested === "policy" || requested === "tools" || requested === "appearance" || requested === "routing" ||
       requested === "health" || requested === "connections" || requested === "settings" ||
       requested === "blocked-domains" || requested === "about"
     )) {
@@ -80,6 +81,7 @@ function HypoMuxWindow() {
   const { windowReady } = useAppearance();
   const pageOrder: AppPage[] = [
     "home",
+    "policy",
     "connections",
     "routing",
     "tools",
@@ -131,6 +133,8 @@ function HypoMuxWindow() {
         return <SettingsPage adapterRuntime={connectionAdapters} onOpenBlockedDomains={() => navigate("blocked-domains")} />;
       case "blocked-domains":
         return <BlockedDomainsPage onBack={() => navigate("settings")} />;
+      case "policy":
+        return <PolicyPage runtime={runtime} />;
       case "health":
         return <HealthPage navigation={diagnostic} adapterRuntime={connectionAdapters} enginePhase={enginePhase}
           onHealthUpdate={runtime.publishHealth} />;
@@ -175,6 +179,7 @@ function HypoMuxWindow() {
               onAdapterRuntimeChange={runtime.publish}
               subscribeHealth={runtime.subscribeHealth}
               onEnginePhaseChange={setEnginePhase}
+              onPolicySession={runtime.publishPolicySession}
             />
           }
           renderPage={target => (

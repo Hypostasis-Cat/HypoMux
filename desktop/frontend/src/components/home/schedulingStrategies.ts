@@ -30,6 +30,14 @@ export const schedulingStrategies = [
     },
   },
   {
+    id: "elastic-throughput", strategy: "elastic-throughput", weighted: false,
+    label: { zh: "弹性聚合（试用）", en: "Elastic aggregation (beta)" },
+    description: {
+      zh: "按各网卡的实际交付速度和活跃下载数分配新 TCP 连接。适合快慢线路混用，已有连接保持原出口，UDP 沿用自适应策略。",
+      en: "Distribute new TCP connections using measured throughput and active downloads. Existing connections stay bound. UDP uses adaptive scheduling.",
+    },
+  },
+  {
     id: "latency-first", strategy: "latency-first", weighted: false,
     label: { zh: "低延迟优先", en: "Low latency first" },
     description: {

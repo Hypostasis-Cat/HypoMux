@@ -67,6 +67,7 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 }
 
 type tunConfigOptions struct {
+	Local           config.LocalPolicy
 	Rules           *tunRulePlan
 	DefaultOutbound string
 	ForceStart      bool
@@ -229,6 +230,15 @@ func writeSingBoxConfigWithOptions(
 	// the recomposed rule-set files, which hot reload applies.
 	routeRules = append(routeRules, ruleSetPlan.ExternalRouteRules...)
 	routeRules = append(routeRules, ruleSetPlan.UserRouteRules...)
+	appRules, appOutbounds, err := localApplicationRoutes(options.Local, defaultOutbound, aggregationPort)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	// Keep route priority intact while classifying already-aggregated TCP flows.
+	routeRules = applyApplicationRoutes(routeRules, appRules, defaultOutbound, options.Local.OnlyApps)
+	if options.Local.OnlyApps {
+		defaultOutbound = "direct"
+	}
 	// Reject is a terminal action, not an outbound tag. Keep it after every
 	// explicit rule so only unmatched traffic is blocked.
 	if defaultOutbound == routing.OutboundReject {
@@ -248,6 +258,7 @@ func writeSingBoxConfigWithOptions(
 		directOutbound,
 		boundSystemDirectOutbound(systemDirectAdapter),
 	}
+	outbounds = append(outbounds, appOutbounds...)
 	for _, name := range nicTargets {
 		port, portErr := loopbackPort(endpoints, name)
 		if portErr != nil {

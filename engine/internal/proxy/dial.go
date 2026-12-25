@@ -56,7 +56,8 @@ func (s *Server) dialUpstream(
 		domain = normalizeDomain(host)
 	}
 	var comparativeFailures []string
-	var timedOut []string
+	var timedOut []Adapter
+	started := channelScheduler.health.now()
 	var pending *performanceLease
 	defer func() {
 		if pending != nil {
@@ -72,20 +73,24 @@ func (s *Server) dialUpstream(
 			pending.finish()
 			pending = nil
 		}
-		adapter, lease, ok := channelScheduler.acquireTCP(excluded, domain, host)
+		adapter, lease, ok := channelScheduler.dialSelection(ctx, excluded, domain, host, target)
 		pending = lease
 		if !ok {
+			if ctx.Err() != nil {
+				failures = append(failures, ctx.Err())
+			}
 			break
 		}
 		excluded[adapter.Name] = struct{}{}
 		connection, err := s.dialAdapterTargets(ctx, adapter, host, port, targetIP, channelScheduler, tuneTCP)
 		if err == nil {
 			channelScheduler.MarkSuccess(adapter.Name, domain)
+			channelScheduler.remember(domain, adapter)
 			for _, failedAdapter := range comparativeFailures {
 				channelScheduler.health.recordComparativeDomainFailure(failedAdapter, domain)
 			}
 			for _, failedAdapter := range timedOut {
-				channelScheduler.health.recordComparativeTimeout(failedAdapter, timeoutTargetKey(host, targetIP))
+				channelScheduler.health.recordTimeoutSince(failedAdapter.Name, timeoutTargetKey(host, targetIP), started, channelScheduler.performance.receiving(failedAdapter))
 			}
 			if pending != nil {
 				pending.attach()
@@ -102,7 +107,7 @@ func (s *Server) dialUpstream(
 		// Literal-IP flows (TUN) carry no domain, so a dead-but-addressed link
 		// is only detectable by comparing it with the adapter that succeeds.
 		if ctx.Err() == nil && isConnectTimeout(err) {
-			timedOut = append(timedOut, adapter.Name)
+			timedOut = append(timedOut, adapter)
 		}
 		failures = append(failures, fmt.Errorf("%s connect: %w", adapter.Name, err))
 	}

@@ -10,6 +10,7 @@ import { useCloseBehaviorNotice } from "../state/useCloseBehaviorNotice";
 import { EngineHero } from "../components/home/EngineHero";
 import { nicHistory } from "../components/home/timeline";
 import { SessionOptions } from "../components/home/SessionOptions";
+import type { PolicySession } from "../state/adapterRuntime";
 import { RuntimeStatusBar } from "../components/home/RuntimeStatusBar";
 import { usePageActive } from "../components/shell/PageActivity";
 import type { AppPage } from "../components/shell/CompactNavigation";
@@ -21,10 +22,12 @@ export function HomePage({
   onAdapterRuntimeChange,
   subscribeHealth,
   onEnginePhaseChange,
+  onPolicySession,
 }: {
   onNavigate?: (page: AppPage, adapterName?: string) => void;
   onAdapterRuntimeChange?: (adapters: HomeAdapter[] | undefined) => void;
   subscribeHealth?: (listener: (update: HealthUpdate) => void) => () => void;
+  onPolicySession?: (session: PolicySession) => void;
   onEnginePhaseChange?: (phase: EnginePhase) => void;
 }) {
   const { locale, t } = useI18n();
@@ -59,6 +62,12 @@ export function HomePage({
     [engine.adapters, engine.loading, onAdapterRuntimeChange],
   );
   useEffect(() => onEnginePhaseChange?.(engine.phase), [engine.phase, onEnginePhaseChange]);
+  useEffect(() => onPolicySession?.({
+    phase: engine.phase, mode: engine.mode, transitioning: engine.transitioning,
+    preview: engine.preview, cleanupPending: engine.cleanupPending,
+    snapshot: engine.telemetryError ? undefined : engine.snapshot,
+  }), [onPolicySession, engine.phase, engine.mode, engine.transitioning, engine.preview,
+    engine.cleanupPending, engine.telemetryError, engine.snapshot]);
 
   return (
     <main className="home-page" aria-label={text("网络聚合", "Aggregation")}>
