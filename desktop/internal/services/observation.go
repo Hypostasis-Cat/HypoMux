@@ -216,6 +216,9 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	}
 	s.mu.Unlock()
 	if sample {
+		if settings.SteamCDNEnabled {
+			s.syncSteamRegion(ctx, generation, telemetry.SteamCDN)
+		}
 		if err := s.meterRuntime(telemetry.StartedAt, snapshot.Adapters, false); err != nil {
 			snapshot.Reason = "用量记录不可用，请检查设置目录"
 		} else if hello.LocalPolicy {

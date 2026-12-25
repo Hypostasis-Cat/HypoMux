@@ -60,6 +60,67 @@ func TestSteamPreferredKeepsOriginalControlConnections(t *testing.T) {
 	}
 }
 
+func TestSteamPreferredAbruptDropNeedsTwoComparableIntervals(t *testing.T) {
+	for _, scenario := range []string{"drop", "both_slow", "recovery", "same_instant", "one_baseline", "load_change", "long_gap", "short_tail"} {
+		t.Run(scenario, func(t *testing.T) {
+			c, k, base, now := evaluationFixture(t)
+			for range 5 {
+				c.observe(k, c.generation, 16<<20, time.Second)
+				c.observe(base, c.generation, 4<<20, time.Second)
+			}
+			c.evaluateGeneration(c.generation)
+			*now = now.Add(5 * time.Second)
+			c.observe(k, c.generation, 16<<20, time.Second)
+			c.observe(base, c.generation, 4<<20, time.Second)
+			c.evaluateGeneration(c.generation)
+			e := c.entries[k]
+			if !e.Preferred {
+				t.Fatal("candidate did not earn preference")
+			}
+			*now = now.Add(time.Second)
+			c.observe(base, c.generation, 4<<20, time.Second)
+			c.observe(k, c.generation, 256<<10, time.Second)
+			if !e.Preferred {
+				t.Fatal("a single dip revoked preference")
+			}
+			*now = now.Add(time.Second)
+			candidateRate, baseRate, elapsed := uint64(256<<10), uint64(4<<20), time.Second
+			switch scenario {
+			case "both_slow":
+				baseRate = candidateRate
+			case "recovery":
+				candidateRate = 16 << 20
+			case "same_instant":
+				*now = now.Add(-990 * time.Millisecond)
+			case "load_change":
+				c.traffic[base] = &cdnTraffic{active: 2}
+			case "long_gap":
+				elapsed = 3 * time.Second
+			case "short_tail":
+				elapsed = 400 * time.Millisecond
+			}
+			if scenario != "one_baseline" {
+				c.observe(base, c.generation, baseRate, time.Second)
+			}
+			c.observe(k, c.generation, candidateRate, elapsed)
+			if scenario != "drop" {
+				if !e.Preferred || e.CooldownUntil.After(*now) {
+					t.Fatal("weak evidence penalized a healthy or unmeasured candidate")
+				}
+				return
+			}
+			if ip, _ := c.useTrial(k.adapter, k.domain, k.port, base.ip); ip != "" || e.Preferred || !e.Validated {
+				t.Fatalf("stale high average admitted an abruptly slower candidate: %q", ip)
+			}
+			*now = now.Add(5 * time.Second)
+			c.decisions[steamFailureKey(k)] = 7
+			if ip, _ := c.useTrial(k.adapter, k.domain, k.port, base.ip); ip != k.ip || e.Preferred || e.Samples != 0 {
+				t.Fatal("candidate did not return to limited trials with a clean score")
+			}
+		})
+	}
+}
+
 func TestSteamPauseAndFailuresDiscardOldPerformanceEvidence(t *testing.T) {
 	for _, action := range []string{"pause", "dial_failure", "transfer_failure"} {
 		t.Run(action, func(t *testing.T) {

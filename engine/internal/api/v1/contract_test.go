@@ -213,8 +213,9 @@ func decodeRequestParams(t *testing.T, request protocol.Request) {
 	switch request.Method {
 	case MethodSteamCDNConfigure:
 		target = &struct {
-			Enabled *bool `json:"enabled"`
-			Reset   bool  `json:"reset"`
+			Enabled *bool                  `json:"enabled"`
+			Reset   bool                   `json:"reset"`
+			Region  *proxy.SteamRegionHint `json:"region,omitempty"`
 		}{}
 	case MethodDomainQuarantineUpdate:
 		target = &proxy.DomainQuarantineUpdate{}

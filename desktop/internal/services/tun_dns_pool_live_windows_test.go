@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"sync/atomic"
 	"testing"
@@ -25,8 +26,10 @@ import (
 // Exercise the actual bundled resolver on loopback without creating a TUN,
 // changing routes, or contacting public DNS services.
 func TestMultipleTUNDNSLiveFallback(t *testing.T) {
-	for _, scenario := range []string{"second-doh", "second-dns", "strict-failure", "fakeip-route"} {
+	for _, scenario := range []string{"second-doh", "second-dns", "strict-failure", "fakeip-route", "fakeip-single", "fakeip-no-cache"} {
 		t.Run(scenario, func(t *testing.T) {
+			noCache := scenario == "fakeip-no-cache"
+			fakeIP := scenario == "fakeip-route" || scenario == "fakeip-single" || noCache
 			var plainQueries atomic.Int64
 			legacy, err := net.ListenPacket("udp4", "127.0.0.1:0")
 			if err != nil {
@@ -58,7 +61,7 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 					t.Errorf("DoH Host changed: %s", r.Host)
 				}
 				customRequests.Add(1)
-				if scenario != "second-doh" && scenario != "fakeip-route" {
+				if scenario != "second-doh" && !fakeIP {
 					http.Error(w, "unavailable", 503)
 					return
 				}
@@ -68,7 +71,7 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 					return
 				}
 				w.Header().Set("Content-Type", "application/dns-message")
-				_, _ = w.Write(poolDNSAnswer(query))
+				_, _ = w.Write(poolDNSAnswerWithCache(query, !noCache))
 			}))
 			t.Cleanup(doh.Close)
 			_, tlsPort, _ := net.SplitHostPort(doh.Listener.Addr().String())
@@ -91,16 +94,21 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 					tls["certificate"] = []string{string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: doh.Certificate().Raw}))}
 				}
 			}
-			if scenario == "fakeip-route" {
-				dns["servers"] = append(dns["servers"].([]any), map[string]any{"type": "fakeip", "tag": "dns-fakeip", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"})
-				dns["rules"] = append([]any{map[string]any{"protocol": "dns", "query_type": []string{"A", "AAAA"}, "server": "dns-fakeip"}}, dns["rules"].([]any)...)
+			resolve := map[string]any{"action": "resolve", "strategy": "ipv4_only"}
+			if scenario == "fakeip-single" {
+				server := dns["servers"].([]any)[1].(map[string]any)
+				dns = map[string]any{"servers": []any{server}, "final": server["tag"]}
+				resolve["server"] = server["tag"]
+			}
+			if fakeIP {
+				addTUNFakeIP(dns, scenario != "fakeip-single")
 			}
 			dnsPort, socksPort := poolTestPort(t), poolTestPort(t)
 			config := map[string]any{
 				"log": map[string]any{"level": "warn"}, "dns": dns,
 				"inbounds":  []any{map[string]any{"type": "direct", "tag": "test-dns", "listen": "127.0.0.1", "listen_port": dnsPort}, map[string]any{"type": "socks", "tag": "test-socks", "listen": "127.0.0.1", "listen_port": socksPort}},
 				"outbounds": []any{map[string]any{"type": "direct", "tag": "test-direct"}},
-				"route":     map[string]any{"default_domain_resolver": dns["final"], "rules": []any{map[string]any{"inbound": "test-dns", "action": "sniff", "timeout": "50ms"}, map[string]any{"inbound": "test-dns", "action": "hijack-dns"}, map[string]any{"action": "resolve", "strategy": "ipv4_only"}}},
+				"route":     map[string]any{"default_domain_resolver": dns["final"], "rules": []any{map[string]any{"inbound": "test-dns", "action": "sniff", "timeout": "50ms"}, map[string]any{"inbound": "test-dns", "action": "hijack-dns"}, resolve}},
 			}
 			executable, err := resolveRuntimeAsset("sing-box.exe")
 			if err != nil {
@@ -151,21 +159,7 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer conn.Close()
-			_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
-			query := dnsmessage.Message{Header: dnsmessage.Header{ID: 42, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName("target.example."), Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET}}}
-			wire, _ := query.Pack()
-			if _, err := conn.Write(wire); err != nil {
-				t.Fatal(err)
-			}
-			buf := make([]byte, 4096)
-			n, err := conn.Read(buf)
-			if err != nil {
-				t.Fatal(err)
-			}
-			var answer dnsmessage.Message
-			if err := answer.Unpack(buf[:n]); err != nil {
-				t.Fatal(err)
-			}
+			answer := queryPoolDNS(t, conn, "cache1.steamcontent.com.", dnsmessage.TypeA)
 			if scenario == "strict-failure" {
 				if answer.RCode != dnsmessage.RCodeServerFailure || plainQueries.Load() != 0 {
 					t.Fatalf("strict policy downgraded: code=%d plain=%d", answer.RCode, plainQueries.Load())
@@ -178,10 +172,25 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 			if scenario == "second-doh" && (customRequests.Load() == 0 || plainQueries.Load() != 0) {
 				t.Fatal("healthy DoH was not selected")
 			}
-			if scenario == "fakeip-route" {
+			if fakeIP {
 				ip, ok := answer.Answers[0].Body.(*dnsmessage.AResource)
 				if !ok || ip.A[0] != 198 || (ip.A[1] != 18 && ip.A[1] != 19) || customRequests.Load() != 0 || plainQueries.Load() != 0 {
 					t.Fatalf("intercepted DNS did not use FakeIP: %+v", answer)
+				}
+				// A real LAN cache may be IPv4-only. Neither record type
+				// should invent a local cache when the upstream has none.
+				a := queryPoolDNS(t, conn, "lancache.steamcontent.com.", dnsmessage.TypeA)
+				aaaa := queryPoolDNS(t, conn, "lancache.steamcontent.com.", dnsmessage.TypeAAAA)
+				if customRequests.Load() < 2 || plainQueries.Load() != 0 {
+					t.Fatalf("Steam cache discovery skipped configured DoH: requests=%d plain=%d", customRequests.Load(), plainQueries.Load())
+				}
+				if noCache {
+					if a.RCode != dnsmessage.RCodeNameError || aaaa.RCode != dnsmessage.RCodeNameError || len(a.Answers)+len(aaaa.Answers) != 0 {
+						t.Fatalf("expected NXDOMAIN for both cache queries: A=%v AAAA=%v", a, aaaa)
+					}
+				} else if a.RCode != dnsmessage.RCodeSuccess || len(a.Answers) != 1 || !reflect.DeepEqual(a.Answers[0].Body, &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}}) ||
+					aaaa.RCode != dnsmessage.RCodeSuccess || len(aaaa.Answers) != 0 {
+					t.Fatalf("expected upstream IPv4 cache and no AAAA: A=%v AAAA=%v", a, aaaa)
 				}
 			}
 			if scenario == "second-dns" && plainQueries.Load() == 0 {
@@ -213,6 +222,29 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 	}
 }
 
+func queryPoolDNS(t *testing.T, conn net.Conn, name string, kind dnsmessage.Type) dnsmessage.Message {
+	t.Helper()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	query := dnsmessage.Message{Header: dnsmessage.Header{ID: 42, RecursionDesired: true}, Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(name), Type: kind, Class: dnsmessage.ClassINET}}}
+	wire, err := query.Pack()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.Write(wire); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4096)
+	n, err := conn.Read(buf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer dnsmessage.Message
+	if err := answer.Unpack(buf[:n]); err != nil {
+		t.Fatal(err)
+	}
+	return answer
+}
+
 func dohPort(r *http.Request) int {
 	_, port, _ := net.SplitHostPort(r.Context().Value(http.LocalAddrContextKey).(net.Addr).String())
 	value, _ := strconv.Atoi(port)
@@ -220,13 +252,19 @@ func dohPort(r *http.Request) int {
 }
 
 func poolDNSAnswer(wire []byte) []byte {
+	return poolDNSAnswerWithCache(wire, true)
+}
+
+func poolDNSAnswerWithCache(wire []byte, hasCache bool) []byte {
 	var query dnsmessage.Message
 	if query.Unpack(wire) != nil || len(query.Questions) != 1 {
 		return nil
 	}
 	question := query.Questions[0]
 	answer := dnsmessage.Message{Header: dnsmessage.Header{ID: query.ID, Response: true, RecursionAvailable: true}, Questions: query.Questions}
-	if question.Type == dnsmessage.TypeA {
+	if !hasCache && question.Name.String() == "lancache.steamcontent.com." {
+		answer.RCode = dnsmessage.RCodeNameError
+	} else if question.Type == dnsmessage.TypeA {
 		answer.Answers = []dnsmessage.Resource{{Header: dnsmessage.ResourceHeader{Name: question.Name, Type: dnsmessage.TypeA, Class: dnsmessage.ClassINET, TTL: 30}, Body: &dnsmessage.AResource{A: [4]byte{127, 0, 0, 1}}}}
 	}
 	result, _ := answer.Pack()

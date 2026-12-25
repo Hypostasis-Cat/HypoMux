@@ -266,9 +266,8 @@ func writeSingBoxConfigWithOptions(
 		}
 		outbounds = append(outbounds, socksOutbound(name, port))
 	}
-	dnsServers := []any{upstream}
 	dnsConfig := map[string]any{
-		"servers": dnsServers,
+		"servers": []any{upstream},
 		"final":   "dns-local",
 	}
 	if len(options.DNSUpstreams) > 0 {
@@ -276,24 +275,9 @@ func writeSingBoxConfigWithOptions(
 		if err != nil {
 			return "", "", clashAPIConfig{}, err
 		}
-		dnsServers = dnsConfig["servers"].([]any)
 	}
 	if usesFakeIP {
-		dnsConfig["servers"] = append(dnsServers,
-			map[string]any{
-				"type": "fakeip", "tag": "dns-fakeip",
-				"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18",
-			},
-		)
-		fakeRule := map[string]any{"query_type": []string{"A", "AAAA"}, "server": "dns-fakeip"}
-		if len(options.DNSUpstreams) > 0 {
-			// Intercepted DNS may use FakeIP. Route resolve must get real IPs
-			// through the pool, so its non-DNS metadata skips this rule.
-			fakeRule["protocol"] = []string{"dns"}
-		}
-		poolRules, _ := dnsConfig["rules"].([]any)
-		dnsConfig["rules"] = append([]any{fakeRule}, poolRules...)
-		dnsConfig["reverse_mapping"] = true
+		addTUNFakeIP(dnsConfig, len(options.DNSUpstreams) > 0)
 	}
 	ipv4Address := options.IPv4Address
 	if ipv4Address == "" {
@@ -386,6 +370,31 @@ func writeSingBoxConfigWithOptions(
 		return "", "", clashAPIConfig{}, fmt.Errorf("提交 TUN 配置失败：%w", err)
 	}
 	return singBox, path, clashAPI, nil
+}
+
+func addTUNFakeIP(dns map[string]any, pooled bool) {
+	dns["servers"] = append(dns["servers"].([]any), map[string]any{
+		"type": "fakeip", "tag": "dns-fakeip",
+		"inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18",
+	})
+	match := map[string]any{"query_type": []string{"A", "AAAA"}}
+	if pooled {
+		// Intercepted DNS may use FakeIP. Route resolve must get real IPs
+		// through the pool, so its non-DNS metadata skips this rule.
+		match["protocol"] = []string{"dns"}
+	}
+	// Steam treats a local address for this exact DNS name as a LAN cache.
+	// Preserve the configured resolver's answer, including NODATA/NXDOMAIN.
+	fakeRule := map[string]any{
+		"type": "logical", "mode": "and", "server": "dns-fakeip",
+		"rules": []any{
+			match,
+			map[string]any{"domain": []string{"lancache.steamcontent.com"}, "invert": true},
+		},
+	}
+	poolRules, _ := dns["rules"].([]any)
+	dns["rules"] = append([]any{fakeRule}, poolRules...)
+	dns["reverse_mapping"] = true
 }
 
 // A route to "system-direct" is still a sing-box dial, not a Windows routing

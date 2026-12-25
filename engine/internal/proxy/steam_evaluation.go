@@ -11,6 +11,10 @@ type steamLoadSample struct {
 	at             time.Time
 }
 
+type steamDropSample struct {
+	at, baselineAt time.Time
+}
+
 // Keep attribution and validation, but discard performance evidence from a
 // previous network condition or failed transfer before learning again.
 func resetSteamPerformance(e *SteamCDNEntry) {
@@ -24,6 +28,44 @@ func resetSteamPerformance(e *SteamCDNEntry) {
 	e.slowSince = time.Time{}
 	e.lastScoreWindow = 0
 	e.slowSampleEligible = false
+	e.intervalBPS = 0
+	e.drop = steamDropSample{}
+}
+
+// Stop assigning new connections when a previously fast candidate collapses
+// faster than its moving average. Require two distinct, recent pairs of full
+// transfer intervals. A slow final fragment or a shared slowdown is inconclusive.
+func (c *steamCDN) checkSteamDropLocked(k cdnKey, e *SteamCDNEntry, bps float64, elapsed time.Duration, now time.Time) {
+	const minInterval = 750 * time.Millisecond
+	e.intervalBPS = 0
+	if elapsed >= minInterval && e.slowSampleEligible {
+		e.intervalBPS = bps
+	}
+	if !e.Preferred || !e.Validated || e.intervalBPS == 0 || e.CooldownUntil.After(now) {
+		e.drop = steamDropSample{}
+		return
+	}
+	base := c.entries[cdnKey{k.adapter, k.domain, k.port, e.baselineIP}]
+	if base == nil || !base.ExpiresAt.After(now) || base.Samples < 3 || base.sampleLoad != e.sampleLoad ||
+		now.Sub(base.lastSample) > 2*time.Second || bps >= min(base.intervalBPS, base.DownloadBPS)*0.25 {
+		e.drop = steamDropSample{}
+		return
+	}
+	gap, baseGap := now.Sub(e.drop.at), base.lastSample.Sub(e.drop.baselineAt)
+	if e.drop.at.IsZero() || gap > 2*time.Second || baseGap > 2*time.Second {
+		e.drop = steamDropSample{at: now, baselineAt: base.lastSample}
+		return
+	}
+	if gap < minInterval || baseGap < minInterval {
+		return
+	}
+	// One scoring window, not a transfer failure. Existing flows continue.
+	e.Preferred = false
+	e.advantageWindows = 0
+	e.drop = steamDropSample{}
+	e.CooldownUntil = now.Add(5 * time.Second)
+	e.performanceCooldown = true
+	e.DecisionReason = "slow_candidate"
 }
 
 // steamActiveElapsed excludes keep-alive idle time observed during a sample.

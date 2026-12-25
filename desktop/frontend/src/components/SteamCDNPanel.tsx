@@ -6,6 +6,7 @@ import { appServices, type SteamCDNStatus } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
 
 import { formatSteamBytes, steamGuidance, steamNodeState } from "./steamCDNView";
+import { SteamRegionPanel } from "./SteamRegionPanel";
 
 export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: boolean }) {
   const pageActive = usePageActiveRef();
@@ -94,6 +95,7 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
     </div>
     {error && <div className="steam-feedback" role="alert"><strong>{en ? "Status refresh failed" : "状态刷新失败"}</strong><p>{en ? "Displayed values are from the last successful refresh." : "当前保留的是上次成功读取的数据。"} {error}</p><Button isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{en ? "Retry" : "重试"}</Button></div>}
     {notice && <p className="steam-feedback" role="status">{notice}</p>}
+    {enabled && status?.region && !error && <SteamRegionPanel status={status} report={status.region} en={en} />}
     <div className="steam-live-summary">
       <div><span>{en ? "Observed download rate · 5 seconds" : "观测下载吞吐 · 最近 5 秒"}</span><strong>{status && !error ? (totalRate / 1048576).toFixed(2) : "—"}<small> MiB/s</small></strong></div>
       <div><span>{en ? "Through switched connections" : "其中优选连接吞吐"}</span><strong>{status?.accounting_version === 1 && !error ? (switchedRate / 1048576).toFixed(2) : "—"}<small> MiB/s</small></strong></div>
@@ -148,7 +150,7 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
         <Table.Content aria-label={en ? "Download nodes" : "下载节点"}>
         <Table.Header>{(en ? ["Node", "Adapter", "Switched rate (5s)", "Total rate (5s)", "Connections", "State"] : ["节点", "网卡", "切换吞吐（5秒）", "总吞吐（5秒）", "连接", "状态"]).map((label, index) => <Table.Column isRowHeader={index === 0} key={label}>{label}</Table.Column>)}</Table.Header>
         <Table.Body>{visibleEntries.map(entry => <Table.Row textValue={entry.ip} key={`${entry.adapter}/${entry.domain}/${entry.port}/${entry.ip}`}>
-          <Table.Cell className="steam-node-identity"><strong>{entry.ip}</strong><span>{entry.domain}:{entry.port}</span><small>{entry.ip.includes(":") ? "IPv6" : "IPv4"} · {entry.source === "session" ? (en ? "Session" : "会话观察") : entry.source === "dns_and_session" ? (en ? "DNS + session" : "DNS + 会话") : entry.source === "dns" ? "DNS" : (en ? "Original" : "原路")}</small></Table.Cell>
+          <Table.Cell className="steam-node-identity"><strong>{entry.ip}</strong><span>{entry.domain}:{entry.port}</span><small>{entry.ip.includes(":") ? "IPv6" : "IPv4"} · {entry.source === "session" ? (en ? "Session" : "会话观察") : entry.source === "dns_and_session" ? (en ? "DNS + session" : "DNS + 会话") : entry.source === "dns" ? "DNS" : (en ? "Original" : "原路")}{!!entry.region_cell && (en ? " · Region match" : " · 地区匹配")}</small></Table.Cell>
           <Table.Cell>{entry.adapter}</Table.Cell>
           <Table.Cell>{status?.accounting_version === 1 ? `${((entry.switched_bps ?? 0) / 1048576).toFixed(2)} MiB/s` : "—"}</Table.Cell>
           <Table.Cell>{entry.active_connections ? `${((entry.total_bps ?? 0) / 1024 / 1024).toFixed(2)} MiB/s` : (en ? "Idle" : "空闲")}</Table.Cell>

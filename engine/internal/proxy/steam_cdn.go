@@ -15,7 +15,7 @@ import (
 
 const cdnLifetime = 10 * time.Minute
 
-func (s *Server) ConfigureSteamCDN(enabled *bool, reset bool) SteamCDNStatus {
+func (s *Server) ConfigureSteamCDN(enabled *bool, reset bool, region *SteamRegionHint) SteamCDNStatus {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if s.cdn == nil {
@@ -25,11 +25,16 @@ func (s *Server) ConfigureSteamCDN(enabled *bool, reset bool) SteamCDNStatus {
 		s.cdn.configure(*enabled, reset)
 	} else if reset {
 		s.cdn.configure(s.cdn.active(), true)
+	} else if region != nil {
+		s.cdn.updateRegion(*region)
 	}
 	return s.cdn.snapshot()
 }
 
 type SteamCDNEntry struct {
+	lastOriginalStart   time.Time
+	observedCell        uint16
+	RegionCell          uint16 `json:"region_cell,omitempty"`
 	probeAttemptAt      time.Time
 	ProbeBPS            float64   `json:"probe_bps"`
 	ProbedAt            time.Time `json:"probed_at"`
@@ -39,6 +44,8 @@ type SteamCDNEntry struct {
 	slowWindows         int
 	performanceCooldown bool
 	slowSampleEligible  bool
+	intervalBPS         float64
+	drop                steamDropSample
 	sampleLoad          int
 	AdmissionReason     string    `json:"admission_reason,omitempty"`
 	Source              string    `json:"source,omitempty"`
@@ -81,6 +88,9 @@ type SteamCDNDiagnostic struct {
 }
 
 type SteamCDNStatus struct {
+	RegionSupported   bool      `json:"region_supported,omitempty"`
+	RegionTarget      uint16    `json:"region_target,omitempty"`
+	RegionSwitches    uint64    `json:"region_switches,omitempty"`
 	SpeedProbeBytes   int       `json:"speed_probe_bytes"`
 	SpeedProbeLimit   int       `json:"speed_probe_limit"`
 	AccountingVersion int       `json:"accounting_version"`
@@ -111,6 +121,7 @@ type cdnCandidate struct {
 // All mutable learning state belongs to one engine run. A generation prevents
 // cancelled probes and old connections from repopulating a reset/disabled pool.
 type steamCDN struct {
+	region                                         steamRegionState
 	speedBudgetAt                                  time.Time
 	speedBudgetBytes, speedBudgetAttempts          int
 	startedAt                                      time.Time
@@ -160,6 +171,7 @@ func (c *steamCDN) configure(enabled, reset bool) {
 	c.enabled = enabled
 	c.generation++
 	c.startedAt = c.now()
+	c.region = steamRegionState{}
 	c.switchedBytes, c.originalBytes, c.transferFailures = 0, 0, 0
 	c.observed = make(map[cdnKey]time.Time)
 	c.failures = make(map[string]*steamFailureWindow)
@@ -191,7 +203,7 @@ func (c *steamCDN) active() bool {
 
 func steamDownloadHost(host string) bool {
 	host = normalizeDomain(host)
-	if len(host) > 253 || host == "" {
+	if len(host) > 253 || host == "" || host == "lancache.steamcontent.com" {
 		return false
 	}
 	for _, label := range strings.Split(host, ".") {
@@ -272,6 +284,11 @@ func (c *steamCDN) snapshot() SteamCDNStatus {
 	defer c.mu.Unlock()
 	c.pruneLocked()
 	result.AccountingVersion = 1
+	result.RegionSupported = true
+	result.RegionSwitches = c.region.switches
+	if c.region.expires.After(c.now()) {
+		result.RegionTarget = c.region.target
+	}
 	result.SpeedProbeLimit = steamSpeedProbeBudget
 	if c.now().Sub(c.speedBudgetAt) < time.Minute {
 		result.SpeedProbeBytes = c.speedBudgetBytes
@@ -295,6 +312,7 @@ func (c *steamCDN) snapshot() SteamCDNStatus {
 	}
 	for key, entry := range c.entries {
 		copyEntry := *entry
+		copyEntry.RegionCell = c.regionMatchLocked(entry, c.now())
 		paused := c.failures[steamFailureKey(key)]
 		if paused != nil && paused.until.After(c.now()) {
 			copyEntry.DecisionReason = "route_paused"
@@ -390,6 +408,10 @@ func (c *steamCDN) choose(adapter, domain, port string) (string, uint64) {
 }
 
 func (c *steamCDN) observe(key cdnKey, generation uint64, bytes uint64, elapsed time.Duration) {
+	c.observeTransfer(key, generation, bytes, elapsed, nil)
+}
+
+func (c *steamCDN) observeTransfer(key cdnKey, generation uint64, bytes uint64, elapsed time.Duration, flow *connection) {
 	if bytes < 64*1024 || elapsed < 100*time.Millisecond {
 		return
 	}
@@ -399,10 +421,19 @@ func (c *steamCDN) observe(key cdnKey, generation uint64, bytes uint64, elapsed 
 		return
 	}
 	entry := c.entries[key]
-	if entry == nil || !entry.ExpiresAt.After(c.now()) {
+	now := c.now()
+	if entry == nil || !entry.ExpiresAt.After(now) {
 		return
 	}
-	if !entry.lastSample.IsZero() && c.now().Sub(entry.lastSample) >= 10*time.Second {
+	// Old-region flows still contribute to traffic totals but cannot
+	// rebuild a score after the source list has changed.
+	if flow != nil && flow.startedAt.Before(c.region.changedAt) {
+		return
+	}
+	if flow != nil && !flow.cdnTrial && flow.startedAt.After(entry.lastOriginalStart) {
+		entry.lastOriginalStart = flow.startedAt
+	}
+	if !entry.lastSample.IsZero() && now.Sub(entry.lastSample) >= 10*time.Second {
 		resetSteamPerformance(entry)
 		entry.DecisionReason = "insufficient_samples"
 	}
@@ -413,7 +444,7 @@ func (c *steamCDN) observe(key cdnKey, generation uint64, bytes uint64, elapsed 
 	if entry.sampleLoad > 0 && entry.sampleLoad != load {
 		c.saveLoadLocked(entry)
 		sample := entry.loadSamples[load]
-		if c.now().Sub(sample.at) >= 10*time.Second {
+		if now.Sub(sample.at) >= 10*time.Second {
 			sample = steamLoadSample{}
 		}
 		entry.Samples, entry.EffectiveBytes, entry.DownloadBPS = sample.samples, sample.bytes, sample.bps
@@ -436,8 +467,9 @@ func (c *steamCDN) observe(key cdnKey, generation uint64, bytes uint64, elapsed 
 	}
 	entry.EffectiveBytes += bytes
 	entry.Samples++
-	entry.lastSample = c.now()
+	entry.lastSample = now
 	c.saveLoadLocked(entry)
+	c.checkSteamDropLocked(key, entry, bps, elapsed, now)
 }
 
 func (c *steamCDN) outcome(key cdnKey, generation uint64, success bool) {
@@ -448,6 +480,9 @@ func (c *steamCDN) outcome(key cdnKey, generation uint64, success bool) {
 	}
 	if success {
 		c.replacements++
+		if c.regionMatchLocked(c.entries[key], c.now()) != 0 {
+			c.region.switches++
+		}
 		return
 	}
 	c.fallbacks++
@@ -735,6 +770,7 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 				// while older flows keep its expired record alive. Connecting alone
 				// does not renew its eligibility as a replacement candidate.
 				resetSteamPerformance(entry)
+				entry.observedCell, entry.lastOriginalStart = 0, time.Time{}
 				entry.Validated = false
 				entry.ProbeBPS = 0
 				entry.ProbedAt = time.Time{}
@@ -779,7 +815,11 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 		if err == nil {
 			s.cdn.mu.Lock()
 			session.mu.Lock()
-			usable := s.cdn.enabled && generation == s.cdn.generation && s.ctx.Err() == nil
+			// Validation, performance and route eligibility can change while
+			// the alternate connection is dialing. Keep the working original.
+			usable := s.cdn.enabled && generation == s.cdn.generation && s.ctx.Err() == nil &&
+				!session.startedAt.Before(s.cdn.region.changedAt) &&
+				s.cdn.trialEligibleLocked(key, s.cdn.entries[key], s.cdn.now())
 			if usable {
 				if s.shouldTuneTCP(session.channel) {
 					tuneTCPConnection(replacement)

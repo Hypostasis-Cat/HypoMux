@@ -38,7 +38,7 @@ type Proxy interface {
 	ResolveDNS(context.Context, string, string, dns.RecordType, ...bool) (dns.Result, error)
 	StartDNSDoHRelay(string, dns.Endpoint) (string, error)
 	DNSStatus() (dns.Status, bool)
-	ConfigureSteamCDN(*bool, bool) proxy.SteamCDNStatus
+	ConfigureSteamCDN(*bool, bool, *proxy.SteamRegionHint) proxy.SteamCDNStatus
 	UpdateDomainQuarantines(proxy.DomainQuarantineUpdate)
 }
 

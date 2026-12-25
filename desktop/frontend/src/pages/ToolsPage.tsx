@@ -160,7 +160,7 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
       <Panel className="tool-card steam-tool-card" aria-label={name}>
         <header className="tool-card-heading">
           <span className="tool-icon" aria-hidden="true"><Download size={22} /></span>
-          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载节点优选", "Download node optimization")}</h2><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip></div><p>{text("根据实际下载表现，学习适合当前网络的节点。", "Learn suitable nodes from actual download performance.")}</p></div>
+          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载地区与节点优选", "Region and node optimization")}</h2><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip></div><p>{text("开启后只读本机 Steam 下载记录，推荐地区并优先试用匹配的 CDN 节点。", "Use local Steam download history to suggest regions and prioritize matching CDN nodes.")}</p></div>
           {control}
         </header>
         {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
@@ -170,7 +170,7 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
       <div className="toolbox-grid">
         <ToolTile id="steam" name={name} entryRef={entryRef} icon={<Download size={22} />} onOpen={() => navigate("steam")}
           openLabel={text("查看 Steam 下载优选详情", "View Steam download optimization details")}
-          description={text("为 Steam 下载寻找更合适的节点。", "Find suitable nodes for your Steam downloads.")}>
+          description={text("根据本机下载记录推荐地区，按实际速度优选节点。", "Suggest regions from local history and rank nodes by measured speed.")}>
           <div className="toolbox-tile-switch">{control}</div>
           <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
             <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError} />

@@ -195,6 +195,15 @@ func (c *steamCDN) trafficChange(key cdnKey, gen uint64, delta int, amount uint6
 		c.accountTransferLocked(key, gen, delta, amount, attribution[0], false)
 	}
 }
+
+func (c *steamCDN) trialEligibleLocked(k cdnKey, e *SteamCDNEntry, now time.Time) bool {
+	if e == nil || !e.Validated || !e.ExpiresAt.After(now) || e.CooldownUntil.After(now) {
+		return false
+	}
+	state := c.failures[steamFailureKey(k)]
+	return state == nil || !state.until.After(now)
+}
+
 func (c *steamCDN) useTrial(adapter, host, port, original string) (string, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -217,6 +226,9 @@ func (c *steamCDN) useTrial(adapter, host, port, original string) (string, uint6
 			continue
 		}
 		if e.baselineIP != original {
+			e.drop = steamDropSample{}
+			e.slowWindows = 0
+			e.slowSince = time.Time{}
 			e.advantageWindows = 0
 			e.Preferred = false
 		}
@@ -233,14 +245,10 @@ func (c *steamCDN) useTrial(adapter, host, port, original string) (string, uint6
 	groupTrials := c.groupTrialsLocked(adapter, host, port)
 	var selected *SteamCDNEntry
 	for k, e := range c.entries {
-		if k.adapter != adapter || k.domain != host || k.port != port || k.ip == original || !e.Validated || e.CooldownUntil.After(c.now()) {
+		if k.adapter != adapter || k.domain != host || k.port != port || k.ip == original || !c.trialEligibleLocked(k, e, now) {
 			continue
 		}
 		if c.traffic[k] == nil && len(c.traffic) >= 512 {
-			continue
-		}
-		if state := c.failures[steamFailureKey(k)]; state != nil && state.until.After(c.now()) {
-			e.DecisionReason = "route_paused"
 			continue
 		}
 		// Score active trials before enforcing admission limits: a long download
@@ -252,9 +260,6 @@ func (c *steamCDN) useTrial(adapter, host, port, original string) (string, uint6
 			e.AdmissionReason = "group_trial_limit"
 			continue
 		}
-		if e.CooldownUntil.After(c.now()) {
-			continue
-		}
 		// A fresh original baseline can start the first unused candidate without
 		// waiting for eight more connections. Never bootstrap beside another trial
 		// or after a preferred route has already been found.
@@ -262,6 +267,7 @@ func (c *steamCDN) useTrial(adapter, host, port, original string) (string, uint6
 		if !explore && !e.Preferred && !bootstrap {
 			continue
 		}
+		e.RegionCell = c.regionMatchLocked(e, now)
 		if selected == nil || (explore || bootstrap) && steamExploreBefore(e, selected, now) || !explore && !bootstrap && (e.DownloadBPS > selected.DownloadBPS || e.DownloadBPS == selected.DownloadBPS && e.IP < selected.IP) {
 			selected = e
 		}

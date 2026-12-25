@@ -350,7 +350,16 @@ export type RuleSet = {
   last_error?: string;
 };
 
+export type SteamRegion = { cell: number; name?: string; samples: number; runs: number; median_mbps: number; seen: string };
+export type SteamRegionReport = {
+  state: "unavailable" | "learning" | "ready";
+  latest: number; latest_at: string; target: number;
+  regions: SteamRegion[]; history?: SteamRegion[];
+};
+
 export type SteamCDNStatus = {
+ region_supported?: boolean; region_target?: number; region_switches?: number;
+ region?: SteamRegionReport;
  runtime_state?: "offline" | "unsupported" | "stopped" | "disabled" | "running";
  speed_probe_bytes?: number; speed_probe_limit?: number;
  core_version?: string; core_commit?: string; configured_mode?: string;
@@ -359,7 +368,7 @@ export type SteamCDNStatus = {
  recognized?: number;
  diagnostics?: Array<{domain: string; adapter: string; ip: string; stage: string; at: string}>;
  available: boolean; enabled: boolean; probing: number; replacements: number; fallbacks: number;
- entries: Array<{probe_bps?: number; probed_at?: string; admission_reason?: string; source?: string; evaluated_at?: string; switched_bytes?: number; original_bytes?: number; switched_bps?: number; switched_active?: number; transfer_failures?: number; decision_reason?: string; validated?: boolean; preferred?: boolean; total_bps?: number; active_connections?: number; successful_connections?: number; effective_bytes?: number; adapter: string; domain: string; port: string; ip: string; download_bps: number; samples: number; selections: number; cooldown_until: string; expires_at: string}>;
+ entries: Array<{region_cell?: number; probe_bps?: number; probed_at?: string; admission_reason?: string; source?: string; evaluated_at?: string; switched_bytes?: number; original_bytes?: number; switched_bps?: number; switched_active?: number; transfer_failures?: number; decision_reason?: string; validated?: boolean; preferred?: boolean; total_bps?: number; active_connections?: number; successful_connections?: number; effective_bytes?: number; adapter: string; domain: string; port: string; ip: string; download_bps: number; samples: number; selections: number; cooldown_until: string; expires_at: string}>;
 };
 
 export type HotspotConfig = { ssid: string; password: string; band: "auto" | "2.4" | "5"; adapter_id?: string; compatibility_mode?: boolean };

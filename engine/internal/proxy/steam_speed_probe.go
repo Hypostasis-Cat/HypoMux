@@ -56,6 +56,9 @@ func steamExploreBefore(a, b *SteamCDNEntry, now time.Time) bool {
 	if av, bv := score(a), score(b); av != bv {
 		return av > bv
 	}
+	if a.RegionCell != b.RegionCell {
+		return a.RegionCell != 0
+	}
 	return a.IP < b.IP
 }
 
@@ -74,17 +77,21 @@ func (s *Server) measureSteamCandidates(parent context.Context, gen uint64, adap
 	type probeTarget struct {
 		candidate cdnCandidate
 		previous  time.Time
+		regional  bool
 	}
 	var targets []probeTarget
 	for _, candidate := range candidates {
 		e := c.entries[cdnKey{adapter.Name, host, "80", candidate.ip}]
 		if e != nil && e.Validated && e.ExpiresAt.After(now) && !e.CooldownUntil.After(now) && now.Sub(e.probeAttemptAt) >= time.Minute {
-			targets = append(targets, probeTarget{candidate, e.probeAttemptAt})
+			targets = append(targets, probeTarget{candidate, e.probeAttemptAt, c.regionMatchLocked(e, now) != 0})
 		}
 	}
 	c.mu.Unlock()
 	sort.Slice(targets, func(i, j int) bool {
 		if targets[i].previous.Equal(targets[j].previous) {
+			if targets[i].regional != targets[j].regional {
+				return targets[i].regional
+			}
 			return targets[i].candidate.ip < targets[j].candidate.ip
 		}
 		return targets[i].previous.Before(targets[j].previous)

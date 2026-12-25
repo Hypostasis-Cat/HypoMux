@@ -711,7 +711,7 @@ func (s *Server) relayTransfers(client net.Conn, upstream net.Conn, session *con
 			if session.cdnKey.domain != "" {
 				elapsed := steamActiveElapsed(sampleAt, now, sampleIdle, idle)
 				if elapsed > 0 && blocked < elapsed/2 {
-					s.cdn.observe(session.cdnKey, session.cdnGeneration, sampleBytes, elapsed)
+					s.cdn.observeTransfer(session.cdnKey, session.cdnGeneration, sampleBytes, elapsed, session)
 				} else if elapsed > 0 {
 					s.cdn.note(session.cdnGeneration, session.cdnKey.domain, session.cdnKey.adapter, session.cdnKey.ip, "client_backpressure")
 				}

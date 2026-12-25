@@ -144,6 +144,46 @@
 .tool-description, .node-table-caption, .steam-core-info, .hotspot-section-heading span, .hotspot-save-hint, .steam-live-summary p { font-size: 12px; color: var(--ink-muted); }
 .steam-status-banner { padding: 12px 16px; background: var(--wash); border-radius: var(--field-radius); }
 .steam-status-banner .chip { margin-left: auto; }
+.steam-region {
+  display: grid;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 1px solid var(--hairline);
+  border-radius: var(--field-radius);
+  font-variant-numeric: tabular-nums;
+}
+.steam-region header, .steam-region h3 {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.steam-region header { justify-content: space-between; }
+.steam-region h3 svg, .steam-region .steam-region-trial, .steam-region-summary > div:nth-child(2) strong { color: var(--symbol-teal); }
+.steam-region-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(134px, 100%), 1fr));
+  gap: 8px;
+}
+.steam-region-summary > div { background: var(--wash); padding: 9px 13px; border-radius: var(--field-radius); }
+.steam-region-summary strong { display: block; font-size: 16px; overflow-wrap: anywhere; }
+.steam-region small, .steam-region details p { font-size: 12px; color: var(--ink-muted); }
+.steam-region summary { cursor: pointer; color: var(--ink); font-weight: 540; }
+.steam-region details p { margin-block: 8px; }
+.steam-region li {
+  display: grid;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(97px, .75fr) minmax(148px, .85fr) 62px;
+  gap: 6px;
+  padding-block: 6px;
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+}
+.steam-region li > :last-child { justify-self: end; }
+@container workspace (width < 660px) {
+  .steam-region li { grid-template-columns: 1fr auto; }
+  .steam-region li > :nth-child(2) { justify-self: end; }
+}
 .steam-live-summary, .tool-metrics, .steam-transfer-summary { display: grid; gap: 12px; }
 .steam-live-summary { grid-template-columns: repeat(2, minmax(0,1fr)); padding: 7px 4px; }
 .steam-live-summary p { grid-column: 1/-1; }

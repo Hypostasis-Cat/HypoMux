@@ -79,7 +79,7 @@ func TestSteamCDNOffResetExpiryAndNICIsolation(t *testing.T) {
 }
 
 func TestSteamCDNScope(t *testing.T) {
-	for _, host := range []string{"steamcontent.com.evil.test", "store.steampowered.com", "example.com", "x..steamcontent.com", "*.steamcontent.com"} {
+	for _, host := range []string{"steamcontent.com.evil.test", "store.steampowered.com", "example.com", "x..steamcontent.com", "*.steamcontent.com", "LanCache.SteamContent.com."} {
 		if steamDownloadHost(host) {
 			t.Fatalf("matched %s", host)
 		}
@@ -149,6 +149,59 @@ func TestSteamCDNDisableDuringCandidateConnectKeepsOriginal(t *testing.T) {
 	}
 	if len(s.cdn.snapshot().Entries) != 0 {
 		t.Fatal("late candidate repopulated pool")
+	}
+}
+
+func TestSteamRechecksCandidateBeforeClosingOriginal(t *testing.T) {
+	for _, reason := range []string{"invalidated", "expired", "cooldown", "paused"} {
+		t.Run(reason, func(t *testing.T) {
+			s, err := New(Config{SteamCDNEnabled: true, Adapters: []Adapter{{Name: "a", SourceIP: "127.0.0.1"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			c, k, base, now := evaluationFixture(t)
+			s.ctx, s.cdn = context.Background(), c
+			upstream, other := net.Pipe()
+			defer upstream.Close()
+			defer other.Close()
+			original := cdnRemoteConn{upstream, base.ip + ":80"}
+			replacement, remote := net.Pipe()
+			defer replacement.Close()
+			defer remote.Close()
+			client, peer := net.Pipe()
+			defer client.Close()
+			defer peer.Close()
+			session := s.registry.Begin("socks5", ChannelAggregation, client)
+			defer s.registry.Finish(session)
+			s.registry.Attach(session, original, base.ip+":80", s.config.Adapters[0])
+			dialed := false
+			s.dialTCP = func(context.Context, *net.Dialer, string) (net.Conn, error) {
+				dialed = true
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				switch reason {
+				case "invalidated":
+					c.entries[k].Validated = false
+				case "expired":
+					c.entries[k].ExpiresAt = *now
+				case "cooldown":
+					c.entries[k].CooldownUntil = now.Add(time.Minute)
+				case "paused":
+					c.failures[steamFailureKey(k)] = &steamFailureWindow{until: now.Add(time.Minute)}
+				}
+				return cdnRemoteConn{replacement, k.ip + ":80"}, nil
+			}
+			got := s.prepareSteamCDN(session, original, s.config.Adapters[0], k.domain, k.port, testSteamChunk)
+			if !dialed || got != original || session.cdnTrial || session.cdnKey != base || c.traffic[k].trials != 0 || c.replacements != 0 {
+				t.Fatal("candidate lost eligibility during dial but was used or kept a trial slot")
+			}
+			if err := remote.SetDeadline(time.Now().Add(time.Second)); err == nil {
+				t.Fatal("unused dial was left open")
+			}
+			if err := other.SetDeadline(time.Now().Add(time.Second)); err != nil {
+				t.Fatal("original was closed")
+			}
+		})
 	}
 }
 

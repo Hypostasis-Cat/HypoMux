@@ -63,7 +63,9 @@ func TestMultipleTUNDNSUpstreamsPassBundledCheck(t *testing.T) {
 			count := len(upstreams)
 			if policy != "off" {
 				count++
-				if !reflect.DeepEqual(config.DNS.Rules[0]["protocol"], []any{"dns"}) {
+				fake := config.DNS.Rules[0]
+				rules, _ := fake["rules"].([]any)
+				if fake["mode"] != "and" || len(rules) != 2 || !reflect.DeepEqual(rules[0].(map[string]any)["protocol"], []any{"dns"}) {
 					t.Fatal("FakeIP must apply only to intercepted DNS, not route resolution")
 				}
 			}

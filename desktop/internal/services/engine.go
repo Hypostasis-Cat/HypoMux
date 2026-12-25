@@ -15,6 +15,7 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/hotspot"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/observe"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/steamregion"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/systemproxy"
 )
 
@@ -166,6 +167,9 @@ type EngineService struct {
 	tun                    *TunService
 	throughput             observe.Throughput
 	lastCDNLog             time.Time
+	steamRegions           steamregion.Reader
+	regionSynced           time.Time
+	regionSession          time.Time
 	lastPerformanceLog     time.Time
 	activeTUN              tunRuntime
 	runtimeAdapters        func() ([]AdapterView, error)
