@@ -35,12 +35,15 @@ func TestIPv6LatencyUsesSameFamilyReferences(t *testing.T) {
 }
 
 func samples(p *latencyTable, a Adapter, target string, rtt, count int) {
+	// Seed evidence directly without scheduling a live probe round.
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	for range count {
 		r := diagnostic.Result{Sent: 1}
 		if rtt >= 0 {
 			r.Received, r.AvgLatencyMS = 1, rtt
 		}
-		p.record(a, target, r)
+		p.recordLocked(a, target, r)
 	}
 }
 

@@ -188,64 +188,60 @@ func (a *udpAssociation) serve(controlDone <-chan struct{}) error {
 	}
 }
 
+var errUDPRecoveryWrite = errors.New("UDP recovery write attempted")
+
+func (f *udpFlow) sendOrClose(payload []byte) {
+	if err := f.send(payload); err != nil {
+		f.recordFailure(err)
+		f.close()
+	}
+}
+
 func (a *udpAssociation) forward(clientAddress netip.AddrPort, packet socksUDPPacket) {
-	if a.scheduler != nil {
-		if table := a.scheduler.udpLatency(packet.addr.Port()); table != nil {
-			table.watchAddr(packet.addr.Addr())
-		}
-	}
-	exclude := ""
 	a.mu.Lock()
-	if a.closed {
-		a.mu.Unlock()
-		return
-	}
-	flow := a.flows[packet.addr]
-	if flow != nil {
-		a.mu.Unlock()
-		// Outbound writes are not proof of connectivity. Require missing replies
-		// AND comparative probes before retiring a silent flow. Never replay a
-		// datagram already written to the old path.
-		if a.scheduler != nil && time.Since(time.Unix(0, flow.lastReply.Load())) >= 3*time.Second && a.scheduler.latencyFailover(flow.adapter, flow.addr, flow.host) {
-			exclude = flow.adapter.Name
-			flow.close()
-		} else {
-			if err := flow.send(packet.payload); err != nil {
-				flow.recordFailure(err)
-				flow.close()
-			}
-			return
-		}
-		a.mu.Lock()
-		if a.closed {
-			a.mu.Unlock()
-			return
-		}
-	}
-	if len(a.flows) >= a.flowLimit {
+	old := a.flows[packet.addr]
+	if a.closed || old == nil && len(a.flows) >= a.flowLimit {
 		a.mu.Unlock()
 		return
 	}
 	a.mu.Unlock()
+	if old != nil {
+		if a.scheduler != nil {
+			a.scheduler.watchUDP(packet.addr)
+		}
+		if a.scheduler == nil || !old.silent() || !a.scheduler.latencyFailover(old.adapter, old.addr, old.host) {
+			old.sendOrClose(packet.payload)
+			return
+		}
+	}
 
-	flow, err := a.createFlow(clientAddress, packet.addr, packet.payload, exclude)
+	// Retain the old socket until the new binding is verified and written.
+	// A failed dial is safe to fall back from. An uncertain write is not.
+	flow, err := a.createFlow(clientAddress, packet.addr, packet.payload, old)
 	if err != nil {
+		if old != nil && !errors.Is(err, errUDPRecoveryWrite) {
+			a.mu.Lock()
+			live := !a.closed && a.flows[packet.addr] == old
+			a.mu.Unlock()
+			if live {
+				old.sendOrClose(packet.payload)
+			}
+		}
 		return
 	}
 	a.mu.Lock()
-	if a.closed {
+	if existing := a.flows[packet.addr]; a.closed || existing != nil && existing != old {
 		a.mu.Unlock()
 		flow.close()
-		return
-	}
-	if existing := a.flows[packet.addr]; existing != nil {
-		a.mu.Unlock()
-		flow.close()
-		_ = existing.send(packet.payload)
 		return
 	}
 	a.flows[packet.addr] = flow
 	a.mu.Unlock()
+	if old != nil {
+		old.close()
+	} else if a.scheduler != nil {
+		a.scheduler.watchUDP(packet.addr)
+	}
 	a.server.wg.Add(1)
 	go func() {
 		defer a.server.wg.Done()
@@ -257,7 +253,7 @@ func (a *udpAssociation) createFlow(
 	clientAddress netip.AddrPort,
 	addr netip.AddrPort,
 	firstPayload []byte,
-	skip ...string,
+	old *udpFlow,
 ) (*udpFlow, error) {
 	// Cold path: the destination is only stringified when a flow is created.
 	target := addr.String()
@@ -275,15 +271,11 @@ func (a *udpAssociation) createFlow(
 	}
 	adapters := a.scheduler.adapterPool()
 	excluded := make(map[string]struct{}, len(adapters))
-	for _, name := range skip {
-		for _, adapter := range adapters {
-			if adapter.Name == name {
-				excluded[name] = struct{}{}
-			}
-		}
-	}
 	for _, adapter := range adapters {
-		if !adapterSupportsNetwork(adapter, network) && !(targetIP.To4() != nil && adapter.SourceIPv6 != "") {
+		if old != nil && adapter.Name == old.adapter.Name {
+			excluded[adapter.Name] = struct{}{}
+		}
+		if !adapterSupportsNetwork(adapter, network) && !(old == nil && targetIP.To4() != nil && adapter.SourceIPv6 != "") {
 			excluded[adapter.Name] = struct{}{}
 		}
 	}
@@ -294,17 +286,25 @@ func (a *udpAssociation) createFlow(
 	}
 	var failures []error
 	for range attempts {
-		adapter, lease, reason, ok := a.scheduler.routeUDP(excluded, target, addr.Port())
+		var adapter Adapter
+		var lease *performanceLease
+		var reason string
+		var ok bool
+		if old != nil {
+			adapter, lease, reason, ok = a.scheduler.recoveryUDP(old, network, excluded, nil)
+		} else {
+			adapter, lease, reason, ok = a.scheduler.routeUDP(excluded, target, addr.Port())
+		}
 		if !ok {
 			break
 		}
-		excluded[adapter.Name] = struct{}{}
 		flowNetwork, dialTarget := network, target
 		if targetIP.To4() != nil && adapter.SourceIP == "" {
 			translateCtx, stop := context.WithTimeout(a.server.ctx, a.server.config.DNS.QueryTimeout)
 			translated, translateErr := a.server.resolver.TranslateIPv4(translateCtx, adapterDNSBinding(adapter), targetIP)
 			stop()
 			if translateErr != nil {
+				excluded[adapter.Name] = struct{}{}
 				lease.finish()
 				failures = append(failures, translateErr)
 				continue
@@ -317,6 +317,7 @@ func (a *udpAssociation) createFlow(
 			flowNetwork,
 		)
 		if err != nil {
+			excluded[adapter.Name] = struct{}{}
 			lease.finish()
 			a.scheduler.health.recordFamily(adapter, flowNetwork, false)
 			if adapter.SourceIP == "" || adapter.SourceIPv6 == "" {
@@ -331,10 +332,23 @@ func (a *udpAssociation) createFlow(
 		)
 		upstream, err := a.server.dialUDP(ctx, dialer, dialTarget)
 		cancel()
+		attempted := false
 		if err == nil {
+			if old != nil {
+				_, _, reason, ok = a.scheduler.recoveryUDP(old, network, excluded, &adapter)
+				a.mu.Lock()
+				live := !a.closed && a.flows[addr] == old
+				a.mu.Unlock()
+				if !ok || !live || !old.silent() {
+					lease.finish()
+					_ = upstream.Close()
+					return nil, errors.New("UDP recovery no longer applicable")
+				}
+			}
 			if a.server.shouldTuneUDP(a.channel) {
 				tuneUDPConnection(upstream)
 			}
+			attempted = true
 			var written int
 			written, err = upstream.Write(firstPayload)
 			if err == nil && written != len(firstPayload) {
@@ -342,6 +356,7 @@ func (a *udpAssociation) createFlow(
 			}
 		}
 		if err != nil {
+			excluded[adapter.Name] = struct{}{}
 			lease.finish()
 			if upstream != nil {
 				_ = upstream.Close()
@@ -351,6 +366,9 @@ func (a *udpAssociation) createFlow(
 				if adapter.SourceIP == "" || adapter.SourceIPv6 == "" {
 					a.scheduler.MarkFailure(adapter.Name)
 				}
+			}
+			if old != nil && attempted {
+				return nil, errors.Join(errUDPRecoveryWrite, err)
 			}
 			failures = append(failures, fmt.Errorf("%s UDP setup: %w", adapter.Name, err))
 			continue

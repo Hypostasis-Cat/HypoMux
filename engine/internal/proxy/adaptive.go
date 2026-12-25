@@ -52,6 +52,7 @@ type linkPerformance struct {
 	windowTransfers   int
 	windowBlocked     bool
 	windowRate        float64
+	windowBytes       uint64
 	leases            map[*performanceLease]struct{}
 	load              int
 	bytes             atomic.Uint64
@@ -257,7 +258,9 @@ func (l *performanceLease) finish() {
 	l.upload = nil
 	l.setOccupied(false)
 	b, interleaved := l.takeDownload()
-	if delta := b - l.lastBytes; delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
+	delta := b - l.lastBytes
+	l.noteResponseBytes(delta)
+	if delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
 		l.link.finishedTransfers++
 		if l.attached && l.table.demandRates != nil {
 			l.link.completed.add(delta, interleaved)
@@ -291,6 +294,7 @@ func (p *performanceTable) sample() {
 		valid := delta > 0
 		backpressure := time.Duration(blocked-link.lastBlocked) > dt/2
 		link.lastBytes, link.lastBlocked, link.lastSample = b, blocked, now
+		link.windowBytes = delta
 		link.windowRate, link.windowBlocked, link.windowTransfers = rate, backpressure, link.finishedTransfers
 		link.finishedTransfers = 0
 		demand := link.completed
@@ -304,6 +308,7 @@ func (p *performanceTable) sample() {
 			}
 			b, interleaved := l.takeDownload()
 			delta := b - l.lastBytes
+			l.noteResponseBytes(delta)
 			l.downloading = l.attached && delta >= 8*1024
 			if l.downloading {
 				link.downloading++

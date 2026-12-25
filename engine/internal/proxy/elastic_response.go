@@ -7,11 +7,45 @@ import (
 
 const maxResponseTargets = 64
 
+// Below the active-download threshold, a heartbeat for a different service
+// need not mask unanswered requests. Keep only one key per slot per sample.
+const responseBackgroundRate = 8 << 10
+
 // Only equality within this process matters. Never keep the destination
 // string on long-lived leases or include it in telemetry.
 var responseSeed = maphash.MakeSeed()
 
 func responseKey(target string) uint64 { return maphash.String(responseSeed, target) }
+
+type responseBytes struct {
+	total uint64
+	key   uint64 // Zero for mixed origins.
+}
+
+// Called under performanceTable.mu at sample or close, never on each write.
+// Retired leases only touch their original slot. Unattributed bytes remain
+// in the independent link total, so the comparison below fails closed.
+func (l *performanceLease) noteResponseBytes(n uint64) {
+	if n == 0 || l.destination == 0 || !l.attached || l.slot == nil {
+		return
+	}
+	w := &l.slot.responses
+	if w.total == 0 {
+		w.key = l.destination
+	} else if w.key != l.destination {
+		w.key = 0
+	}
+	w.total += n
+}
+
+func (w responseBytes) rulesOutSilence(link *linkPerformance, target uint64) bool {
+	// Sampling the link and its streams is not atomic. A mismatch in either
+	// direction cannot establish silence, even for a zero-byte link sample.
+	if w.total != link.windowBytes {
+		return true
+	}
+	return link.windowRate > 0 && (link.windowRate >= responseBackgroundRate || w.key == 0 || w.key == target)
+}
 
 // One observation per newly attached stream when its age crosses one second.
 // A keep-alive, a pending dial and a bulk upload are not waiting downloads.
@@ -82,9 +116,8 @@ func (a *adaptiveAllocation) observeResponses(links map[bindingKey]*linkPerforma
 			i = 1
 		}
 		silent := links[a.keys[i]]
-		// Lose the restriction on ANY progress, common slowdown, upload
-		// activity, a stale sample, or loss of the same-service comparison.
-		if received[1-i] < 2 || silent.windowRate > 0 || silent.uploaders > 0 ||
+		// Even a single response byte for this target cancels the restriction.
+		if received[1-i] < 2 || a.slots[i].responses.rulesOutSilence(silent, key) || silent.uploaders > 0 ||
 			!r.established || r.quiet > 0 && r.silent != i {
 			delete(a.responses, key)
 			continue

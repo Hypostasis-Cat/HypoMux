@@ -22,6 +22,9 @@ const (
 	latencyFreshness   = 8 * time.Second
 	latencyTargetTTL   = 30 * time.Second
 	latencyTargetLimit = 8
+	gameRepeatMin      = 250 * time.Millisecond
+	gameRepeatWindow   = 2 * time.Second
+	gameTargetIdle     = 3 * time.Second
 )
 
 type latencySample struct {
@@ -42,10 +45,15 @@ type latencyChoice struct {
 	binding bindingKey
 	since   time.Time
 }
+type pendingGameTarget struct {
+	addr netip.Addr
+	seen time.Time
+}
 type latencyTable struct {
 	mu      sync.Mutex
 	values  map[latencyKey]latencySample
 	targets map[netip.Addr]time.Time
+	pending [latencyTargetLimit]pendingGameTarget
 	choices map[string]latencyChoice
 	now     func() time.Time
 	probe   func(context.Context, diagnostic.Config) diagnostic.Result
@@ -90,19 +98,80 @@ func (p *latencyTable) watch(target string) {
 	p.watchAddr(latencyAddress(target))
 }
 
-// watchAddr registers an already-parsed destination. It is the path taken once
-// per inbound datagram, so it must not parse or allocate a string.
 func (p *latencyTable) watchAddr(addr netip.Addr) {
+	p.watchTarget(addr, false)
+}
+
+// Only opted-in game traffic may reclaim an idle slot. Ordinary observations
+// use the parsed address and do not allocate on the datagram path.
+func (p *latencyTable) watchTarget(addr netip.Addr, game bool) {
 	addr = addr.Unmap()
 	if !latencyWatchable(addr) {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	now := p.now()
 	if _, exists := p.targets[addr]; !exists && len(p.targets) >= latencyTargetLimit {
-		return
+		if !game || !p.reclaimGameTargetLocked(addr, now) {
+			return
+		}
 	}
-	p.targets[addr] = p.now()
+	p.targets[addr] = now
+}
+
+// Overflow addresses are never probed. Require a second observation over
+// time, not a single burst of datagrams. Do not refresh the first timestamp
+// on rapid repeats or a busy game could never qualify.
+func (p *latencyTable) reclaimGameTargetLocked(addr netip.Addr, now time.Time) bool {
+	entry := &p.pending[0]
+	for i := range p.pending {
+		slot := &p.pending[i]
+		if slot.addr == addr {
+			entry = slot
+			break
+		}
+		if slot.seen.Before(entry.seen) {
+			entry = slot
+		}
+	}
+	age := now.Sub(entry.seen)
+	if entry.addr != addr || age < 0 || age > gameRepeatWindow {
+		*entry = pendingGameTarget{addr, now}
+		return false
+	}
+	if age < gameRepeatMin {
+		return false
+	}
+	var victim netip.Addr
+	oldest := now.Add(-gameTargetIdle)
+	for ip, seen := range p.targets {
+		if seen.Before(oldest) || seen.Equal(oldest) && (!victim.IsValid() || ip.Less(victim)) {
+			victim, oldest = ip, seen
+		}
+	}
+	if !victim.IsValid() {
+		return false
+	}
+	*entry = pendingGameTarget{}
+	delete(p.targets, victim)
+	// A later re-admission must build new evidence. Reference addresses
+	// always have an independent sampling lifecycle.
+	host := victim.String()
+	if !latencyReference(host) {
+		delete(p.choices, host)
+		for k := range p.values {
+			if k.target == host {
+				delete(p.values, k)
+			}
+		}
+	}
+	return true
+}
+
+func latencyReference(host string) bool {
+	return host == latencyReferences[0] || host == latencyReferences[1] ||
+		host == latencyReferencesIPv6[0] || host == latencyReferencesIPv6[1]
 }
 
 func (p *latencyTable) record(a Adapter, target string, result diagnostic.Result) {
@@ -111,6 +180,17 @@ func (p *latencyTable) record(a Adapter, target string, result diagnostic.Result
 	} // Unsupported platform/cancellation is not loss.
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// A game can reclaim a slot while the probe is waiting for its reply.
+	// Never repopulate an evicted target from an earlier sampling round.
+	if !latencyReference(target) {
+		if _, watched := p.targets[latencyAddress(target)]; !watched {
+			return
+		}
+	}
+	p.recordLocked(a, target, result)
+}
+
+func (p *latencyTable) recordLocked(a Adapter, target string, result diagnostic.Result) {
 	k := latencyKey{performanceKey(a), target}
 	v := p.values[k]
 	now := p.now()
@@ -161,7 +241,6 @@ func (p *latencyTable) selectAdapter(candidates []Adapter, target string) Adapte
 func (p *latencyTable) pick(candidates []Adapter, target string) (Adapter, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	now := p.now()
 	addr := latencyAddress(target)
 	host := ""
 	if latencyWatchable(addr) {
@@ -171,6 +250,10 @@ func (p *latencyTable) pick(candidates []Adapter, target string) (Adapter, strin
 	if addr.Is6() || (!addr.IsValid() && candidates[0].SourceIP == "") {
 		references = latencyReferencesIPv6
 	}
+	return p.pickLocked(candidates, host, references, p.now())
+}
+
+func (p *latencyTable) pickLocked(candidates []Adapter, host string, references [2]string, now time.Time) (Adapter, string) {
 	sources := []string{host, references[0], references[1]}
 	for _, source := range sources {
 		if source == "" {
@@ -222,10 +305,13 @@ func (p *latencyTable) pick(candidates []Adapter, target string) (Adapter, strin
 func (p *latencyTable) failedAgainst(current, alternative Adapter, host string) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	return p.recoveryEvidenceLocked(current, alternative, host, p.now()) != ""
+}
+
+func (p *latencyTable) recoveryEvidenceLocked(current, alternative Adapter, host string, now time.Time) string {
 	if host == "" {
-		return false
+		return ""
 	}
-	now := p.now()
 	failed := func(source string) bool {
 		a := p.values[latencyKey{performanceKey(current), source}]
 		b := p.values[latencyKey{performanceKey(alternative), source}]
@@ -235,7 +321,13 @@ func (p *latencyTable) failedAgainst(current, alternative Adapter, host string) 
 	if strings.Contains(host, ":") {
 		references = latencyReferencesIPv6
 	}
-	return failed(host) || (failed(references[0]) && failed(references[1]))
+	if failed(host) {
+		return "target-icmp"
+	}
+	if failed(references[0]) && failed(references[1]) {
+		return "reference-estimate"
+	}
+	return ""
 }
 
 func (s *scheduler) selectForTarget(excluded map[string]struct{}, target string) (Adapter, bool) {
@@ -308,6 +400,11 @@ func (p *latencyTable) round(ctx context.Context, s *scheduler) {
 	adapters := pool.adapters
 	p.mu.Lock()
 	targets := append([]string(nil), latencyReferences[:]...)
+	for i, slot := range p.pending {
+		if slot.addr.IsValid() && now.Sub(slot.seen) > gameRepeatWindow {
+			p.pending[i] = pendingGameTarget{}
+		}
+	}
 	keep := map[string]bool{latencyReferences[0]: true, latencyReferences[1]: true}
 	targets = append(targets, latencyReferencesIPv6[:]...)
 	keep[latencyReferencesIPv6[0]], keep[latencyReferencesIPv6[1]] = true, true
@@ -395,7 +492,7 @@ func (p *latencyTable) snapshot(adapters []Adapter) ([]LatencyTelemetry, map[str
 				continue
 			}
 			source := "target-icmp"
-			if k.target == latencyReferences[0] || k.target == latencyReferences[1] || k.target == latencyReferencesIPv6[0] || k.target == latencyReferencesIPv6[1] {
+			if latencyReference(k.target) {
 				source = "reference-estimate"
 			}
 			items = append(items, LatencyTelemetry{a.Name, k.target, source, v})

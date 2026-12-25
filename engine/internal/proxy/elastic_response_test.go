@@ -9,7 +9,8 @@ import (
 
 func TestElasticResponseEvidence(t *testing.T) {
 	for _, tc := range []string{"silent", "reverse", "no-startup", "jitter", "unrelated", "idle", "one-request", "pending",
-		"upload", "slow-first-byte", "both", "blocked", "peer-blocked", "trickle", "recover", "sleep", "metered", "rebind"} {
+		"upload", "slow-first-byte", "both", "blocked", "peer-blocked", "trickle", "recover", "sleep", "metered", "rebind",
+		"heartbeat", "heartbeat-closed", "heartbeat-reverse", "heartbeat-recovery", "mixed", "unknown", "mismatch", "threshold", "same-byte"} {
 		t.Run(tc, func(t *testing.T) {
 			_, pool, clock := adaptiveFixture()
 			local := LocalPolicy{DisableStartup: tc == "no-startup"}
@@ -24,7 +25,7 @@ func TestElasticResponseEvidence(t *testing.T) {
 			p.now = func() time.Time { return *clock }
 			s.health.now = p.now
 			silent := 0
-			if tc == "reverse" {
+			if tc == "reverse" || tc == "heartbeat-reverse" {
 				silent = 1
 			}
 			const target = "files.example:443"
@@ -46,8 +47,46 @@ func TestElasticResponseEvidence(t *testing.T) {
 				l.attach()
 				base[i] = append(base[i], l)
 			}
+			background := func(dst string) *performanceLease {
+				t.Helper()
+				for range 2 {
+					i, l := reserve(dst)
+					l.attach()
+					if i == silent {
+						return l
+					}
+				}
+				t.Fatal("missing background connection")
+				return nil
+			}
+			var noise, other *performanceLease
+			switch tc {
+			case "heartbeat", "heartbeat-closed", "heartbeat-reverse", "heartbeat-recovery", "mixed", "unknown", "mismatch", "threshold", "same-byte":
+				noise = background("files.example:80")
+				if tc == "unknown" {
+					noise.destination = 0
+				}
+				if tc == "mixed" {
+					other = background("other.example:443")
+				}
+			}
 			step := time.Second
 			sample := func(deliver bool) {
+				if !deliver && noise != nil && !noise.finished {
+					noise.recordDownload(1024)
+					switch tc {
+					case "heartbeat-closed":
+						noise.finish()
+					case "mixed":
+						other.recordDownload(1)
+					case "mismatch":
+						noise.link.bytes.Add(1)
+					case "threshold":
+						noise.recordDownload(7 << 10)
+					case "same-byte":
+						base[silent][0].recordDownload(1)
+					}
+				}
 				for i, group := range base {
 					for _, l := range group {
 						if i == silent {
@@ -118,7 +157,8 @@ func TestElasticResponseEvidence(t *testing.T) {
 				sample(false)
 				step = time.Second
 			}
-			guard := tc == "silent" || tc == "reverse" || tc == "no-startup" || tc == "recover" || tc == "jitter"
+			guard := tc == "silent" || tc == "reverse" || tc == "no-startup" || tc == "recover" || tc == "jitter" ||
+				tc == "heartbeat" || tc == "heartbeat-closed" || tc == "heartbeat-reverse" || tc == "heartbeat-recovery"
 			snap := s.performanceSnapshot()
 			if snap.Links[silent].Activity.NoReply != guard || snap.Links[1-silent].Activity.NoReply {
 				t.Fatalf("wrong response guard: %+v", snap.Links[silent].Activity)
@@ -141,6 +181,14 @@ func TestElasticResponseEvidence(t *testing.T) {
 				sample(true)
 				if s.performanceSnapshot().Links[silent].Activity.NoReply {
 					t.Fatal("recovered link still restricted")
+				}
+				return
+			}
+			if tc == "heartbeat-recovery" {
+				base[silent][0].recordDownload(1)
+				sample(false)
+				if s.performanceSnapshot().Links[silent].Activity.NoReply {
+					t.Fatal("one byte on the actual target must cancel the guard")
 				}
 				return
 			}
