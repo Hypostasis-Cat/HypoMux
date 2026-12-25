@@ -39,6 +39,21 @@ evidence is stale, constrained or blocked. During `elastic-warmup`, `elastic-res
 load dependent. Per-link `active_downloads` includes pending dials. The
 `elastic-alternative` counter records differences from the adaptive candidate.
 
+TCP link telemetry may also include `activity`. Its `downloading` count covers
+open streams that delivered at least 8 KiB in the last sample, including
+streams outside the full scheduling pool. `pending` counts outstanding dials.
+Both counts drop on close. `standby` gives the reason a link is outside the
+ordinary new-connection pool (`busy`, `backup`, `quota`, or `unavailable`).
+Target-specific retries can use a standby route within its quota. No target
+share is shown for standby links or when fewer than two links are eligible.
+
+On two unrestricted elastic links, `activity.no_reply` indicates a temporary
+reduction in new connections to a specific service while the other link is
+still delivering to it. The `elastic-no-reply` counter records redirected
+reservations. No target identifiers are published. Two independent wins by
+a delayed TCP handshake to the same native IP and port may shorten the next
+delay. A cancelled race does not count as a timeout.
+
 ## Optional local policies
 
 Check `engine.hello.local_policy` before using the following extensions.
@@ -66,6 +81,9 @@ adapter IDs to current Core names before sending `engine.start.local_policy`.
   and initial `day_bytes` and `month_bytes`. A zero limit is unlimited.
   Roles govern the aggregation pool. Limits also apply to explicit NIC channels.
   New connections are gated while existing transfers can finish.
+  Ordinary admission of a `busy` link requires sustained load with interleaved
+  download progress on multiple streams. Sequential transfers in the same
+  sample and overlapping idle connections do not establish parallel demand.
 - `sticky` lists exact proxy hostnames that prefer the last successful eligible
   binding for 15 minutes. IP literals cannot establish hostname affinity.
 - `limits` maps provisioned TUN TCP application classes to `download_kib` and

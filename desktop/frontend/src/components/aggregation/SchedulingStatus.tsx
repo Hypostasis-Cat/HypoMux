@@ -13,23 +13,41 @@ const reasons: Record<string, [string, string]> = {
   "balanced": ["线路分配已平衡", "Link shares are balanced"],
 };
 
+const standbyReasons: Record<string, [string, string]> = {
+  busy: ["按需待命，等待主线持续并发下载", "On standby until parallel downloads keep primary links busy"],
+  backup: ["故障备用", "On standby for failover"],
+  quota: ["用量已达上限", "Usage limit reached"],
+  unavailable: ["暂不分配新连接", "Temporarily unavailable for new connections"],
+};
+
 export function SchedulingStatus({ snapshot, adapters }: {snapshot: EngineSnapshot; adapters: AdapterView[]}) {
   const en = useI18n().locale === "en";
   const state = snapshot.scheduling_state;
   const links = (snapshot.adapters ?? []).filter(l => l.scheduling);
   if (!state || !reasons[state] || !links.length || snapshot.stale) return null;
+  const available = links.filter(l => !l.quota && !l.scheduling?.activity?.standby).length;
+  const summary = available === 0
+    ? (en ? "No link can take new connections." : "暂无可接收新连接的线路。")
+    : available === 1 && links.length > 1
+      ? (en ? "One link is taking regular new connections." : "当前仅一条线路接收常规新连接。")
+      : reasons[state][en ? 1 : 0];
   return <Panel className="scheduling-status">
     <h2>{en ? "TCP scheduling" : "TCP 调度"}</h2>
-    <p>{reasons[state][en ? 1 : 0]}</p>
+    <p>{summary}</p>
     {links.map(link => {
       const s = link.scheduling!;
       const age = s.sample_age_ms;
+      const activity = s.activity;
+      const standby = link.quota ? "quota" : activity?.standby;
       return <div key={link.id} className="schedule-row">
         <strong>{adapters.find(a => a.id === link.id)?.name ?? link.id}</strong>
         <span>{(link.download_bps / 1048576).toFixed(2)} MiB/s</span>
-        <span>{s.active_downloads} {en ? "active / pending" : "条下载或待连接"}</span>
-        {link.quota && <span>{en ? "Usage limit reached" : "用量已达上限"}</span>}
-        {!link.quota && s.allocation_share != null && <span>{en ? "Target" : "目标份额"} {Math.round(100 * s.allocation_share)}%</span>}
+        {activity
+          ? <span>{en ? `${activity.downloading} downloading · ${activity.pending} connecting` : `${activity.downloading} 条下载中 · ${activity.pending} 条连接中`}</span>
+          : <span>{s.active_downloads} {en ? "active / pending" : "条下载或待连接"}</span>}
+        {standby && <span>{(standbyReasons[standby] ?? standbyReasons.unavailable)[en ? 1 : 0]}</span>}
+        {!standby && activity?.no_reply && <span>{en ? "Fewer connections to unresponsive destinations" : "暂时减少发往无响应目标的新连接"}</span>}
+        {!standby && available > 1 && s.allocation_share != null && <span>{en ? "Target" : "目标份额"} {Math.round(100 * s.allocation_share)}%</span>}
         <span>{age < 0 ? (en ? "No sample" : "暂无样本") : en ? `Sample ${Math.floor(age / 1000)}s ago` : `样本距今 ${Math.floor(age / 1000)} 秒`}</span>
       </div>;
     })}

@@ -57,12 +57,14 @@ func (h *targetHistory) prune(now time.Time) {
 }
 
 func (s *scheduler) expireTargets() {
-	if !s.targets.active.Load() {
+	if !s.targets.active.Load() && !s.handshakes.active.Load() {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.targets.prune(s.health.now())
+	now := s.health.now()
+	s.targets.prune(now)
+	s.handshakes.prune(now)
 }
 
 // Learn only from a real timeout with a successful peer in the same request.
@@ -70,7 +72,7 @@ func (s *scheduler) expireTargets() {
 // link must never extend the retry deadline.
 func (s *scheduler) targetResult(target string, winner, timedOut Adapter, started time.Time) {
 	h := &s.targets
-	if timedOut.Name == "" && !h.active.Load() {
+	if timedOut.Name == "" && !h.active.Load() && !s.handshakes.active.Load() {
 		return
 	}
 	key := literalEndpoint(target)
@@ -83,6 +85,7 @@ func (s *scheduler) targetResult(target string, winner, timedOut Adapter, starte
 		return
 	}
 	now := s.health.now()
+	s.handshakes.resetOnResult(key, winner, started, now)
 	h.prune(now)
 	entry, found := h.entries[key]
 	if started.Before(entry.recoveredAt) {

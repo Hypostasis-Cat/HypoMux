@@ -13,6 +13,7 @@ type scheduler struct {
 	sticky         map[string]stickyEntry
 	retryMiss      *literalMiss
 	targets        targetHistory
+	handshakes     handshakeHistory
 	mu             sync.Mutex
 	adapters       []Adapter
 	scratch        []Adapter // Candidate storage, only valid while mu is held.
@@ -91,7 +92,7 @@ func (s *scheduler) SelectForDomain(
 
 func (s *scheduler) candidatesLocked(excluded map[string]struct{}, domain string) []Adapter {
 	if len(s.links) > 0 {
-		return s.policyCandidates(excluded, domain)
+		return s.policyCandidates(excluded, domain, nil)
 	}
 	return s.health.candidates(s.scratch, s.adapters, excluded, domain)
 }
@@ -169,7 +170,7 @@ func (s *scheduler) tcpAttempt(req *tcpArrival, excluded map[string]struct{}, do
 			}
 		}
 	}
-	if req != nil && req.endpoint != "" && s.strategy == StrategyElastic && s.performance != nil && !s.performance.disableStartup && !s.explicit && len(excluded) == 0 && len(pool) == 2 && len(s.adapters) == 2 {
+	if req != nil && s.strategy == StrategyElastic && s.performance != nil && !s.explicit && len(excluded) == 0 && len(pool) == 2 && len(s.adapters) == 2 {
 		return s.burstTCP(req, pool)
 	}
 	return s.acquireLocked(s.performance, pool, target...)

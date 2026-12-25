@@ -16,9 +16,17 @@ type NICRates struct {
 }
 
 type LinkScheduling struct {
-	ActiveDownloads int     `json:"active_downloads"`
-	AllocationShare float64 `json:"allocation_share,omitempty"`
-	SampleAgeMS     int64   `json:"sample_age_ms"`
+	Activity        *TCPLinkActivity `json:"activity,omitempty"`
+	ActiveDownloads int              `json:"active_downloads"`
+	AllocationShare float64          `json:"allocation_share,omitempty"`
+	SampleAgeMS     int64            `json:"sample_age_ms"`
+}
+
+type TCPLinkActivity struct {
+	Downloading int    `json:"downloading"`
+	Pending     int    `json:"pending"`
+	Standby     string `json:"standby,omitempty"`
+	NoReply     bool   `json:"no_reply,omitempty"`
 }
 
 type AdapterRuntime struct {

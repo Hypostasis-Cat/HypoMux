@@ -19,7 +19,12 @@ export interface TransferStatus {
 
 export interface AdapterRuntime {
   quota?: string;
-  scheduling?: { active_downloads: number; allocation_share?: number; sample_age_ms: number };
+  scheduling?: {
+    active_downloads: number;
+    allocation_share?: number;
+    sample_age_ms: number;
+    activity?: { downloading: number; pending: number; standby?: string; no_reply?: boolean };
+  };
   id: string;
   download_bps: number;
   upload_bps: number;

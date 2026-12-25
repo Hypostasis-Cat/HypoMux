@@ -77,7 +77,7 @@ func (s *scheduler) burstTCP(req *tcpArrival, pool []Adapter) (Adapter, *perform
 		a.reset(pool, now)
 	}
 	chosen := -1
-	if !now.Before(a.cooldownUntil) && !a.elastic.resuming {
+	if req.endpoint != "" && !p.disableStartup && !now.Before(a.cooldownUntil) && !a.elastic.resuming {
 		chosen = a.startChoice(req, s.links, pool, now)
 		if req.wait > 0 {
 			return Adapter{}, nil, false
@@ -87,7 +87,11 @@ func (s *scheduler) burstTCP(req *tcpArrival, pool []Adapter) (Adapter, *perform
 	if !ok {
 		return Adapter{}, nil, false
 	}
-	adapter, lease := p.acquireModeLocked(pool, true, true, fallback, chosen, pool)
+	var destination uint64
+	if req.target != "" && s.unrestricted(pool[0]) && s.unrestricted(pool[1]) {
+		destination = responseKey(req.target)
+	}
+	adapter, lease := p.acquireModeLocked(pool, true, true, fallback, chosen, destination, pool)
 	b := a.burst
 	if b == nil || b.done || b.endpoint != req.endpoint {
 		return adapter, lease, true

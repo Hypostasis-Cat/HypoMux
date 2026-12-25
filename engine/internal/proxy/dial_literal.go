@@ -74,11 +74,11 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 	}
 
 	if s.strategy == StrategyElastic && s.unrestricted(first) && s.unrestricted(peer) {
-		// Leave ordinary handshakes alone. Repeated comparative failures
-		// warrant an earlier second attempt, never a replay of user bytes.
-		delay := 4 * connectionAttemptDelay
+		// A late peer winning repeatedly can shorten the wait without
+		// turning cancellations into failures or changing the first choice.
+		delay := s.handshakes.delay(target, first, peer, now)
 		if weakened {
-			delay = connectionAttemptDelay
+			delay = min(delay, connectionAttemptDelay)
 		}
 		return literalRetry{at: time.Now().Add(min(delay, remaining/2)), other: performanceKey(peer), overlap: true, target: target}
 	}
@@ -145,6 +145,7 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 		return r
 	}
 	var peer literalAttempt
+	var peerElapsed time.Duration
 	done := make(chan struct{})
 	timer := time.AfterFunc(time.Until(plan.at), func() {
 		defer close(done)
@@ -155,7 +156,9 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 		if !ok {
 			return
 		}
+		begin := time.Now()
 		peer = literalAttempt{a, l, dial(a, errPeerConnected)}
+		peerElapsed = time.Since(begin)
 	})
 	main := dial(first, nil)
 	if !timer.Stop() {
@@ -183,6 +186,8 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 			s.scheduler.targetResult(plan.target, first, peer.adapter, started)
 		} else if otherErr == nil && isConnectTimeout(err) {
 			s.scheduler.targetResult(plan.target, peer.adapter, first, started)
+		} else if otherErr == nil && errors.Is(err, context.Canceled) && context.Cause(run) == errPeerConnected {
+			s.scheduler.recordPeerWin(plan.target, first, peer.adapter, started, peerElapsed)
 		}
 	}
 	if err == nil {

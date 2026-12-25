@@ -61,6 +61,7 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 		s.targets.forget(key)
 	}
 	s.targets.resetAt = s.health.now()
+	s.handshakes.clear()
 	s.retryMiss = nil
 	for _, table := range []*performanceTable{s.performance, s.udpPerformance} {
 		if table == nil {

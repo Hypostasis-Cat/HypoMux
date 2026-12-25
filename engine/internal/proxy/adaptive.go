@@ -45,6 +45,8 @@ func performanceKey(a Adapter) bindingKey {
 // Removing/rebinding a NIC retires the state; old transfers cannot debit a new one.
 type linkPerformance struct {
 	downloadDemand
+	pending           int
+	downloading       int
 	uploaders         int
 	finishedTransfers int
 	windowTransfers   int
@@ -76,6 +78,8 @@ type performanceTable struct {
 type performanceLease struct {
 	table         *performanceTable
 	link          *linkPerformance
+	progress      *demandProgress
+	destination   uint64
 	upload        *atomic.Uint64
 	lastUpload    uint64
 	uploadSamples int
@@ -85,6 +89,7 @@ type performanceLease struct {
 	activeUntil   time.Time
 	slot          *tcpOccupancy // Points into one allocation generation, never a replacement pool.
 	attached      bool
+	downloading   bool
 	finished      bool
 	counted       bool
 	occupied      bool
@@ -131,9 +136,9 @@ func (p *performanceTable) acquire(candidates []Adapter, adaptive bool, fallback
 func (p *performanceTable) acquireMode(candidates []Adapter, adaptive, elastic bool, fallback Adapter, pools ...[]Adapter) (Adapter, *performanceLease) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	return p.acquireModeLocked(candidates, adaptive, elastic, fallback, -1, pools...)
+	return p.acquireModeLocked(candidates, adaptive, elastic, fallback, -1, 0, pools...)
 }
-func (p *performanceTable) acquireModeLocked(candidates []Adapter, adaptive, elastic bool, fallback Adapter, startup int, pools ...[]Adapter) (Adapter, *performanceLease) {
+func (p *performanceTable) acquireModeLocked(candidates []Adapter, adaptive, elastic bool, fallback Adapter, startup int, destination uint64, pools ...[]Adapter) (Adapter, *performanceLease) {
 	chosen, reason := fallback, "legacy-or-single"
 	var slot *tcpOccupancy
 	if adaptive && len(candidates) > 1 {
@@ -170,6 +175,11 @@ func (p *performanceTable) acquireModeLocked(candidates []Adapter, adaptive, ela
 				if elastic && startup >= 0 {
 					chosen, reason = candidates[startup], "elastic-start"
 				}
+				if destination != 0 {
+					if i, ok := p.allocation.replyAlternative(destination, chosen, p.now()); ok {
+						chosen, reason = candidates[i], "elastic-no-reply"
+					}
+				}
 				slot = p.allocation.slotFor(chosen.Name)
 			}
 		} else {
@@ -178,10 +188,14 @@ func (p *performanceTable) acquireModeLocked(candidates []Adapter, adaptive, ela
 	}
 	l := p.link(chosen)
 	p.reasons[reason]++
-	lease := &performanceLease{table: p, link: l, started: p.now(), counted: true, slot: slot}
+	lease := &performanceLease{table: p, link: l, started: p.now(), counted: true, slot: slot, destination: destination}
+	if p.demandRates != nil {
+		lease.progress = &demandProgress{}
+	}
 	lease.setOccupied(true)
 	l.leases[lease] = struct{}{}
 	l.load++
+	l.pending++
 	return chosen, lease
 }
 
@@ -214,6 +228,9 @@ func (l *performanceLease) attachReplacing(previous *performanceLease) {
 			l.slot, l.occupied = previous.slot, previous.occupied
 			previous.slot, previous.occupied = nil, false
 		}
+		if !l.attached {
+			l.link.pending--
+		}
 		l.attached = true
 		l.started = l.table.now()
 	}
@@ -228,21 +245,29 @@ func (l *performanceLease) finish() {
 		return
 	}
 	l.finished = true
+	if !l.attached {
+		l.link.pending--
+	}
+	if l.downloading {
+		l.link.downloading--
+	}
 	if l.uploadSamples == activeUploadSamples {
 		l.link.uploaders--
 	}
 	l.upload = nil
 	l.setOccupied(false)
-	if delta := l.bytes.Load() - l.lastBytes; delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
+	b, interleaved := l.takeDownload()
+	if delta := b - l.lastBytes; delta >= 64*1024 && l.table.now().Sub(l.started) >= 200*time.Millisecond {
 		l.link.finishedTransfers++
 		if l.attached && l.table.demandRates != nil {
-			l.link.completed.add(delta)
+			l.link.completed.add(delta, interleaved)
 		}
 		if l.slot != nil && l.attached {
 			// A short chunk can finish entirely between two ticks. It shows
 			// demand in this window but must not hold a slot after close.
 			l.slot.completed++
 			l.slot.bytes += delta
+			l.table.allocation.countResponse(l, true)
 		}
 	}
 	if l.counted {
@@ -271,17 +296,30 @@ func (p *performanceTable) sample() {
 		demand := link.completed
 		link.completed = demandWindow{}
 		link.load = 0
+		link.downloading = 0
 		link.uploaders = 0
 		for l := range link.leases {
 			if l.upload != nil {
 				l.sampleUpload(dt)
 			}
-			b := l.bytes.Load()
+			b, interleaved := l.takeDownload()
 			delta := b - l.lastBytes
+			l.downloading = l.attached && delta >= 8*1024
+			if l.downloading {
+				link.downloading++
+			}
 			if l.slot != nil {
+				if l.destination != 0 && l.attached {
+					switch {
+					case delta >= 64<<10:
+						p.allocation.countResponse(l, true)
+					case b == 0 && l.awaitingReply(now, dt):
+						p.allocation.countResponse(l, false)
+					}
+				}
 				// Count progress on a crowded slow NIC separately from the
 				// stricter 64 KiB per-stream rate learning threshold below.
-				l.setOccupied(l.attached && delta >= 8*1024)
+				l.setOccupied(l.downloading)
 				if l.occupied {
 					l.slot.bytes += delta
 				}
@@ -290,7 +328,7 @@ func (p *performanceTable) sample() {
 				if delta >= 64*1024 {
 					link.windowTransfers++
 					if l.attached && p.demandRates != nil {
-						demand.add(delta)
+						demand.add(delta, interleaved)
 					}
 				}
 				l.activeUntil = now.Add(3 * time.Second)
@@ -358,13 +396,21 @@ type SchedulingTelemetry struct {
 	Links                []SchedulingLinkTelemetry `json:"links"`
 }
 type SchedulingLinkTelemetry struct {
-	AllocationShare float64 `json:"allocation_share,omitempty"`
-	Name            string  `json:"name"`
-	DownloadBPS     float64 `json:"download_bps"`
-	Load            int     `json:"load"`
-	ActiveDownloads int     `json:"active_downloads"`
-	Samples         int     `json:"samples"`
-	SampleAgeMS     int64   `json:"sample_age_ms"`
+	Activity        *TCPLinkActivity `json:"activity,omitempty"`
+	AllocationShare float64          `json:"allocation_share,omitempty"`
+	Name            string           `json:"name"`
+	DownloadBPS     float64          `json:"download_bps"`
+	Load            int              `json:"load"`
+	ActiveDownloads int              `json:"active_downloads"`
+	Samples         int              `json:"samples"`
+	SampleAgeMS     int64            `json:"sample_age_ms"`
+}
+
+type TCPLinkActivity struct {
+	Downloading int    `json:"downloading"`
+	Pending     int    `json:"pending"`
+	Standby     string `json:"standby,omitempty"`
+	NoReply     bool   `json:"no_reply,omitempty"`
 }
 
 func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
@@ -387,22 +433,43 @@ func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
 		return result
 	}
 	if s.udpPerformance != nil {
-		result.UDPState, result.UDPDecisions, result.UDPLinks, _ = s.udpPerformance.snapshot(s.adapters, strategy)
+		result.UDPState, result.UDPDecisions, result.UDPLinks, _ = s.udpPerformance.snapshot(s.adapters, strategy, s.adapters)
 		if adaptiveStrategy(strategy) && result.UDPState == "adapting" {
 			result.UDPStrategy = StrategyAdaptive
 		}
 	}
 	if s.performance != nil {
 		var replenishing bool
-		result.State, result.Decisions, result.Links, replenishing = s.performance.snapshot(s.adapters, strategy)
-		if adaptiveStrategy(strategy) && (result.State == "adapting" || replenishing) {
+		// Apply the same ordinary admission rules as a new request, without
+		// rotating or reserving a slot. Destination-specific retries may differ.
+		standby := make(map[string]string)
+		var pool []Adapter
+		if len(s.links) == 0 {
+			pool = s.candidatesLocked(nil, "")
+		} else {
+			pool = s.policyCandidates(nil, "", standby)
+		}
+		result.State, result.Decisions, result.Links, replenishing = s.performance.snapshot(s.adapters, strategy, pool)
+		for i, j := 0, 0; i < len(result.Links); i++ {
+			l := &result.Links[i]
+			if j < len(pool) && pool[j].Name == l.Name {
+				j++
+				continue
+			}
+			l.AllocationShare = 0
+			l.Activity.Standby = standby[l.Name]
+			if l.Activity.Standby == "" {
+				l.Activity.Standby = "unavailable"
+			}
+		}
+		if len(pool) > 1 && adaptiveStrategy(strategy) && (result.State == "adapting" || replenishing) {
 			result.EffectiveTCPStrategy = strategy
 		}
 	}
 	return result
 }
 
-func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string, map[string]uint64, []SchedulingLinkTelemetry, bool) {
+func (p *performanceTable) snapshot(adapters []Adapter, strategy string, pool []Adapter) (string, map[string]uint64, []SchedulingLinkTelemetry, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	state := "legacy"
@@ -418,20 +485,41 @@ func (p *performanceTable) snapshot(adapters []Adapter, strategy string) (string
 	}
 	links := make([]SchedulingLinkTelemetry, 0, len(adapters))
 	now := p.now()
-	for _, adapter := range adapters {
+	showShares := p.udp || len(pool) > 1 && (len(p.allocation.keys) == 0 || p.allocation.matches(pool))
+	var guarded [2]bool
+	if strategy == StrategyElastic && p.allocation.elastic.usable(now) && !now.Before(p.allocation.cooldownUntil) {
+		for _, r := range p.allocation.responses {
+			if now.Before(r.until) {
+				guarded[r.silent] = true
+			}
+		}
+	}
+	for index, adapter := range adapters {
 		key := performanceKey(adapter)
 		l := p.links[key]
 		item := SchedulingLinkTelemetry{Name: adapter.Name, SampleAgeMS: -1}
 		if adaptiveStrategy(strategy) {
-			if len(p.allocation.keys) == 0 {
-				item.AllocationShare = 1 / float64(len(adapters))
+			if showShares && len(p.allocation.keys) == 0 {
+				item.AllocationShare = 1 / float64(len(pool))
 			}
 			for i, active := range p.allocation.keys {
 				if active == key {
-					item.AllocationShare = p.allocation.shares[i]
+					if showShares {
+						item.AllocationShare = p.allocation.shares[i]
+					}
 					item.ActiveDownloads = p.allocation.slots[i].open
 					break
 				}
+			}
+		}
+		if !p.udp {
+			item.Activity = &TCPLinkActivity{}
+			if l != nil {
+				item.Activity.Downloading, item.Activity.Pending = l.downloading, l.pending
+				item.ActiveDownloads = max(item.ActiveDownloads, l.downloading+l.pending)
+			}
+			if len(adapters) == 2 && len(pool) == 2 {
+				item.Activity.NoReply = guarded[index]
 			}
 		}
 		if l != nil {
@@ -486,8 +574,7 @@ func (w performanceWriter) Write(b []byte) (int, error) {
 	n, err := w.writer.Write(b)
 	w.lease.link.blocked.Add(int64(time.Since(start)))
 	if n > 0 {
-		w.lease.bytes.Add(uint64(n))
-		w.lease.link.bytes.Add(uint64(n))
+		w.lease.recordDownload(uint64(n))
 	}
 	return n, err
 }

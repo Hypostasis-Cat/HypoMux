@@ -102,6 +102,7 @@ func (a *adaptiveAllocation) observeElastic(links map[bindingKey]*linkPerformanc
 	}
 	e.warm = true
 	e.ready = true
+	a.observeResponses(links, now, elapsed)
 	a.observeReversal(links, now, elapsed)
 	e.updated = now
 	active := 0

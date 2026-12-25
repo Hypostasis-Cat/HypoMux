@@ -136,13 +136,18 @@ func (s *Server) initLocalPolicy() {
 // Apply budget exclusions before health tiers. Soft roles apply only to the
 // shared pool, never to explicitly routed traffic. A busy-only link also
 // serves as backup if the primary is excluded or unavailable.
-func (s *scheduler) policyCandidates(excluded map[string]struct{}, domain string) []Adapter {
-	s.policyPoolSize = 0
+func (s *scheduler) policyCandidates(excluded map[string]struct{}, domain string, standby map[string]string) []Adapter {
+	if standby == nil {
+		s.policyPoolSize = 0
+	}
 	now := time.Now()
 	pool := s.adapters
 	var allowed []Adapter
 	for i, a := range pool {
 		if l := s.links[a.Name]; l != nil && !l.allowed(now) {
+			if standby != nil {
+				standby[a.Name] = "quota"
+			}
 			if allowed == nil {
 				allowed = make([]Adapter, 0, len(pool))
 				allowed = append(allowed, pool[:i]...)
@@ -184,6 +189,9 @@ func (s *scheduler) policyCandidates(excluded map[string]struct{}, domain string
 	filtered := candidates[:0]
 	for _, a := range candidates {
 		if l := s.links[a.Name]; l != nil && (l.rule.Role == "backup" || l.rule.Role == "busy" && primary && !busy) {
+			if standby != nil {
+				standby[a.Name] = l.rule.Role
+			}
 			continue
 		}
 		filtered = append(filtered, a)
@@ -191,7 +199,7 @@ func (s *scheduler) policyCandidates(excluded map[string]struct{}, domain string
 	// A permanently standby link must not turn every ordinary flow
 	// into a constrained dial and disable adaptive learning. Exclusions
 	// for health, address families or retries never redefine the pool.
-	if len(candidates) == len(pool) {
+	if standby == nil && len(candidates) == len(pool) {
 		s.policyPoolSize = len(filtered)
 	}
 	return filtered

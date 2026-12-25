@@ -1,6 +1,7 @@
 package proxy
 
 import (
+	"sync"
 	"testing"
 	"time"
 )
@@ -53,23 +54,26 @@ func TestOnDemandThresholds(t *testing.T) {
 						rate = 0
 					}
 				}
-				for i := range n {
-					if active[i] == nil {
-						_, l := p.acquire(pool[:1], false, pool[0])
-						if tc.name != "pending" {
-							l.attach()
+				for part := range 2 {
+					for i := range n {
+						if active[i] == nil {
+							_, l := p.acquire(pool[:1], false, pool[0])
+							if tc.name != "pending" {
+								l.attach()
+							}
+							active[i] = l
 						}
-						active[i] = l
-					}
-					delta := rate / uint64(n)
-					if tc.name == "trickle" {
-						delta = 128 << 10
-						if i == 0 {
-							delta = rate - (128 << 10)
+						delta := rate / uint64(n)
+						if tc.name == "trickle" {
+							delta = 128 << 10
+							if i == 0 {
+								delta = rate - (128 << 10)
+							}
+						}
+						if delta > 0 {
+							active[i].recordDownload((delta + uint64(part)) / 2)
 						}
 					}
-					active[i].bytes.Add(delta)
-					active[i].link.bytes.Add(delta)
 				}
 				if tc.name == "blocked" {
 					active[0].link.blocked.Add(int64(600 * time.Millisecond))
@@ -102,12 +106,171 @@ func TestOnDemandThresholds(t *testing.T) {
 	}
 }
 
+func TestOnDemandRequiresInterleavedProgress(t *testing.T) {
+	for _, tc := range []string{"serial", "serial-open", "overlap", "parallel-open", "cross-sample", "tiny-interleave", "background"} {
+		t.Run(tc, func(t *testing.T) {
+			p, pool, now := adaptiveFixture()
+			p.demandRates = map[string]float64{"fast": 200 * 125000}
+			start := func() *performanceLease {
+				_, l := p.acquire(pool[:1], false, pool[0])
+				l.attach()
+				t.Cleanup(l.finish)
+				return l
+			}
+			var a, b *performanceLease
+			busy := tc == "overlap" || tc == "parallel-open" || tc == "cross-sample"
+			for tick := 1; tick <= 4; tick++ {
+				if a == nil {
+					a = start()
+				}
+				if b == nil && tc != "serial" {
+					b = start()
+				}
+				switch tc {
+				case "serial", "serial-open":
+					a.recordDownload(5 << 20)
+					a.recordDownload(5 << 20)
+					*now = now.Add(400 * time.Millisecond)
+					if tc == "serial" {
+						a.finish()
+						a = nil
+						b = start()
+					}
+					b.recordDownload(5 << 20)
+					b.recordDownload(5 << 20)
+					*now = now.Add(600 * time.Millisecond)
+					if tc == "serial" {
+						b.finish()
+						b = nil
+					}
+				case "tiny-interleave":
+					// Swapping two tiny packets at a chunk boundary is
+					// insufficient evidence for spending a second link.
+					a.recordDownload(10 << 20)
+					b.recordDownload(1024)
+					a.recordDownload(1024)
+					b.recordDownload(10 << 20)
+					*now = now.Add(time.Second)
+				default:
+					if tc == "background" {
+						start().recordDownload(20 << 20)
+					}
+					size := uint64(5 << 20)
+					if tc == "background" {
+						size = 128 << 10
+					}
+					for range 2 {
+						a.recordDownload(size)
+						b.recordDownload(size)
+					}
+					*now = now.Add(time.Second)
+					if tc == "overlap" || tc == "cross-sample" {
+						a.finish()
+						a = nil
+						if tc == "overlap" {
+							b.finish()
+							b = nil
+						}
+					}
+				}
+				p.sample()
+				if got := p.busy(pool[0]); got != (busy && tick >= 2) {
+					t.Fatalf("tick %d eligible=%v", tick, got)
+				}
+			}
+		})
+	}
+}
+
+func TestDemandSampleAndCloseConcurrentWithDelivery(t *testing.T) {
+	p, pool, now := adaptiveFixture()
+	p.demandRates = map[string]float64{}
+	var wg sync.WaitGroup
+	for range 8 {
+		_, l := p.acquire(pool[:1], false, pool[0])
+		l.attach()
+		wg.Go(func() {
+			for range 1024 {
+				l.recordDownload(32 << 10)
+			}
+			l.finish()
+		})
+	}
+	for range 20 {
+		// finish reads the test clock under this same lock.
+		p.mu.Lock()
+		*now = now.Add(time.Second)
+		p.mu.Unlock()
+		p.sample()
+	}
+	wg.Wait()
+	link := p.link(pool[0])
+	if link.bytes.Load() != 256<<20 || link.downloading != 0 || link.pending != 0 || len(link.leases) != 0 {
+		t.Fatal("incorrect delivery accounting")
+	}
+}
+
+func TestTCPActivityAndStandby(t *testing.T) {
+	_, pool, now := adaptiveFixture()
+	pool = append(pool, Adapter{Name: "spare", SourceIP: "127.0.0.3", Weight: 1})
+	srv, err := New(Config{Strategy: StrategyElastic, Adapters: pool, Local: LocalPolicy{Links: map[string]LinkRule{
+		"fast": {Role: "always", ReferenceMbps: 200}, "slow": {Role: "busy", Daily: 1}, "spare": {Role: "backup"},
+	}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, p := srv.scheduler, srv.performance
+	p.now = func() time.Time { return *now }
+	dial := func() *performanceLease {
+		_, l, ok := s.acquireTCP(nil, "")
+		if !ok {
+			t.Fatal("no route")
+		}
+		t.Cleanup(l.finish)
+		return l
+	}
+	a, b, pending := dial(), dial(), dial()
+	a.attach()
+	b.attach()
+	for tick := 1; tick <= 2; tick++ {
+		for range 2 {
+			a.recordDownload(5 << 20)
+			b.recordDownload(5 << 20)
+		}
+		*now = now.Add(time.Second)
+		p.sample()
+		links := s.performanceSnapshot().Links
+		main := links[0]
+		if main.Activity.Pending != 1 || main.Activity.Downloading != 2 || main.ActiveDownloads != 3 || links[2].Activity.Standby != "backup" {
+			t.Fatalf("counts=%+v, backup=%+v", main.Activity, links[2].Activity)
+		}
+		if tick == 1 && (links[1].Activity.Standby != "busy" || links[1].AllocationShare != 0 || main.AllocationShare != 0) {
+			t.Fatal("standby had a target")
+		}
+		if tick == 2 && (links[1].Activity.Standby != "" || links[1].AllocationShare != .5) {
+			t.Fatal("missing on-demand admission")
+		}
+	}
+	pending.finish()
+	a.finish()
+	srv.registry.adapters["slow"].bytesDown.Store(1 << 20)
+	links := s.performanceSnapshot().Links
+	if links[0].Activity.Pending != 0 || links[0].Activity.Downloading != 1 || links[1].Activity.Standby != "quota" {
+		t.Fatal("stale count or missing quota")
+	}
+	s.MarkFailure("fast")
+	links = s.performanceSnapshot().Links
+	if links[0].Activity.Standby != "unavailable" || links[2].Activity.Standby != "" {
+		t.Fatal("backup did not take over")
+	}
+}
+
 func TestOnDemandRecentCapacityAndHysteresis(t *testing.T) {
 	var d downloadDemand
 	now := time.Now()
 	tick := func(rate uint64, blocked bool) bool {
 		now = now.Add(time.Second)
-		d.observe(now, time.Second, demandWindow{2, rate, rate / 2}, blocked, 0)
+		d.observe(now, time.Second, demandWindow{flows: 2, bytes: rate, largest: rate / 2, total: rate}, blocked, 0)
 		return now.Before(d.busyUntil)
 	}
 	for range 3 {

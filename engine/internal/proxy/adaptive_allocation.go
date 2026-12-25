@@ -9,6 +9,7 @@ import (
 // TCP downloads this is a target for active transfers, otherwise new arrivals.
 // All state is protected by performanceTable.mu.
 type adaptiveAllocation struct {
+	responses     map[uint64]*responseHistory
 	burst         *tcpBurst
 	elastic       elasticAllocation
 	keys          []bindingKey
