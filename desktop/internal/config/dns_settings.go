@@ -94,6 +94,9 @@ func normalizeDNSSettings(settings Profile) (Profile, error) {
 	if settings.DNSPolicy == "dot" && len(dotServers) == 0 {
 		return settings, fmt.Errorf("DoT 策略需要至少一个 tls:// 地址")
 	}
+	if err := normalizeAdapterDNSSettings(&settings); err != nil {
+		return settings, err
+	}
 	return settings, nil
 }
 

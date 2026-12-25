@@ -1,4 +1,11 @@
 export const MAX_DNS_SERVERS = 16;
+export const MAX_ADAPTER_DNS_ENTRIES = 64;
+
+export function validAdapterDNSTag(value: string): boolean {
+  value = value.trim().replace(/\.$/, "").toLowerCase();
+  if (!value || value.length > 253) return false;
+  return value.split(".").every(label => label.length > 0 && label.length <= 63 && /^[a-z\d](?:[a-z\d-]*[a-z\d])?$/.test(label));
+}
 
 export function validDNSAddress(value: string): boolean {
   value = value.trim();

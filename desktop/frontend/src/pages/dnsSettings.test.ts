@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { validDNSAddress, validDoHAddress, validDoTAddress } from "./dnsSettings";
+import { validAdapterDNSTag, validDNSAddress, validDoHAddress, validDoTAddress } from "./dnsSettings";
 
 describe("DNS address validation", () => {
   it.each(["223.5.5.5", "2001:4860:4860::8888", "::1", "::ffff:1.1.1.1"])("accepts %s", address => expect(validDNSAddress(address)).toBe(true));
@@ -14,4 +14,9 @@ describe("custom DoT validation", () => {
 describe("custom DoH validation", () => {
   it.each(["https://dns.example.com/dns-query", "https://dns.example.com:8443/custom/path?key=hello", "https://[2001:4860:4860::8888]/dns-query"])("accepts %s", address => expect(validDoHAddress(address)).toBe(true));
   it.each(["", "http://dns.example.com/dns-query", "https://user:pass@dns.example.com/dns-query", "https://dns.example.com/#fragment", "https://dns.example.com:99999/", "https://dns.example.com:/", "https://0.0.0.0/dns-query", "https://dns.example.com:0/query", "https://127.1/query", "https://☃.example.com/query"])("rejects %s", address => expect(validDoHAddress(address)).toBe(false));
+});
+
+describe("adapter DNS domain validation", () => {
+  it.each(["corp.local", "intranet.example", "Corp.LOCAL.", "a.b-c.example"])("accepts %s", domain => expect(validAdapterDNSTag(domain)).toBe(true));
+  it.each(["", "https://corp.local", "corp.local/path", "-bad.local", "bad..local", "☃.example", "a".repeat(64) + ".local"])("rejects %s", domain => expect(validAdapterDNSTag(domain)).toBe(false));
 });

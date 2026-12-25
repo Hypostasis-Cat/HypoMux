@@ -36,6 +36,12 @@ export interface AdapterView {
   is_virtual?: boolean;
 }
 
+export interface AdapterDNSConfig {
+  adapter_id: string;
+  domains: string[];
+  servers: string[];
+}
+
 export interface CompleteAppSettings {
   default_outbound?: string;
   steam_cdn_enabled?: boolean;
@@ -68,6 +74,8 @@ export interface CompleteAppSettings {
   dns_policy: string;
   dns_egress_mode: string;
   dns_adapter_id?: string;
+  /** Split DNS per adapter: suffix-matched domains resolve through that adapter's servers. */
+  adapter_dns?: AdapterDNSConfig[];
   allowed_adapter_ids?: string[];
   selected_adapter_ids: string[] | null;
   adapter_weights: { [_ in string]?: number } | null;

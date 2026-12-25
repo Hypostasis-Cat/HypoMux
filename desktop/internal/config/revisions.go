@@ -33,6 +33,20 @@ type Revisions struct {
 	Compatibility uint64 `json:"compatibility"`
 }
 
+func adapterDNSEqual(a, b []AdapterDNSConfig) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for index := range a {
+		if a[index].AdapterID != b[index].AdapterID ||
+			!slices.Equal(a[index].Domains, b[index].Domains) ||
+			!slices.Equal(a[index].Servers, b[index].Servers) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r Revisions) advance(a, b Profile) Revisions {
 	if a.Mode != b.Mode || a.SOCKSPort != b.SOCKSPort || a.HTTPPort != b.HTTPPort ||
 		a.SystemProxyTakeover != b.SystemProxyTakeover || a.StrictRoute != b.StrictRoute ||
@@ -48,7 +62,8 @@ func (r Revisions) advance(a, b Profile) Revisions {
 	}
 	if a.DNSPolicy != b.DNSPolicy || a.DNSEgressMode != b.DNSEgressMode || a.DNSAdapterID != b.DNSAdapterID ||
 		a.DNSServer != b.DNSServer || !slices.Equal(a.DNSServers, b.DNSServers) ||
-		!slices.Equal(a.DoHServers, b.DoHServers) || !slices.Equal(a.DoTServers, b.DoTServers) {
+		!slices.Equal(a.DoHServers, b.DoHServers) || !slices.Equal(a.DoTServers, b.DoTServers) ||
+		!adapterDNSEqual(a.AdapterDNS, b.AdapterDNS) {
 		r.DNS++
 	}
 	if a.DefaultOutbound != b.DefaultOutbound || !slices.Equal(a.RoutingMatchOrder, b.RoutingMatchOrder) ||

@@ -1,5 +1,7 @@
 import { Button, Input, Label } from "@heroui/react";
+import { ChevronDown, Router, Wifi } from "lucide-react";
 import { ProxyChainDialog } from "../../components/ProxyChainDialog";
+import type { AdapterDNSConfig } from "../../platform/services";
 import { SettingsAddressList } from "../SettingsAddressList";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow, SettingDropdown, SettingSwitch } from "./Fields";
@@ -9,7 +11,9 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
     settings, setNetworkDraft, networkValidationAttempted, networkSettings, dnsServers,
     dohServers, dotServers, loading, loadFailed, saving, proxyChainOpen, setProxyChainOpen,
     text, exits, portValues, portErrors, dnsErrors, dohErrors, customDoHMissing, dotErrors,
-    customDoTMissing, patchAndSave, t,
+    customDoTMissing, adapterDNS, adapterDNSErrors, hiddenDoHList, hiddenDoTList,
+    splitDNSAdapters, splitDNSRows, splitDNSConfigured, splitDNSId, splitDNSOpen, setSplitDNSOpen,
+    patchAndSave, t,
   } = network;
 
   return (
@@ -55,7 +59,7 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
               ? text("仅用于解析加密 DNS 服务的域名；业务域名仍使用加密查询。", "Only resolves encrypted DNS server hostnames; application domains still use encrypted queries.")
               : text("按列表顺序尝试。", "Tried in list order.")}</div>
           </section>
-          <section className="settings-resolver-card settings-custom-doh" aria-labelledby="settings-doh-list-title">
+          {!hiddenDoHList && <section className="settings-resolver-card settings-custom-doh" aria-labelledby="settings-doh-list-title">
             <div className="settings-resolver-heading">
               <h3 id="settings-doh-list-title">DoH</h3>
               <span>{text("自定义 HTTPS 地址", "Custom HTTPS URLs")}</span>
@@ -73,8 +77,8 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
                   ? text("当前策略不使用此列表。", "This list is inactive with the current policy.")
                   : text("支持自定义端口、路径和查询参数。", "Supports custom ports, paths, and query parameters.")}</span>}
             </div>
-          </section>
-          <section className="settings-resolver-card settings-custom-dot" aria-labelledby="settings-dot-list-title">
+          </section>}
+          {!hiddenDoTList && <section className="settings-resolver-card settings-custom-dot" aria-labelledby="settings-dot-list-title">
             <div className="settings-resolver-heading">
               <h3 id="settings-dot-list-title">DoT</h3>
               <span>{text("自定义 TLS 地址", "Custom TLS URLs")}</span>
@@ -92,8 +96,121 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
                   ? text("选择“仅使用自定义 DoT”后生效。", "Select Custom DoT only to use this list.")
                   : text("默认端口 853；支持域名或 IPv4 / IPv6 地址及自定义端口。", "Default port 853; supports hostnames, IPv4 / IPv6 addresses, and custom ports.")}</span>}
             </div>
-          </section>
+          </section>}
         </div>
+        <SettingRow
+          title={text("网卡 DNS 分流", "Per-adapter split DNS")}
+          description={text(
+            "为每张已启用的网卡单独配置域名后缀与 DNS：匹配后缀的域名经该网卡解析，其余域名仍走上面的公共 DNS。需虚拟网卡（TUN）模式。",
+            "Configure domain suffixes and resolvers per enabled adapter: suffix-matched domains resolve through that adapter, everything else keeps using the public DNS above. Requires TUN mode.",
+          )}
+        >
+          <span className="settings-split-summary">{splitDNSAdapters.length === 0
+            ? text("暂无已启用网卡", "No enabled adapters")
+            : text(`${splitDNSConfigured} / ${splitDNSAdapters.length} 张网卡已分流`, `${splitDNSConfigured} of ${splitDNSAdapters.length} adapters split`)}</span>
+        </SettingRow>
+        {splitDNSRows.length === 0
+          ? <p className="settings-split-empty">{text("启用网卡后即可为它指定专属域名与 DNS。", "Enable an adapter to give it its own domains and resolvers.")}</p>
+          : <div className="settings-split-list" role="list">
+            {splitDNSRows.map(row => {
+              const entryIndex = adapterDNS.findIndex(item => item.adapter_id === row.id);
+              const entry: AdapterDNSConfig = entryIndex >= 0 ? adapterDNS[entryIndex] : { adapter_id: row.id, domains: [], servers: [] };
+              const entryErrors = adapterDNSErrors[entryIndex] ?? { domains: [], servers: [], pairInvalid: false };
+              const rowInvalid = entryErrors.pairInvalid || entryErrors.domains.some(Boolean) || entryErrors.servers.some(Boolean);
+              const showRowError = networkValidationAttempted && rowInvalid;
+              const configured = entryIndex >= 0 && entry.domains.length > 0 && entry.servers.length > 0;
+              const partial = entryIndex >= 0 && !configured && (entry.domains.length > 0 || entry.servers.length > 0);
+              const panelId = `${splitDNSId}-${row.id}`;
+              const headingId = `${panelId}-heading`;
+              // Rows open on demand; a row that fails validation is
+              // opened by saveNetwork so its error is visible, and the
+              // toggle keeps working afterwards.
+              const expanded = splitDNSOpen[row.id] ?? false;
+              const updateEntry = (patch: Partial<AdapterDNSConfig>) => {
+                setNetworkDraft(current => {
+                  const list = [...(current.adapter_dns ?? adapterDNS)];
+                  const next = { ...entry, ...patch };
+                  if (next.domains.length === 0 && next.servers.length === 0) {
+                    const without = list.filter(item => item.adapter_id !== row.id);
+                    return { ...current, adapter_dns: without };
+                  }
+                  if (entryIndex >= 0) list[entryIndex] = next;
+                  else list.push(next);
+                  return { ...current, adapter_dns: list };
+                });
+              };
+              const clearEntry = () => {
+                setSplitDNSOpen(current => ({ ...current, [row.id]: false }));
+                updateEntry({ domains: [], servers: [] });
+              };
+              return (
+                <section className={`settings-split-row${expanded ? " is-open" : ""}${showRowError ? " has-error" : ""}${row.available ? "" : " is-orphan"}`}
+                  key={row.id} role="listitem" aria-labelledby={headingId} data-split-dns-id={row.id}>
+                  <div className="settings-split-head">
+                    <button type="button" className="settings-split-toggle" aria-expanded={expanded}
+                      aria-controls={panelId} onClick={() => setSplitDNSOpen(current => ({ ...current, [row.id]: !expanded }))}>
+                      <span className="settings-split-icon" aria-hidden="true">
+                        {row.kind === "wifi" ? <Wifi size={16} /> : <Router size={16} />}
+                      </span>
+                      <span className="settings-split-copy">
+                        <strong id={headingId}>{row.name}</strong>
+                        <small>{row.available
+                          ? configured ? text(`匹配 ${entry.domains.length} 个后缀`, `${entry.domains.length} suffix${entry.domains.length === 1 ? "" : "es"} matched`)
+                            : partial ? text("只填了一半，补全后才会生效", "Incomplete; fill both lists to activate")
+                              : text("未参与分流，使用公共 DNS", "Not split; uses the public DNS")
+                          : text("网卡已停用，配置不会生效", "Adapter disabled; this entry is inactive")}</small>
+                      </span>
+                      <span className="settings-split-state">{showRowError
+                        ? <span className="settings-split-badge is-error">{text("待修正", "Needs fixing")}</span>
+                        : configured
+                          ? <span className="settings-split-badge">{text(`${entry.domains.length} 域名 · ${entry.servers.length} DNS`, `${entry.domains.length} domain${entry.domains.length === 1 ? "" : "s"} · ${entry.servers.length} DNS`)}</span>
+                          : partial
+                            ? <span className="settings-split-badge is-pending">{text("待补全", "Incomplete")}</span>
+                            : null}</span>
+                    </button>
+                    {!row.available && <Button size="sm" variant="ghost" isDisabled={loading || loadFailed || saving}
+                      onPress={clearEntry}>{text("移除", "Remove")}</Button>}
+                    <ChevronDown className="settings-split-chevron" size={16} aria-hidden="true" />
+                  </div>
+                  {expanded && <div className="settings-split-body" id={panelId}>
+                    <div className="settings-split-fields">
+                      <div>
+                        <div className="settings-split-label">
+                          <h4>{text("域名后缀", "Suffixes")}</h4>
+                          <span>{text("如 corp.local", "e.g. corp.local")}</span>
+                        </div>
+                        <SettingsAddressList
+                          disabled={loading || loadFailed || saving} values={entry.domains} label={text(`${row.name} 域名`, `${row.name} domain`)}
+                          addLabel={text("添加域名", "Add domain")} removeLabel={text("删除域名", "Remove domain")}
+                          placeholder="corp.local"
+                          emptyHint={text("暂无域名后缀", "No domain suffixes")}
+                          errors={networkValidationAttempted ? entryErrors.domains : []}
+                          onChange={values => updateEntry({ domains: values })} />
+                      </div>
+                      <div>
+                        <div className="settings-split-label">
+                          <h4>{text("DNS 地址", "DNS addresses")}</h4>
+                          <span>{text("IPv4 / IPv6", "IPv4 / IPv6")}</span>
+                        </div>
+                        <SettingsAddressList
+                          disabled={loading || loadFailed || saving} values={entry.servers} label={text(`${row.name} DNS`, `${row.name} DNS`)}
+                          addLabel={text("添加 DNS", "Add DNS")} removeLabel={text("删除 DNS", "Remove DNS")}
+                          placeholder="192.168.1.53"
+                          emptyHint={text("暂无 DNS 地址", "No DNS servers")}
+                          errors={networkValidationAttempted ? entryErrors.servers : []}
+                          onChange={values => updateEntry({ servers: values })} />
+                      </div>
+                    </div>
+                    <p className="settings-resolver-note settings-address-hint">
+                      {networkValidationAttempted && entryErrors.pairInvalid
+                        ? <span className="settings-address-error" aria-live="polite">{text("域名与 DNS 需同时填写才能生效。", "Fill domains and DNS together for this adapter to take effect.")}</span>
+                        : text("匹配后缀（含子域名）的查询经这张网卡解析；两个列表都为空时该网卡不参与分流。", "Suffix-matched queries (including subdomains) resolve through this adapter; with both lists empty it stays out of split DNS.")}
+                    </p>
+                  </div>}
+                </section>
+              );
+            })}
+          </div>}
         <SettingRow title={t("settings_dns_egress")} description={t("settings_dns_egress_hint")}>
           <SettingDropdown
             value={networkSettings.dns_egress_mode === "adapter" ? `adapter:${networkSettings.dns_adapter_id ?? ""}` : networkSettings.dns_egress_mode}

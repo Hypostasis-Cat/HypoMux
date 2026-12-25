@@ -87,6 +87,8 @@ func (s *Store) UpdateFields(values Settings, fields []string) (Settings, error)
 			next.DNSEgressMode = values.DNSEgressMode
 		case "dns_adapter_id":
 			next.DNSAdapterID = values.DNSAdapterID
+		case "adapter_dns":
+			next.AdapterDNS = cloneAdapterDNS(values.AdapterDNS)
 		default:
 			return Settings{}, fmt.Errorf("不支持通过设置页修改字段：%s", field)
 		}
@@ -128,6 +130,11 @@ func (s *Store) updateLocked(next Profile) error {
 	}
 	next.SelectedAdapterIDs = UniqueNonEmpty(next.SelectedAdapterIDs)
 	next.DNSAdapterID = strings.TrimSpace(next.DNSAdapterID)
+	// Preserve nil-vs-empty: an untouched list must stay nil so scoped field
+	// updates compare equal to the authoritative state they merge with.
+	if next.AdapterDNS != nil {
+		next.AdapterDNS = normalizeAdapterDNS(next.AdapterDNS)
+	}
 	if next.AdapterWeights == nil {
 		next.AdapterWeights = map[string]int{}
 	}

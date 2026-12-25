@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultAppearance } from "../theme/appearance.presets";
 import { ToolsPage } from "./ToolsPage";
@@ -541,6 +541,78 @@ describe("manual network drafts", () => {
     expect((screen.getByRole("textbox", { name: "DoH 1" }) as HTMLInputElement).value).toBe("https://dns.google/dns-query");
     fireEvent.click(screen.getByRole("button", { name: "Remove DNS 2" }));
     expect(screen.getByRole("button", { name: "Remove DNS 1" }).hasAttribute("disabled")).toBe(true);
+  });
+
+  it("collapses per-adapter split DNS rows and opens an invalid one on save", async () => {
+    const adapters = [
+      { id: "wifi", name: "WLAN", kind: "wifi" },
+      { id: "wired", name: "Ethernet", kind: "ethernet" },
+    ].map(adapter => ({
+      description: "", address: "192.0.2.10", prefix_length: 24, if_index: 1, dns_servers: [],
+      metric: 1, automatic_metric: true, weight: 1, selected: true, operational: true, ...adapter,
+    }));
+    render(<SettingsPage adapterRuntime={adapters} onOpenBlockedDomains={() => {}} />);
+    await openCategory("Network & DNS");
+    await screen.findByText("Settings synced");
+    const wifi = screen.getByRole("button", { name: /^WLAN/ });
+    expect(wifi.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("textbox", { name: "WLAN domain 1" })).toBeNull();
+    fireEvent.click(wifi);
+    expect(wifi.getAttribute("aria-expanded")).toBe("true");
+    fireEvent.click(screen.getByRole("button", { name: "Add domain" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "WLAN domain 1" }), { target: { value: "corp.local" } });
+    fireEvent.click(wifi);
+    expect(wifi.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
+    expect(await screen.findByText("Fill domains and DNS together for this adapter to take effect.")).toBeTruthy();
+    expect(wifi.getAttribute("aria-expanded")).toBe("true");
+    // The empty half of the pair has no invalid input, so the caret goes to the
+    // add button that fills it rather than nowhere.
+    await waitFor(() => expect(document.activeElement?.textContent).toBe("Add DNS"));
+    expect(mocks.update).not.toHaveBeenCalled();
+    const panel = document.getElementById(wifi.getAttribute("aria-controls")!)!;
+    fireEvent.click(within(panel).getByRole("button", { name: "Add DNS" }));
+    fireEvent.change(within(panel).getByRole("textbox", { name: "WLAN DNS 1" }), { target: { value: "192.168.1.53" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({ adapter_dns: [{ adapter_id: "wifi", domains: ["corp.local"], servers: ["192.168.1.53"] }] }),
+      ["adapter_dns"],
+    ));
+  });
+
+  it("keeps a saved split entry for a disabled adapter removable", async () => {
+    mocks.get.mockResolvedValue({
+      ...initial,
+      adapter_dns: [{ adapter_id: "gone", domains: ["lab.local"], servers: ["10.0.0.53"] }],
+    });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await openCategory("Network & DNS");
+    await screen.findByText("Settings synced");
+    expect(screen.getByText("Adapter disabled; this entry is inactive")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({ adapter_dns: [] }), ["adapter_dns"]));
+  });
+
+  it("hides resolver lists the current policy never reads", async () => {
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await openCategory("Network & DNS");
+    await screen.findByText("Settings synced");
+    expect(screen.getByRole("region", { name: /DoH/ })).toBeTruthy();
+    expect(screen.queryByRole("region", { name: /DoT/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /DNS resolution policy$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Custom DoT only" }));
+    expect(screen.queryByRole("region", { name: /DoH/ })).toBeNull();
+    expect(screen.getByRole("region", { name: /DoT/ })).toBeTruthy();
+    // A list the policy ignores still reappears once it holds a saved address,
+    // so it can be edited or cleared instead of hiding in the config.
+    fireEvent.click(screen.getByRole("button", { name: /DNS resolution policy$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "settings_doh_auto" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add DoH" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "DoH 1" }), { target: { value: "https://dns.example.com/query" } });
+    fireEvent.click(screen.getByRole("button", { name: /DNS resolution policy$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Custom DoT only" }));
+    expect(screen.getByRole("region", { name: /DoH/ })).toBeTruthy();
   });
 
   it("shows errors beside invalid addresses and prevents saving until corrected", async () => {

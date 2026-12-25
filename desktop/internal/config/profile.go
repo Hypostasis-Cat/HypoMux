@@ -48,9 +48,13 @@ type Settings struct {
 	DNSPolicy              string                `json:"dns_policy"`
 	DNSEgressMode          string                `json:"dns_egress_mode"`
 	DNSAdapterID           string                `json:"dns_adapter_id,omitempty"`
-	AllowedAdapterIDs      []string              `json:"allowed_adapter_ids,omitempty"`
-	SelectedAdapterIDs     []string              `json:"selected_adapter_ids"`
-	AdapterWeights         map[string]int        `json:"adapter_weights"`
+	// Split DNS per adapter: each enabled adapter may carry its own domain
+	// suffixes and resolver addresses. Suffix-matched queries resolve through
+	// that adapter's servers, pinned to its interface. One entry per adapter.
+	AdapterDNS         []AdapterDNSConfig `json:"adapter_dns,omitempty"`
+	AllowedAdapterIDs  []string           `json:"allowed_adapter_ids,omitempty"`
+	SelectedAdapterIDs []string           `json:"selected_adapter_ids"`
+	AdapterWeights     map[string]int     `json:"adapter_weights"`
 }
 
 // Profile is the complete persisted configuration. Embedding Settings preserves
@@ -103,6 +107,9 @@ func (value Settings) clone() Settings {
 	}
 	if value.DoTServers != nil {
 		result.DoTServers = append([]string{}, value.DoTServers...)
+	}
+	if value.AdapterDNS != nil {
+		result.AdapterDNS = cloneAdapterDNS(value.AdapterDNS)
 	}
 	result.AllowedAdapterIDs = append([]string(nil), value.AllowedAdapterIDs...)
 	result.SelectedAdapterIDs = append([]string(nil), value.SelectedAdapterIDs...)

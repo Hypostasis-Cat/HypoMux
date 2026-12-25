@@ -118,10 +118,187 @@
 .settings-port-field .label { display: flex; align-items: center; font-size: 12px; gap: 7px; color: var(--ink-muted); }
 .settings-port-field .input { width: 94px; min-width: 0; }
 .settings-port-field .label[data-invalid] { color: var(--hm-danger); }
+/* Split DNS: one compact row per adapter, expanding into two address lists.
+   Rows replace the old always-expanded cards so the group stays scannable when
+   several adapters are enabled and only one of them needs an intranet resolver. */
+.settings-split-summary {
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.settings-split-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0 var(--inset) 12px;
+}
+
+.settings-split-empty {
+  margin: 0 var(--inset) 12px;
+  padding: 12px 16px;
+  border: 1px dashed var(--hairline);
+  border-radius: 14px;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.settings-split-row {
+  border: 1px solid var(--hairline);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--default) 35%, transparent);
+  transition: border-color var(--hm-motion-fast) var(--hm-motion-ease-out),
+    background-color var(--hm-motion-fast) var(--hm-motion-ease-out);
+}
+
+.settings-split-row.is-open {
+  border-color: color-mix(in srgb, var(--ink) 20%, transparent);
+  background: color-mix(in srgb, var(--default) 55%, transparent);
+}
+
+.settings-split-row.has-error {
+  border-color: color-mix(in srgb, var(--hm-danger) 58%, transparent);
+}
+
+.settings-split-row.is-orphan {
+  border-style: dashed;
+}
+
+.settings-split-head {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 4px;
+  padding-right: 12px;
+}
+
+.settings-split-toggle {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 8px 10px 12px;
+  border: 0;
+  border-radius: 14px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.settings-split-toggle:hover { background: var(--default); }
+.settings-split-toggle:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: -2px; }
+.settings-split-toggle[aria-expanded="true"] { background: transparent; }
+
+.settings-split-icon {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  place-items: center;
+  border-radius: 8px;
+  background: var(--default);
+  color: var(--ink-secondary);
+}
+
+.settings-split-copy {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-split-copy strong {
+  overflow: hidden;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-split-copy small {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: 12px;
+  line-height: 1.55;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-split-state { flex: none; }
+.settings-split-badge {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--default);
+  color: var(--ink-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.settings-split-badge.is-error {
+  background: color-mix(in srgb, var(--hm-danger) 14%, transparent);
+  color: var(--hm-danger);
+}
+
+.settings-split-badge.is-pending {
+  background: color-mix(in srgb, var(--hm-warning) 16%, transparent);
+  color: var(--hm-warning);
+}
+
+.settings-split-chevron {
+  flex: none;
+  margin-right: 4px;
+  color: var(--ink-muted);
+  transition: transform var(--hm-motion-fast) var(--hm-motion-ease-out);
+}
+
+.settings-split-row.is-open .settings-split-chevron { transform: rotate(180deg); }
+
+.settings-split-body {
+  padding: 0 12px 12px;
+  animation: motion-content-rise var(--hm-motion-normal) var(--hm-spring-smooth) both;
+}
+
+.settings-split-fields {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  padding-top: 4px;
+}
+
+.settings-split-label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-height: 24px;
+}
+
+.settings-split-label h4 {
+  margin: 0;
+  color: var(--ink-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.settings-split-label > span {
+  color: var(--ink-muted);
+  font-size: 12px;
+}
+
+.settings-split-body .settings-resolver-note { margin: 0; }
+
 @container workspace (width < 830px) {
   .preference:has(.port-controls) { flex-direction: column; align-items: stretch; gap: 8px; }
   .pref-value:has(.port-controls) { max-width: none; }
   .pref-copy p { line-height: 1.4; }
+  .settings-split-fields { grid-template-columns: minmax(0, 1fr); }
 }
 @container workspace (width < 670px) {
   .preference-content { gap: 14px; }

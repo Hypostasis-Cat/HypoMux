@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { usePageActive } from "../../components/shell/PageActivity";
 import { useAppNotifications } from "../../components/notifications/AppNotifications";
 import { appServices, type AdapterView, type CompleteAppSettings, type ConfigMigrationStatus } from "../../platform/services";
@@ -9,7 +9,7 @@ import { ADAPTER_VISIBILITY_EVENT } from "../../state/adapterVisibility";
 import { useAppearance } from "../../theme/appearance.store";
 import { useI18n } from "../../i18n/i18n";
 import { useSettingsCategory } from "../SettingsNavigation";
-import { validDNSAddress, validDoHAddress, validDoTAddress } from "../dnsSettings";
+import { validAdapterDNSTag, validDNSAddress, validDoHAddress, validDoTAddress } from "../dnsSettings";
 
 export const emptySettings: CompleteAppSettings = {
   default_outbound: "aggregation",
@@ -50,7 +50,7 @@ export function usePreferences({
   // Manual network edits must never leak into auto-saved preference updates.
   const pageActive = usePageActive();
   const settingsRevision = useRef(0);
-  const [networkDraft, setNetworkDraft] = useState<Partial<Pick<CompleteAppSettings, "dns_server" | "dns_servers" | "doh_servers" | "dot_servers" | "dns_policy" | "dns_egress_mode" | "dns_adapter_id">> & { socks_port?: string; http_port?: string }>({});
+  const [networkDraft, setNetworkDraft] = useState<Partial<Pick<CompleteAppSettings, "dns_server" | "dns_servers" | "doh_servers" | "dot_servers" | "dns_policy" | "dns_egress_mode" | "dns_adapter_id" | "adapter_dns">> & { socks_port?: string; http_port?: string }>({});
   const [networkValidationAttempted, setNetworkValidationAttempted] = useState(false);
   // Older settings omit empty lists. Compare with the values shown in the
   // editor, so adding and removing a row restores a clean draft.
@@ -59,11 +59,12 @@ export function usePreferences({
     dns_servers: settings.dns_servers ?? [settings.dns_server],
     doh_servers: settings.doh_servers ?? [],
     dot_servers: settings.dot_servers ?? [],
+    adapter_dns: settings.adapter_dns ?? [],
     socks_port: String(settings.socks_port),
     http_port: String(settings.http_port),
   };
   const networkSettings = { ...savedNetwork, ...networkDraft };
-  const { dns_servers: dnsServers, doh_servers: dohServers, dot_servers: dotServers } = networkSettings;
+  const { dns_servers: dnsServers, doh_servers: dohServers, dot_servers: dotServers, adapter_dns: adapterDNS } = networkSettings;
   const changedNetworkKeys = Object.keys(networkDraft).filter(key => {
     const field = key as keyof typeof networkDraft;
     // The legacy primary field and the ordered DNS list are one setting.
@@ -137,6 +138,44 @@ export function usePreferences({
   const customDoHMissing = networkSettings.dns_policy === "custom" && dohServers.length === 0;
   const dotErrors = dotServers.map(value => validDoTAddress(value) ? "" : text("请输入 tls://域名[:端口]，如 tls://dns.alidns.com。", "Enter tls://hostname[:port], e.g. tls://dns.alidns.com."));
   const customDoTMissing = networkSettings.dns_policy === "dot" && dotServers.length === 0;
+  // Per-adapter split DNS: every entry's domains and servers validate on their
+  // own; the backend also requires both lists of an entry to pair up, and the
+  // UI surfaces that requirement as a per-entry error below.
+  const adapterDNSErrors = adapterDNS.map(entry => ({
+    domains: (entry.domains ?? []).map(value => validAdapterDNSTag(value) ? "" : text("请输入有效域名，如 corp.local。", "Enter a valid domain, e.g. corp.local.")),
+    servers: (entry.servers ?? []).map(value => validDNSAddress(value) ? "" : text("请输入有效的单播 IPv4 或 IPv6 地址。", "Enter a valid unicast IPv4 or IPv6 address.")),
+    pairInvalid: entry.adapter_id !== "" && (entry.domains?.length ?? 0) !== (entry.servers?.length ?? 0)
+      && ((entry.domains?.length ?? 0) === 0 || (entry.servers?.length ?? 0) === 0),
+  }));
+  // A resolver list only takes part under some policies; an empty inactive list
+  // is dead weight in the grid, while a saved one must stay visible so it can be
+  // edited or cleared instead of silently riding along in the config.
+  const doHPolicyActive = ["auto", "custom"].includes(networkSettings.dns_policy);
+  const doTPolicyActive = networkSettings.dns_policy === "dot";
+  const hiddenDoHList = !doHPolicyActive && dohServers.length === 0;
+  const hiddenDoTList = !doTPolicyActive && dotServers.length === 0;
+  // Per-adapter split DNS: active adapters get an editable row, and entries kept
+  // for adapters that are no longer enabled stay listed so they can be removed.
+  const splitDNSAdapters = adapters.filter(adapter => adapter.selected && adapter.operational);
+  const splitDNSOrphans = adapterDNS.filter(entry => !splitDNSAdapters.some(adapter => adapter.id === entry.adapter_id));
+  const splitDNSRows = [
+    ...splitDNSAdapters.map(adapter => ({ id: adapter.id, name: adapter.name, kind: adapter.kind, available: true })),
+    ...splitDNSOrphans.map(entry => {
+      const known = adapters.find(adapter => adapter.id === entry.adapter_id);
+      return { id: entry.adapter_id, name: known?.name ?? entry.adapter_id, kind: known?.kind, available: false };
+    }),
+  ];
+  const splitDNSConfigured = splitDNSAdapters.filter(adapter => adapterDNS.some(entry =>
+    entry.adapter_id === adapter.id && (entry.domains?.length ?? 0) > 0 && (entry.servers?.length ?? 0) > 0)).length;
+  // Entries whose rows must be revealed when a save is blocked on them.
+  const splitDNSErrorIDs = adapterDNS
+    .filter((_, index) => {
+      const entryErrors = adapterDNSErrors[index];
+      return entryErrors.pairInvalid || entryErrors.domains.some(Boolean) || entryErrors.servers.some(Boolean);
+    })
+    .map(entry => entry.adapter_id);
+  const splitDNSId = `settings-split-dns-${useId()}`;
+  const [splitDNSOpen, setSplitDNSOpen] = useState<Record<string, boolean>>({});
   const backgroundInput = useRef<HTMLInputElement>(null);
   const settingsPageRef = useRef<HTMLElement>(null);
   const adapterRuntimeRef = useRef(adapterRuntime);
@@ -264,13 +303,36 @@ export function usePreferences({
 
   const saveNetwork = async () => {
     setNetworkValidationAttempted(true);
-    if (Object.values(portErrors).some(Boolean) || dnsErrors.some(Boolean) || dohErrors.some(Boolean) || dotErrors.some(Boolean) || customDoHMissing || customDoTMissing) {
+    if (Object.values(portErrors).some(Boolean) || dnsErrors.some(Boolean) || dohErrors.some(Boolean) || dotErrors.some(Boolean) || customDoHMissing || customDoTMissing
+      || adapterDNSErrors.some(entry => entry.domains.some(Boolean) || entry.servers.some(Boolean) || entry.pairInvalid)) {
+      // Reveal collapsed split-DNS rows before focusing, otherwise the invalid
+      // input is inside a closed panel and focus() silently does nothing.
+      if (splitDNSErrorIDs.length > 0) {
+        setSplitDNSOpen(current => {
+          const next = { ...current };
+          splitDNSErrorIDs.forEach(id => { next[id] = true; });
+          return next;
+        });
+      }
       requestAnimationFrame(() => {
         const root = settingsPageRef.current;
-        const invalid = root?.querySelector<HTMLInputElement>('[aria-invalid="true"] input, input[aria-invalid="true"]')
+        // A paired but incomplete split-DNS entry has no single invalid input:
+        // one side of the pair is simply empty, so focus that list's add button
+        // instead of leaving the caret nowhere after the row was just revealed.
+        const splitRow = splitDNSErrorIDs.length > 0
+          ? root?.querySelector<HTMLElement>(`[data-split-dns-id="${splitDNSErrorIDs[0]}"]`)
+          : null;
+        const emptySplitList = splitRow
+          ?.querySelector(".settings-address-empty")
+          ?.closest(".settings-address-list")
+          ?.querySelector<HTMLButtonElement>(".settings-address-add");
+        const invalid = splitRow?.querySelector<HTMLInputElement>('[aria-invalid="true"] input, input[aria-invalid="true"]')
+          ?? emptySplitList
+          ?? root?.querySelector<HTMLInputElement>('[aria-invalid="true"] input, input[aria-invalid="true"]')
           ?? root?.querySelector<HTMLButtonElement>(`${customDoTMissing ? ".settings-custom-dot" : ".settings-custom-doh"} .settings-address-add`);
         invalid?.focus();
         const errorEntry = invalid?.closest('.settings-address-entry, .settings-port-field')
+          ?? splitRow
           ?? root?.querySelector(`${customDoTMissing ? ".settings-custom-dot" : ".settings-custom-doh"} .settings-resolver-note`);
         errorEntry?.scrollIntoView?.({ block: "nearest", inline: "nearest", behavior: "instant" });
       });
@@ -477,7 +539,9 @@ export function usePreferences({
       settings, setNetworkDraft, networkValidationAttempted, networkSettings, dnsServers,
       dohServers, dotServers, loading, loadFailed, saving, proxyChainOpen, setProxyChainOpen,
       text, exits, portValues, portErrors, dnsErrors, dohErrors, customDoHMissing, dotErrors,
-      customDoTMissing, patchAndSave, t,
+      customDoTMissing, adapterDNS, adapterDNSErrors, hiddenDoHList, hiddenDoTList,
+      splitDNSAdapters, splitDNSRows, splitDNSConfigured, splitDNSId, splitDNSOpen, setSplitDNSOpen,
+      patchAndSave, t,
     },
     advanced: {
       settings, pendingRemoval, setPendingRemoval, loading, loadFailed, saving, wfpStatus,

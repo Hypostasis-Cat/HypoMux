@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 )
 
 type tunLaunch struct {
@@ -96,6 +99,38 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 		RuleSets:            settings.RuleSets,
 		DNSUpstreams:        dnsPool,
 		SystemDirectAdapter: &systemDirectEgress.Adapter,
+	}
+	if len(settings.AdapterDNS) > 0 {
+		// Each split-DNS entry binds to its own adapter: keep only entries
+		// whose adapter is currently selected and operational, so a stale
+		// entry cannot pin an upstream to a disconnected interface.
+		adapters := make(map[string]AdapterView)
+		for _, adapter := range poolMembers(selected) {
+			adapters[strings.ToLower(adapter.ID)] = adapter
+		}
+		entries := make([]config.AdapterDNSConfig, 0, len(settings.AdapterDNS))
+		for _, entry := range settings.AdapterDNS {
+			if _, ok := adapters[strings.ToLower(entry.AdapterID)]; ok {
+				entries = append(entries, entry)
+			} else if s.logs != nil {
+				s.logs.RecordEvent("tun_dns", "adapter_dns_skipped", map[string]any{
+					"adapter_id": entry.AdapterID, "reason": "adapter_not_selected",
+				})
+			}
+		}
+		configOptions.AdapterDNS = entries
+		configOptions.Adapters = adapters
+		if s.logs != nil && len(entries) > 0 {
+			summary := make([]map[string]any, 0, len(entries))
+			for _, entry := range entries {
+				summary = append(summary, map[string]any{
+					"adapter_id": entry.AdapterID,
+					"adapter":    adapters[strings.ToLower(entry.AdapterID)].Name,
+					"domains":    len(entry.Domains), "servers": len(entry.Servers),
+				})
+			}
+			s.logs.RecordEvent("tun_dns", "adapter_dns_selected", map[string]any{"entries": summary})
+		}
 	}
 	configDigest := ""
 	configOptions.ConfigSHA256 = &configDigest
