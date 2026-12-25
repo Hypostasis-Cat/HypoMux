@@ -83,6 +83,33 @@ func resolveAdapterAliases(next *Profile, inventory map[int]adapters.Metadata) {
 		}
 	}
 	next.DNSAdapterID = resolve(next.DNSAdapterID)
+	if len(next.AdapterDNS) > 0 {
+		merged := map[string]*AdapterDNSConfig{}
+		order := []string{}
+		for _, entry := range next.AdapterDNS {
+			id := resolve(entry.AdapterID)
+			if id == "" {
+				continue
+			}
+			existing, ok := merged[id]
+			if !ok {
+				merged[id] = &AdapterDNSConfig{
+					AdapterID: id,
+					Domains:   append([]string(nil), entry.Domains...),
+					Servers:   append([]string(nil), entry.Servers...),
+				}
+				order = append(order, id)
+				continue
+			}
+			existing.Domains = append(existing.Domains, entry.Domains...)
+			existing.Servers = append(existing.Servers, entry.Servers...)
+		}
+		entries := make([]AdapterDNSConfig, 0, len(order))
+		for _, id := range order {
+			entries = append(entries, *merged[id])
+		}
+		next.AdapterDNS = normalizeAdapterDNS(entries)
+	}
 	next.DefaultOutbound = outbound(next.DefaultOutbound)
 	for i, rule := range next.RoutingRules {
 		next.RoutingRules[i].Outbound = outbound(rule.Outbound)
