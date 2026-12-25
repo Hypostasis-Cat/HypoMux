@@ -40,15 +40,89 @@ func TestInstallerBothScopesCompileNSIS(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, scope := range []string{"machine", "user"} {
+	for _, scope := range []string{"machine", "user", "embedded-uninstaller"} {
 		args := []string{"/V2", "/DARG_WAILS_AMD64_BINARY=" + filepath.Join(bin, "hypomux.exe"), "/DHYPOMUX_INSTALLER_OUTFILE=" + filepath.Join(bin, scope+".exe")}
 		if scope == "user" {
 			args = append(args, "/DWAILS_INSTALL_SCOPE=user", "/DREQUEST_EXECUTION_LEVEL=user")
+		}
+		if scope == "embedded-uninstaller" {
+			// Exercise the final packaging pass without using a real certificate.
+			path := filepath.Join(bin, "uninstaller fixture.exe")
+			if err := os.WriteFile(path, []byte("inert uninstaller"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			args = append(args, "/DHYPOMUX_SIGNED_UNINSTALLER="+path)
 		}
 		cmd := exec.Command(compiler, append(args, "project.nsi")...)
 		cmd.Dir = dir
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("%s installer compilation: %v\n%s", scope, err, out)
+		}
+	}
+}
+
+func TestInstallerSpaceGateNSIS(t *testing.T) {
+	b, err := os.ReadFile("build/windows/nsis/project.nsi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := strings.ReplaceAll(string(b), "\r\n", "\n")
+	_, section, ok := strings.Cut(script, "\nSection\n")
+	if !ok {
+		t.Fatal("missing install section")
+	}
+	for _, step := range []string{"Call StageSetupHelper", `StrCpy $HypoMuxSetupOperation "check-space"`, "Call RunSetupTransaction", "Call StageSetupPayload", "Call EnsureWebViewRuntime", `StrCpy $HypoMuxSetupOperation "begin"`, "Call RunSetupTransaction", "Call CloseRunningHypoMux"} {
+		_, section, ok = strings.Cut(section, step)
+		if !ok {
+			t.Fatalf("missing or misplaced step %s", step)
+		}
+	}
+	if compiler := os.Getenv("MAKENSIS"); compiler != "" {
+		fn := installerFunction(t, script, "RunSetupTransaction")
+		if !strings.Contains(fn, `--payload-sizes "${HYPOMUX_PAYLOAD_SIZES}"`) || !strings.Contains(fn, `--payload-sha256 "${HYPOMUX_PAYLOAD_SHA256}"`) {
+			t.Fatal("missing size or integrity manifest")
+		}
+		lines := strings.Split(fn, "\n")
+		for i, line := range lines {
+			if strings.HasPrefix(strings.TrimSpace(line), "nsExec::ExecToStack ") {
+				lines[i] = "Push \"insufficient space\"\nPush 78"
+			}
+		}
+		dir := t.TempDir()
+		probe := filepath.Join(dir, "probe.exe")
+		nsi := filepath.Join(dir, "probe.nsi")
+		src := fmt.Sprintf(`Unicode true
+!include "LogicLib.nsh"
+Name "HypoMux space gate"
+OutFile "%s"
+SilentInstall silent
+RequestExecutionLevel user
+Var HypoMuxSetupOperation
+LangString SetupSpaceFailed 1033 "Insufficient space"
+Function LogSetupFailure
+FunctionEnd
+Function RollbackSetupTransaction
+    SetErrorLevel 99
+    Quit
+FunctionEnd
+%s
+Section
+    StrCpy $HypoMuxSetupOperation "check-space"
+    Call RunSetupTransaction
+    SetErrorLevel 0
+SectionEnd
+`, probe, strings.Join(lines, "\n"))
+		if err := os.WriteFile(nsi, []byte(src), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command(compiler, "/V2", nsi).CombinedOutput(); err != nil {
+			t.Fatalf("compile space gate: %v %s", err, out)
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, probe, "/S").CombinedOutput()
+		if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 78 {
+			t.Fatalf("space gate did not abort before extraction: %v %s", err, out)
 		}
 	}
 }

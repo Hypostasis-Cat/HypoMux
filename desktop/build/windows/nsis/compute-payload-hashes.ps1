@@ -11,7 +11,8 @@
 # loaded from the framework.
 param(
     [Parameter(Mandatory = $true)][string]$BinDir,
-    [Parameter(Mandatory = $true)][string]$OutFile
+    [Parameter(Mandatory = $true)][string]$OutFile,
+    [string]$UninstallerPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -34,6 +35,7 @@ function Get-Sha256Hex {
 
 $names = @("hypomux-ui.exe", "hypomux-cli.exe", "hypomux-engine.exe", "sing-box.exe", "wintun.dll")
 $digests = @()
+$sizes = @()
 foreach ($name in $names) {
     $path = Join-Path $BinDir $name
     if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
@@ -41,6 +43,16 @@ foreach ($name in $names) {
         exit 1
     }
     $digests += "$name=$(Get-Sha256Hex -Path $path)"
+    $sizes += "$name=$(([System.IO.FileInfo]::new($path)).Length)"
 }
 
-Set-Content -LiteralPath $OutFile -Value ('!define HYPOMUX_PAYLOAD_SHA256 "' + ($digests -join " ") + '"') -Encoding ASCII
+$uninstallerBytes = 0
+if ($UninstallerPath) {
+    $uninstallerBytes = ([System.IO.FileInfo]::new($UninstallerPath)).Length
+    if ($uninstallerBytes -le 0) { throw "Empty signed uninstaller" }
+}
+@(
+    '!define HYPOMUX_PAYLOAD_SHA256 "' + ($digests -join " ") + '"'
+    '!define HYPOMUX_PAYLOAD_SIZES "' + ($sizes -join " ") + '"'
+    '!define HYPOMUX_UNINSTALLER_BYTES ' + $uninstallerBytes
+) | Set-Content -LiteralPath $OutFile -Encoding ASCII

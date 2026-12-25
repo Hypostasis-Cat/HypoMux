@@ -67,6 +67,26 @@ func TestWindowsTransientSidecarLockIsRetried(t *testing.T) {
 	mustText(t, items[2].Target, "new new.dll")
 }
 
+func TestWindowsStagingCleanupRetriesAfterUnlock(t *testing.T) {
+	tx, items, fake := fixture(t)
+	tx.MarkerPath = filepath.Join(filepath.Dir(tx.Root), "setup.pending")
+	if err := tx.Begin(items); err != nil {
+		t.Fatal(err)
+	}
+	handle := lockForRead(t, filepath.Join(tx.Root, "new-1"))
+	err := tx.Recover()
+	windows.CloseHandle(handle)
+	if err == nil || fake.stops != 0 {
+		t.Fatalf("locked scratch file lost its recovery record: %v", err)
+	}
+	mustText(t, tx.MarkerPath, "")
+	if err := tx.Recover(); err != nil || fake.stops != 0 {
+		t.Fatalf("retry: %v, stops=%d", err, fake.stops)
+	}
+	noCopies(t, tx)
+	assertRestored(t, items, fake)
+}
+
 func TestWindowsUnchangedSidecarIsNotRewritten(t *testing.T) {
 	shortLockRetry(t, 300*time.Millisecond)
 	tx, items, _ := sidecarFixture(t, "new new.dll")

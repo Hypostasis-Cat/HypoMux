@@ -304,6 +304,15 @@ func runProgram(path string, args ...string) error {
 	return nil
 }
 func regTool() string { d, _ := windows.GetSystemDirectory(); return filepath.Join(d, "reg.exe") }
+func (p windowsPlatform) SnapshotFiles() []string {
+	_, _, keys := p.registryKeys()
+	files := make([]string, len(keys))
+	for i := range keys {
+		files[i] = fmt.Sprintf("registry-%d.reg", i)
+	}
+	return files
+}
+
 func (p windowsPlatform) Snapshot(root string) (json.RawMessage, error) {
 	state := systemState{}
 	if p.machine {
@@ -339,8 +348,9 @@ func (p windowsPlatform) Snapshot(root string) (json.RawMessage, error) {
 		}
 	}
 	hive, prefix, keys := p.registryKeys()
+	exports := p.SnapshotFiles()
 	for i, path := range keys {
-		b := registryBackup{Key: prefix + path, File: fmt.Sprintf("registry-%d.reg", i)}
+		b := registryBackup{Key: prefix + path, File: exports[i]}
 		k, e := registry.OpenKey(hive, path, registry.READ|registry.WOW64_64KEY)
 		if e == nil {
 			sd, securityErr := windows.GetSecurityInfo(windows.Handle(k), windows.SE_REGISTRY_KEY, windows.DACL_SECURITY_INFORMATION)
@@ -351,10 +361,11 @@ func (p windowsPlatform) Snapshot(root string) (json.RawMessage, error) {
 			b.Security = sd.String()
 			k.Close()
 			b.Exists = true
-			if e = runProgram(regTool(), "export", b.Key, filepath.Join(root, b.File), "/y", "/reg:64"); e != nil {
+			export := filepath.Join(root, b.File)
+			if e = runProgram(regTool(), "export", b.Key, export, "/y", "/reg:64"); e != nil {
 				return nil, e
 			}
-			if b.Hash, e = hashFile(filepath.Join(root, b.File)); e != nil {
+			if b.Hash, e = hashFile(export); e != nil {
 				return nil, e
 			}
 		} else if !errors.Is(e, windows.ERROR_FILE_NOT_FOUND) {

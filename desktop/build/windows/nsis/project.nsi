@@ -116,6 +116,8 @@ LangString CoreDirectoryFinalizeFailed ${LANG_ENGLISH} "Failed to secure the Hyp
 LangString CoreDirectoryFinalizeFailed ${LANG_SIMPCHINESE} "无法保护 HypoMux Core 文件。"
 LangString InstallPathInspectFailed ${LANG_ENGLISH} "Could not safely compare the previous and requested HypoMux installation directories."
 LangString InstallPathInspectFailed ${LANG_SIMPCHINESE} "无法安全比较 HypoMux 的旧安装目录与新安装目录。"
+LangString SetupSpaceFailed ${LANG_ENGLISH} "Setup could not confirm enough free space. Check the drives below and retry."
+LangString SetupSpaceFailed ${LANG_SIMPCHINESE} "安装程序未能确认有足够的磁盘空间。请检查下列盘符的所需空间和可用空间，清理后重试。"
 LangString CoreServiceRemoving ${LANG_ENGLISH} "Stopping and removing HypoMux Core Service..."
 LangString CoreServiceRemoving ${LANG_SIMPCHINESE} "正在停止并移除 HypoMux Core 服务……"
 LangString CoreServiceRemoved ${LANG_ENGLISH} "HypoMux Core Service removed."
@@ -270,7 +272,12 @@ FunctionEnd
 ; mutates anything, so bytes swapped inside the user-writable staging
 ; directory between extraction and the privileged run are rejected.
 !tempfile HYPOMUX_PAYLOAD_DIGESTS
-!system 'powershell -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\compute-payload-hashes.ps1" -BinDir "${__FILEDIR__}\..\..\..\bin" -OutFile "${HYPOMUX_PAYLOAD_DIGESTS}"'
+!ifdef HYPOMUX_SIGNED_UNINSTALLER
+   !define HYPOMUX_UNINSTALLER_ARG '-UninstallerPath "${HYPOMUX_SIGNED_UNINSTALLER}"'
+!else
+   !define HYPOMUX_UNINSTALLER_ARG ""
+!endif
+!system 'powershell -NoProfile -ExecutionPolicy Bypass -File "${__FILEDIR__}\compute-payload-hashes.ps1" -BinDir "${__FILEDIR__}\..\..\..\bin" -OutFile "${HYPOMUX_PAYLOAD_DIGESTS}" ${HYPOMUX_UNINSTALLER_ARG}' = 0
 !include "${HYPOMUX_PAYLOAD_DIGESTS}"
 !ifdef HYPOMUX_PAYLOAD_SHA256
    !delfile "${HYPOMUX_PAYLOAD_DIGESTS}"
@@ -732,7 +739,6 @@ FunctionEnd
 Function StageSetupPayload
     ; Defer the complete payload (sing-box alone is ~80 MB) to installation.
     ; Uninstall can recover with only the headless helper and Core executable.
-    Call StageSetupHelper
     SetOutPath "$PLUGINSDIR\payload"
     File /oname=hypomux-ui.exe "..\..\..\bin\hypomux-ui.exe"
     File /oname=hypomux-cli.exe "..\..\..\bin\hypomux-cli.exe"
@@ -822,12 +828,23 @@ FunctionEnd
 
 Function RunSetupTransaction
     DetailPrint "Setup: $HypoMuxSetupOperation"
-    nsExec::ExecToStack /TIMEOUT=180000 '"$HypoMuxSetupHelper" --setup-transaction $HypoMuxSetupOperation --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\." --payload "$PLUGINSDIR\payload" --payload-sha256 "${HYPOMUX_PAYLOAD_SHA256}"'
+    ${If} $HypoMuxSetupOperation == "check-space"
+        nsExec::ExecToStack /TIMEOUT=180000 '"$HypoMuxSetupHelper" --setup-transaction check-space --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\." --payload "$PLUGINSDIR\payload" --payload-sizes "${HYPOMUX_PAYLOAD_SIZES}" --uninstaller-bytes ${HYPOMUX_UNINSTALLER_BYTES}'
+    ${Else}
+        nsExec::ExecToStack /TIMEOUT=180000 '"$HypoMuxSetupHelper" --setup-transaction $HypoMuxSetupOperation --scope ${WAILS_INSTALL_SCOPE} --install-dir "$INSTDIR\." --payload "$PLUGINSDIR\payload" --payload-sha256 "${HYPOMUX_PAYLOAD_SHA256}" --uninstaller-bytes ${HYPOMUX_UNINSTALLER_BYTES}'
+    ${EndIf}
     Pop $0
     Pop $1
     DetailPrint "$1"
     ${If} $0 != 0
         Call LogSetupFailure
+        ${If} $0 == 78
+            IfSilent spaceFailureSilent
+            MessageBox MB_OK|MB_ICONSTOP "$(SetupSpaceFailed)$\r$\n$1"
+            spaceFailureSilent:
+            SetErrorLevel 78
+            Abort
+        ${EndIf}
         IfSilent setupFailureSilent
         MessageBox MB_OK|MB_ICONSTOP "Setup $HypoMuxSetupOperation failed ($0).$\r$\n$1"
         setupFailureSilent:
@@ -899,6 +916,9 @@ FunctionEnd
 
 Section
     !insertmacro wails.setShellContext
+    Call StageSetupHelper
+    StrCpy $HypoMuxSetupOperation "check-space"
+    Call RunSetupTransaction
     Call StageSetupPayload
     Call DetermineInstallPathChange
     Call EnsureWebViewRuntime

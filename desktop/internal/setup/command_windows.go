@@ -35,6 +35,8 @@ func Run(args []string, out io.Writer) int {
 	install := fs.String("install-dir", "", "desktop destination")
 	payload := fs.String("payload", "", "staged installer payload")
 	digests := fs.String("payload-sha256", "", "expected staged payload SHA-256 digests")
+	sizes := fs.String("payload-sizes", "", "uncompressed sizes before extraction")
+	uninstaller := fs.Uint64("uninstaller-bytes", 0, "size of the signed uninstaller")
 	previous := fs.String("previous-dir", "", "previous desktop directory")
 	if e := fs.Parse(args[1:]); e != nil {
 		return 2
@@ -98,10 +100,27 @@ func Run(args []string, out io.Writer) int {
 	switch args[0] {
 	case "recover":
 		e = t.Recover()
+	case "check-space":
+		var expected map[string]uint64
+		var items []Item
+		if e = t.Recover(); e == nil {
+			expected, e = parsePayloadSizes(*sizes)
+		}
+		if e == nil {
+			items, e = installationTargets(*install, *payload, platform)
+		}
+		if e == nil {
+			e = checkInstallSpace(root, items, platform, expected, *uninstaller)
+		}
 	case "begin":
 		var items []Item
 		if e = verifyPayloadIntegrity(*payload, *digests, machine); e == nil {
 			items, e = makePlan(*install, *payload, platform)
+		}
+		// Extraction and WebView setup may have changed the available space.
+		// Use actual file sizes here, never the estimates from check-space.
+		if e == nil {
+			e = checkInstallSpace(root, items, platform, nil, *uninstaller)
 		}
 		if e == nil {
 			e = t.Begin(items)
@@ -132,6 +151,9 @@ func Run(args []string, out io.Writer) int {
 	if e != nil {
 		t.log(args[0] + " FAILED: " + e.Error())
 		fmt.Fprintf(out, "%s failed: %v\nRecovery and report: %s\n", args[0], e, root)
+		if errors.Is(e, errSpaceCheck) {
+			return 78
+		}
 		return 1
 	}
 	fmt.Fprintf(out, "%s complete. Report: %s\n", args[0], filepath.Join(root, "setup.log"))
@@ -204,6 +226,23 @@ func cleanupPrevious(previous, current string, p windowsPlatform) error {
 	return nil
 }
 func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
+	items, err := installationTargets(install, payload, p)
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range items {
+		if item.Source != "" {
+			info, err := os.Lstat(item.Source)
+			if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+				return nil, fmt.Errorf("required payload missing or empty: %s", item.Source)
+			}
+		}
+	}
+	return items, nil
+}
+
+// Use the same destinations for the pre-extraction budget and the transaction.
+func installationTargets(install, payload string, p windowsPlatform) ([]Item, error) {
 	if e := noLinks(install); e != nil {
 		return nil, e
 	}
@@ -215,16 +254,10 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 		return nil, errors.New("cannot install in drive root")
 	}
 	items := []Item{{filepath.Join(install, "hypomux.exe"), filepath.Join(payload, "hypomux.exe")}, {filepath.Join(install, "uninstall.exe"), ""}}
-	if info, e := os.Stat(items[0].Source); e != nil || info.Size() == 0 {
-		return nil, errors.New("desktop payload missing or empty")
-	}
 	// Clients belong beside the Agent. Only Core runtime assets may also
 	// be copied into the protected service directory.
 	for _, name := range clientPayload {
 		source := filepath.Join(payload, name)
-		if info, e := os.Stat(source); e != nil || info.Size() == 0 || !info.Mode().IsRegular() {
-			return nil, fmt.Errorf("required client missing or empty: %s", name)
-		}
 		items = append(items, Item{filepath.Join(install, name), source})
 	}
 	// libcronet.dll is no longer shipped: only sing-box's naive outbound loads it,
@@ -232,9 +265,6 @@ func makePlan(install, payload string, p windowsPlatform) ([]Item, error) {
 	// remove copies left by earlier versions.
 	for _, name := range corePayload {
 		source := filepath.Join(payload, name)
-		if info, e := os.Stat(source); e != nil || info.Size() == 0 {
-			return nil, fmt.Errorf("required payload missing or empty: %s", name)
-		}
 		items = append(items, Item{filepath.Join(install, "bin", name), source})
 		if p.machine {
 			if strings.EqualFold(filepath.Join(install, "bin"), p.coreBin) {

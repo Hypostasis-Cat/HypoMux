@@ -17,6 +17,7 @@ type fakePlatform struct {
 	preflight               func([]string) error
 }
 
+func (*fakePlatform) SnapshotFiles() []string                    { return nil }
 func (p *fakePlatform) Snapshot(string) (json.RawMessage, error) { return json.Marshal(p.service) }
 func (*fakePlatform) ValidateRecovery(string, *Journal) error    { return nil }
 func (*fakePlatform) CleanupSnapshot(string, json.RawMessage)    {}
