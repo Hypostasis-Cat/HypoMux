@@ -11,6 +11,7 @@ type scheduler struct {
 	explicit       bool
 	policyPoolSize int // only set for an unfiltered set of role-eligible links, under mu
 	sticky         map[string]stickyEntry
+	retryMiss      *literalMiss
 	mu             sync.Mutex
 	adapters       []Adapter
 	scratch        []Adapter // Candidate storage, only valid while mu is held.

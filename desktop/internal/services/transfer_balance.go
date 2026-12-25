@@ -2,15 +2,17 @@ package services
 
 import "time"
 
-// A two-link download starts with four workers on each interface. Lend at
-// most two workers, one at a time, only when they need a new checkpoint.
+// A two-link download starts with four workers on each interface. Lend
+// one worker at a time, only when it needs a new checkpoint. Keep one
+// worker on the slower path to notice recovery during sustained transfers.
 // All state belongs to this download and is protected by rangePlan.mu.
 type rangeBalance struct {
 	recent    [2][2]blockSample
-	borrowers [2]int
+	borrowers [rangeWorkers/2 - 1]int
 	count     int
 	trial     rangeTrial
 	retryAt   [2]time.Time
+	confirmed blockSample
 }
 
 type blockSample struct {
@@ -52,6 +54,8 @@ func (b *rangeBalance) record(worker, link int, started, end time.Time) {
 	if after < 1.03*trial.before {
 		b.count--
 		b.retryAt[link] = end.Add(30 * time.Second)
+	} else {
+		b.confirmed = blockSample{end, after / float64(parallel)}
 	}
 	b.trial = rangeTrial{}
 }
@@ -94,15 +98,24 @@ func (p *rangePlan) chooseWorkerLink(worker int, pending int64, now time.Time) i
 	if high < 3*low || shortTail && high < 4*low {
 		return home
 	}
-	// With only the last wave left, compare a whole slow block against
-	// draining the queued and in-flight work on the original fast workers.
-	if pending <= 2*rangeWorkers && high*float64(rangeWorkers/2) > 1.15*low*float64(pending+rangeWorkers/2) {
+	// Only count workers that have demonstrated an aggregate gain. The
+	// current trial may still be saturating the receiving interface.
+	parallel := int64(rangeWorkers/2 + b.count)
+	if !b.trial.started.IsZero() {
+		parallel--
+	}
+	if pending <= 2*rangeWorkers && high*float64(parallel) > 1.15*low*float64(pending+parallel) {
 		return fast
 	}
 	if pending <= rangeWorkers {
 		return home
 	}
 	if b.count == len(b.borrowers) || !b.trial.started.IsZero() || now.Before(b.retryAt[fast]) {
+		return home
+	}
+	// Moving the penultimate worker needs fresh evidence from both paths
+	// after the six-worker trial. A stale slow sample cannot justify 7+1.
+	if b.count == 2 && (high < 4*low || high < .9*b.confirmed.rate || !b.recent[slow][0].at.After(b.confirmed.at)) {
 		return home
 	}
 	before := float64(rangeWorkers/2+b.count)*max(b.recent[fast][0].rate, b.recent[fast][1].rate) + low

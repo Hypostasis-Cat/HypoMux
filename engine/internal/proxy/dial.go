@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/dns"
 )
@@ -57,6 +58,7 @@ func (s *Server) dialUpstream(
 	}
 	var comparativeFailures []string
 	var timedOut []Adapter
+	var miss *literalMiss
 	started := channelScheduler.health.now()
 	var pending *performanceLease
 	defer func() {
@@ -64,7 +66,7 @@ func (s *Server) dialUpstream(
 			pending.finish()
 		}
 	}()
-	for range attempts {
+	for attempt := range attempts {
 		if err := ctx.Err(); err != nil {
 			failures = append(failures, err)
 			break
@@ -82,7 +84,28 @@ func (s *Server) dialUpstream(
 			break
 		}
 		excluded[adapter.Name] = struct{}{}
-		connection, err := s.dialAdapterTargets(ctx, adapter, host, port, targetIP, channelScheduler, tuneTCP)
+		var connection net.Conn
+		var err error
+		plan := literalRetry{}
+		if attempt == 0 && attempts == 2 && channelScheduler == s.scheduler && targetIP != nil && budget == s.config.ConnectTimeout {
+			plan = channelScheduler.literalPlan(ctx, adapter, excluded, networkForIP("tcp", targetIP), target)
+		}
+		if plan.overlap {
+			var triedBoth bool
+			connection, adapter, pending, triedBoth, err = s.dialElasticPair(ctx, adapter, pending, targetIP, port, tuneTCP, plan, started)
+			if triedBoth && err != nil {
+				return nil, Adapter{}, err
+			}
+		} else if !plan.at.IsZero() {
+			run, stop := context.WithDeadline(ctx, plan.at)
+			connection, err = s.dialAdapterTargets(run, adapter, host, port, targetIP, channelScheduler, tuneTCP)
+			stop()
+			if isConnectTimeout(err) && !time.Now().Before(plan.at) && ctx.Err() == nil {
+				miss = &literalMiss{first: performanceKey(adapter), peer: plan.other, target: target}
+			}
+		} else {
+			connection, err = s.dialAdapterTargets(ctx, adapter, host, port, targetIP, channelScheduler, tuneTCP)
+		}
 		if err == nil {
 			channelScheduler.MarkSuccess(adapter.Name, domain)
 			channelScheduler.remember(domain, adapter)
@@ -111,6 +134,9 @@ func (s *Server) dialUpstream(
 			timedOut = append(timedOut, adapter)
 		}
 		failures = append(failures, fmt.Errorf("%s connect: %w", adapter.Name, err))
+	}
+	if miss != nil && len(failures) >= 2 && !errors.Is(ctx.Err(), context.Canceled) {
+		channelScheduler.rememberMiss(miss)
 	}
 	if len(failures) == 0 {
 		return nil, Adapter{}, errors.New("no adapter available")

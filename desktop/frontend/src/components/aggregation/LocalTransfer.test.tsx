@@ -13,7 +13,7 @@ vi.mock("../../platform/services", () => ({
   }},
 }));
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.resetAllMocks(); });
 
 const url = "https://example.test/file.bin";
 const probeLabel = /Allow a second link/;
@@ -56,4 +56,43 @@ it("never adds the extra probe to a link comparison", async () => {
   fireEvent.click(probe);
   fireEvent.click(screen.getByRole("button", {name: "Compare links"}));
   await waitFor(() => expect(appServices.transfers.start).toHaveBeenCalledWith(url, ["LAN", "Wi-Fi"], true, false));
+});
+
+async function compareWithHint() {
+  const {input, probe} = await openTransfer();
+  fireEvent.click(probe);
+  const result = {
+    state: "done", compare: true, single: false, total: 48, downloaded: 48,
+    comparison_id: "sample", fastest_id: "Wi-Fi", gain: -0.24,
+  };
+  vi.mocked(appServices.transfers.start).mockResolvedValueOnce({...result, state: "running"});
+  vi.mocked(appServices.transfers.status).mockResolvedValue(result);
+  fireEvent.click(screen.getByRole("button", {name: "Compare links"}));
+  const single = await screen.findByRole("button", {name: "Download via Wi-Fi only"});
+  return {input, single};
+}
+
+it("offers the comparison winner for this download without probing the other link", async () => {
+  const {single} = await compareWithHint();
+  fireEvent.click(single);
+  await waitFor(() => expect(appServices.transfers.start).toHaveBeenLastCalledWith(url, ["Wi-Fi"], false, false));
+  expect((screen.getByRole("checkbox", {name: "LAN"}) as HTMLInputElement).checked).toBe(true);
+});
+
+it("keeps the normal download on the original links even with a recommendation", async () => {
+  await compareWithHint();
+  fireEvent.click(screen.getByRole("button", {name: "Download file"}));
+  await waitFor(() => expect(appServices.transfers.start).toHaveBeenLastCalledWith(url, ["LAN", "Wi-Fi"], false, true));
+});
+
+it("discards the shortcut when the URL or selection changes", async () => {
+  const {input} = await compareWithHint();
+  fireEvent.change(input, {target: {value: url + "?version=2"}});
+  expect(screen.queryByRole("button", {name: "Download via Wi-Fi only"})).toBeNull();
+  cleanup();
+  await compareWithHint();
+  const lan = screen.getByRole("checkbox", {name: "LAN"});
+  fireEvent.click(lan);
+  fireEvent.click(lan);
+  expect(screen.queryByRole("button", {name: "Download via Wi-Fi only"})).toBeNull();
 });

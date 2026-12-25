@@ -1,6 +1,8 @@
 // JSON payloads shared with the Agent. This file deliberately has no dependency
 // on Wails bindings or Go service instances. Times are encoded as RFC 3339.
 export interface TransferStatus {
+  comparison_id?: string;
+  fastest_id?: string;
   resumed?: number;
   handoffs?: number;
   probe_link?: string;

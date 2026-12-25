@@ -26,18 +26,20 @@ type TransferRate struct {
 	Aggregate bool    `json:"aggregate"`
 }
 type TransferStatus struct {
-	State      string         `json:"state"`
-	Compare    bool           `json:"compare"`
-	Downloaded int64          `json:"downloaded"`
-	Resumed    int64          `json:"resumed,omitempty"`
-	Handoffs   int            `json:"handoffs,omitempty"`
-	ProbeLink  string         `json:"probe_link,omitempty"`
-	Total      int64          `json:"total"`
-	Single     bool           `json:"single"`
-	File       string         `json:"file,omitempty"`
-	Error      string         `json:"error,omitempty"`
-	Results    []TransferRate `json:"results,omitempty"`
-	Gain       *float64       `json:"gain,omitempty"`
+	ComparisonID string         `json:"comparison_id,omitempty"`
+	FastestID    string         `json:"fastest_id,omitempty"`
+	State        string         `json:"state"`
+	Compare      bool           `json:"compare"`
+	Downloaded   int64          `json:"downloaded"`
+	Resumed      int64          `json:"resumed,omitempty"`
+	Handoffs     int            `json:"handoffs,omitempty"`
+	ProbeLink    string         `json:"probe_link,omitempty"`
+	Total        int64          `json:"total"`
+	Single       bool           `json:"single"`
+	File         string         `json:"file,omitempty"`
+	Error        string         `json:"error,omitempty"`
+	Results      []TransferRate `json:"results,omitempty"`
+	Gain         *float64       `json:"gain,omitempty"`
 }
 type localTransfers struct {
 	mu     sync.Mutex
@@ -148,6 +150,11 @@ func (s *DiagnosticsService) StartLocalTransfer(req TransferRequest) (TransferSt
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	t.status = TransferStatus{State: "running", Compare: req.Compare}
+	if req.Compare {
+		// Match a completed comparison to its initiating UI instance
+		// without publishing the file URL or reusing it for a later job.
+		t.status.ComparisonID = time.Now().UTC().Format(time.RFC3339Nano)
+	}
 	t.cancel = cancel
 	go func() {
 		defer cancel()
@@ -181,8 +188,12 @@ type transferError string
 
 func (e transferError) Error() string { return string(e) }
 
+func transferUsesIPv6(links []AdapterView) bool {
+	return slices.ContainsFunc(links, func(a AdapterView) bool { return a.Address == "" || a.IfIndex <= 0 })
+}
+
 func transferClients(links []AdapterView) ([]*http.Client, error) {
-	use6 := slices.ContainsFunc(links, func(a AdapterView) bool { return a.Address == "" || a.IfIndex <= 0 })
+	use6 := transferUsesIPv6(links)
 	clients := make([]*http.Client, 0, len(links))
 	for _, link := range links {
 		network, source, index := "tcp4", link.Address, link.IfIndex

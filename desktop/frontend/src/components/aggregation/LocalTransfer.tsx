@@ -20,6 +20,7 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
   const [url, setURL] = useState("");
   const [ids, setIds] = useState<string[]>([]);
   const [probeAlternate, setProbeAlternate] = useState(false);
+  const [comparison, setComparison] = useState<string>();
   const [job, setJob] = useState<TransferStatus>();
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
@@ -27,8 +28,20 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
   const busy = inFlight(job?.state);
   const available = adapters.filter(a => a.operational && a.selected && a.allowed !== false);
   const included = available.filter(a => ids.includes(a.id)).map(a => a.id);
-  const selection = JSON.stringify(included);
-  useEffect(() => setProbeAlternate(false), [selection]);
+  const selection = JSON.stringify(available.filter(a => ids.includes(a.id))
+    .map(a => [a.id, a.if_index, a.address, a.ipv6_if_index, a.source_ipv6]));
+  useEffect(() => {
+    setProbeAlternate(false);
+    setComparison(undefined);
+  }, [selection, engineRunning]);
+  useEffect(() => {
+    if (!comparison) return;
+    const timer = setTimeout(() => setComparison(undefined), 5 * 60_000);
+    return () => clearTimeout(timer);
+  }, [comparison]);
+  const faster = comparison && job?.comparison_id === comparison && job.compare && job.state === "done"
+    && !engineRunning && included.length >= 2
+    ? available.find(a => a.id === job.fastest_id && included.includes(a.id)) : undefined;
   const blocked = locked || preview || saving || busy || included.length < 1 || included.length > 4 || !url.trim();
   useEffect(() => {
     if (!active || !expanded || preview || saving) return;
@@ -48,13 +61,16 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
     return () => { stopped = true; clearTimeout(timer); };
   }, [active, expanded, preview, saving]);
 
-  async function submit(action: "download" | "compare" | "pause" | "resume" | "cancel") {
+  async function submit(action: "download" | "compare" | "pause" | "resume" | "cancel", only?: string) {
     setError(""); setSaving(true);
     try {
       if (action === "download" || action === "compare") {
         const compare = action === "compare";
-        setJob(await appServices.transfers.start(url.trim(), included, compare,
-          !compare && included.length >= 2 && probeAlternate));
+        const links = only ? [only] : included;
+        const result = await appServices.transfers.start(url.trim(), links, compare,
+          !compare && links.length >= 2 && probeAlternate);
+        setJob(result);
+        setComparison(compare ? result.comparison_id : undefined);
         if (!compare) {
           setURL("");
           setProbeAlternate(false);
@@ -76,6 +92,7 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
       <Disclosure.Content><Disclosure.Body className="transfer-body">
       <TextField type="url" value={url} isDisabled={busy || saving} onChange={value => {
         setURL(value);
+        setComparison(undefined);
         setProbeAlternate(false);
       }}>
         <Label>{tr("文件直链", "File URL")}</Label>
@@ -129,6 +146,12 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
           {job.results?.map((r, i) => <p key={i}>{r.aggregate ? tr("多卡分段", "Multi-link ranges") : r.name}　{size(r.bps)}/s</p>)}
           {job.results && <strong>{job.gain == null ? tr("两轮波动过大，无法比较", "Too much variance to compare") : tr("相对最快单卡", "Vs fastest link") + " " + (job.gain * 100).toFixed(1) + "%"}</strong>}
         </>}
+      </div>}
+      {faster && !error && <div className="local-transfer-row">
+        <span>{tr("两轮对照中，这张网卡单独下载都更快。", "This link was faster on its own in both rounds.")}</span>
+        <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => submit("download", faster.id)}>
+          {tr(`仅用 ${faster.name} 下载`, `Download via ${faster.name} only`)}
+        </Button>
       </div>}
       </Disclosure.Body></Disclosure.Content>
     </Disclosure>

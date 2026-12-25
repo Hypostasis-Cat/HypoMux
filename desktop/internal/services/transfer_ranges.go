@@ -275,6 +275,7 @@ func (t *localTransfers) compareLinks(ctx context.Context, clients []*http.Clien
 	t.update(func(s *TransferStatus) { s.Total = size * 2 * int64(len(clients)+1) })
 	rates := make([]TransferRate, len(clients)+1)
 	var ratios [2]float64
+	var winners [2]string
 	stable := true
 	for round := range 2 {
 		fastest, aggregate := 0.0, 0.0
@@ -302,7 +303,11 @@ func (t *localTransfers) compareLinks(ctx context.Context, clients []*http.Clien
 			}
 			speed := float64(size) / time.Since(start).Seconds()
 			if i < len(clients) {
-				fastest = max(fastest, speed)
+				if speed > fastest {
+					fastest, winners[round] = speed, links[i].ID
+				} else if speed == fastest {
+					winners[round] = ""
+				}
 			} else {
 				aggregate = speed
 			}
@@ -318,10 +323,27 @@ func (t *localTransfers) compareLinks(ctx context.Context, clients []*http.Clien
 	}
 	t.update(func(s *TransferStatus) {
 		s.Results = rates
+		s.FastestID = fasterSingleLink(links, winners, ratios, stable)
 		if stable {
 			gain := (ratios[0]+ratios[1])/2 - 1
 			s.Gain = &gain
 		}
 	})
 	return nil
+}
+
+// A short comparison is a hint, never authorization to change the path.
+// Require a clear loss in both orders, against the same interface.
+func fasterSingleLink(links []AdapterView, winners [2]string, ratios [2]float64, stable bool) string {
+	if stable && winners[0] == winners[1] && ratios[0] > 0 && ratios[1] > 0 &&
+		ratios[0] <= .85 && ratios[1] <= .85 {
+		// An IPv6-only peer forces a dual-stack link to test over IPv6.
+		// On its own that link would default to unmeasured IPv4.
+		for i, link := range links {
+			if link.ID == winners[0] && transferUsesIPv6(links[i:i+1]) == transferUsesIPv6(links) {
+				return link.ID
+			}
+		}
+	}
+	return ""
 }
