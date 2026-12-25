@@ -6,6 +6,7 @@ import "time"
 // never consults advertised link speeds or changes existing connections.
 // All accesses are serialized by performanceTable.mu.
 type elasticAllocation struct {
+	refill         refillTrial
 	disableStartup bool
 	reuseRecent    bool
 	resuming       bool
@@ -56,11 +57,24 @@ func (a *adaptiveAllocation) observeReversal(links map[bindingKey]*linkPerforman
 		old, other := a.slots[i], a.slots[j]
 		l, r := links[a.keys[i]], links[a.keys[j]]
 		oldRate, peerRate := float64(old.bytes)/elapsed.Seconds(), float64(other.bytes)/elapsed.Seconds()
+		// One stream on a recovering link may already outpace each of
+		// several congested streams without beating their combined rate.
+		// After a successful refill trial the peer may be at its per-flow
+		// ceiling already. Require it to hold that rate during the drop.
+		trial := &e.refill
+		shifted := trial.fast == i && old.open == trial.total-1 && other.open == 1 &&
+			trial.gained() && (!trial.stopped || e.reversal[i] > 0)
+		singleGain := other.open == 1 && old.open >= 3 && peerRate >= 2*oldRate/float64(old.open) &&
+			(peerRate >= 1.1*y.rate || shifted && peerRate >= .9*y.rate)
+		crossover := peerRate >= 1.4*y.rate && peerRate >= oldRate
+		// A completed chunk and its replacement can both appear in the
+		// previous sample. A matching live split already proves demand.
+		demand := shifted || old.open+old.completed >= max(2, x.parallel)
 		if l == nil || r == nil || l.windowBlocked || r.windowBlocked ||
 			x.windows < 4 || y.windows < 4 || now.Sub(x.last) > 2*time.Second || now.Sub(y.last) > 2*time.Second ||
-			old.open+old.completed < max(2, x.parallel) || other.open+other.completed == 0 ||
+			!demand || other.open+other.completed == 0 ||
 			old.bytes < 64*1024 || other.bytes < 64*1024 ||
-			oldRate > 0.5*x.rate || peerRate < 1.4*y.rate || peerRate < oldRate {
+			oldRate > 0.5*x.rate || !crossover && !singleGain {
 			e.reversal[i] = 0
 			continue
 		}
@@ -151,6 +165,7 @@ func (a *adaptiveAllocation) observeElastic(links map[bindingKey]*linkPerformanc
 	if active < 2 || now.Sub(a.started) < 4*time.Second {
 		e.ready = false
 	}
+	a.observeRefill(now, elapsed)
 }
 
 // Optional, process-local hint for a new burst, never for a cold start.
@@ -182,6 +197,9 @@ func (a *adaptiveAllocation) elasticChoice(legacy Adapter, candidates []Adapter,
 	}
 	if !e.usable(now) {
 		return legacy, false
+	}
+	if i, ok := a.refillChoice(); ok {
+		return candidates[i], true
 	}
 	fastest := 0.0
 	for _, s := range a.elastic.samples {

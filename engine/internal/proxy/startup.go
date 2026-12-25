@@ -9,6 +9,7 @@ import (
 // downloads. Never create a probe connection or replay an application request.
 const startupBudget = 200 * time.Millisecond
 const startupWindow = 50 * time.Millisecond
+const startupSlots = 4 // Includes the initial streams. Excess callers never wait.
 
 type tcpArrival struct {
 	endpoint string
@@ -30,6 +31,8 @@ type tcpBurst struct {
 	primary           int // -1 compares both links, otherwise verify a local preference
 	selected          int
 	arrivals          int
+	overflow          bool
+	trial             *performanceLease
 	issued            int
 	done              bool
 	verified          bool
@@ -83,7 +86,13 @@ func (s *scheduler) burstTCP(req *tcpArrival, pool []Adapter) (Adapter, *perform
 		return Adapter{}, nil, false
 	}
 	adapter, lease := p.acquireModeLocked(pool, true, true, fallback, chosen, pool)
-	if b := a.burst; b != nil && b.endpoint == req.endpoint && !b.done {
+	b := a.burst
+	if b == nil || b.done || b.endpoint != req.endpoint {
+		return adapter, lease, true
+	}
+	// Extra callers may already have opened several connections. Preserve
+	// the original leases so both windows measure the same streams.
+	if b.issued == 0 || b.primary < 0 && b.issued == 1 {
 		index := 0
 		if adapter.Name == pool[1].Name {
 			index = 1
@@ -95,6 +104,9 @@ func (s *scheduler) burstTCP(req *tcpArrival, pool []Adapter) (Adapter, *perform
 		if b.issued == 1 {
 			s.next = 1 - index
 		}
+	} else if b == req.observed && b.overflow && chosen >= 0 {
+		b.trial = lease
+		b.issued++
 	}
 	return adapter, lease, true
 }
@@ -128,10 +140,16 @@ func (a *adaptiveAllocation) startChoice(req *tcpArrival, policies map[string]*p
 		return -1
 	}
 	if b.done {
+		if b.overflow && b.issued < startupSlots {
+			if req.observed != b {
+				return -1
+			}
+			return b.shareStart(a.slots)
+		}
 		if b.verified {
 			return a.preferredStart(b, now)
 		}
-		if b.issued < 4 && now.Sub(b.started) <= startupBudget+startupWindow {
+		if b.issued < startupSlots && now.Sub(b.started) <= startupBudget+startupWindow {
 			b.issued++
 			return b.selected
 		}
@@ -144,19 +162,41 @@ func (a *adaptiveAllocation) startChoice(req *tcpArrival, policies map[string]*p
 		return -1
 	}
 	if req.observed == nil {
-		b.arrivals++
-		if b.arrivals+b.issued > 4 {
-			b.done = true
+		if b.arrivals+b.issued >= startupSlots {
+			// Fall through to normal scheduling without cancelling the two
+			// measurements already in progress.
+			b.overflow = true
 			return -1
 		}
+		b.arrivals++
 		req.observed = b
 		req.limit = b.started.Add(startupBudget)
+	}
+	if b.trial != nil {
+		if dt := now.Sub(b.sampleAt); dt < startupWindow && now.Before(req.limit) {
+			req.wait = min(20*time.Millisecond, req.limit.Sub(now))
+			return -1
+		}
+		choice := b.confirmTrial(a, now)
+		b.done = true
+		b.issued++
+		b.leases = [2]*performanceLease{}
+		b.trial = nil
+		return choice
 	}
 	if b.measure(a, now) {
 		b.leases = [2]*performanceLease{}
 		b.done = true
+		if b.overflow {
+			return b.shareStart(a.slots)
+		}
 		b.issued++
 		return b.selected
+	}
+	if b.overflow && req.limit.Sub(now) >= startupWindow && b.sampleAt.Equal(now) {
+		if i := b.tryExtra(a.slots); i >= 0 {
+			return i
+		}
 	}
 	// If both samples can no longer fit, release the reservations early.
 	if !now.Before(req.limit) || b.sampleAt.IsZero() && req.limit.Sub(now) < 2*startupWindow {
@@ -229,6 +269,59 @@ func (b *tcpBurst) measure(a *adaptiveAllocation, now time.Time) bool {
 	return true
 }
 
+// For a larger burst, release one of the two remaining requests after
+// the first useful window. The other request can still restore an even split.
+// A single observation never justifies an extra slot by itself.
+func (b *tcpBurst) tryExtra(slots []tcpOccupancy) int {
+	if b.primary >= 0 || b.issued != 2 || slots[0].open != slots[1].open || slots[0].open < 3 {
+		return -1
+	}
+	for i, rate := range b.prior {
+		if rate >= 1024*1024 && b.prior[1-i] >= 128*1024 && rate >= 1.5*b.prior[1-i] {
+			return i
+		}
+	}
+	return -1
+}
+
+// Only bias the last reservation if the new stream also delivered data
+// and the original one retained its rate under the extra load.
+func (b *tcpBurst) confirmTrial(a *adaptiveAllocation, now time.Time) int {
+	i := 0
+	if b.trial.link == b.leases[1].link {
+		i = 1
+	}
+	dt := now.Sub(b.sampleAt)
+	previous := b.prior[i]
+	if b.trial.attached && !b.trial.finished && dt >= startupWindow && now.Sub(b.started) <= startupBudget &&
+
+		a.slots[i].open == a.slots[1-i].open+1 && b.measure(a, now) && b.selected == i &&
+		b.prior[i] >= .95*previous && float64(b.trial.bytes.Load()) >= .5*previous*dt.Seconds() {
+		return i
+	}
+	return 1 - i
+}
+
+// When only the preferred link was sampled, its configured rate must
+// still have headroom before moving one slot away from an even split.
+func (b *tcpBurst) shareStart(slots []tcpOccupancy) int {
+	remaining := startupSlots - b.issued
+	b.issued++
+	i := b.selected
+	if i < 0 {
+		return -1
+	}
+	total := slots[0].open + slots[1].open + remaining
+	want := (total + 1) / 2
+	if b.verified && total >= 2*startupSlots && total%2 == 0 && b.prior[i]*float64(want) < b.reference[i]*.95 {
+		want++
+	}
+	if slots[i].open < want {
+		return i
+	}
+	return 1 - i
+}
+
 // The prefix establishes only a per-stream peak. It does not count as a
 // full measurement or qualify the link for ordinary adaptive scheduling.
 func (a *adaptiveAllocation) seedStream(i int, rate float64, started, now time.Time) {
@@ -279,7 +372,7 @@ func (a *adaptiveAllocation) preferredStart(b *tcpBurst, now time.Time) int {
 		a.burst = nil
 		return -1
 	}
-	if b.issued < 4 && now.Sub(b.started) < time.Second {
+	if b.issued < startupSlots && now.Sub(b.started) < time.Second {
 		b.issued++
 		return i
 	}
