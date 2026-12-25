@@ -42,20 +42,17 @@ func (s *scheduler) recoveryUDP(old *udpFlow, network string, excluded map[strin
 	return peer, lease, "", true
 }
 
-// candidates is scheduler scratch space. Use one snapshot of the probes for
-// both qualification and ranking. A target comparison beats a reference-only
-// comparison, regardless of pool order or a faster public reference.
-func (p *latencyTable) recoveryPeer(candidates []Adapter, old *udpFlow, network string, confirm *Adapter) (Adapter, string, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	now := p.now()
+// Both callers hold the scheduler and probe locks. Filter only the scheduler's
+// scratch slice. A target comparison beats a reference-only comparison,
+// regardless of pool order or a faster public reference.
+func (p *latencyTable) verifiedPeersLocked(candidates []Adapter, current Adapter, host, network string, now time.Time) ([]Adapter, bool) {
 	verified := candidates[:0]
 	direct := false
 	for _, a := range candidates {
-		if a.Name == old.adapter.Name || !adapterSupportsNetwork(a, network) {
+		if a.Name == current.Name || !adapterSupportsNetwork(a, network) {
 			continue
 		}
-		switch p.recoveryEvidenceLocked(old.adapter, a, old.host, now) {
+		switch p.recoveryEvidenceLocked(current, a, host, now) {
 		case "target-icmp":
 			if !direct {
 				verified = verified[:0]
@@ -70,6 +67,14 @@ func (p *latencyTable) recoveryPeer(candidates []Adapter, old *udpFlow, network 
 		}
 		verified = append(verified, a)
 	}
+	return verified, direct
+}
+
+func (p *latencyTable) recoveryPeer(candidates []Adapter, old *udpFlow, network string, confirm *Adapter) (Adapter, string, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	now := p.now()
+	verified, direct := p.verifiedPeersLocked(candidates, old.adapter, old.host, network, now)
 	if len(verified) == 0 {
 		return Adapter{}, "", false
 	}
@@ -89,6 +94,6 @@ func (p *latencyTable) recoveryPeer(candidates []Adapter, old *udpFlow, network 
 	if old.addr.Addr().Is6() {
 		refs = latencyReferencesIPv6
 	}
-	a, reason := p.pickLocked(verified, host, refs, now)
-	return a, reason, true
+	a, source := p.rankLocked(verified, host, refs, now)
+	return a, p.commitChoiceLocked(a, source, host, now), true
 }

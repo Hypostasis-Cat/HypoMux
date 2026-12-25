@@ -62,7 +62,7 @@ type tcpOccupancy struct {
 	open      int
 	completed int
 	bytes     uint64
-	responses responseBytes
+	responses *responseBytes
 }
 
 func (a *adaptiveAllocation) slotFor(name string) *tcpOccupancy {
@@ -90,7 +90,9 @@ func (a *adaptiveAllocation) sampleOccupancy(links map[bindingKey]*linkPerforman
 			busy = false
 		}
 		slot.bytes, slot.completed = 0, 0
-		slot.responses = responseBytes{}
+		if slot.responses != nil {
+			slot.responses.advance(l)
+		}
 	}
 	if busy {
 		a.slotSamples = min(5, a.slotSamples+1)

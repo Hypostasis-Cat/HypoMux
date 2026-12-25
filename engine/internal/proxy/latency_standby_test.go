@@ -2,12 +2,116 @@ package proxy
 
 import (
 	"context"
+	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
 )
+
+func TestGameIdleProbeBudget(t *testing.T) {
+	for _, role := range []string{"busy", "backup"} {
+		t.Run(role, func(t *testing.T) {
+			server, links := gameFixture(t, LocalPolicy{GameMode: true, Links: map[string]LinkRule{
+				"a": {Role: "always"}, "b": {Role: role, Daily: 1},
+			}})
+			s, p := server.scheduler, server.scheduler.game
+			now := time.Now()
+			p.now = func() time.Time { return now }
+			s.health.now = p.now
+			var count atomic.Int64
+			p.probe = func(_ context.Context, c diagnostic.Config) diagnostic.Result {
+				if c.SourceIP == links[1].SourceIP {
+					count.Add(1)
+				}
+				return diagnostic.Result{Sent: 1, Received: 1, AvgLatencyMS: 10}
+			}
+			tick := func() int {
+				p.round(t.Context(), s)
+				now = now.Add(time.Second)
+				return int(count.Swap(0))
+			}
+			first := netip.MustParseAddr("192.0.2.1")
+			for i, ip := 0, first; i < 8; i, ip = i+1, ip.Next() {
+				p.watchAddr(ip)
+			}
+			total := 0
+			for range 60 {
+				total += tick()
+			}
+			if total != 92 {
+				t.Errorf("expected 92 standby probes, got %d", total)
+			}
+			p.watchAddr(first)
+			for range 3 {
+				if tick() != 3 {
+					t.Fatal("target registration did not restore full probing")
+				}
+			}
+			if tick() != 0 {
+				t.Fatal("failed to resume idle interval")
+			}
+			server.registry.adapters["b"].active.Store(1)
+			if tick() != 3 {
+				t.Fatal("active adapter skipped")
+			}
+			server.registry.adapters["b"].active.Store(0)
+			s.setStrategy(StrategyLatency)
+			if tick() != 3 {
+				t.Fatal("changed global latency cadence")
+			}
+			server.registry.adapters["b"].bytesDown.Store(1 << 20)
+			if tick() != 0 {
+				t.Fatal("probes sent after exhaustion")
+			}
+		})
+	}
+}
+
+// A quiet target can fail while both public references still reply. Test
+// every phase of the idle interval against the tighter peer reply window.
+func TestGameTargetLossWakesIdlePeer(t *testing.T) {
+	for _, v6 := range []bool{false, true} {
+		for first := 4; first <= 8; first++ {
+			// The second healthy primary should not hide the first one's outage.
+			_, links, _ := latencyFixture()
+			links = append(links, Adapter{Name: "c", SourceIP: "127.0.0.3", Weight: 1})
+			ip := netip.MustParseAddr("192.0.2.4")
+			primary := links[0].SourceIP
+			if v6 {
+				ip = netip.MustParseAddr("2001:db8::4")
+				links[0].SourceIPv6, links[1].SourceIPv6 = "2001:db8::a", "2001:db8::b"
+				links[2].SourceIPv6 = "2001:db8::c"
+				primary = links[0].SourceIPv6
+			}
+			srv, err := New(Config{Strategy: StrategyElastic, Adapters: links,
+				Local: LocalPolicy{GameMode: true, Links: map[string]LinkRule{"b": {Role: "busy"}}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, p := srv.scheduler, srv.scheduler.game
+			now := time.Now()
+			start := now
+			s.health.now = func() time.Time { return now }
+			p.now = s.health.now
+			p.watchAddr(ip)
+			p.probe = func(_ context.Context, c diagnostic.Config) diagnostic.Result {
+				if c.SourceIP == primary && c.TargetIP == ip.String() && now.Sub(start) >= time.Duration(first)*time.Second {
+					return diagnostic.Result{Sent: 1}
+				}
+				return diagnostic.Result{Sent: 1, Received: 1, AvgLatencyMS: 14}
+			}
+			for sec := 0; sec < first+10; sec++ {
+				now = start.Add(time.Duration(sec) * time.Second)
+				p.round(t.Context(), s)
+				if p.failedAgainst(links[0], links[1], ip.String()) != (sec >= first+2) {
+					t.Fatalf("wrong failure evidence for %s, first loss %d, probe %d", ip, first, sec)
+				}
+			}
+		}
+	}
+}
 
 func TestIdleBackupProbeBudget(t *testing.T) {
 	_, links, now := latencyFixture()

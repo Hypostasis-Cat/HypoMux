@@ -29,7 +29,7 @@ func (s *scheduler) routeUDP(excluded map[string]struct{}, target string, port u
 	if len(candidates) == 0 {
 		return Adapter{}, nil, "", false
 	}
-	a, reason := s.game.pick(candidates, target)
+	a, reason := s.game.pickTarget(candidates, target, true)
 	return a, nil, reason, true
 }
 

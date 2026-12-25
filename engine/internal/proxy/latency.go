@@ -239,6 +239,10 @@ func (p *latencyTable) selectAdapter(candidates []Adapter, target string) Adapte
 }
 
 func (p *latencyTable) pick(candidates []Adapter, target string) (Adapter, string) {
+	return p.pickTarget(candidates, target, false)
+}
+
+func (p *latencyTable) pickTarget(candidates []Adapter, target string, game bool) (Adapter, string) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	addr := latencyAddress(target)
@@ -250,10 +254,32 @@ func (p *latencyTable) pick(candidates []Adapter, target string) (Adapter, strin
 	if addr.Is6() || (!addr.IsValid() && candidates[0].SourceIP == "") {
 		references = latencyReferencesIPv6
 	}
-	return p.pickLocked(candidates, host, references, p.now())
+	now := p.now()
+	chosen, source := p.rankLocked(candidates, host, references, now)
+	// One unmeasured NIC can make a new flow fall back to a failed NIC.
+	// Check the provisional choice before committing any counter or hold-down.
+	if game && host != "" && source != host && len(candidates) > 1 {
+		v := p.values[latencyKey{performanceKey(chosen), host}]
+		if !v.recentReply(now) {
+			network := "udp4"
+			if addr.Is6() {
+				network = "udp6"
+			}
+			verified, direct := p.verifiedPeersLocked(candidates, chosen, host, network, now)
+			if len(verified) > 0 {
+				if !direct {
+					host = ""
+				}
+				chosen, source = p.rankLocked(verified, host, references, now)
+			}
+		}
+	}
+	return chosen, p.commitChoiceLocked(chosen, source, host, now)
 }
 
-func (p *latencyTable) pickLocked(candidates []Adapter, host string, references [2]string, now time.Time) (Adapter, string) {
+// Return the chosen adapter and actual probe source, or "" on cold fallback.
+// Ranking must not modify the history of a provisional choice.
+func (p *latencyTable) rankLocked(candidates []Adapter, host string, references [2]string, now time.Time) (Adapter, string) {
 	sources := []string{host, references[0], references[1]}
 	for _, source := range sources {
 		if source == "" {
@@ -285,18 +311,29 @@ func (p *latencyTable) pickLocked(candidates []Adapter, host string, references 
 				best = a
 			}
 		}
-		if performanceKey(best) != previous.binding {
-			p.choices[source] = latencyChoice{performanceKey(best), now}
+		return best, source
+	}
+	return candidates[0], ""
+}
+
+func (p *latencyTable) commitChoiceLocked(chosen Adapter, source, host string, now time.Time) string {
+	reason := "learning-stable-fallback"
+	if source != "" {
+		k := performanceKey(chosen)
+		if k != p.choices[source].binding {
+			p.choices[source] = latencyChoice{k, now}
 		}
-		reason := "reference-estimate"
+		reason = "reference-estimate"
 		if source == host {
 			reason = "target-icmp"
 		}
-		p.reasons[reason]++
-		return best, reason
 	}
-	p.reasons["learning-stable-fallback"]++
-	return candidates[0], "learning-stable-fallback"
+	p.reasons[reason]++
+	return reason
+}
+
+func (v latencySample) recentReply(now time.Time) bool {
+	return !v.LastReply.IsZero() && v.Failures < 3 && now.Sub(v.LastReply) <= 3*time.Second
 }
 
 // Only repeated comparative failures on a previously responsive target count.
@@ -315,7 +352,7 @@ func (p *latencyTable) recoveryEvidenceLocked(current, alternative Adapter, host
 	failed := func(source string) bool {
 		a := p.values[latencyKey{performanceKey(current), source}]
 		b := p.values[latencyKey{performanceKey(alternative), source}]
-		return a.fresh(now) && b.fresh(now) && !a.LastReply.IsZero() && a.Failures >= 3 && b.Failures == 0 && now.Sub(b.LastReply) <= 3*time.Second
+		return a.fresh(now) && b.fresh(now) && !a.LastReply.IsZero() && a.Failures >= 3 && b.Failures == 0 && b.recentReply(now)
 	}
 	references := latencyReferences
 	if strings.Contains(host, ":") {
@@ -323,6 +360,12 @@ func (p *latencyTable) recoveryEvidenceLocked(current, alternative Adapter, host
 	}
 	if failed(host) {
 		return "target-icmp"
+	}
+	// A healthy public reference cannot rehabilitate a peer that also
+	// stopped answering the actual destination.
+	peer := p.values[latencyKey{performanceKey(alternative), host}]
+	if peer.fresh(now) && !peer.LastReply.IsZero() && peer.Failures >= 3 {
+		return ""
 	}
 	if failed(references[0]) && failed(references[1]) {
 		return "reference-estimate"
@@ -396,7 +439,7 @@ func (p *latencyTable) round(ctx context.Context, s *scheduler) {
 		return
 	}
 	now := p.now()
-	pool := s.probePool(cfg.Adapters, now)
+	pool := s.probePool(cfg.Adapters, now, s.game != nil && cfg.Strategy != StrategyLatency)
 	adapters := pool.adapters
 	p.mu.Lock()
 	targets := append([]string(nil), latencyReferences[:]...)
@@ -429,7 +472,7 @@ func (p *latencyTable) round(ctx context.Context, s *scheduler) {
 			delete(p.values, k)
 		}
 	}
-	skip := p.standbySkipsLocked(pool, now)
+	skip := p.standbySkipsLocked(pool, targets, now)
 	p.mu.Unlock()
 	if len(adapters) == 0 {
 		return

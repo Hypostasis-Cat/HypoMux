@@ -7,9 +7,12 @@ import (
 
 const maxResponseTargets = 64
 
-// Below the active-download threshold, a heartbeat for a different service
-// need not mask unanswered requests. Keep only one key per slot per sample.
-const responseBackgroundRate = 8 << 10
+// A small amount of traffic to other services need not mask a stalled
+// download. Keep the exception bounded independently of connection count.
+const (
+	responseBackgroundRate = 8 << 10
+	maxBackgroundServices  = 4
+)
 
 // Only equality within this process matters. Never keep the destination
 // string on long-lived leases or include it in telemetry.
@@ -17,9 +20,22 @@ var responseSeed = maphash.MakeSeed()
 
 func responseKey(target string) uint64 { return maphash.String(responseSeed, target) }
 
+type serviceBytes struct {
+	key, bytes uint64
+}
+
+// One extra entry for the main download while it was still making progress.
+type responseWindow struct {
+	services [maxBackgroundServices + 1]serviceBytes
+	total    uint64
+	duration time.Duration
+	count    int
+	overflow bool
+}
+
 type responseBytes struct {
-	total uint64
-	key   uint64 // Zero for mixed origins.
+	current  responseWindow
+	previous [2]responseWindow
 }
 
 // Called under performanceTable.mu at sample or close, never on each write.
@@ -29,22 +45,85 @@ func (l *performanceLease) noteResponseBytes(n uint64) {
 	if n == 0 || l.destination == 0 || !l.attached || l.slot == nil {
 		return
 	}
-	w := &l.slot.responses
-	if w.total == 0 {
-		w.key = l.destination
-	} else if w.key != l.destination {
-		w.key = 0
+	if l.slot.responses == nil {
+		l.slot.responses = new(responseBytes)
+	}
+	w := &l.slot.responses.current
+	if w.overflow {
+		return
 	}
 	w.total += n
+	for i := 0; i < w.count; i++ {
+		if w.services[i].key == l.destination {
+			w.services[i].bytes += n
+			return
+		}
+	}
+	if w.count == len(w.services) {
+		w.overflow = true
+		return
+	}
+	w.services[w.count] = serviceBytes{l.destination, n}
+	w.count++
 }
 
-func (w responseBytes) rulesOutSilence(link *linkPerformance, target uint64) bool {
+// Advance on every sample, including empty ones. Only remember windows that
+// reconcile exactly with the link and have a meaningful measurement period.
+func (r *responseBytes) advance(link *linkPerformance) {
+	r.previous[1] = r.previous[0]
+	w := &r.current
+	if link == nil || w.overflow || w.total != link.windowBytes || link.windowBlocked || link.uploaders > 0 ||
+		link.windowDuration < time.Second/2 || link.windowDuration > 2*time.Second {
+		r.previous[0] = responseWindow{}
+	} else {
+		w.duration = link.windowDuration
+		r.previous[0] = *w
+	}
+	r.current = responseWindow{}
+}
+
+// Each current background service must have received bytes in this older
+// window. Ignore unrelated bytes (including the original healthy download).
+func (w *responseWindow) hadSmallBackground(services []serviceBytes) bool {
+	if w.duration <= 0 || w.count < len(services) {
+		return false
+	}
+	var total uint64
+	for _, service := range services {
+		var n uint64
+		for _, old := range w.services[:w.count] {
+			if old.key == service.key {
+				n = old.bytes
+				break
+			}
+		}
+		if n == 0 {
+			return false
+		}
+		total += n
+	}
+	return float64(total)/w.duration.Seconds() < responseBackgroundRate
+}
+
+func (r *responseBytes) rulesOutSilence(link *linkPerformance, target uint64) bool {
+	if r == nil {
+		return link.windowBytes != 0 || link.windowRate > 0
+	}
+	w := &r.current
 	// Sampling the link and its streams is not atomic. A mismatch in either
 	// direction cannot establish silence, even for a zero-byte link sample.
-	if w.total != link.windowBytes {
+	if w.total != link.windowBytes || w.overflow || w.count > maxBackgroundServices || link.windowRate >= responseBackgroundRate {
 		return true
 	}
-	return link.windowRate > 0 && (link.windowRate >= responseBackgroundRate || w.key == 0 || w.key == target)
+	services := w.services[:w.count]
+	for _, service := range services {
+		if service.key == target {
+			return true
+		}
+	}
+	// Preserve R12 for zero or one other service. A new mixture of activity
+	// must never establish the exception in the same window as the stall.
+	return len(services) > 1 && (!r.previous[0].hadSmallBackground(services) || !r.previous[1].hadSmallBackground(services))
 }
 
 // One observation per newly attached stream when its age crosses one second.

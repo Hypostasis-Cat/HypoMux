@@ -53,6 +53,7 @@ type linkPerformance struct {
 	windowBlocked     bool
 	windowRate        float64
 	windowBytes       uint64
+	windowDuration    time.Duration
 	leases            map[*performanceLease]struct{}
 	load              int
 	bytes             atomic.Uint64
@@ -294,7 +295,7 @@ func (p *performanceTable) sample() {
 		valid := delta > 0
 		backpressure := time.Duration(blocked-link.lastBlocked) > dt/2
 		link.lastBytes, link.lastBlocked, link.lastSample = b, blocked, now
-		link.windowBytes = delta
+		link.windowBytes, link.windowDuration = delta, dt
 		link.windowRate, link.windowBlocked, link.windowTransfers = rate, backpressure, link.finishedTransfers
 		link.finishedTransfers = 0
 		demand := link.completed

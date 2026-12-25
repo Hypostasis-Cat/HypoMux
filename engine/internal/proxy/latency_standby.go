@@ -1,12 +1,16 @@
 package proxy
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Keep standby samples inside latencyFreshness. An active destination or an
 // unhealthy primary restores the normal one-second cadence on the next tick.
 const standbyProbeInterval = 5 * time.Second
 
 type latencyProbePool struct {
+	gameOnly           bool
 	adapters           []Adapter
 	idle               map[string]bool
 	primary4, primary6 []bindingKey
@@ -14,15 +18,16 @@ type latencyProbePool struct {
 
 // Filter a private scheduler snapshot before taking the latency table lock.
 // Keep probing a backup normally if it is the only path for an address family.
-func (s *scheduler) probePool(adapters []Adapter, now time.Time) latencyProbePool {
-	pool := latencyProbePool{adapters: adapters[:0]}
+func (s *scheduler) probePool(adapters []Adapter, now time.Time, gameOnly bool) latencyProbePool {
+	pool := latencyProbePool{adapters: adapters[:0], gameOnly: gameOnly}
 	for _, a := range adapters {
 		l := s.links[a.Name]
 		if l != nil {
 			if !l.allowed(now) {
 				continue
 			}
-			if l.rule.Role == "backup" && l.counters != nil && l.counters.active.Load() == 0 {
+			standby := l.rule.Role == "backup" || gameOnly && l.rule.Role == "busy"
+			if standby && l.counters != nil && l.counters.active.Load() == 0 {
 				if pool.idle == nil {
 					pool.idle = make(map[string]bool)
 				}
@@ -71,23 +76,55 @@ func (p *latencyTable) primaryReadyLocked(primaries []bindingKey, refs [2]string
 	return false
 }
 
-func (p *latencyTable) standbySkipsLocked(pool latencyProbePool, now time.Time) map[latencyKey]bool {
-	if len(pool.idle) == 0 || len(p.targets) != 0 {
+func (p *latencyTable) standbySkipsLocked(pool latencyProbePool, targets []string, now time.Time) map[latencyKey]bool {
+	if len(pool.idle) == 0 || !pool.gameOnly && len(p.targets) != 0 {
 		return nil
+	}
+	if pool.gameOnly {
+		for _, seen := range p.targets {
+			if now.Sub(seen) < gameTargetIdle {
+				return nil
+			}
+		}
+		for _, slot := range p.pending {
+			if slot.addr.IsValid() {
+				return nil
+			}
+		}
 	}
 	skip := make(map[latencyKey]bool)
 	mark := func(primaries []bindingKey, refs [2]string) {
 		if !p.primaryReadyLocked(primaries, refs, now) {
 			return
 		}
-		for _, a := range pool.adapters {
-			if !pool.idle[a.Name] {
+		ipv6 := refs == latencyReferencesIPv6
+		// Five seconds exceeds the three-second peer reply window. Wake
+		// after the first lost target probe, even if both references and
+		// another primary are healthy. The next two samples can confirm it.
+		if pool.gameOnly {
+			for _, target := range targets {
+				if strings.Contains(target, ":") != ipv6 {
+					continue
+				}
+				for _, primary := range primaries {
+					v := p.values[latencyKey{primary, target}]
+					if !v.LastReply.IsZero() && (v.Failures > 0 || now.Sub(v.LastReply) > 2*time.Second) {
+						return
+					}
+				}
+			}
+		}
+		for _, target := range targets {
+			if strings.Contains(target, ":") != ipv6 {
 				continue
 			}
-			for _, target := range refs {
+			for _, a := range pool.adapters {
+				if !pool.idle[a.Name] {
+					continue
+				}
 				key := latencyKey{performanceKey(a), target}
 				v := p.values[key]
-				if v.fresh(now) && now.Sub(v.Updated) < standbyProbeInterval {
+				if v.fresh(now) && now.Sub(v.Updated) < standbyProbeInterval && (latencyReference(target) || v.Failures == 0) {
 					skip[key] = true
 				}
 			}

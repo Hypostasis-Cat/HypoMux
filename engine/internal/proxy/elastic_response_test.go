@@ -10,7 +10,9 @@ import (
 func TestElasticResponseEvidence(t *testing.T) {
 	for _, tc := range []string{"silent", "reverse", "no-startup", "jitter", "unrelated", "idle", "one-request", "pending",
 		"upload", "slow-first-byte", "both", "blocked", "peer-blocked", "trickle", "recover", "sleep", "metered", "rebind",
-		"heartbeat", "heartbeat-closed", "heartbeat-reverse", "heartbeat-recovery", "mixed", "unknown", "mismatch", "threshold", "same-byte"} {
+		"heartbeat", "heartbeat-closed", "heartbeat-reverse", "heartbeat-recovery", "mixed", "unknown", "mismatch", "threshold", "same-byte",
+		"stable-two", "stable-four", "stable-reverse", "stable-recovery", "stable-closed", "rotation", "five",
+		"new-service", "one-window", "prior-heavy", "prior-unknown", "prior-short", "prior-long"} {
 		t.Run(tc, func(t *testing.T) {
 			_, pool, clock := adaptiveFixture()
 			local := LocalPolicy{DisableStartup: tc == "no-startup"}
@@ -25,7 +27,7 @@ func TestElasticResponseEvidence(t *testing.T) {
 			p.now = func() time.Time { return *clock }
 			s.health.now = p.now
 			silent := 0
-			if tc == "reverse" || tc == "heartbeat-reverse" {
+			if tc == "reverse" || tc == "heartbeat-reverse" || tc == "stable-reverse" {
 				silent = 1
 			}
 			const target = "files.example:443"
@@ -70,8 +72,51 @@ func TestElasticResponseEvidence(t *testing.T) {
 					other = background("other.example:443")
 				}
 			}
+			var heartbeats []*performanceLease
+			switch tc {
+			case "stable-two", "stable-four", "stable-reverse", "stable-recovery", "stable-closed", "rotation", "five",
+				"new-service", "one-window", "prior-heavy", "prior-unknown", "prior-short", "prior-long":
+				count := 2
+				if tc == "stable-four" {
+					count = 4
+				} else if tc == "five" {
+					count = 5
+				} else if tc == "rotation" {
+					count = 3
+				}
+				for n := range count {
+					heartbeats = append(heartbeats, background(fmt.Sprintf("noise.example:%d", 1024+n)))
+				}
+			}
 			step := time.Second
+			tick := 0
 			sample := func(deliver bool) {
+				tick++
+				for i, l := range heartbeats {
+					if l.finished || tc == "rotation" && (tick <= 6 && i == 2 || tick > 6 && i == 1) {
+						continue
+					}
+					if (tc == "new-service" && tick <= 6 || tc == "one-window" && tick <= 5) && i == 1 {
+						continue
+					}
+					n := uint64(1024)
+					if tick == 6 {
+						switch tc {
+						case "prior-heavy":
+							n = 4096
+						case "prior-short":
+							n = 2200
+						case "prior-long":
+							n = 4500
+						case "prior-unknown":
+							l.link.bytes.Add(1)
+						}
+					}
+					l.recordDownload(n)
+					if tc == "stable-closed" && tick == 8 {
+						l.finish()
+					}
+				}
 				if !deliver && noise != nil && !noise.finished {
 					noise.recordDownload(1024)
 					switch tc {
@@ -101,9 +146,16 @@ func TestElasticResponseEvidence(t *testing.T) {
 				*clock = clock.Add(step)
 				p.sample()
 			}
-			for range 6 {
+			for i := range 6 {
+				if i == 5 && tc == "prior-short" {
+					step = 500 * time.Millisecond
+				}
+				if i == 5 && tc == "prior-long" {
+					step = 1500 * time.Millisecond
+				}
 				sample(true)
 			}
+			step = time.Second
 			sample(false)
 			if tc == "jitter" {
 				*clock = clock.Add(80 * time.Millisecond)
@@ -158,7 +210,8 @@ func TestElasticResponseEvidence(t *testing.T) {
 				step = time.Second
 			}
 			guard := tc == "silent" || tc == "reverse" || tc == "no-startup" || tc == "recover" || tc == "jitter" ||
-				tc == "heartbeat" || tc == "heartbeat-closed" || tc == "heartbeat-reverse" || tc == "heartbeat-recovery"
+				tc == "heartbeat" || tc == "heartbeat-closed" || tc == "heartbeat-reverse" || tc == "heartbeat-recovery" ||
+				tc == "stable-two" || tc == "stable-four" || tc == "stable-reverse" || tc == "stable-recovery" || tc == "stable-closed" || tc == "prior-long"
 			snap := s.performanceSnapshot()
 			if snap.Links[silent].Activity.NoReply != guard || snap.Links[1-silent].Activity.NoReply {
 				t.Fatalf("wrong response guard: %+v", snap.Links[silent].Activity)
@@ -184,7 +237,7 @@ func TestElasticResponseEvidence(t *testing.T) {
 				}
 				return
 			}
-			if tc == "heartbeat-recovery" {
+			if tc == "heartbeat-recovery" || tc == "stable-recovery" {
 				base[silent][0].recordDownload(1)
 				sample(false)
 				if s.performanceSnapshot().Links[silent].Activity.NoReply {
