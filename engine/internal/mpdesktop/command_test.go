@@ -146,19 +146,29 @@ func TestLocalScenarios(t *testing.T) {
 				t.Fatalf("bad result: %+v %+v", reply, r)
 			}
 			t.Logf("%.3f Mbps, paths %+v, decision %+v", r.Mbps, r.Paths, *r.Adaptive)
-			// Both fixtures have sustained demand. Check the sender's
-			// actual decision, without asserting a host-specific goodput.
 			a := r.Adaptive
-			if a.State != mode || a.Rounds < 2 || r.Paths[0].Bytes == 0 || r.Paths[1].Bytes == 0 {
-				t.Fatal("missing two-path calibration or incorrect bottleneck classification")
+			if r.Paths[0].Bytes == 0 || r.Paths[1].Bytes == 0 || a.SingleMbps <= 0 || a.JointMbps <= 0 || a.Rounds < 1 {
+				t.Fatal("missing two-path calibration")
 			}
-			if mode == "independent" {
-				if a.Strategy != "multi" || a.Primary != 0 || a.JointMbps <= a.SingleMbps {
+			switch a.State {
+			case "independent":
+				if mode != "independent" || a.Rounds < 2 || a.Strategy != "multi" || a.Primary != 0 || a.JointMbps <= a.SingleMbps {
 					t.Fatal("independent capacity left idle")
 				}
-			} else if a.Strategy != "primary" || a.Primary < 1 || a.Primary > len(r.Paths) ||
-				r.Paths[a.Primary-1].Bytes <= r.Bytes/2 {
-				t.Fatal("shared link did not move traffic to the preferred path")
+			case "shared":
+				if mode != "shared" || a.Rounds < 2 || a.Strategy != "primary" || a.Primary < 1 || a.Primary > len(r.Paths) ||
+					r.Paths[a.Primary-1].Bytes <= r.Bytes/2 {
+					t.Fatal("shared link did not move traffic to the preferred path")
+				}
+			case "limited", "unknown":
+				// The shared source is paced below either path's capacity. Delayed
+				// ACKs can leave a window below the cap or the two rounds at odds.
+				// TestAdaptiveDesktopSharedWindow covers both outcomes on a fixed clock.
+				if mode != "shared" || a.Strategy != "multi" || a.Primary != 0 || (a.State == "unknown" && a.Rounds < 2) {
+					t.Fatal("unexpected fallback after calibration")
+				}
+			default:
+				t.Fatalf("unexpected adaptive state %q", a.State)
 			}
 			s.wait(t, true)
 		})

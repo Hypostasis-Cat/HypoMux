@@ -92,6 +92,51 @@ func TestAdaptiveDeliveryClasses(t *testing.T) {
 	}
 }
 
+func TestAdaptiveDesktopSharedWindow(t *testing.T) {
+	// The desktop fixture paces the source at 1120 kbit/s, below either
+	// path's 1280 kbit/s. A 500 ms window normally sees 17 chunks. Vary
+	// one joint window, including the 14 chunks seen in CI.
+	for _, tc := range []struct {
+		name            string
+		round, chunks   int
+		state, strategy string
+		primary         int
+	}{
+		{"stable cap", 2, 17, "shared", "primary", 1},
+		{"first round below cap", 1, 14, "limited", "multi", 0},
+		{"second round below cap", 2, 14, "limited", "multi", 0},
+		{"conflicting rounds", 2, 19, "unknown", "multi", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newTrace(3)
+			x.s.rtt = [4]time.Duration{16 * time.Millisecond, 22 * time.Millisecond}
+			x.s.queued, x.s.nodeRate = false, 140000
+			for tick := range 800 {
+				chunks := 17
+				if x.a.result.Rounds == tc.round-1 && x.a.mask == x.s.live {
+					chunks = tc.chunks
+				}
+				// Spread cumulative ACKs over 50 ticks of 10 ms.
+				if (tick+1)*chunks/50 != tick*chunks/50 {
+					x.advance(4096, [4]int{4096, 4096})
+				} else {
+					x.advance(0, [4]int{})
+				}
+			}
+			r := x.a.result
+			if r.Rounds != tc.round || r.State != tc.state || r.Strategy != tc.strategy || r.Primary != tc.primary {
+				t.Fatal(r)
+			}
+			if tc.primary != 0 && (x.s.committed[0] <= x.s.acked/2 || x.s.committed[1] == 0) {
+				t.Fatalf("expected both paths to contribute and the preferred path to carry most bytes: %v", x.s.committed)
+			}
+			if tc.primary == 0 && x.a.mask != 0 {
+				t.Fatal("inconclusive samples pinned a path")
+			}
+		})
+	}
+}
+
 func TestAdaptiveAmbiguousPairBacksOff(t *testing.T) {
 	for _, skew := range []bool{true, false} {
 		x := newTrace(3)
