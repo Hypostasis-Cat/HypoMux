@@ -427,7 +427,7 @@ func (c *steamCDN) observeTransfer(key cdnKey, generation uint64, bytes uint64, 
 	}
 	// Old-region flows still contribute to traffic totals but cannot
 	// rebuild a score after the source list has changed.
-	if flow != nil && flow.startedAt.Before(c.region.changedAt) {
+	if flow != nil && (flow.cdnRegionRevision != c.region.revision || flow.startedAt.Before(c.region.changedAt)) {
 		return
 	}
 	if flow != nil && !flow.cdnTrial && flow.startedAt.After(entry.lastOriginalStart) {
@@ -531,7 +531,7 @@ func (s *Server) discoverSteamCDN(host, port string, paths ...string) {
 		}()
 		// Optional discovery must not emit the ordinary resolver's strict-DNS
 		// fallback events. Its entire DNS lifetime ends with this probe job.
-		probeResolver, err := dns.New(ctx, s.config.DNS, s.dialDNS)
+		probeResolver, err := dns.New(ctx, s.config.DNS, s.dialSteamDNS)
 		if err != nil {
 			return
 		}
@@ -550,6 +550,9 @@ func (s *Server) probeSteamCandidates(ctx context.Context, generation uint64, ho
 		c.note(generation, host, "", "", "dns_no_candidates")
 	}
 	for _, adapter := range s.scheduler.snapshot().Adapters {
+		if !s.steamLinkAllowed(adapter.Name) {
+			continue
+		}
 		var baseline []byte
 		if port == "80" {
 			answer, e := probeResolver.Resolve(ctx, dns.Query{Domain: host, RecordType: dns.RecordA, Binding: adapterDNSBinding(adapter)})
@@ -564,6 +567,9 @@ func (s *Server) probeSteamCandidates(ctx context.Context, generation uint64, ho
 		for _, candidate := range steamCandidatesForAdapter(candidates, adapter, "", c.now()) {
 			if ctx.Err() != nil {
 				return
+			}
+			if !s.steamLinkAllowed(adapter.Name) {
+				break
 			}
 			if !adapterSupportsNetwork(adapter, networkForIP("tcp", net.ParseIP(candidate.ip))) {
 				continue
@@ -605,8 +611,31 @@ func (s *Server) probeSteamCandidates(ctx context.Context, generation uint64, ho
 	}
 }
 
+// Optional discovery and replacements must obey the same link limits as
+// ordinary new dials, even when an earlier flow on this link is still open.
+func (s *Server) steamLinkAllowed(name string) bool {
+	if s.scheduler == nil {
+		return true
+	}
+	link := s.scheduler.links[name]
+	return link == nil || link.allowed(time.Now())
+}
+
+func (s *Server) dialSteamDNS(ctx context.Context, network, address string, binding dns.Binding) (net.Conn, error) {
+	if !s.steamLinkAllowed(binding.Name) {
+		return nil, errSteamLinkQuota
+	}
+	return s.dialDNS(ctx, network, address, binding)
+}
+
 func (s *Server) steamCandidates(ctx context.Context, host string, resolver *dns.Resolver) []cdnCandidate {
-	return collectSteamCandidates(ctx, host, s.scheduler.snapshot().Adapters, resolver.Resolve, int(time.Now().Unix()/30))
+	resolve := func(ctx context.Context, q dns.Query) (dns.Result, error) {
+		if !s.steamLinkAllowed(q.Binding.Name) {
+			return dns.Result{}, errSteamLinkQuota
+		}
+		return resolver.Resolve(ctx, q)
+	}
+	return collectSteamCandidates(ctx, host, s.scheduler.snapshot().Adapters, resolve, int(time.Now().Unix()/30))
 }
 
 // Bound discovery latency independently of the number of interfaces. Results
@@ -727,6 +756,9 @@ func mergeSteamCandidatePool(groups [][]cdnCandidate, limit int) []cdnCandidate 
 }
 
 func (s *Server) verifySteamCandidate(ctx context.Context, adapter Adapter, host, ip string) bool {
+	if !s.steamLinkAllowed(adapter.Name) {
+		return false
+	}
 	ctx, cancel := context.WithTimeout(ctx, 750*time.Millisecond)
 	defer cancel()
 	dialer, err := boundNetworkDialer(adapter, 750*time.Millisecond, networkForIP("tcp", net.ParseIP(ip)))
@@ -758,6 +790,7 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 	s.cdn.mu.Lock()
 	s.cdn.recognized++
 	generationNow := s.cdn.generation
+	session.cdnRegionRevision = s.cdn.region.revision
 	key := cdnKey{adapter.Name, host, port, originalIP}
 	now := s.cdn.now()
 	if s.cdn.enabled && (len(s.cdn.observed) < 512 || !s.cdn.observed[key].IsZero()) {
@@ -784,12 +817,12 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 	}
 	s.cdn.mu.Unlock()
 	s.cdn.note(generationNow, host, adapter.Name, originalIP, "recognized")
-	if port == "443" {
-		s.discoverSteamCDN(host, port)
-	}
-	if port == "80" && (len(paths) == 0 || !validSteamProbeURI(host, paths[0])) {
+	if !s.steamLinkAllowed(adapter.Name) || port == "80" && (len(paths) == 0 || !validSteamProbeURI(host, paths[0])) {
 		session.cdnKey, session.cdnGeneration = key, generationNow
 		return original
+	}
+	if port == "443" {
+		s.discoverSteamCDN(host, port)
 	}
 	ip, generation := s.cdn.useTrial(adapter.Name, host, port, originalIP)
 	if ip != "" {
@@ -800,7 +833,7 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 		}()
 	}
 	actualIP := originalIP
-	if ip != "" && ip != originalIP {
+	if ip != "" && ip != originalIP && generationNow == generation && s.steamLinkAllowed(adapter.Name) {
 		key := cdnKey{adapter.Name, host, port, ip}
 		ctx, cancel := context.WithTimeout(s.ctx, 750*time.Millisecond)
 		dialer, err := boundNetworkDialer(adapter, 750*time.Millisecond, networkForIP("tcp", net.ParseIP(ip)))
@@ -818,7 +851,8 @@ func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter
 			// Validation, performance and route eligibility can change while
 			// the alternate connection is dialing. Keep the working original.
 			usable := s.cdn.enabled && generation == s.cdn.generation && s.ctx.Err() == nil &&
-				!session.startedAt.Before(s.cdn.region.changedAt) &&
+				session.cdnRegionRevision == s.cdn.region.revision && !session.startedAt.Before(s.cdn.region.changedAt) &&
+				s.steamLinkAllowed(adapter.Name) &&
 				s.cdn.trialEligibleLocked(key, s.cdn.entries[key], s.cdn.now())
 			if usable {
 				if s.shouldTuneTCP(session.channel) {

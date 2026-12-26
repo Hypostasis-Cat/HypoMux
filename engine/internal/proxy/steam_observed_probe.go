@@ -11,19 +11,23 @@ import (
 )
 
 func (s *Server) discoverObservedSteam(session *connection, adapter Adapter, uri string, baseline []byte, total int64, validUntil time.Time) {
+	if !s.steamLinkAllowed(adapter.Name) {
+		return
+	}
 	c := s.cdn
 	k := session.cdnKey
 	c.note(session.cdnGeneration, k.domain, k.adapter, k.ip, "http_reference_ready")
 	c.mu.Lock()
 	c.pruneLocked()
 	key := adapter.Name + "/" + net.JoinHostPort(k.domain, k.port)
-	if !c.enabled || c.generation != session.cdnGeneration || c.probing >= 2 || len(c.discovery) >= 64 || c.discovery[key].After(c.now()) {
+	if !c.enabled || c.generation != session.cdnGeneration || session.cdnRegionRevision != c.region.revision ||
+		session.startedAt.Before(c.region.changedAt) || c.probing >= 2 || len(c.discovery) >= 64 || c.discovery[key].After(c.now()) {
 		c.mu.Unlock()
 		return
 	}
 	c.discovery[key] = c.now().Add(30 * time.Second)
 	c.probing++
-	gen, root := c.generation, c.ctx
+	scope, root := c.probeScopeLocked(), c.ctx
 	observed := c.observedCandidatesLocked(k.domain, k.port)
 	c.mu.Unlock()
 	go func() {
@@ -35,21 +39,23 @@ func (s *Server) discoverObservedSteam(session *connection, adapter Adapter, uri
 		defer cancel()
 		defer func() {
 			c.mu.Lock()
-			if c.generation == gen {
+			if c.generation == scope.generation {
 				c.probing--
 			}
 			c.mu.Unlock()
 		}()
-		resolver, e := dns.New(ctx, s.config.DNS, s.dialDNS)
+		resolver, e := dns.New(ctx, s.config.DNS, s.dialSteamDNS)
 		if e != nil {
 			return
 		}
 		candidates, sources := mergeSteamSources(s.steamCandidates(ctx, k.domain, resolver), observed)
-		s.validateObservedSteam(ctx, gen, adapter, k.domain, k.ip, uri, baseline, total, candidates, sources)
+		s.validateObservedSteam(ctx, scope, adapter, k.domain, k.ip, uri, baseline, total, candidates, sources)
 	}()
 }
-func (s *Server) validateObservedSteam(ctx context.Context, gen uint64, adapter Adapter, host, originalIP, uri string, baseline []byte, total int64, candidates []cdnCandidate, sourceSets ...map[string]string) {
+
+func (s *Server) validateObservedSteam(ctx context.Context, scope steamProbeScope, adapter Adapter, host, originalIP, uri string, baseline []byte, total int64, candidates []cdnCandidate, sourceSets ...map[string]string) {
 	c := s.cdn
+	gen := scope.generation
 	if len(candidates) == 0 {
 		c.note(gen, host, adapter.Name, "", "dns_no_candidates")
 		return
@@ -60,7 +66,10 @@ func (s *Server) validateObservedSteam(ctx context.Context, gen uint64, adapter 
 		if candidate.ip == originalIP || !adapterSupportsNetwork(adapter, networkForIP("tcp", net.ParseIP(candidate.ip))) {
 			return false
 		}
-		if ctx.Err() != nil {
+		c.mu.Lock()
+		current := c.enabled && c.probeScopeLocked() == scope
+		c.mu.Unlock()
+		if !current || ctx.Err() != nil || !s.steamLinkAllowed(adapter.Name) {
 			return false
 		}
 		sample, e := s.probeSteamHTTPRange(ctx, adapter, host, candidate.ip, uri, len(baseline), total)
@@ -88,7 +97,7 @@ func (s *Server) validateObservedSteam(ctx context.Context, gen uint64, adapter 
 		}
 		c.mu.Lock()
 		admitted := false
-		if c.enabled && c.generation == gen && ctx.Err() == nil && candidate.expires.After(c.now()) {
+		if c.enabled && c.probeScopeLocked() == scope && ctx.Err() == nil && candidate.expires.After(c.now()) {
 			key := cdnKey{adapter.Name, host, "80", candidate.ip}
 			entry := c.entries[key]
 			if entry == nil {
@@ -140,7 +149,7 @@ func (s *Server) validateObservedSteam(ctx context.Context, gen uint64, adapter 
 	if len(pool) == 0 {
 		c.note(gen, host, adapter.Name, originalIP, "only_original")
 	}
-	s.measureSteamCandidates(ctx, gen, adapter, host, uri, baseline, total, verified)
+	s.measureSteamCandidates(ctx, scope, adapter, host, uri, baseline, total, verified)
 }
 
 type cdnTraffic struct {

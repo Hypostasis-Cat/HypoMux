@@ -121,7 +121,7 @@ func TestSteamStagedProbeRequiresContentAndDoesNotScoreDownloads(t *testing.T) {
 				}
 				return (&net.Dialer{}).DialContext(ctx, "tcp", origin.Listener.Addr().String())
 			}
-			s.validateObservedSteam(context.Background(), s.cdn.generation, s.config.Adapters[0], testSteamHost, "1.2.3.4", testSteamChunk, bytes.Repeat([]byte{'x'}, 4096), total, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}})
+			s.validateObservedSteam(context.Background(), s.cdn.probeScopeLocked(), s.config.Adapters[0], testSteamHost, "1.2.3.4", testSteamChunk, bytes.Repeat([]byte{'x'}, 4096), total, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}})
 			snap := s.cdn.snapshot()
 			if snap.SwitchedBytes != 0 || snap.OriginalBytes != 0 {
 				t.Fatal("probe counted as transfer")
@@ -198,10 +198,10 @@ func TestSteamSpeedProbeCancelledGenerationCannotWrite(t *testing.T) {
 		return nil, ctx.Err()
 	}
 	done := make(chan struct{})
-	gen := s.cdn.generation
+	scope := s.cdn.probeScopeLocked()
 	go func() {
 		defer close(done)
-		s.measureSteamCandidates(context.Background(), gen, s.config.Adapters[0], testSteamHost, testSteamChunk, []byte("test"), 1<<20, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}})
+		s.measureSteamCandidates(context.Background(), scope, s.config.Adapters[0], testSteamHost, testSteamChunk, []byte("test"), 1<<20, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}})
 	}()
 	select {
 	case <-started:
@@ -240,7 +240,7 @@ func TestSteamSpeedProbeBatchLimitAndRevisit(t *testing.T) {
 		candidates = append(candidates, cdnCandidate{ip, time.Now().Add(time.Minute)})
 	}
 	measure := func() {
-		s.measureSteamCandidates(context.Background(), s.cdn.generation, s.config.Adapters[0], testSteamHost, testSteamChunk, []byte("xxxx"), 1<<20, candidates)
+		s.measureSteamCandidates(context.Background(), s.cdn.probeScopeLocked(), s.config.Adapters[0], testSteamHost, testSteamChunk, []byte("xxxx"), 1<<20, candidates)
 	}
 	measure()
 	if calls.Load() != 2 {

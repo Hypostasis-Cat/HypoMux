@@ -17,6 +17,7 @@ import (
 )
 
 var steamChunkPattern = regexp.MustCompile(`^/depot/[0-9]+/chunk/[a-fA-F0-9]{40}$`)
+var errSteamLinkQuota = errors.New("link_quota")
 
 // Only public content-addressed chunk paths, with no tokens/query/cookies,
 // may be replayed as bounded probes. Never forward application headers.
@@ -66,6 +67,9 @@ func (s *Server) probeSteamRange(ctx context.Context, adapter Adapter, host, ip,
 	if ctx.Err() != nil {
 		return nil, errors.New("http_probe_cancelled")
 	}
+	if !s.steamLinkAllowed(adapter.Name) {
+		return nil, errSteamLinkQuota
+	}
 	if extended {
 		if s.cdn == nil || !s.cdn.reserveSpeedProbe(size+1) {
 			return nil, errors.New("http_speed_budget")
@@ -93,6 +97,9 @@ func (s *Server) probeSteamRange(ctx context.Context, adapter Adapter, host, ip,
 	defer cancel()
 	transport := &http.Transport{Proxy: nil, DisableKeepAlives: true, DisableCompression: true, MaxResponseHeaderBytes: 16 * 1024,
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+			if !s.steamLinkAllowed(adapter.Name) {
+				return nil, errSteamLinkQuota
+			}
 			dialer, err := boundNetworkDialer(adapter, 750*time.Millisecond, networkForIP("tcp", net.ParseIP(ip)))
 			if err != nil {
 				return nil, err

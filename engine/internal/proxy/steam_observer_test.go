@@ -144,14 +144,14 @@ func TestSteamObservedSignedProbeBindsAndKeepsURI(t *testing.T) {
 		}()
 		return a, nil
 	}
-	s.validateObservedSteam(context.Background(), s.cdn.generation, s.config.Adapters[0], host, "1.2.3.4", uri, []byte("data"), 4, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}}, map[string]string{"5.6.7.8": "session"})
+	s.validateObservedSteam(context.Background(), s.cdn.probeScopeLocked(), s.config.Adapters[0], host, "1.2.3.4", uri, []byte("data"), 4, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}}, map[string]string{"5.6.7.8": "session"})
 	entries := s.cdn.snapshot().Entries
 	if len(entries) != 1 || !entries[0].Validated || entries[0].Adapter != "a" || entries[0].Source != "session" {
 		t.Fatal(entries)
 	}
 	// A different prefix must not be admitted.
 	s.cdn.configure(true, true)
-	s.validateObservedSteam(context.Background(), s.cdn.generation, s.config.Adapters[0], host, "1.2.3.4", uri, []byte("evil"), 4, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}}, map[string]string{"5.6.7.8": "session"})
+	s.validateObservedSteam(context.Background(), s.cdn.probeScopeLocked(), s.config.Adapters[0], host, "1.2.3.4", uri, []byte("evil"), 4, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}}, map[string]string{"5.6.7.8": "session"})
 	if len(s.cdn.snapshot().Entries) != 0 || s.cdn.snapshot().StageCounts["http_content_mismatch"] != 1 {
 		t.Fatal("mismatched content admitted")
 	}

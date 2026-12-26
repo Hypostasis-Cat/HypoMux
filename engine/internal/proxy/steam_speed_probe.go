@@ -62,13 +62,13 @@ func steamExploreBefore(a, b *SteamCDNEntry, now time.Time) bool {
 	return a.IP < b.IP
 }
 
-func (s *Server) measureSteamCandidates(parent context.Context, gen uint64, adapter Adapter, host, uri string, baseline []byte, total int64, candidates []cdnCandidate) {
-	if total < 64*1024 || len(baseline) == 0 || len(baseline) > 4096 || len(candidates) == 0 {
+func (s *Server) measureSteamCandidates(parent context.Context, scope steamProbeScope, adapter Adapter, host, uri string, baseline []byte, total int64, candidates []cdnCandidate) {
+	if !s.steamLinkAllowed(adapter.Name) || total < 64*1024 || len(baseline) == 0 || len(baseline) > 4096 || len(candidates) == 0 {
 		return
 	}
 	c := s.cdn
 	c.mu.Lock()
-	if !c.enabled || gen != c.generation {
+	if !c.enabled || scope != c.probeScopeLocked() {
 		c.mu.Unlock()
 		return
 	}
@@ -102,15 +102,16 @@ func (s *Server) measureSteamCandidates(parent context.Context, gen uint64, adap
 	defer cancel()
 	size := int(min(total, int64(steamSpeedProbeSize)))
 	for _, target := range targets[:min(2, len(targets))] {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || !s.steamLinkAllowed(adapter.Name) {
 			return
 		}
 		key := cdnKey{adapter.Name, host, "80", target.candidate.ip}
 		c.mu.Lock()
 		e := c.entries[key]
-		allowed := c.enabled && gen == c.generation && e != nil && e.Validated && e.ExpiresAt.After(c.now()) && !e.CooldownUntil.After(c.now())
+		now := c.now()
+		allowed := c.enabled && scope == c.probeScopeLocked() && c.trialEligibleLocked(key, e, now) && now.Sub(e.probeAttemptAt) >= time.Minute
 		if allowed {
-			e.probeAttemptAt = c.now()
+			e.probeAttemptAt = now
 		}
 		c.mu.Unlock()
 		if !allowed {
@@ -129,8 +130,13 @@ func (s *Server) measureSteamCandidates(parent context.Context, gen uint64, adap
 			stage = "http_content_mismatch"
 		}
 		c.mu.Lock()
-		e = c.entries[key]
-		if c.enabled && gen == c.generation && e != nil && e.ExpiresAt.After(c.now()) && ctx.Err() == nil {
+		if c.enabled && scope.generation == c.generation && e == c.entries[key] && e.ExpiresAt.After(c.now()) && ctx.Err() == nil {
+			// A completed old-list request still costs budget. Ignore its speed,
+			// but never ignore a content mismatch.
+			if stage == "http_speed_sampled" && (scope != c.probeScopeLocked() || !e.Validated) {
+				c.mu.Unlock()
+				continue
+			}
 			if stage == "http_speed_sampled" && elapsed > 0 {
 				e.ProbeBPS = float64(len(data)) / elapsed.Seconds()
 				e.ProbedAt = c.now()
@@ -143,7 +149,7 @@ func (s *Server) measureSteamCandidates(parent context.Context, gen uint64, adap
 			}
 		}
 		c.mu.Unlock()
-		c.note(gen, host, adapter.Name, key.ip, stage)
+		c.note(scope.generation, host, adapter.Name, key.ip, stage)
 		if stage == "http_speed_budget" {
 			return
 		}

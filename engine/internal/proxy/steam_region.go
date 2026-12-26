@@ -22,11 +22,22 @@ type SteamRegionHint struct {
 }
 
 type steamRegionState struct {
+	revision          uint64 // Changes only on a real switch, including a switch back in the same second.
 	cell, target      uint16
 	listAt, changedAt time.Time
 	expires           time.Time
 	peers             map[SteamRegionPeer]bool
 	switches          uint64
+}
+
+// A probe can span discovery, prefix verification and a larger speed sample.
+// Carry the initial source list through all three, even for A -> B -> A.
+type steamProbeScope struct {
+	generation, revision uint64
+}
+
+func (c *steamCDN) probeScopeLocked() steamProbeScope {
+	return steamProbeScope{c.generation, c.region.revision}
 }
 
 func (c *steamCDN) updateRegion(h SteamRegionHint) {
@@ -52,7 +63,11 @@ func (c *steamCDN) updateRegion(h SteamRegionHint) {
 		peers[p] = true
 	}
 	if h.Cell != 0 && c.region.cell != 0 && c.region.cell != h.Cell {
+		c.region.revision++
 		c.region.changedAt = h.Since
+		if c.region.changedAt.IsZero() {
+			c.region.changedAt = now
+		}
 		// A new Steam source list changes the baseline. Retain verified content,
 		// cooldowns, probe budgets, open connections and byte attribution.
 		for _, e := range c.entries {

@@ -89,6 +89,7 @@ type connection struct {
 	cdnObserver       *steamHTTPObserver
 	cdnKey            cdnKey
 	cdnGeneration     uint64
+	cdnRegionRevision uint64
 	id                uint64
 	protocol          string
 	channel           string

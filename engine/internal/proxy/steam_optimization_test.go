@@ -203,7 +203,7 @@ func TestSteamParallelValidationAdmitsHealthyCandidateBeforeSlowTimeout(t *testi
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		s.validateObservedSteam(ctx, s.cdn.generation, s.config.Adapters[0], testSteamHost, "1.2.3.4", testSteamChunk, []byte("data"), 4, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}, {"5.6.7.9", time.Now().Add(time.Minute)}})
+		s.validateObservedSteam(ctx, s.cdn.probeScopeLocked(), s.config.Adapters[0], testSteamHost, "1.2.3.4", testSteamChunk, []byte("data"), 4, []cdnCandidate{{"5.6.7.8", time.Now().Add(time.Minute)}, {"5.6.7.9", time.Now().Add(time.Minute)}})
 	}()
 	deadline := time.Now().Add(time.Second)
 	found := false
