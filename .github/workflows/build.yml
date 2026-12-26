@@ -29,9 +29,6 @@ permissions:
   contents: read
 
 env:
-  # Includes the Windows single-instance shutdown fix (wailsapp/wails#6240).
-  WAILS_VERSION: v3.2.0-nightly.20261216
-  PNPM_VERSION: 10.34.5
   INSTALLER_PATH: desktop/bin/hypomux-amd64-installer.exe
 
 jobs:
@@ -78,7 +75,16 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: 22
+          node-version-file: .node-version
+
+      - name: Read pnpm version
+        shell: pwsh
+        run: |
+          $manager = (Get-Content -Raw desktop/frontend/package.json | ConvertFrom-Json).packageManager
+          if ($manager -notmatch '^pnpm@(\d+\.\d+\.\d+)$') {
+            throw 'Expected an exact pnpm version in desktop/frontend/package.json.'
+          }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "PNPM_VERSION=$($Matches[1])" -Encoding utf8
 
       - name: Prepare and validate release version
         shell: pwsh
@@ -131,7 +137,9 @@ jobs:
       - name: Install Wails and NSIS
         shell: pwsh
         run: |
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@${env:WAILS_VERSION}"
+          $wailsVersion = go -C desktop list -mod=readonly -m -f '{{.Version}}' github.com/wailsapp/wails/v3
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          go install "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
           # The community feed can return transient 504s before packaging starts.
@@ -160,69 +168,9 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $nsisDirectory -Encoding utf8
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "MAKENSIS=$makensis" -Encoding utf8
 
-      - name: Install frontend dependencies
+      - name: Verify source, offline desktop interactions, and installer
         shell: pwsh
-        run: pnpm --dir desktop/frontend install --frozen-lockfile
-
-      - name: Lint frontend styles
-        shell: pwsh
-        run: pnpm --dir desktop/frontend lint:css
-
-      - name: Run frontend tests
-        shell: pwsh
-        run: pnpm --dir desktop/frontend test
-
-      - name: Build frontend assets for Go validation
-        shell: pwsh
-        run: pnpm --dir desktop/frontend build
-
-      - name: Validate Go modules
-        shell: pwsh
-        run: |
-          go -C engine mod verify
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop mod verify
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C engine test ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop test ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C engine vet ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go -C desktop vet ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
-      - name: Verify Go formatting
-        shell: pwsh
-        run: |
-          $goFiles = @(
-            git ls-files -- '*.go' |
-              Where-Object { $_ -like 'engine/*' -or $_ -like 'desktop/*' }
-          )
-          if ($goFiles.Count -eq 0) {
-            throw "No tracked Go source files were found."
-          }
-
-          $unformatted = @(gofmt -l @goFiles)
-          if ($LASTEXITCODE -ne 0) {
-            throw "gofmt failed with exit code $LASTEXITCODE."
-          }
-          if ($unformatted.Count -gt 0) {
-            $unformatted | ForEach-Object { Write-Error "Not gofmt-formatted: $_" }
-            exit 1
-          }
-
-      - name: Build and package Wails desktop
-        working-directory: desktop
-        shell: pwsh
-        run: wails3 task windows:package
-
-      - name: Validate native setup and updater entrypoints
-        shell: pwsh
-        run: |
-          $env:HYPOMUX_DESKTOP_HELPER_TEST = (Resolve-Path desktop\bin\hypomux.exe).Path
-          go -C desktop test . -run '^TestInstallerNativeHelperEntrypoints$' -count=1
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: ./Verify.ps1 -Scope All
 
       - name: Stage unsigned executables for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'

@@ -7,6 +7,7 @@ on:
       - 'engine/**'
       - 'bin/sing-box.exe'
       - 'protocol/**'
+      - 'Verify.ps1'
       - '.github/workflows/go-engine.yml'
   pull_request:
     branches: [main]
@@ -14,6 +15,7 @@ on:
       - 'engine/**'
       - 'bin/sing-box.exe'
       - 'protocol/**'
+      - 'Verify.ps1'
       - '.github/workflows/go-engine.yml'
   workflow_dispatch:
 
@@ -23,10 +25,6 @@ permissions:
 jobs:
   validate:
     runs-on: windows-2025
-    defaults:
-      run:
-        working-directory: engine
-
     steps:
       - name: Checkout code
         uses: actions/checkout@v5
@@ -37,31 +35,12 @@ jobs:
           go-version-file: engine/go.mod
           cache-dependency-path: engine/go.sum
 
-      - name: Verify formatting
+      - name: Verify Core module
         shell: pwsh
-        run: |
-          $unformatted = @(gofmt -l .)
-          if ($unformatted.Count -gt 0) {
-            $unformatted | ForEach-Object { Write-Error "gofmt required: $_" }
-            exit 1
-          }
-
-      - name: Test and vet
-        shell: pwsh
-        run: |
-          go mod verify
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go test ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go vet ./...
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+        run: ./Verify.ps1 -Scope Core
 
       - name: Scan known vulnerabilities
+        working-directory: engine
         shell: pwsh
         run: |
           go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
-
-      - name: Verify release build
-        shell: pwsh
-        run: |
-          go build -trimpath -o "$env:RUNNER_TEMP\hypomux-engine.exe" .\cmd\hypomux-engine

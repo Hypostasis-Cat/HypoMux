@@ -72,26 +72,22 @@ Screenshots from earlier versions. Speeds vary with the network links, download 
 
 </details>
 
+For agent onboarding and development, see [SKILL.md](SKILL.md) and [GUIDE.md](GUIDE.md).
+
 <details>
 <summary>Development and build instructions</summary>
 
-Use Windows 10/11, Go 1.26, Node.js 22, and pnpm 10. The Wails CLI, Go module, and frontend runtime are pinned to `3.2.0-nightly.20261216` for the [Windows single-instance lock fix](https://github.com/wailsapp/wails/pull/6240). Packaging also requires NSIS, `bin/sing-box.exe`, and `bin/wintun.dll`.
+Use Windows 10/11, PowerShell 7, and the Go, Node.js, and pnpm versions listed in the guide. Browser checks use Edge, and native packaging requires the Wails CLI and NSIS.
 
 The bundled sing-box version is **1.14.10**, including gVisor support. See the [runtime notes](bin/README.md) for its source and SHA-256 checksums.
 
 ```powershell
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0-nightly.20261216
-pnpm --dir desktop/frontend install --frozen-lockfile
-pnpm --dir desktop/frontend lint:css
-pnpm --dir desktop/frontend test
-pnpm --dir desktop/frontend build
-go -C engine test -mod=readonly ./...
-go -C desktop test -mod=readonly ./...
+pwsh -NoProfile -File ./Verify.ps1
+pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
+pwsh -NoProfile -File ./Verify.ps1 -Scope Installer
 
 Set-Location desktop
-wails3 dev
-# Or build the NSIS installer
-wails3 task windows:package
+wails3 task dev
 ```
 
 See [`.github/workflows/build.yml`](.github/workflows/build.yml) for the complete release pipeline.

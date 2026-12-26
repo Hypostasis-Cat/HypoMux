@@ -72,26 +72,22 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 </details>
 
+开发与 Agent 指引见 [SKILL.md](SKILL.md) 和 [GUIDE.md](GUIDE.md)。
+
 <details>
 <summary>开发环境与构建命令</summary>
 
-建议使用 Windows 10/11、Go 1.26、Node.js 22 和 pnpm 10。Wails CLI、Go 模块和前端运行库统一使用 `3.2.0-nightly.20261216`，包含 [Windows 单实例锁释放修复](https://github.com/wailsapp/wails/pull/6240)。打包还需要 NSIS、`bin/sing-box.exe` 和 `bin/wintun.dll`。
+使用 Windows 10/11、PowerShell 7 及指南列出的 Go、Node.js 和 pnpm 版本。浏览器回归使用 Edge，原生打包需要 Wails CLI 和 NSIS。
 
 当前随附 sing-box **1.14.10**（保留 gVisor 支持），来源与 SHA-256 校验信息见 [运行时说明](bin/README.md)。
 
 ```powershell
-go install github.com/wailsapp/wails/v3/cmd/wails3@v3.2.0-nightly.20261216
-pnpm --dir desktop/frontend install --frozen-lockfile
-pnpm --dir desktop/frontend lint:css
-pnpm --dir desktop/frontend test
-pnpm --dir desktop/frontend build
-go -C engine test -mod=readonly ./...
-go -C desktop test -mod=readonly ./...
+pwsh -NoProfile -File ./Verify.ps1
+pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
+pwsh -NoProfile -File ./Verify.ps1 -Scope Installer
 
 Set-Location desktop
-wails3 dev
-# 或构建 NSIS 安装包
-wails3 task windows:package
+wails3 task dev
 ```
 
 完整发布流程以 [`.github/workflows/build.yml`](.github/workflows/build.yml) 为准。

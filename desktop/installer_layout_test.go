@@ -476,8 +476,8 @@ func TestPreviewPublishingIsIsolatedFromStable(t *testing.T) {
 		}
 	}
 	prepare := strings.Index(workflow, "- name: Prepare and validate release version")
-	build := strings.Index(workflow, "- name: Build and package Wails desktop")
-	if prepare < 0 || prepare > build {
+	build := strings.Index(workflow, "run: ./Verify.ps1 -Scope All")
+	if prepare < 0 || build < 0 || prepare >= build {
 		t.Fatal("release version must be applied before building/signing")
 	}
 }

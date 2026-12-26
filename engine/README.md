@@ -1,32 +1,27 @@
 # HypoMux Go Engine
 
-This directory is the migration boundary between the desktop UI and the
-network engine. The executable provides a versioned IPC contract, owns the
+This Go module implements the network Core. The executable provides a versioned
+IPC contract for the desktop Agent and owns the
 production source-bound ICMP diagnostic, the default SOCKS5/HTTP proxy with
 source-bound DNS/DoH, the TUN multi-port TCP/UDP pool, and managed
 sing-box/TUN/WFP/route lifecycle.
 
-See [MIGRATION.md](MIGRATION.md) for the staged migration plan and the mapping
-from current Qt signals to transport-independent engine events.
+See [the backend architecture](../docs/architecture/backend-redesign.md) for
+process ownership and [MIGRATION.md](MIGRATION.md) for the migration background.
 
 ## Build and test
 
 ```powershell
-cd engine
-go mod download
-go test ./...
-go vet ./...
-go build -trimpath -o ..\dist\hypomux-engine.exe .\cmd\hypomux-engine
+pwsh -NoProfile -File ./Verify.ps1 -Scope Core
 ```
 
-The only non-standard dependency is the version-pinned
-`golang.org/x/sys/windows` package. It is used for Windows process identity
-and IP Helper API access.
+Run from the repository root to check the Go module, formatting, tests, vet, and
+the Core build. Dependency versions are in [go.mod](go.mod).
 
 Run the production-compatible one-shot diagnostic:
 
 ```powershell
-.\dist\hypomux-engine.exe diagnose --src-ip 192.168.1.100 --target-ip 223.5.5.5
+.\.cache\verify\hypomux-engine.exe diagnose --src-ip 192.168.1.100 --target-ip 223.5.5.5
 ```
 
 The command emits one JSON object with the same status, loss, latency, jitter,
@@ -166,4 +161,4 @@ wails3 task windows:build
 
 The historical migration decisions remain under `docs/architecture`; the
 current production layout is summarized in
-[`frontend/README.md`](../frontend/README.md).
+[the desktop README](../desktop/README.md).
