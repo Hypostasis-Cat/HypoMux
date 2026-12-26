@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultAppearance } from "../theme/appearance.presets";
 import { ToolsPage } from "./ToolsPage";
@@ -23,13 +23,11 @@ const mocks = vi.hoisted(() => ({
   hotspotPreferences: vi.fn(),
   hotspotAdapters: vi.fn(),
   hotspotStatus: vi.fn(),
-  multipathStart: vi.fn(),
 }));
 
 vi.mock("../platform/services", () => ({
   appServices: {
     adapters: { allow: mocks.allow },
-    multipath: { status: async () => ({ state: "idle" }), start: mocks.multipathStart },
     engine: { hotspotAdapters: mocks.hotspotAdapters, hotspotPreferences: mocks.hotspotPreferences, setSteamCDNEnabled: mocks.setSteamCDNEnabled, steamCDNStatus: mocks.steamCDNStatus, hotspotStatus: mocks.hotspotStatus },
     settings: {
       get: mocks.get,
@@ -183,6 +181,42 @@ it("opens a linked category and restores category navigation with browser back",
   expect(mocks.update).not.toHaveBeenCalled();
 });
 
+it("handles each Home shortcut once, restoring General without discarding network edits", async () => {
+  const show = (generalRequest: number, active = true) => (
+    <PageActivity.Provider value={active}>
+      <SettingsPage adapterRuntime={[]} generalRequest={generalRequest} onOpenBlockedDomains={() => {}} />
+    </PageActivity.Provider>
+  );
+  window.history.replaceState(null, "", "/?settingsCategory=network");
+  const view = render(show(0));
+  await screen.findByText("Settings synced");
+  fireEvent.change(screen.getByRole("textbox", { name: "DNS 1" }), { target: { value: "1.1.1.1" } });
+  const network = screen.getByRole("tab", { name: "Network & DNS", description: "Unsaved changes" });
+  expect(network.querySelector(".tab-draft-dot")).toBeTruthy();
+
+  view.rerender(show(0, false));
+  view.rerender(show(1));
+  await screen.findByText("Unsaved port and DNS changes");
+  expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Settings" }));
+  expect(new URLSearchParams(window.location.search).get("settingsCategory")).toBe("general");
+  const panel = screen.getByRole("tabpanel", { name: "General" });
+  panel.scrollTop = 150;
+  view.rerender(show(1));
+  expect(panel.scrollTop).toBe(150);
+  view.rerender(show(2));
+  expect(panel.scrollTop).toBe(0);
+
+  fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  view.rerender(show(2, false));
+  view.rerender(show(2));
+  await screen.findByText("Unsaved port and DNS changes");
+  const dns = screen.getByRole<HTMLInputElement>("textbox", { name: "DNS 1" });
+  expect(dns.value).toBe("1.1.1.1");
+  fireEvent.change(dns, { target: { value: initial.dns_server } });
+  expect(screen.queryByRole("tab", { description: "Unsaved changes" })).toBeNull();
+  expect(mocks.update).not.toHaveBeenCalled();
+});
+
 describe("TUN settings", () => {
   it("requires explicit removal and drops an offline exit confirmation if it reconnects", async () => {
     mocks.get.mockResolvedValue({ ...initial, allowed_adapter_ids: ["Ethernet"] });
@@ -332,26 +366,39 @@ describe("TUN settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to toolbox" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "View aggregation hotspot details" }));
   });
-  it("opens the multipath lab from routing only on request and never starts a test", async () => {
-    const { rerender } = render(<ToolsPage multipathRequest={1} />);
-    expect(await screen.findByText(/Pairing plan and TUN routing/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Back to toolbox" }));
-    rerender(<ToolsPage multipathRequest={1} />);
-    expect(screen.queryByText(/Pairing plan and TUN routing/)).toBeNull();
-    rerender(<ToolsPage multipathRequest={2} />);
-    expect(await screen.findByText(/Pairing plan and TUN routing/)).toBeTruthy();
-    expect(mocks.multipathStart).not.toHaveBeenCalled();
+  it.each([
+    ["en", "Diagnostics", ["Link check", "NAT type", "Path MTU", "Speed & download"]],
+    ["zh", "网络诊断", ["链路体检", "NAT 类型", "路径 MTU", "测速与下载"]],
+  ] as const)("groups all four diagnostic shortcuts and passes their focus targets in %s", async (locale, label, names) => {
+    mocks.locale = locale;
+    const onDiagnosis = vi.fn();
+    render(<ToolsPage onDiagnosis={onDiagnosis} />);
+    const group = within(await screen.findByRole("region", {name: label}));
+    const buttons = group.getAllByRole("button");
+    expect(buttons).toHaveLength(4);
+    const ids = ["link", "nat", "mtu", "transfer"];
+    names.forEach((name, index) => {
+      const button = group.getByRole("button", {name});
+      expect(button).toBe(buttons[index]);
+      fireEvent.click(group.getByText(name));
+      expect(onDiagnosis).toHaveBeenNthCalledWith(index + 1, ids[index], button);
+    });
+    expect(buttons[3].dataset.tool).toBe("transfer");
+    expect(mocks.setSteamCDNEnabled).not.toHaveBeenCalled();
   });
-
   it("opens tool details separately and restores focus when returning", async () => {
     render(<ToolsPage />);
     const entry = await screen.findByRole("button", { name: "View Steam download optimization details" });
+    const page = screen.getByRole("main");
+    page.scrollTop = 72;
     expect(screen.queryByRole("button", { name: "Re-evaluate nodes" })).toBeNull();
     expect(screen.queryByText("Global networks")).toBeNull();
     fireEvent.click(entry);
     expect(await screen.findByRole("button", { name: "Re-evaluate nodes" })).toBeTruthy();
+    expect(page.scrollTop).toBe(0);
     expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1, name: "Steam download optimization" }));
     fireEvent.click(screen.getByRole("button", { name: "Back to toolbox" }));
+    expect(page.scrollTop).toBe(72);
     expect(screen.queryByRole("button", { name: "Re-evaluate nodes" })).toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "View Steam download optimization details" }));
   });

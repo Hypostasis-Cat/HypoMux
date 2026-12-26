@@ -42,16 +42,17 @@ const selectIP = () => fireEvent.click(screen.getByRole("tab", { name: /routing_
 const dismissOptions = () => fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
 
 it("pins the paired IP, explains blocked traffic and requires a TUN restart after autosave", async () => {
-  const onOpenMultipath = vi.fn();
+  const onOpenGateway = vi.fn();
   mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [], outbounds: paired, restart_required: false });
   mocks.save.mockImplementation(async rules => ({
     revision: "r2", rules, outbounds: paired, restart_required: true, restart_reason: "remote_exit",
   }));
-  render(<RoutingPage onOpenMultipath={onOpenMultipath} />);
+  render(<RoutingPage onOpenGateway={onOpenGateway} />);
   await screen.findByText(/Saved \d/);
   selectIP();
-  fireEvent.click(screen.getByRole("button", { name: "Multipath lab" }));
-  expect(onOpenMultipath).toHaveBeenCalledOnce();
+  const gateway = screen.getByRole("button", { name: "Cloud Gateway" });
+  fireEvent.click(gateway);
+  expect(onOpenGateway).toHaveBeenCalledWith(gateway);
   compose();
   const input = screen.getByRole("textbox", { name: "New rule match value" });
   fireEvent.change(input, { target: { value: "10.0.0.0/8" } });
@@ -68,7 +69,7 @@ it("pins the paired IP, explains blocked traffic and requires a TUN restart afte
   expect(row.closest("tr")!.querySelector(".routing-rule-detail")).toBeNull();
   expect(input).toHaveProperty("value", "10.0.0.0/8");
   expect(input).toHaveProperty("readOnly", false);
-  await screen.findByText(/Multipath rules saved. Restart TUN/, {}, { timeout: 3500 });
+  await screen.findByText(/Gateway rules saved. Restart TUN/, {}, { timeout: 3500 });
   expect(mocks.save).toHaveBeenCalledWith(
     [{ match_type: "ip", value: "1.1.1.1", outbound: "remote_ab", remote_target: "1.1.1.1:443" }], expect.any(Array), "r1",
   );
@@ -225,7 +226,7 @@ it("shows the next-start notice without a running TUN manifest", async () => {
   mocks.snapshot.mockResolvedValue({ revision: "r1", outbounds: paired, restart_required: false,
     rules: [{ match_type: "ip", value: "1.1.1.1/32", outbound: "remote_ab" }] });
   renderPage();
-  expect(await screen.findByText(/Multipath rules saved.*next time TUN starts/)).toBeTruthy();
+  expect(await screen.findByText(/Gateway rules saved.*next time TUN starts/)).toBeTruthy();
   selectIP();
   expect(screen.getByDisplayValue("1.1.1.1/32")).toHaveProperty("readOnly", true);
 });
@@ -648,6 +649,24 @@ it("refreshes cached rules on return without clearing filters, selection, or the
   expect(screen.getByRole("checkbox", { name: "Select browser.exe" })).toHaveProperty("checked", true);
   expect(screen.getByRole("searchbox", { name: "Filter current rules" })).toHaveProperty("value", "browser");
   expect(screen.getByRole("textbox", { name: "New rule match value" })).toHaveProperty("value", "draft.exe");
+});
+
+it("discovers a newly paired exit on return without replacing an unsaved rule", async () => {
+  const page = (active: boolean) => <PageActivity.Provider value={active}><RoutingPage /></PageActivity.Provider>;
+  const view = render(page(true));
+  const field = await screen.findByDisplayValue("browser.exe");
+  fireEvent.change(field, { target: { value: "" } });
+  expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  view.rerender(page(false));
+  mocks.snapshot.mockResolvedValueOnce({ revision: "r1", rules: [], outbounds: paired, restart_required: false });
+  view.rerender(page(true));
+  await screen.findByText(/Gateway rules apply only/);
+  expect(field.isConnected).toBe(true);
+  expect(field).toHaveProperty("value", "");
+  compose();
+  openNewEgress();
+  expect(screen.getByRole("option", { name: /Cloud Gateway · remote_ab/ })).toBeTruthy();
+  expect(mocks.save).not.toHaveBeenCalled();
 });
 
 it("opens a focused editor, keeps drafts on Escape and supports quick filtering", async () => {

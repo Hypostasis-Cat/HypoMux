@@ -175,7 +175,7 @@ foreach ($key in 'HYPOMUX_ENGINE_PATH', 'WEBVIEW2_USER_DATA_FOLDER', 'WEBVIEW2_B
     $start.EnvironmentVariables.Remove($key)
 }
 Assert-LabIdle
-Write-Output 'Use Routing Rules > Process, Domain or IP, or Toolbox > Multipath lab. Starting TUN affects system routing.'
+Write-Output 'Use Routing > Process, Domain or IP, or Network > Cloud Gateway. Starting TUN affects system routing.'
 $agent = [Diagnostics.Process]::Start($start)
 try {
     if ($agent.WaitForExit(750) -and $agent.ExitCode -ne 0) { throw 'Lab Agent exited during startup.' }

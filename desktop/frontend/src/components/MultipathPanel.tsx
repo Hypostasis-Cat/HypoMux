@@ -1,111 +1,37 @@
-import { Button, Chip, Disclosure, FieldError, Input, Label, Spinner, TextField } from "@heroui/react";
-import { Check, Copy, Eye, EyeOff, LockKeyhole, Play, Square } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { Button, Chip, FieldError, Input, Label, Meter, Spinner, TextField } from "@heroui/react";
+import { ArrowRight, Check, Copy, Download, Eye, EyeOff, FileJson, Gauge, LockKeyhole, Monitor, Play, Plug, Server, Square, Upload } from "lucide-react";
+import { useState } from "react";
 import { useI18n } from "../i18n/i18n";
-import { startSerialPoll } from "../platform/serialPoll";
-import { appServices, type MultipathRequest, type MultipathResult, type MultipathStatus } from "../platform/services";
+import type { MultipathRequest, MultipathResult, MultipathStatus } from "../platform/services";
 import { designPreviewEnabled } from "../preview/enabled";
 import { validExitID, validTarget } from "../state/multipath";
-import { usePageActive } from "./shell/PageActivity";
+import type { GatewaySession, GatewayTask } from "../state/useGatewaySession";
 import { Choice } from "./ui/Choice";
 import { IconAction } from "./ui/IconAction";
 import { Notice } from "./ui/Notice";
 import { Segments } from "./ui/Segments";
 import { Panel } from "./ui/Surfaces";
-import "./multipath.css";
 
 function useText() {
   const { locale } = useI18n();
   return (zh: string, en: string) => locale === "en" ? en : zh;
 }
 
-const live = (s?: MultipathStatus) => s?.state === "running" || s?.state === "listening";
-
-function useMultipath() {
-  const active = usePageActive();
-  const [visible, setVisible] = useState(!document.hidden);
-  const [status, setStatus] = useState<MultipathStatus>();
-  const [draft, setDraft] = useState<MultipathRequest>({ mode: "independent", scheduler: "adaptive" });
-  const [pending, setPending] = useState(false);
-  const [readFailed, setReadFailed] = useState(false);
-  const [error, setError] = useState("");
-  const initialized = useRef(false);
-  const busy = useRef(false);
-  const revision = useRef(0);
-  const open = active && visible;
-
-  useEffect(() => {
-    const update = () => setVisible(!document.hidden);
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-
-  // The Agent owns the session. Discard its credentials when this view goes
-  // away and re-read status on return without starting or stopping anything.
-  const polling = !status ? "load" : live(status) ? "monitor" : "off";
-  useEffect(() => {
-    if (!open) {
-      setStatus(undefined);
-      setReadFailed(false);
-      return;
-    }
-    if (polling === "off" || pending || readFailed) return;
-    const token = ++revision.current;
-    const stop = startSerialPoll(async () => {
-      try {
-        const snapshot = await appServices.multipath.status();
-        if (token !== revision.current) return;
-        if ((!initialized.current || live(snapshot)) && snapshot.mode && snapshot.scheduler) {
-          const { mode, scheduler, exit_id, target } = snapshot;
-          setDraft({ mode, scheduler, exit_id, target });
-        }
-        initialized.current = true;
-        setStatus(snapshot);
-        setError(current => current === "busy" ? "" : current);
-      } catch {
-        if (token === revision.current) {
-          setStatus(current => current?.proxy ? { ...current, proxy: undefined } : current);
-          setReadFailed(true);
-        }
-      }
-    }, 1000, { immediate: true });
-    return () => { revision.current++; stop(); };
-  }, [open, polling, pending, readFailed]);
-
-  const change = async (request?: MultipathRequest) => {
-    if (busy.current) return;
-    busy.current = true;
-    revision.current++;
-    setError("");
-    setPending(true);
-    try {
-      const next = await (request ? appServices.multipath.start(request) : appServices.multipath.stop());
-      if (next.state === "error" && next.error === "busy") {
-        setError("busy");
-        setStatus(undefined);
-      } else setStatus(next);
-    } catch {
-      // A failed reply does not tell us whether the write took effect.
-      setError("unavailable");
-      setStatus(undefined);
-    } finally {
-      busy.current = false;
-      setPending(false);
-      setReadFailed(false);
-    }
-  };
-  return { status, draft, setDraft, pending, open, change, readFailed, retry: () => setReadFailed(false),
-    error: error || (status?.state === "error" ? status.error || "failed" : "") };
-}
-
-export function MultipathPanel() {
+export function MultipathPanel({ session, task, onOpen }: {
+  session: GatewaySession;
+  task: GatewayTask;
+  onOpen: (view: GatewayTask | "overview") => void;
+}) {
   const t = useText();
-  const { status, draft, setDraft, pending, open, change, readFailed, retry, error } = useMultipath();
+  const { status, pending, open, change, readFailed, locked } = session;
+  const operationError = session.error?.task === task && session.error.code;
+  const running = session.running === task;
+  const otherTask = session.running && !running ? session.running : undefined;
+  const draft = session.drafts[task];
+  const setDraft = (next: MultipathRequest) => session.setDraft(task, next);
   const { mode, scheduler } = draft;
   const proxy = mode === "proxy";
   const local = mode === "independent" || mode === "shared";
-  const running = live(status);
-  const locked = !open || !status || running || pending || readFailed;
   const exit = draft.exit_id?.trim() ?? "";
   const target = draft.target?.trim() ?? "";
   const validExit = validExitID(exit);
@@ -113,6 +39,8 @@ export function MultipathPanel() {
   const request = { mode, scheduler, ...(!local && { exit_id: exit }), ...(proxy && { target }) };
   const matching = status?.mode === mode && status.scheduler === scheduler && (local || status.exit_id === exit)
     && (!proxy || status.target === target);
+  // Like measurements, a failed trial belongs to the settings it ran with.
+  const error = operationError || (matching && status.state === "error" ? status.error || "failed" : "");
   const messages: Record<string, string> = {
     invalid_request: t("请检查出口 ID、目标地址和调度方式。", "Check the exit ID, target and scheduler."),
     unavailable: t("无法确认操作结果，请检查后台服务。", "Could not confirm the operation. Check the background service."),
@@ -122,24 +50,44 @@ export function MultipathPanel() {
     transfer: t("传输未完成，请检查配对、网络和节点服务。", "Transfer failed. Check pairing, connectivity and the node service."),
     busy: t("已有任务运行，正在读取当前状态。", "Another task is active. Checking its status."),
   };
+  const summary = proxy ? t("最长运行 10 分钟", "Up to 10 minutes")
+    : local ? t("本机模拟下载 · 1.5 MiB", "Simulated download · 1.5 MiB")
+    : t("节点上传 · 1 MiB", "Upload to node · 1 MiB");
   const description = proxy
-    ? t("仅在本机开启认证 SOCKS5，最长 10 分钟。节点须以 forward 模式允许同一目标。", "Authenticated local SOCKS5 for up to 10 minutes. The node must use forward mode with the same target.")
+    ? t("代理需要认证，离开本页后仍会运行。节点须以 forward 模式允许同一目标。", "Requires authentication and stays active after leaving this page. The node must allow this target in forward mode.")
     : !local
-      ? t("向已配对的 serve 节点上传 1 MiB 合成数据，每路限速 1.28 Mbps。加密封装和重传另计。", "Upload 1 MiB of synthetic data to a paired serve node at up to 1.28 Mbps per path. Encryption and retransmissions add traffic.")
+      ? t("向已配对的 serve 节点发送合成数据，每路限速 1.28 Mbps。加密封装和重传另计。", "Send synthetic data to a paired serve node at up to 1.28 Mbps per path. Encryption and retransmissions add traffic.")
       : mode === "independent"
-        ? t("在本机下载 1.5 MiB 测试数据，两路各限速 1.28 Mbps，不使用公网流量。", "Download 1.5 MiB locally over two paths capped at 1.28 Mbps each. No internet traffic.")
-        : t("在本机下载 1.5 MiB 测试数据，两路共用 1.12 Mbps 出口，不使用公网流量。", "Download 1.5 MiB locally over two paths sharing a 1.12 Mbps uplink. No internet traffic.");
+        ? t("两路各限速 1.28 Mbps，不使用公网流量。", "Two paths capped at 1.28 Mbps each. No internet traffic.")
+        : t("两路共用 1.12 Mbps 出口，不使用公网流量。", "Two paths sharing a 1.12 Mbps uplink. No internet traffic.");
+  const preview = designPreviewEnabled();
+  const busy = pending || (!status && !readFailed);
+  const title = proxy ? t("本机 SOCKS5 代理", "Local SOCKS5 proxy") : t("多路径性能测试", "Multipath test");
+  const Lead = proxy ? Plug : Gauge;
   return <div className="multipath-panel">
-    <Panel className="tool-surface">
+    {otherTask && !readFailed && <Notice><div className="mp-heading">
+      {proxy ? t("测试正在运行，结束后才能启动代理。", "Wait for the test to finish before starting a proxy.")
+        : t("临时代理正在运行，停止代理后才能测试。", "Stop the temporary proxy before running a test.")}
+      <Button size="sm" variant="secondary" onPress={() => onOpen(otherTask)}>
+        {proxy ? t("查看测试", "View test") : t("查看代理", "View proxy")}<ArrowRight size={14} aria-hidden="true" />
+      </Button>
+    </div></Notice>}
+    <Panel className={`gateway-card ${proxy ? "gateway-proxy" : "gateway-test"}`} aria-label={title}>
       <header className="mp-heading">
-        <Segments label={t("实验模式", "Lab mode")} disabled={locked} value={local ? "local" : mode}
-          items={[{ value: "local", label: t("本机对照", "Local") }, { value: "paired", label: t("节点测试", "Paired exit") },
-            { value: "proxy", label: t("临时代理", "Proxy") }]}
-          onChange={value => setDraft({ ...draft, mode: value === "local" ? "independent" : value })} />
-        <span className="mp-private"><LockKeyhole size={14} aria-hidden="true" />
-          {designPreviewEnabled() ? t("模拟预览", "Simulated preview") : "QUIC · TLS 1.3"}</span>
+        <div className="gateway-identity">
+          <span className="gateway-icon"><Lead size={19} aria-hidden="true" /></span>
+          <div>
+            <h2>{title}</h2>
+            <p>{proxy ? t("仅接收本机应用的连接，不更改系统代理。", "Local apps only. System proxy settings stay unchanged.")
+              : t("比较各条路径的速率和交付占比。", "Compare transfer rates and each path’s share of delivery.")}</p>
+          </div>
+        </div>
+        {!proxy && <Segments label={t("测试方式", "Test type")} disabled={locked} value={local ? "local" : "paired"}
+          items={[{ value: "local", label: t("本机对照", "Local"), icon: Monitor },
+            { value: "paired", label: t("节点测试", "Paired exit"), icon: Server }]}
+          onChange={value => setDraft({ ...draft, mode: value === "local" ? session.drafts.localMode : "paired" })} />}
       </header>
-      <div className="mp-fields">
+      <div className="mp-fields" data-proxy={proxy}>
         {local ? <Choice label={t("带宽条件", "Bandwidth model")} caption={t("带宽条件", "Bandwidth model")}
           value={mode} disabled={locked} onChange={value => setDraft({ ...draft, mode: value === "shared" ? "shared" : "independent" })}
           items={[{ id: "independent", label: t("两条独立线路", "Independent paths") },
@@ -150,6 +98,12 @@ export function MultipathPanel() {
             <Input autoComplete="off" spellCheck={false} placeholder="remote_ab" />
             <FieldError>{t("请填写以 remote_ 开头的出口 ID，使用小写字母、数字或下划线。", "Use remote_ followed by lowercase letters, numbers or underscores.")}</FieldError>
           </TextField>}
+        {proxy && <TextField value={draft.target ?? ""} isDisabled={locked}
+          isInvalid={!!target && !validTarget(target)} onChange={target => setDraft({ ...draft, target })}>
+          <Label>{t("固定目标", "Fixed target")}</Label>
+          <Input autoComplete="off" spellCheck={false} placeholder={t("公网 IPv4:端口", "Public IPv4:port")} />
+          <FieldError>{t("请输入公网 IPv4 和端口 80、443 或 1024–65535。", "Enter a public IPv4 with port 80, 443 or 1024–65535.")}</FieldError>
+        </TextField>}
         <Choice label={t("调度方式", "Scheduler")} caption={t("调度方式", "Scheduler")} value={scheduler} disabled={locked}
           onChange={value => setDraft({ ...draft, scheduler: value === "eta" || value === "balanced" ? value : "adaptive" })}
           items={[
@@ -157,48 +111,42 @@ export function MultipathPanel() {
             { id: "eta", label: t("预计到达时间", "Earliest arrival"), description: t("优先选择预计更早到达的路径", "Prefer the path expected to deliver first") },
             { id: "balanced", label: t("按字节均衡", "Balanced"), description: t("尽量均分可用路径的发送量", "Balance bytes across available paths") },
           ]} />
-        {proxy && <TextField className="mp-target" value={draft.target ?? ""} isDisabled={locked}
-          isInvalid={!!target && !validTarget(target)} onChange={target => setDraft({ ...draft, target })}>
-          <Label>{t("固定目标", "Fixed target")}</Label>
-          <Input autoComplete="off" spellCheck={false} placeholder={t("公网 IPv4:端口", "Public IPv4:port")} />
-          <FieldError>{t("请输入公网 IPv4 和端口 80、443 或 1024–65535。", "Enter a public IPv4 with port 80, 443 or 1024–65535.")}</FieldError>
-        </TextField>}
       </div>
-      <Disclosure className="mp-plan tool-description">
-        <Disclosure.Heading className="mp-plan-heading">
-          <Disclosure.Trigger>{t("配对文件与 TUN 分流", "Pairing plan and TUN routing")}<Disclosure.Indicator /></Disclosure.Trigger>
-          <code>{status?.plan_path || "multipath/plan.json"}</code>
-        </Disclosure.Heading>
-        <Disclosure.Content><Disclosure.Body>
-          <p>{t("在配对文件的 remote_exits 中为出口设置 target（公网 IPv4:端口），与节点的 forward 目标一致。每张实体网卡都须在线、已选中或已授权作出口，且 if_index 和 source_ipv4 与当前网卡一致。",
-            "Set target in the remote_exits entry to the public IPv4:port allowed by the node in forward mode. Each physical adapter must be online, selected or allowed as an egress, with a matching if_index and source_ipv4.")}</p>
-          <p>{t("在分流规则中手动添加进程、域名或 IP 规则并选择该出口。重启 TUN 后，匹配范围内只允许目标 TCP 端口，其他 TCP 端口和 UDP 均被拒绝。",
-            "In Routing, add a manual process, domain or IP rule for that exit. After restarting TUN, only the paired TCP port is allowed within the rule. Other TCP ports and UDP are blocked.")}</p>
-          <p>{t("进程规则仅匹配该进程访问配对 IP，其他 IP 仍按普通规则处理。域名规则包含子域名，解析到其他 IP 时拒绝连接，不改写目标。",
-            "Process rules apply only to the paired IP. Other IPs follow normal rules. Domains include subdomains. Other resolved IPs are blocked without rewriting the destination.")}</p>
-        </Disclosure.Body></Disclosure.Content>
-      </Disclosure>
       <div className="mp-action">
         <div>
-          <p>{description}</p>
-          {proxy && <p className="tool-description">{t("离开本页后仍会运行。下载由节点调度，请使用支持 TLS 的应用。", "Runs after you leave this page. The node schedules downloads. Use TLS in the application.")}</p>}
+          <div className="mp-summary">
+            <strong>{summary}</strong>
+            <Chip size="sm" variant="soft">
+              {!preview && <LockKeyhole size={13} aria-hidden="true" />}
+              {preview ? t("模拟预览", "Simulated preview") : "QUIC · TLS 1.3"}
+            </Chip>
+          </div>
+          <p className="mp-note">{description}</p>
+          {proxy && <p className="mp-note">{t("下载由节点调度，请使用支持 TLS 的应用。", "The node schedules downloads. Use TLS in the application.")}</p>}
         </div>
         {running
-          ? <Button variant="secondary" isPending={pending} onPress={() => void change()}><Square size={14} />
+          ? <Button variant="secondary" isPending={pending} onPress={() => void change(task)}>
+            {pending ? <Spinner size="sm" /> : <Square size={14} aria-hidden="true" />}
             {proxy ? t("停止代理", "Stop proxy") : t("取消测试", "Cancel test")}</Button>
-          : <Button isPending={pending} isDisabled={locked || !valid} onPress={() => void change(request)}>
-            <Play size={15} />{proxy ? t("启动代理", "Start proxy") : t("开始测试", "Run test")}</Button>}
+          : <Button isPending={pending} isDisabled={locked || !valid} onPress={() => void change(task, request)}>
+            {busy ? <Spinner size="sm" /> : <Play size={15} aria-hidden="true" />}
+            {proxy ? t("启动代理", "Start proxy") : t("开始测试", "Run test")}</Button>}
       </div>
-      {readFailed ? <div className="mp-heading" role="alert">
-        {t("未能读取状态，请检查后台服务。", "Status unavailable. Check the background service.")}
-        <Button size="sm" variant="secondary" onPress={retry}>{t("重试", "Retry")}</Button>
-      </div> : error ? <Notice intent="error">{messages[error] ?? t("操作失败，请检查实验组件。", "Operation failed. Check the lab components.")}</Notice>
-        : status?.state === "running" && <div className="mp-private" role="status"><Spinner size="sm" />
-          {proxy ? t("正在启动本机代理…", "Starting local proxy…") : t("正在传输并校验数据…", "Transferring and verifying data…")}</div>}
+      {!readFailed && (error ? <Notice intent="error">{messages[error] ?? t("操作失败，请检查网关配置和后台服务。", "Check the gateway configuration and background service.")}</Notice>
+        : running && status?.state === "running" && !pending && <div className="mp-running" role="status"><Spinner size="sm" />
+          {proxy ? t("正在启动本机代理…", "Starting local proxy…") : t("正在传输并校验数据…", "Transferring and verifying data…")}</div>)}
     </Panel>
-    {open && !readFailed && !pending && status?.state === "listening" && status.proxy &&
+    {proxy && open && !readFailed && !pending && status?.state === "listening" && status.proxy &&
       <ProxyDetails key={status.expires_at || status.proxy.address} access={status.proxy} expires={status.expires_at} />}
     {matching && !pending && status.state === "completed" && status.result && <Results result={status.result} />}
+    {!local && !running && <Panel className="gateway-card mp-help">
+      <FileJson size={17} aria-hidden="true" />
+      <p>{proxy ? t("从运行概览选择出口可自动填入 ID 和固定目标。", "Choose an exit in Overview to fill in its ID and fixed target.")
+        : t("从配对文件的 remote_exits 中获取出口 ID。", "Find the exit ID in remote_exits in the pairing file.")}</p>
+      <Button size="sm" variant="ghost" onPress={() => onOpen("overview")}>
+        {t("查看配对信息", "View pairing")}<ArrowRight size={15} aria-hidden="true" />
+      </Button>
+    </Panel>}
   </div>;
 }
 
@@ -216,10 +164,12 @@ function Results({ result }: { result: MultipathResult }) {
   }[adaptive.state];
   const primary = adaptive?.primary;
   const rate = (value: number) => value > 0 ? value.toFixed(2) : "—";
-  return <Panel className="tool-surface mp-results">
+  const DirectionIcon = upload ? Upload : Download;
+  const contribution = t("全程有效交付占比", "Share of unique delivery");
+  return <Panel className="gateway-card mp-results">
     <header className="mp-heading">
-      <h2>{upload ? t("节点上传", "Upload to node") : t("本机下载", "Local download")}</h2>
-      <span className="mp-private" role="status"><Check size={15} />{t("内容校验通过", "Content verified")}</span>
+      <h2><DirectionIcon size={17} aria-hidden="true" />{upload ? t("节点上传结果", "Upload results") : t("本机模拟下载结果", "Local download results")}</h2>
+      <Chip size="sm" color="success" variant="soft" role="status"><Check size={14} aria-hidden="true" />{t("内容校验通过", "Content verified")}</Chip>
     </header>
     <dl className="mp-metrics">
       <div><dt>{t("全程实测", "Overall rate")}</dt><dd>{rate(result.mbps)} <small>Mbps</small></dd></div>
@@ -235,24 +185,28 @@ function Results({ result }: { result: MultipathResult }) {
         : adaptive.strategy === "single" ? t("单路发送", "Single path") : t("多路调度", "Multiple paths")}</span>
       <span>{t(`完成 ${adaptive.rounds} 轮估速`, `${adaptive.rounds} estimation rounds`)}</span>
     </div>}
-    {adaptive?.state === "unknown" && adaptive.rounds < 2 && <p className="tool-description">
+    {adaptive?.state === "unknown" && adaptive.rounds < 2 && <p className="mp-note">
       {t("传输结束前未完成两轮对照。已验证数据交付，暂时无法判断是否共享瓶颈。",
         "Delivery verified. The transfer ended before two full comparisons could establish whether the paths share a bottleneck.")}
     </p>}
     <div className="mp-contributions">
-      <h3>{t("全程有效交付占比", "Share of unique delivery")}</h3>
+      <h3>{contribution}</h3>
       {paths.map((path, i) => {
         const share = total > 0 ? path.bytes * 100 / total : 0;
+        const label = t(`路径 ${i + 1}`, `Path ${i + 1}`);
+        const value = share.toFixed(1) + "%";
         return <div className="mp-path" key={i}>
-          <span>{t(`路径 ${i + 1}`, `Path ${i + 1}`)}</span>
-          <div className="mp-bar" aria-hidden="true"><span style={{ width: share + "%" }} /></div>
-          <strong>{share.toFixed(1)}%</strong>
+          <span>{label}</span>
+          <Meter size="sm" aria-label={`${label} · ${contribution}`} value={share} valueLabel={value}>
+            <Meter.Track><Meter.Fill /></Meter.Track>
+          </Meter>
+          <strong aria-hidden="true">{value}</strong>
           <span>{path.bytes.toLocaleString()} B</span>
           <span>RTT {path.rtt_ms > 0 ? path.rtt_ms.toFixed(1) + " ms" : "—"}</span>
         </div>;
       })}
     </div>
-    <p className="tool-description">{upload
+    <p className="mp-note">{upload
       ? t("按配对文件中的路径顺序列出。占比含 52 字节请求头，不重复计算重传。", "Plan order. Shares include the 52-byte request header and exclude duplicates.")
       : t("占比含 112 字节回执，不重复计算重传。本机模拟仅用于对照调度效果。", "Shares include the 112-byte receipt and exclude duplicates. This local simulation compares scheduling behavior.")}</p>
   </Panel>;
@@ -272,10 +226,10 @@ function ProxyDetails({ access, expires }: { access: NonNullable<MultipathStatus
     }
   };
   if (expiry && expiry.getTime() <= Date.now()) return null;
-  return <Panel className="tool-surface mp-access">
+  return <Panel className="gateway-card mp-access">
     <header className="mp-heading">
-      <h2>{t("本机 SOCKS5 正在监听", "Local SOCKS5 listening")}</h2>
-      {expiry && <span>{t("到期时间", "Expires at")} {expiry.toLocaleTimeString()}</span>}
+      <h2><Plug size={17} aria-hidden="true" />{t("本机 SOCKS5 正在监听", "Local SOCKS5 listening")}</h2>
+      {expiry && <Chip size="sm" variant="soft" color="success">{t("到期时间", "Expires at")} {expiry.toLocaleTimeString()}</Chip>}
     </header>
     <p>{t("请在应用内填写以下信息。目标连通性在应用发起连接时验证。", "Enter these details in your app. The target is checked when the app connects.")}</p>
     <dl>{([

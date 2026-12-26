@@ -25,6 +25,24 @@ vi.mock("../../platform/services", () => ({
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("local application policies", () => {
+  it("marks only the tabs with pending edits and clears them on discard", async () => {
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const edits = () => screen.queryAllByRole("tab", {description: "Unsaved changes in this tab"})
+      .map(tab => tab.textContent);
+    expect(await screen.findByRole("heading", {name: "Scheduling preferences"})).toBeTruthy();
+    expect(edits()).toEqual([]);
+    fireEvent.click(screen.getByRole("switch", {name: "Game mode"}));
+    expect(edits()).toEqual(["Link usage"]);
+    fireEvent.click(screen.getByRole("tab", {name: "App limits"}));
+    fireEvent.click(screen.getByRole("button", {name: "Add application"}));
+    fireEvent.click(screen.getByRole("tab", {name: "Sites"}));
+    expect(edits()).toEqual(["Link usage", "App limits"]);
+    fireEvent.change(screen.getByLabelText("Hostnames"), {target: {value: "example.org"}});
+    expect(edits()).toEqual(["Link usage", "App limits", "Sites"]);
+    fireEvent.click(screen.getByRole("button", {name: "Discard edits"}));
+    expect(edits()).toEqual([]);
+  });
+
   it("recovers usage on return without showing link errors on other tabs or losing edits", async () => {
     vi.mocked(appServices.transfers.usage).mockRejectedValueOnce(new Error("usage unavailable"));
     render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);

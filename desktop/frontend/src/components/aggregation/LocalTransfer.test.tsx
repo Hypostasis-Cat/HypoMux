@@ -21,7 +21,7 @@ const probeLabel = /Allow a second link/;
 async function openTransfer() {
   const adapters = ["LAN", "Wi-Fi"].map(id => ({id, name: id, operational: true, selected: true})) as AdapterView[];
   render(<LocalTransfer adapters={adapters} locked={false} engineRunning={false} preview={false} />);
-  fireEvent.click(screen.getByRole("button", {name: "Compare links and download a file"}));
+  expect(screen.getByRole("heading", {name: "Compare link speeds"})).toBeTruthy();
   const input = await screen.findByRole("textbox");
   fireEvent.change(input, {target: {value: url}});
   fireEvent.click(screen.getByRole("checkbox", {name: "LAN"}));

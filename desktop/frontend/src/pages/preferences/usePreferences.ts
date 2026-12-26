@@ -144,9 +144,6 @@ export function usePreferences({
   const adapterRuntimeKeyRef = useRef<string>(undefined);
   adapterRuntimeRef.current = adapterRuntime;
 
-  useEffect(() => {
-    settingsPageRef.current?.querySelector(".settings-category-panel")?.scrollTo?.({ top: 0 });
-  }, [category]);
   // Serialize settings persistence and track per-field ownership: concurrent
   // saves would otherwise let an earlier response overwrite a newer optimistic
   // value, and a failed operation's recovery must not overwrite a later

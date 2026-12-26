@@ -31,16 +31,22 @@
 .routing-add-row .hm-input-row { flex: 1 1 190px; }
 .routing-add-row .hm-choice { width: clamp(140px, 19cqw, 240px); }
 .routing-multipath {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 12px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 9px;
   align-items: center;
-  padding: 0 15px 12px;
+  margin: 0 15px 12px;
+  padding: 4px 6px 4px 12px;
+  border-radius: var(--field-radius);
+  background: var(--wash);
   color: var(--ink-secondary);
   font: 450 12px/1.5 var(--ui-font);
 }
-.routing-multipath > span { flex: 1 1 250px; overflow-wrap: anywhere; }
-.routing-multipath .button { flex: none; }
+.routing-multipath > svg { color: var(--symbol-violet); }
+.routing-multipath > span { overflow-wrap: anywhere; padding-block: 4px; }
+.routing-multipath[data-warning="true"] { color: var(--hm-danger); }
+.routing-multipath .button { color: var(--focus-blue); padding-inline: 8px; }
+.routing-multipath .button svg { color: inherit; }
 .routing-grid-surface { flex: 1; min-height: 116px; border-top: 1px solid var(--hairline); }
 .routing-workspace.card:has(.routing-empty) { flex-basis: auto; }
 .routing-grid-surface:has(.routing-empty) { display: flex; flex-basis: auto; }
@@ -203,6 +209,7 @@
 }
 @container workspace (width < 700px) {
   .routing-type-bar { padding: 10px; }
+  .routing-multipath { margin: 0 10px 10px; }
   .routing-type-bar .tabs__tab { padding-inline: 6px; }
   .routing-actions { flex: 1 1 216px; min-width: 0; }
   .routing-actions .hm-search { flex: 1; width: auto; min-width: 104px; }

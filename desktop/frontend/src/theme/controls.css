@@ -20,6 +20,18 @@
 :is(.button, .toggle-button):is(:active, [data-pressed]) { transform: none; }
 @media (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .button:where(:not(.plain, .power-control, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) { transform: scale(.985); }
+  /* Text actions hint at their destination. Pressing brings the icon back
+     without moving the label, the button or its focus outline. */
+  [data-motion="standard"] .button:where(:not(.plain, .button--icon-only, .nav-destination, .titlebar *)) {
+    & > :is(.lucide-arrow-right, .lucide-arrow-left, .lucide-arrow-up-right) {
+      transition: translate var(--hm-transition-release), color var(--hm-transition-fast);
+    }
+    &:is([data-hovered], :focus-visible):not([data-disabled], [aria-disabled="true"], [data-pending], [data-pressed], :active) {
+      & > .lucide-arrow-right { translate: 2px; }
+      & > .lucide-arrow-left { translate: -2px; }
+      & > .lucide-arrow-up-right { translate: 1.5px -1.5px; }
+    }
+  }
 }
 .button--primary {
   --button-bg: var(--hm-primary, var(--accent));
@@ -54,17 +66,30 @@
 
 /* Keep HeroUI in charge of focus, placement and mount/unmount. Let the
    backdrop and container finish together so the exit never cuts off. */
-@keyframes hm-dialog-in { from { opacity: .45; transform: translateY(5px) scale(.987); } }
-@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(3px) scale(.993); } }
+@keyframes hm-dialog-in { from { opacity: .35; transform: translateY(9px) scale(.974); } }
+@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(4px) scale(.988); } }
 @media (prefers-reduced-motion: no-preference) {
   :is(.modal__container, .alert-dialog__container)[data-entering="true"]:not([data-exiting="true"]) {
-    animation: hm-dialog-in var(--hm-transition-normal);
+    animation: hm-dialog-in var(--hm-motion-page) var(--hm-spring-release);
+  }
+  :is(.modal__backdrop, .alert-dialog__backdrop)[data-entering="true"]:not([data-exiting="true"]) {
+    animation-duration: var(--hm-motion-page);
+    animation-timing-function: var(--hm-spring-smooth);
   }
   :is(.modal__container, .alert-dialog__container)[data-exiting="true"] {
-    animation: hm-dialog-out var(--hm-motion-fast) ease-in;
+    animation-name: hm-dialog-out;
   }
-  :is(.modal__backdrop, .alert-dialog__backdrop)[data-exiting="true"] { animation-duration: var(--hm-motion-fast); }
-  :is(.select__popover, .color-picker__popover, .dropdown__popover, .tooltip)[data-entering="true"]:not([data-exiting="true"]) {
+  :is(.modal__container, .alert-dialog__container, .modal__backdrop, .alert-dialog__backdrop,
+    .select__popover, .color-picker__popover, .dropdown__popover)[data-exiting="true"] {
+    animation-duration: 160ms;
+    animation-timing-function: var(--hm-ease-exit);
+  }
+  /* Preserve the direction and transform origin HeroUI sets for each placement. */
+  :is(.select__popover, .color-picker__popover, .dropdown__popover)[data-entering="true"]:not([data-exiting="true"]) {
+    animation-duration: var(--hm-motion-normal);
+    animation-timing-function: var(--hm-spring-release);
+  }
+  .tooltip[data-entering="true"]:not([data-exiting="true"]) {
     animation-duration: var(--hm-motion-fast);
     animation-timing-function: var(--hm-spring-snappy);
   }
@@ -100,22 +125,32 @@
   --switch-control-bg-hover: color-mix(in srgb, var(--default), var(--ink-secondary) 39%);
   --switch-control-bg-pressed: color-mix(in srgb, var(--default), var(--ink-secondary) 49%);
 }
-/* HeroUI owns selection and the hit area. Translate the circular thumb so
-   a quick reversal can continue from the current position without layout. */
+/* Position and stretch share one reversible transition. The thumb is round
+   at both ends and longest halfway across, even on rapid direction changes. */
+@property --hm-thumb-position {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
 .switch__control { width: var(--hm-track-width); border-radius: 999px; }
 .switch__thumb {
   width: 1rem;
   border-radius: 50%;
   --switch-thumb-offset: 0px;
-  translate: 0;
-  transition: translate var(--hm-transition-switch), scale var(--hm-transition-release),
+  --hm-thumb-travel: calc(var(--hm-track-width) - 100% - var(--spacing));
+  translate: calc(var(--hm-thumb-travel) * var(--hm-thumb-position, 0));
+  transition: --hm-thumb-position var(--hm-transition-switch), transform var(--hm-transition-release),
     background-color var(--hm-transition-normal), box-shadow var(--hm-transition-normal);
 }
-.switch[data-selected] .switch__thumb { translate: calc(var(--hm-track-width) - 100% - var(--spacing)); }
-.switch[data-selected]:dir(rtl) .switch__thumb { translate: calc(100% + var(--spacing) - var(--hm-track-width)); }
+.switch[data-selected] .switch__thumb { --hm-thumb-position: 1; }
+.switch:dir(rtl) .switch__thumb { --hm-thumb-travel: calc(100% + var(--spacing) - var(--hm-track-width)); }
 @media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .switch__thumb {
+    --hm-thumb-stretch: calc(4 * var(--hm-thumb-position, 0) * (1 - var(--hm-thumb-position, 0)));
+    scale: calc(1 + .14 * var(--hm-thumb-stretch)) calc(1 - .06 * var(--hm-thumb-stretch));
+  }
   [data-motion="standard"] .switch:not([data-disabled], [data-readonly]):is([data-pressed], :active) .switch__thumb {
-    scale: 1.12 .92;
+    transform: scale(1.08, .95);
     transition-duration: var(--hm-motion-switch), var(--hm-motion-instant), var(--hm-motion-normal), var(--hm-motion-normal);
   }
 }

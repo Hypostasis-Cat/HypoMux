@@ -125,10 +125,13 @@ it("keeps navigation keyboard accessible without stealing modal shortcuts", () =
   expect(home.getAttribute("aria-current")).toBe("page");
   home.focus();
   fireEvent.keyDown(home, { key: "ArrowDown" });
-  const policies = screen.getByRole("button", { name: "Policies" });
-  expect(document.activeElement).toBe(policies);
-  fireEvent.keyDown(policies, { key: "ArrowDown" });
-  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Connections" }));
+  const gateway = screen.getByRole("button", { name: "Cloud Gateway" });
+  expect(document.activeElement).toBe(gateway);
+  fireEvent.keyDown(gateway, { key: "ArrowDown" });
+  const connections = screen.getByRole("button", { name: "Connections" });
+  expect(document.activeElement).toBe(connections);
+  fireEvent.keyDown(connections, { key: "ArrowDown" });
+  expect(document.activeElement).toBe(screen.getByRole("button", { name: "Policies" }));
   fireEvent.keyDown(window, { ctrlKey: true, key: "3" });
   expect(jump).toHaveBeenCalledWith("routing");
   const dialog = document.createElement("div");
@@ -136,6 +139,7 @@ it("keeps navigation keyboard accessible without stealing modal shortcuts", () =
   document.body.appendChild(dialog);
   try {
     fireEvent.keyDown(window, { ctrlKey: true, key: "1" });
+    fireEvent.keyDown(window, { ctrlKey: true, key: "8" });
     expect(jump).toHaveBeenCalledTimes(1);
   } finally {
     dialog.remove();

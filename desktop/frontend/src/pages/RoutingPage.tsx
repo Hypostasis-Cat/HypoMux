@@ -4,13 +4,15 @@ import { RuleTable, type DraftRule } from "./routing/RuleTable";
 import { ProcessPicker } from "./routing/ProcessPicker";
 import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Chip, Description, Dropdown, FieldError, Input, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea, TextField, Tooltip } from "@heroui/react";
 import { Notice } from "../components/ui/Notice";
 import { Choice } from "../components/ui/Choice";
 import { EgressIcon } from "../components/EgressIcon";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
-import { AppWindow, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowLeft, ArrowUpRight, ArrowUp, CircleCheck, Cloud, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
+import { IconAction } from "../components/ui/IconAction";
+import { useTabReveal } from "../components/ui/useTabReveal";
 import { appServices, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot } from "../platform/services";
 import { RuleSetsPanel } from "../components/RuleSetsPanel";
 import { PageHeader } from "../components/shell/PageHeader";
@@ -29,23 +31,23 @@ type MatchType = "process" | "domain" | "ip";
 
 function multipathHint(type: MatchType, target: RemoteTarget | undefined, text: (zh: string, en: string) => string) {
   if (!target) {
-    if (type === "process") return text("多路径只接管该进程对配对 IP 的访问，其他 IP 沿用原规则。",
-      "Multipath applies only to the paired IP. Other IPs follow normal rules.");
-    if (type === "domain") return text("多路径规则包含子域名，解析结果须包含配对 IP。",
-      "Multipath includes subdomains. The domain must resolve to the paired IP.");
-    return text("多路径锁定配对 IP，仅允许指定的 TCP 端口。",
-      "Multipath locks the IP and allows only the paired TCP port.");
+    if (type === "process") return text("选择云端网关出口后，仅该进程访问配对 IP 的流量经过网关。其他 IP 沿用原规则。",
+      "Gateway rules apply only to the paired IP for this process. Other IPs follow normal rules.");
+    if (type === "domain") return text("网关规则包含子域名，解析结果须包含配对 IP。",
+      "Gateway rules include subdomains. The domain must resolve to the paired IP.");
+    return text("选择云端网关出口后，IP 将锁定为配对地址，仅允许指定的 TCP 端口。",
+      "Selecting a gateway exit locks the IP and allows only the paired TCP port.");
   }
   const ip = target.ip;
   const tcp = `TCP ${target.port}`;
   if (type === "process") return text(
-    `多路径进程规则只允许该进程访问 ${ip} 的 ${tcp}。该进程访问此 IP 的其他 TCP 端口和 UDP 将被拒绝，其他 IP 仍按普通规则处理。`,
-    `A multipath process rule allows only ${tcp} on ${ip} for this process. Other TCP ports and UDP on this IP are blocked. Other IPs follow normal rules.`);
+    `该进程通过网关访问 ${ip} 时仅允许 ${tcp}。该 IP 的其他 TCP 端口和 UDP 将被拒绝，其他 IP 仍按普通规则处理。`,
+    `The gateway allows only ${tcp} on ${ip} for this process. Other TCP ports and UDP on this IP are blocked. Other IPs follow normal rules.`);
   if (type === "domain") return text(
-    `多路径域名规则对该域名和子域名仅允许访问 ${ip} 的 ${tcp}。解析到其他 IP 时拒绝连接，不改写目标。其他 TCP 端口和 UDP 均被拒绝。`,
-    `A multipath domain rule covers the domain and its subdomains. Only ${tcp} on ${ip} is allowed. Other IPs are blocked without rewriting the destination. Other TCP ports and UDP are blocked.`);
-  return text(`仅 ${ip} 的 TCP ${target.port} 走多路径。该 IP 的其他 TCP 端口和 UDP 将被拒绝。`,
-    `Only TCP port ${target.port} on ${ip} uses multipath. Other TCP ports and UDP on this IP are blocked.`);
+    `网关规则对该域名和子域名仅允许访问 ${ip} 的 ${tcp}。解析到其他 IP 时拒绝连接，不改写目标。其他 TCP 端口和 UDP 均被拒绝。`,
+    `A gateway rule covers the domain and its subdomains. Only ${tcp} on ${ip} is allowed. Other IPs are blocked without rewriting the destination. Other TCP ports and UDP are blocked.`);
+  return text(`仅 ${ip} 的 TCP ${target.port} 经过云端网关。该 IP 的其他 TCP 端口和 UDP 将被拒绝。`,
+    `Only TCP port ${target.port} on ${ip} uses the gateway. Other TCP ports and UDP on this IP are blocked.`);
 }
 
 const typeIcons = { process: <AppWindow size={17} />, domain: <Globe size={17} />, ip: <Plug size={17} /> };
@@ -113,9 +115,17 @@ const browserRoutingFixture = (): RoutingSnapshot | null => {
   };
 };
 
-export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void }) {
+export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigger: Element) => void; onBack?: () => void }) {
   const [ruleView, setRuleView] = useState<"manual" | "sets">("manual");
+  const page = useTabReveal<HTMLElement>(ruleView === "manual" ? 0 : 1, ":scope > :is(.routing-workspace, .routing-rulesets-surface)");
   const pageActive = usePageActive();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const fromGateway = pageActive && !!onBack;
+  useLayoutEffect(() => {
+    if (!fromGateway) return;
+    setRuleView("manual");
+    heading.current?.focus({ preventScroll: true });
+  }, [fromGateway]);
   const { locale, t } = useI18n();
   const text = useCallback((zh: string, en: string) => locale === "en" ? en : zh, [locale]);
   const matchLabels = useMemo<Record<MatchType, string>>(() => ({
@@ -147,7 +157,7 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
   const targetMismatch = useCallback((rule: RoutingRule) => !rule.disabled && isRemoteExit(rule.outbound)
     && !matchesTarget(rule, targets.get(rule.outbound)), [targets]);
   const draftError = useCallback((rule: DraftRule) => targetMismatch(rule)
-    ? text("多路径目标不匹配，请重选出口或禁用该规则。", "Multipath target mismatch. Reselect the exit or disable the rule.")
+    ? text("网关目标不匹配，请重选出口或禁用该规则。", "Gateway target mismatch. Reselect the exit or disable the rule.")
     : rule.error, [targetMismatch, text]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -304,25 +314,29 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
 
   // The pairing file can be edited outside the app. Recheck only the
   // catalog when returning to this window, preserving local rule drafts.
-  const checkPairing = targets.size > 0 || isRemoteExit(newOutbound) || rules.some(rule => isRemoteExit(rule.outbound));
+  const catalogRevision = useRef(0);
+  // A newer save or full reload also publishes the current exit catalog.
+  useEffect(() => { catalogRevision.current++; }, [outbounds]);
   useEffect(() => {
-    if (!pageActive || !checkPairing) return;
-    let sequence = 0;
+    if (!pageActive) return;
     const refresh = () => {
-      const request = ++sequence;
+      const request = ++catalogRevision.current;
       void appServices.routing.snapshot().then(snapshot => {
-        if (sequence === request && hasRevision(snapshot)) setOutbounds(snapshot.outbounds ?? []);
+        if (catalogRevision.current === request && hasRevision(snapshot)) setOutbounds(snapshot.outbounds ?? []);
       }).catch(() => undefined);
     };
     const changed = () => { if (localEdits.current) refresh(); };
+    // A new gateway exit may have been paired while the editor was hidden.
+    // Only refresh the catalog when a full reload would replace local edits.
+    changed();
     window.addEventListener("focus", refresh);
     window.addEventListener("hypomux:config-changed", changed);
     return () => {
-      sequence++;
+      catalogRevision.current++;
       window.removeEventListener("focus", refresh);
       window.removeEventListener("hypomux:config-changed", changed);
     };
-  }, [checkPairing, pageActive, outbounds]);
+  }, [pageActive]);
 
   useEffect(() => {
     const changed = () => {
@@ -696,7 +710,7 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
     if (id === "aggregation") return t("routing_outbound_aggregation");
     if (id === "direct") return t("routing_outbound_direct");
     if (id === "reject") return t("routing_outbound_reject");
-    if (isRemoteExit(id)) return text(`多路径 · ${id}`, `Multipath · ${id}`);
+    if (isRemoteExit(id)) return text(`云端网关 · ${id}`, `Cloud Gateway · ${id}`);
     return (outbounds ?? []).find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
   }, [outbounds, t, text]);
 
@@ -739,9 +753,10 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
     ? batchPreview.invalid_count > 0 || batchCount === 0
     : batchChecking || !batchValueCount || overBatchLimit);
   return (
-    <main className={`routing-page${ruleView === "sets" ? " routing-page-sets" : ""}`}>
+    <main ref={page} className={`routing-page${ruleView === "sets" ? " routing-page-sets" : ""}`}>
       <PageHeader
-        title={text("分流规则", "Routing")}
+        title={text("分流规则", "Routing")} titleRef={heading} titleFocusable
+        leading={onBack && <IconAction label={text("返回云端网关", "Back to Cloud Gateway")} onPress={onBack}><ArrowLeft size={18} /></IconAction>}
         segments={<Tabs
           className="page-tabs"
           selectedKey={ruleView}
@@ -784,7 +799,7 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
           <Notice intent="warning">{versionNotice}</Notice>
         ) : restartRequirement.required && restartRequirement.reason === "remote_exit" ? (
           <Notice intent="warning">{pendingSave || saving
-            ? text("请先保存更改，再重启 TUN 以应用多路径规则。", "Save your changes, then restart TUN to apply the multipath rules.")
+            ? text("请先保存更改，再重启 TUN 以应用网关规则。", "Save your changes, then restart TUN to apply the gateway rules.")
             : remoteRestartMessage(text)}</Notice>
         ) : engineRuntime.mode !== "tun" ? (
           <Notice intent="info">
@@ -811,8 +826,8 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
                 )}
           </Notice>
         ) : !pendingSave && !rules.some(targetMismatch) && rules.some(rule => !rule.disabled && !rule.error && isRemoteExit(rule.outbound)) ? (
-          <Notice intent="info">{text("多路径规则已保存，将在下次启动 TUN 时生效。",
-            "Multipath rules saved. They will take effect the next time TUN starts.")}</Notice>
+          <Notice intent="info">{text("网关规则已保存，将在下次启动 TUN 时生效。",
+            "Gateway rules saved. They will take effect the next time TUN starts.")}</Notice>
         ) : null}
       </div>
 
@@ -947,16 +962,17 @@ export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void 
         </div>
 
         {(activeType === "ip" || targets.size > 0 || staleSelection || activeRules.some(rule => isRemoteExit(rule.outbound))) &&
-        <div className="routing-multipath">
+        <div className="routing-multipath" data-warning={composing && staleSelection}>
+          <Cloud size={16} aria-hidden="true" />
           <span id="routing-multipath-hint" aria-live="polite">
             {composing && staleSelection
               ? text("配对目标已变更或不可用，请重选出口并确认目标。", "The paired target changed or is unavailable. Reselect the exit and check its target.")
               : targets.size ? multipathHint(activeType, composing ? pinned : undefined, text)
-                : text("要使用多路径，请在 multipath/plan.json 中配对出口并指定目标，核对网卡授权与地址。",
-                  "To use multipath, pair an exit and set its target in multipath/plan.json. Check adapter permissions and addresses.")}
+                : text("使用云端网关前，请先在配对文件中指定出口和固定目标，核对网卡授权与地址。",
+                  "Set the gateway exit and target in the pairing file. Check adapter permissions and addresses.")}
           </span>
-          {onOpenMultipath && <Button variant="ghost" size="sm" onPress={onOpenMultipath}>
-            {text("多路径实验", "Multipath lab")}<ArrowRight size={14} aria-hidden="true" />
+          {onOpenGateway && <Button variant="ghost" size="sm" onPress={event => onBack ? onBack() : onOpenGateway(event.target)}>
+            {text("云端网关", "Cloud Gateway")}<ArrowUpRight size={14} aria-hidden="true" />
           </Button>}
         </div>}
         <div className="routing-grid-surface">

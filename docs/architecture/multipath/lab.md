@@ -2,7 +2,7 @@
 
 [设计概览](README.md) · [实验协议](../../../protocol/multipath/v1/README.md) · [原验收方案](validation.md)
 
-命令行实验用 `hypomux-mpbench` 和 `hypomux-server` 传输测试数据，另附离线校验程序 `hypomux-mpverify`。默认只使用 IPv4 回环，不启用 TUN、系统代理、WFP 或桌面后台服务。原有本地出口和已安装版本不需要升级。新开发版另提供[桌面工具箱与自适应调度](adaptive.md)。下文的历史对照命令保留原有调度方式。
+命令行实验用 `hypomux-mpbench` 和 `hypomux-server` 传输测试数据，另附离线校验程序 `hypomux-mpverify`。默认只使用 IPv4 回环，不启用 TUN、系统代理、WFP 或桌面后台服务。原有本地出口和已安装版本不需要升级。新开发版也可以在「云端网关 → 性能测试」中[验证自适应调度](adaptive.md)。下文的历史对照命令保留原有调度方式。
 
 ## 先跑一条双向连接
 

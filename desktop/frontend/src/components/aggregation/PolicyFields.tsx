@@ -1,5 +1,5 @@
 import { Button, Chip, Label, Meter, NumberField, Popover } from "@heroui/react";
-import { Activity, Gamepad2, History, Info, Unplug } from "lucide-react";
+import { Activity, Gamepad2, History, Info, SlidersHorizontal, Unplug } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import type { AdapterView, LinkUsage, LocalLink, LocalPolicy } from "../../platform/contracts";
 import { InterfaceGlyph, interfaceKind } from "../home/InterfaceGlyph";
@@ -59,7 +59,9 @@ export function SchedulingPreferences({data, locked, onChange}: {
   data: LocalPolicy; locked: boolean; onChange: (value: LocalPolicy) => void;
 }) {
   const en = useI18n().locale === "en";
-  return <Panel className="pref-list policy-preferences" aria-label={en ? "Scheduling preferences" : "调度偏好"}>
+  const title = en ? "Scheduling preferences" : "调度偏好";
+  return <Panel className="pref-list policy-preferences" aria-label={title}>
+    <div className="policy-heading"><h2><SlidersHorizontal size={18} aria-hidden="true" />{title}</h2></div>
     <SettingRow title={en ? "Game mode" : "游戏优化"} icon={<Gamepad2 size={19} />}
       description={en
         ? "Prefer stable, low-latency links for game and voice UDP. Sends ICMP probes to destinations and reference hosts when enabled."

@@ -20,7 +20,7 @@ const panels = {
   configuration: ConfigurationPreferences,
 };
 
-export function SettingsPage(props: Parameters<typeof usePreferences>[0]) {
+export function SettingsPage({ generalRequest, ...props }: Parameters<typeof usePreferences>[0] & { generalRequest?: number }) {
   const { panel, ...state } = usePreferences(props);
   const {
     settingsPageRef, category, selectCategory, networkDirty, loading, saving, loadFailed,
@@ -56,7 +56,7 @@ export function SettingsPage(props: Parameters<typeof usePreferences>[0]) {
     : text("配置已同步", "Settings synced");
   return (
     <main ref={settingsPageRef} className="settings-page" aria-label={text("设置", "Settings")} aria-busy={loading || saving}>
-      <SettingsNavigation category={category} onSelect={selectCategory} networkDirty={networkDirty} text={text}>
+      <SettingsNavigation category={category} onSelect={selectCategory} generalRequest={generalRequest} networkDirty={networkDirty} text={text}>
         <Panel {...state} />
       </SettingsNavigation>
       <footer className="preference-status" data-dirty={networkDirty} data-error={loadFailed || styleError}

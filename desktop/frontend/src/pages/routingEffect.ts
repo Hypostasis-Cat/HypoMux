@@ -19,7 +19,7 @@ export const routingApplyState = (
 };
 
 export function remoteRestartMessage(text: (zh: string, en: string) => string) {
-  return text("多路径规则已保存。请重新启动 TUN 使更改生效。", "Multipath rules saved. Restart TUN to apply the changes.");
+  return text("网关规则已保存。请重新启动 TUN 使更改生效。", "Gateway rules saved. Restart TUN to apply the changes.");
 }
 
 // A successful file replacement is observable. sing-box does not acknowledge

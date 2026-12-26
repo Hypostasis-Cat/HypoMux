@@ -15,7 +15,7 @@
   --hm-transition-fast: var(--hm-motion-fast) var(--hm-spring-snappy);
   --hm-transition-normal: var(--hm-motion-normal) var(--hm-spring-smooth);
   --hm-motion-switch: 220ms;
-  --hm-transition-switch: var(--hm-motion-switch) cubic-bezier(.22,.75,.24,1);
+  --hm-transition-switch: var(--hm-motion-switch) cubic-bezier(.3,.53,.27,1.16);
   --hm-transition-release: var(--hm-motion-normal) var(--hm-spring-release);
   --hm-transition-rail: 230ms cubic-bezier(.22,.74,.2,1);
   --hm-transition-sample: 680ms cubic-bezier(.2,.76,.26,1);
@@ -23,22 +23,10 @@
 
 @keyframes hm-pop { from { opacity: .5; transform: scale(.93); } }
 @keyframes motion-content-rise { from { opacity: .4; transform: translateY(4px); } }
-@keyframes enter-page { from { opacity: .54; transform: translateX(var(--direction, 8px)); } }
 @keyframes update-value { from { opacity: .46; transform: translateY(2px); } }
 @keyframes hm-fade { from { opacity: .55; } }
 
-.page-transition-layer[data-direction="backward"] { --direction: -8px; }
-/* A cached page only enters when it becomes visible. Changing the user's
-   motion preference on an already open page must not replay its entrance. */
-.page-transition-layer.is-entering {
-  transition: opacity var(--hm-motion-normal) ease-out, transform var(--hm-motion-page) var(--hm-spring-smooth);
-}
-@starting-style {
-  .page-transition-layer.is-entering { opacity: .54; transform: translateX(var(--direction, 8px)); }
-}
-/* At launch the page has already rendered behind the splash screen. */
-:root[data-launching] .page-transition-layer.is-entering { animation: enter-page var(--hm-motion-page) var(--hm-spring-smooth); }
-.motion-state-content, .health-view-enter, .nat-state-enter { animation: motion-content-rise var(--hm-transition-normal); }
+.motion-state-content, .nat-state-enter { animation: motion-content-rise var(--hm-transition-normal); }
 .motion-inline-swap { animation: update-value var(--hm-transition-normal); }
 
 /* A nonzero transition-duration on * would animate even unstyled layout
@@ -50,10 +38,7 @@
   transition: none !important;
   animation: none !important;
 }
-:root[data-motion="reduced"] .page-transition-layer.is-entering {
-  transition: opacity 100ms ease-out !important;
-}
-:root[data-motion="reduced"] :is(.motion-state-content, .health-view-enter, .nat-state-enter, .motion-inline-swap) {
+:root[data-motion="reduced"] :is(.motion-state-content, .nat-state-enter, .motion-inline-swap) {
   animation: hm-fade 100ms ease-out !important;
 }
 @media (prefers-reduced-motion: reduce) {

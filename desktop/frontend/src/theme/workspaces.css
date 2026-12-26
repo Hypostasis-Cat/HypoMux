@@ -29,6 +29,20 @@
 .page-tabs .tabs__tab { height: 29px; padding-inline: clamp(10px, 1.45cqw, 18px); }
 .page-tabs .tabs__list-container { background: var(--wash); }
 .page-heading .button { flex: none; }
+:is(.settings-tabs, .policy-tabs) > .page-heading {
+  width: min(100% - var(--window-gutter) * 2, var(--panel-width));
+  margin: var(--page-top) auto calc(var(--page-gap) - 8px);
+}
+.page-tabs .tab-draft-dot {
+  position: absolute;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  background: var(--hm-warning);
+  border-radius: 50%;
+}
 .appearance-lab { gap: 24px; }
 .appearance-lab > * { flex: none; }
 .lab-options.card { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
@@ -93,7 +107,7 @@
   .page-heading { column-gap: 12px; }
 }
 @container workspace (width < 700px) {
-  .page-heading h1, .settings-heading h1 { font-size: 21px; }
+  .page-heading h1 { font-size: 21px; }
   .page-tabs .tabs__tab { font-size: 12px; }
   .page-heading .page-tabs { order: 2; }
 }

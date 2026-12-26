@@ -354,8 +354,12 @@ async function exercise(browser, settings) {
   await policyTabs.nth(2).press("ArrowLeft");
   if (engine === "stopped") assert.equal(await first(".policy-app input").inputValue(), "steam.exe");
 
-  await visit("health", ".transfer-trigger");
-  await first(".transfer-trigger").press("Enter");
+  await visit("tools", "[data-tool=transfer]");
+  const openTransfer = first("[data-tool=transfer]");
+  await openTransfer.press("Enter");
+  await first(".health-page h1:focus").waitFor();
+  const diagnostics = page.locator(".health-subnav [role=tab]");
+  assert.equal(await diagnostics.nth(3).getAttribute("aria-selected"), "true");
   await page.locator(".transfer-choice").nth(0).click();
   await page.locator(".transfer-choice").nth(1).click();
   assert.equal(await first(".transfer-probe input").isChecked(), false);
@@ -365,6 +369,24 @@ async function exercise(browser, settings) {
   await page.waitForFunction(() => !document.querySelector(".transfer-probe input").checked);
   assert.equal(await first(".transfer-actions .button--primary").isDisabled(), true, "preview must not download");
   await save("transfer");
+  // Keep a draft through both a tab switch and a round trip to the toolbox.
+  await diagnostics.nth(0).click();
+  await first(".health-link-page").waitFor();
+  await diagnostics.nth(3).click();
+  const backToTools = page.getByRole("button", { name: en ? "Back to toolbox" : "返回工具箱" });
+  await backToTools.click();
+  await first("[data-tool=transfer]:focus").waitFor();
+  for (const [index, id] of ["link", "nat", "mtu"].entries()) {
+    const selector = `[data-diagnostic=${id}]`;
+    await first(selector).click();
+    await first(".health-page h1:focus").waitFor();
+    await page.waitForFunction(i => document.querySelectorAll(".health-subnav [role=tab]")[i]?.ariaSelected === "true", index);
+    await backToTools.click();
+    await first(selector + ":focus").waitFor();
+  }
+  await openTransfer.click();
+  await first(".transfer-body .input:visible").waitFor();
+  assert.equal(await first(".transfer-body .input").inputValue(), "https://example.test/archive.zip");
 
   await visit("settings&settingsCategory=network", ".settings-address-items");
   const doh = first(".settings-custom-doh");
@@ -385,7 +407,7 @@ async function exercise(browser, settings) {
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     assert(await first(".toolbox-grid").isVisible(), "a disabled switch opened its card");
   }
-  for (const selector of [".toolbox-tile-open", ".diagnostic-list .button"]) {
+  for (const selector of [".toolbox-tile-open", "[data-tool=transfer]", ".diagnostic-list .button"]) {
     const item = first(selector);
     await item.hover();
     const before = await item.boundingBox();
@@ -547,6 +569,45 @@ async function checkRoutingAlignment(browser) {
       assert.ok(m.offset <= 1 && m.gap >= 2 && m.overflow <= 1, `Routing ${width}px: ${JSON.stringify(m)}`);
       if (!long) await save("routing-target-change");
     }
+    await first(".routing-compose").click();
+    const draft = first(".routing-add-row input");
+    await draft.fill("unfinished.exe");
+    await first(".routing-multipath button").click();
+    await first(".gateway-page h1:focus").waitFor();
+    await first(".gateway-exits .alert").waitFor();
+    await save("gateway-target-change");
+    await page.getByRole("button", { name: en ? "Back to routing" : "返回分流规则" }).click();
+    await first(".routing-multipath button:focus").waitFor();
+    assert.equal(await draft.inputValue(), "unfinished.exe");
+    await page.keyboard.press("Control+4");
+    await first(".toolbox-grid").waitFor();
+    await page.keyboard.press("Control+8");
+    await first(".gateway-actions .button--secondary").click();
+    await first(".routing-page h1:focus").waitFor();
+    assert.equal(await draft.inputValue(), "unfinished.exe");
+    await page.getByRole("button", { name: en ? "Back to Cloud Gateway" : "返回云端网关" }).click();
+    await first(".gateway-actions button:focus").waitFor();
+    await first(".gateway-list button").click();
+    const fields = page.locator(".mp-fields input:visible");
+    assert.equal(await fields.nth(0).inputValue(), "remote_ab");
+    assert.equal(await fields.nth(1).inputValue(), "1.1.1.1:443");
+    await save("gateway-proxy");
+    await first(".mp-action button").click();
+    await first(".mp-access").waitFor();
+    await page.getByRole("button", { name: en ? "Show password" : "显示密码" }).click();
+    assert.match(await first(".mp-access").innerText(), /offline-preview-only/);
+    const tabs = page.locator(".gateway-page [role=tab]");
+    await tabs.nth(2).click();
+    assert.equal(await first(".mp-action button").isDisabled(), true);
+    await tabs.nth(1).click();
+    assert.doesNotMatch(await first(".mp-access").innerText(), /offline-preview-only/);
+    await first(".mp-action button").click();
+    await first(".mp-access").waitFor({ state: "hidden" });
+    await tabs.nth(2).click();
+    await first(".mp-action button").click();
+    await first(".mp-results").waitFor();
+    assert.equal(await page.locator(".mp-path").count(), 2);
+    await save("gateway-result");
     assert.deepEqual(errors, []);
     await page.close();
   }
@@ -562,6 +623,19 @@ async function smallWindow(browser) {
     await tab.tap();
     assert.ok(await first(".policy-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.ok(await first(".policy-actions").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  }
+  await visit("gateway&multipath=1", ".gateway-list");
+  for (const expanded of [false, true]) {
+    if (expanded) {
+      await first(".sidebar-toggle").tap();
+      await page.waitForFunction(() => document.querySelector(".sidebar-toggle").ariaExpanded === "true"
+        && !document.querySelector(".sidebar").getAnimations().length);
+    }
+    assert.ok(await first(".sidebar").evaluate(el => el.scrollHeight <= el.clientHeight + 1), "sidebar overflow");
+    for (const tab of await page.locator(".gateway-page [role=tab]").all()) {
+      await tab.tap();
+      assert.ok(await first(".gateway-page").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "gateway overflow");
+    }
   }
   for (const [workspace, toolbar] of [["connections", ".page-heading"], ["routing", ".routing-type-bar"]]) {
     await visit(workspace, ".hm-search input");
@@ -768,7 +842,7 @@ async function checkWindow(browser) {
   assert.match((await fill(".palette-popover"))[1], /blur/);
   await page.keyboard.press("Escape");
   await popup.waitFor({ state: "detached" });
-  for (const [key, selector] of [["1", ".traffic-card"], ["2", ".connections-surface"], ["3", ".routing-workspace"]]) {
+  for (const [key, selector] of [["1", ".traffic-card"], ["8", ".gateway-exits"], ["2", ".connections-surface"], ["3", ".routing-workspace"]]) {
     await page.keyboard.press("Control+" + key);
     await first(selector).waitFor();
     assert.deepEqual(await fill(selector), sample, selector);

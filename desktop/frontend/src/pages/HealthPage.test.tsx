@@ -1,12 +1,15 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { HealthPage } from "./HealthPage";
 import { PageActivity } from "../components/shell/PageActivity";
+import type { AdapterView } from "../platform/services";
 
 const mock = vi.hoisted(() => ({ latest: vi.fn(), cancel: vi.fn(), saveSelected: vi.fn(), save: vi.fn(), notify: vi.fn(), results: [] as any[] }));
+const transfers = vi.hoisted(() => ({ status: vi.fn(async () => ({state: ""})), start: vi.fn(), action: vi.fn() }));
 vi.mock("../platform/services", () => ({
   appServices: {
+    transfers,
     adapters: { saveSelected: mock.saveSelected, save: mock.save },
     diagnostics: {
       latest: async () => mock.latest() ?? ({ state: "completed", results: mock.results, total: mock.results.length, completed: mock.results.length }),
@@ -20,7 +23,71 @@ vi.mock("../components/notifications/AppNotifications", () => ({ useAppNotificat
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("./MTUDetectionPage", () => ({ MTUDetectionPage: () => null }));
 vi.mock("./NATDetectionPage", () => ({ NATDetectionPage: () => null }));
-afterEach(() => { cleanup(); mock.results = []; vi.resetAllMocks(); });
+afterEach(() => { cleanup(); mock.results = []; vi.resetAllMocks(); vi.useRealTimers(); });
+
+it("opens each toolbox request at the top and restores focus even on a repeated destination", async () => {
+  const onBack = vi.fn();
+  const show = (view: "link" | "transfer") =>
+    <HealthPage adapterRuntime={[]} enginePhase="stopped" navigation={{view}} onBack={onBack} />;
+  const {rerender} = render(show("transfer"));
+  const page = screen.getByRole("main");
+  const heading = screen.getByRole("heading", {level: 1, name: "Diagnostics"});
+  expect(await screen.findByText(/No adapters available/)).toBeTruthy();
+  expect(document.activeElement).toBe(heading);
+  expect(screen.getAllByRole("tab").map(tab => tab.textContent)).toEqual(["Link check", "NAT type", "Path MTU", "Speed & download"]);
+  for (const view of ["transfer", "link"] as const) {
+    screen.getByRole("textbox").focus();
+    page.scrollTop = 100;
+    rerender(show(view));
+    expect(page.scrollTop).toBe(0);
+    expect(document.activeElement).toBe(heading);
+  }
+  expect(screen.getByRole("tab", {name: "Link check", selected: true})).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", {name: "Back to toolbox"}));
+  expect(onBack).toHaveBeenCalledTimes(1);
+});
+
+it("keeps one inactive transfer draft while choosing adapters without starting a job", async () => {
+  const adapters = [{id: "lan", name: "LAN", selected: true, operational: true}] as AdapterView[];
+  render(<HealthPage adapterRuntime={adapters} enginePhase="stopped" />);
+  const tab = screen.getByRole("tab", {name: "Speed & download"});
+  expect(transfers.status).not.toHaveBeenCalled();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(tab);
+  const field = await screen.findByRole("textbox", {name: "File URL"});
+  fireEvent.change(field, {target: {value: "https://example.org/file.zip"}});
+  fireEvent.click(await screen.findByRole("checkbox", {name: "LAN"}));
+  fireEvent.click(screen.getByRole("button", {name: "Select adapters"}));
+  expect(screen.getByRole("tab", {name: "Link check", selected: true})).toBeTruthy();
+  expect(screen.queryByRole("textbox")).toBeNull();
+  fireEvent.click(tab);
+  expect(screen.getByRole("textbox", {name: "File URL"})).toBe(field);
+  expect(screen.getByDisplayValue("https://example.org/file.zip")).toBe(field);
+  expect(screen.getByRole("checkbox", {name: "LAN", checked: true})).toBeTruthy();
+  expect(transfers.start).not.toHaveBeenCalled();
+  expect(transfers.action).not.toHaveBeenCalled();
+});
+
+it("pauses transfer polling when switching tabs or leaving Diagnostics", async () => {
+  vi.useFakeTimers();
+  transfers.status.mockResolvedValue({state: "running"});
+  const request = {view: "transfer"} as const;
+  const show = (active: boolean) => <PageActivity.Provider value={active}>
+    <HealthPage navigation={request} adapterRuntime={[]} enginePhase="stopped" />
+  </PageActivity.Provider>;
+  const {rerender} = render(show(true));
+  await act(() => vi.advanceTimersByTimeAsync(850));
+  expect(transfers.status).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("tab", {name: "Link check"}));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(transfers.status).toHaveBeenCalledTimes(2);
+  fireEvent.click(screen.getByRole("tab", {name: "Speed & download"}));
+  expect(transfers.status).toHaveBeenCalledTimes(3);
+  rerender(show(false));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
+  expect(transfers.status).toHaveBeenCalledTimes(3);
+  expect(transfers.start).not.toHaveBeenCalled();
+});
 
 it("reattaches to a running Agent diagnostic and forwards its final evidence", async () => {
   const report = { state: "running", run_id: "existing", total: 10, completed: 7, results: [] };
