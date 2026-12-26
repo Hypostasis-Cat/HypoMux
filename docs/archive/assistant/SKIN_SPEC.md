@@ -98,7 +98,7 @@ V1 不支持 GIF、APNG、WebP、SVG、Live2D、音频、脚本或远程资源�
 
 只读取模型、纹理、物理、姿势、表情、动作和 EyeBlink/LipSync 参数组；忽略查看器命令、音频、外链、Layout 等额外设置。运行库由应用提供，皮肤包不能携带脚本。模型按画布居中完整显示。自动眨眼需要模型提供 EyeBlink 参数组；呼吸、视线跟随与身体轻摆依赖模型对应参数。状态动作在进入状态时播放，具体动作效果取决于模型，不自动生成飞行或跳跃。
 
-Live2D 最高约 30 fps；关闭动画、减少动态效果、页面隐藏或离开可视区域时暂停。WebGL/模型加载失败会显示 PNG 回退及错误提示。缩略图不启动 WebGL。模型与贴图都在本机读取，不需要模型服务器。运行库与模型使用说明见 [Live2D NOTICE](../live2d/NOTICE.md)。
+Live2D 最高约 30 fps；关闭动画、减少动态效果、页面隐藏或离开可视区域时暂停。WebGL/模型加载失败会显示 PNG 回退及错误提示。缩略图不启动 WebGL。模型与贴图都在本机读取，不需要模型服务器。旧版运行库与模型使用说明记录于 `live2d/NOTICE.md`。
 
 ## 文件限制与错误处理
 
@@ -119,7 +119,7 @@ The example manifest above is complete. `idle` is required; optional states fall
 
 三种类型共用 `.muxskin` ZIP、衣柜、六种状态和独立大小设置：V1 为 PNG / 精灵图，V2 为 Live2D，V3 为分层 PNG。不要同时声明 `live2d` 和 `layered`。
 
-下载 [分层小 Mux 示例](mux-layered.muxskin)，按 ZIP 解压即可编辑。它参照原版小 Mux 的造型重新拆分为身体、眼睛、嘴、额头节点四层，不依赖程序内置 SVG；修改 PNG 和 JSON 即可制作自己的角色。示例的重建脚本位于仓库 `desktop/scripts/create-layered-skin.py`。原版内置角色不受影响。
+旧版分层小 Mux 示例包名为 `mux-layered.muxskin`，可按 ZIP 解压后编辑。示例按身体、眼睛、嘴和额头节点拆分，修改 PNG 和 JSON 即可制作自己的角色。旧版示例重建脚本的路径为 `desktop/scripts/create-layered-skin.py`。
 
 ```json
 {

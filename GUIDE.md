@@ -1,0 +1,74 @@
+# HypoMux 开发与验收指南
+
+[SKILL.md](SKILL.md) 提供 Agent 的任务入口。本文包含环境、代码地图和验证命令。
+
+## 开发环境
+
+常规桌面开发使用 Windows 10/11 和 PowerShell 7。工具版本来源如下。
+
+| 工具 | 版本来源 |
+| --- | --- |
+| Go | [engine/go.mod](engine/go.mod) 与 [desktop/go.mod](desktop/go.mod) 的 `toolchain` |
+| Node.js | [.node-version](.node-version) |
+| pnpm | [前端 package.json](desktop/frontend/package.json) 的 `packageManager` |
+| Wails CLI | [桌面 Go 模块](desktop/go.mod) 指定的 Wails 版本，供原生开发与打包使用 |
+| NSIS | [桌面 CI](.github/workflows/build.yml) 指定的版本，供安装器编译与回归夹具使用 |
+| Microsoft Edge | `Browser` 和 `All` 使用本机 Edge 的无头模式。Playwright 随前端锁文件安装 |
+
+验证脚本会优先使用 `PATH` 上的固定版本 pnpm。找不到该版本时，通过 npm 将它安装到仓库的 `.tools/verify/`，并仅为本次运行加入 `PATH`。直接运行 `pnpm` 命令或原生开发时，可在仓库根目录按清单手动准备工具。
+
+```powershell
+$manager = (Get-Content -Raw desktop/frontend/package.json | ConvertFrom-Json).packageManager
+npm install --global $manager
+$wailsVersion = go -C desktop list -mod=readonly -m -f '{{.Version}}' github.com/wailsapp/wails/v3
+go install "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion"
+```
+
+如已有其他版本 pnpm 生成的 `node_modules`，用当前清单版本在交互终端重装依赖，或使用干净工作树。NSIS 可通过 `PATH` 发现，也可把 `MAKENSIS` 指向 `makensis.exe`。随仓库提供的 `sing-box.exe` 和 `wintun.dll` 见 [运行时说明](bin/README.md)。
+
+## 选择验证范围
+
+从仓库根目录运行。默认 `Check` 适合日常提交，`All` 对应桌面 CI 的测试和未签名打包步骤。
+
+```powershell
+pwsh -NoProfile -File ./Verify.ps1
+pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
+pwsh -NoProfile -File ./Verify.ps1 -Scope All
+```
+
+| 范围 | 验证内容 |
+| --- | --- |
+| `Frontend` | 冻结锁文件安装、CSS 检查、Vitest、TypeScript 和生产构建 |
+| `Core` | `engine` 的 Go 格式、依赖、测试、vet 和可执行文件构建 |
+| `Desktop` | 生成前端 `dist`，构建测试用 Core，再检查 `desktop` Go 模块。真实 Core 的握手、代理遥测及 TUN 池回环可随套件运行 |
+| `Browser` | 构建隔离的 Vite 夹具，通过 Edge 执行离线交互回归 |
+| `Installer` | Wails/NSIS 未签名打包、NSIS 夹具和原生安装更新助手入口检查 |
+| `Check` | `Frontend`、`Core` 和 `Desktop`。具备 NSIS 时也会运行桌面 Go 套件中的安装器夹具 |
+| `All` | `Check`、离线浏览器交互、未签名打包和原生助手检查 |
+
+Go 套件会输出通过、失败和跳过的用例数，包含子用例，并逐条列出跳过原因。桌面测试与 vet 共用项目的包清单，临时 `build/tray-review` 程序可以保留在原位。`Verify.ps1` 自行编译测试用 Core，并为本次桌面测试设置 `HYPOMUX_ENGINE_PATH` 与 `HYPOMUX_TEST_ENGINE_PATH`。`Installer` 和 `All` 在打包后必须收到 `TestInstallerNativeHelperEntrypoints` 的通过结果。构建产物写入 `desktop/frontend/dist`、`.cache/verify`、`.cache/desktop-fixture` 或 `desktop/bin`。
+
+可视调试时从根目录运行 `pnpm --dir desktop/frontend dev`，在本地地址附加 `/?fixture=design`。网卡数量、重连、TUN 和更新场景的参数见 [桌面预览说明](desktop/README.md#开发)。原生开发在 `desktop/` 中运行 `wails3 task dev`。
+
+## 代码地图
+
+| 工作 | 入口 |
+| --- | --- |
+| React 页面、外观、状态与语言 | [前端源码](desktop/frontend/src/)、[平台服务](desktop/frontend/src/platform/services.ts)、[模拟预览](desktop/frontend/src/preview/) |
+| Wails 窗口、后台启动和控制层 | [UI 入口](desktop/cmd/hypomux-ui/main.go)、[后台入口](desktop/main.go)、[后台路由](desktop/internal/agent/)、[本地控制协议](protocol/control/README.md) |
+| 配置、会话、网络恢复和系统代理 | [config](desktop/internal/config/)、[session](desktop/internal/session/)、[services](desktop/internal/services/)、[systemproxy](desktop/internal/systemproxy/) |
+| DNS、代理、调度、TUN/WFP | [Core 入口](engine/cmd/hypomux-engine/main.go)、[控制器](engine/internal/control/)、[proxy](engine/internal/proxy/)、[DNS](engine/internal/dns/)、[TUN](engine/internal/tun/)、[WFP](engine/internal/wfp/)、[Core 协议](protocol/v1/README.md) |
+| 安装、升级、诊断及发布 | [安装事务](desktop/internal/setup/)、[更新器](desktop/internal/update/)、[NSIS](desktop/build/windows/nsis/)、[支持工具](tools/support/README.md)、[发布版本](docs/RELEASE_VERSIONING.md) |
+| 外部自动化 | [CLI](desktop/cmd/hypomux-cli/)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
+
+[文档索引](docs/README.md) 可按主题查阅。核对当前实现时优先读上述入口和协议清单。`docs/migration/`、`docs/validation/` 和 `docs/archive/` 提供迁移背景与历史证据。
+
+## 官网子模块
+
+`website/` 固定到独立仓库的提交。官网任务可用有权限的 Git 会话执行 `git submodule update --init -- website`。若远端返回 `Repository not found`，核对 [.gitmodules](.gitmodules) 中的地址和账户访问权限。桌面依赖安装和浏览器验收可直接从主仓库运行。
+
+## 实机验收和发布
+
+常规验证使用模拟数据、临时目录和本机回环。实际网卡切换、系统代理、TUN/WFP、原生 WebView2、热点及安装升级，按 [Windows 验收矩阵](docs/architecture/backend-migration.md#3-验收矩阵) 在对应环境检查。未签名产物的路径为 `desktop/bin/hypomux-amd64-installer.exe`。签名及发布条件见 [构建工作流](.github/workflows/build.yml) 和 [发布文档](docs/RELEASE_VERSIONING.md)。
+
+本机诊断优先使用 `hypomux-cli status --json` 或只读 MCP。外部工具受同目录、同用户会话和 Agent 授权约束。启停和调度写入走本机确认。涉及配置或网络状态时，优先经项目提供的接口和隔离夹具复现。

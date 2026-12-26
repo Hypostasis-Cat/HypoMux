@@ -1,12 +1,10 @@
 // Run from desktop/frontend. Uses only the opt-in Vite fixture and a temporary
-// browser profile. An installed website workspace can supply Playwright.
+// browser profile.
 import assert from "node:assert/strict";
-import { mkdir } from "node:fs/promises";
+import { access, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
 
-const require = createRequire(import.meta.url);
-const { chromium } = require(process.env.PLAYWRIGHT_CORE || require.resolve("playwright-core", { paths: [".", "../../website"] }));
 const appearanceOnly = process.argv.includes("--appearance");
 const output = process.env.HYPOMUX_QA_DIR || (process.argv.includes("--visual") ? "../../.cache/desktop-ui" : "");
 // Keep the opt-in fixture separate from the Wails production bundle. This also
@@ -21,6 +19,15 @@ if (process.argv.includes("--build-fixture")) {
   process.exit(0);
 }
 const offline = appearanceOnly || process.argv.includes("--offline");
+if (offline) {
+  try {
+    await access(join(fixtureDir, "index.html"));
+  } catch (cause) {
+    throw new Error("Run node qa/desktop-interactions.mjs --build-fixture before using the offline fixture.", { cause });
+  }
+}
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_CORE || "playwright-core");
 const server = offline ? null : await (await import("vite")).createServer({
   server: { host: "127.0.0.1", port: 4288, strictPort: false, hmr: false },
   logLevel: "error",

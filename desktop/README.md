@@ -114,7 +114,7 @@ desktop/
 
 ```powershell
 Set-Location frontend
-pnpm install
+pnpm install --frozen-lockfile
 pnpm run build
 ```
 
@@ -135,7 +135,7 @@ pnpm run build
 在 `desktop` 目录启动 Wails 开发模式。
 
 ```powershell
-wails3 dev
+wails3 task dev
 ```
 
 不要使用 `cmd start /b` 托管 Vite。需要独立启动时，应由 PowerShell `Start-Process` 直接运行 `node.exe` 与 Vite 脚本，并重定向标准输出和错误输出。
@@ -145,18 +145,16 @@ wails3 dev
 ## 快速验证
 
 ```powershell
-go test -mod=readonly . ./cmd/... ./frontend ./build ./build/windows/syso ./internal/...
-Set-Location frontend
-pnpm run lint:css
-pnpm run test
-pnpm run build
+pwsh -NoProfile -File ./Verify.ps1 -Scope Desktop
+pwsh -NoProfile -File ./Verify.ps1 -Scope Frontend
+pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
 ```
 
-上述命令从 `desktop` 目录执行，覆盖正式 Go 包并排除本机临时构建目录。Engine 测试与构建在仓库根目录的 `engine/` 模块执行。多网卡联调使用回环地址，不会为测试自动切换系统代理。测试条件和覆盖范围见[首轮验证](../docs/validation/agent-desktop-2026-12-21.md)、[配置、分流、更新与恢复复测](../docs/validation/backend-completion-2026-12-21.md)和[重构复查](../docs/validation/refactor-audit-2026-12-21.md)。
+从仓库根目录执行。`Desktop` 先构建 Go 嵌入的前端资源和测试用 Core，再运行桌面 Go 检查。测试范围和跳过项见 [开发与验收指南](../GUIDE.md#选择验证范围)。多网卡集成用例使用本地回环地址。
 
-在装有 Edge 的 Windows 开发机上，从 `desktop/frontend` 执行 `node qa/desktop-interactions.mjs`。脚本从当前目录或 `website` 查找 `playwright-core`，也可用 `PLAYWRIGHT_CORE` 指向该包的绝对目录。测试使用临时浏览器配置、本地模拟数据和禁用下载的页面，覆盖网卡开关与权重、双栈详情、进程选择、确认框焦点、DNS 校验、工具箱与日志滚动。窗口尺寸为 1120×800、960×680 和 640×480，最小窗口使用触控模拟。
+`Browser` 使用锁文件中的 `playwright-core` 和本机 Edge。测试使用临时浏览器配置、本地模拟数据和禁用下载的页面，覆盖网卡开关与权重、双栈详情、进程选择、确认框焦点、DNS 校验、工具箱与日志滚动。窗口尺寸为 1120×800、960×680 和 640×480，最小窗口使用触控模拟。
 
-如需完全离线检查，先用 `node qa/desktop-interactions.mjs --build-fixture` 将测试版写入仓库的 `.cache/desktop-fixture/`，再运行 `node qa/desktop-interactions.mjs --offline`。测试版含模拟数据，与 Wails 发布目录隔离。修改前端后需要重新生成测试版。
+已安装依赖时，可在 `desktop/frontend` 执行 `pnpm run test:browser`，一次生成 `.cache/desktop-fixture/` 并执行离线测试。使用 `node qa/desktop-interactions.mjs --build-fixture` 可单独构建夹具。使用 `node qa/desktop-interactions.mjs` 可在临时的本地开发服务器上运行测试。
 
 只检查外观可在生成测试版后运行 `node qa/desktop-interactions.mjs --appearance`。它离线检查 640 至 1440 像素窗口的侧栏、工具栏与表格对齐，以及六套配色、调色器、玻璃卡片、透明度、深色图表和减少动态效果。完整回归还会检查旧配置升级、材质重载和模拟 TUN 启停。
 

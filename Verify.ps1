@@ -1,0 +1,187 @@
+#Requires -Version 7.0
+[CmdletBinding()]
+param(
+    [ValidateSet('Check', 'Frontend', 'Core', 'Desktop', 'Browser', 'Installer', 'All')]
+    [string]$Scope = 'Check'
+)
+
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+
+function Invoke-Checked {
+    param([string]$Program, [string[]]$Arguments)
+
+    Write-Host "> $Program $($Arguments -join ' ')"
+    & $Program @Arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "$Program $($Arguments -join ' ') failed with exit code $LASTEXITCODE."
+    }
+}
+
+function Initialize-Pnpm {
+    $manager = (Get-Content -Raw 'desktop/frontend/package.json' | ConvertFrom-Json).packageManager
+    if ($manager -notmatch '^pnpm@(\d+\.\d+\.\d+)$') {
+        throw 'Expected an exact pnpm version in desktop/frontend/package.json.'
+    }
+    $version = $Matches[1]
+    if ((Get-Command pnpm -ErrorAction SilentlyContinue) -and (pnpm --version) -eq $version) { return }
+
+    $prefix = Join-Path $PSScriptRoot ".tools/verify/pnpm-$version"
+    $binDir = if ($IsWindows) { $prefix } else { Join-Path $prefix 'bin' }
+    $commandName = if ($IsWindows) { 'pnpm.cmd' } else { 'pnpm' }
+    $pnpm = Join-Path $binDir $commandName
+    if (-not (Test-Path -LiteralPath $pnpm -PathType Leaf) -or (& $pnpm --version) -ne $version) {
+        Invoke-Checked npm @('install', '--global', '--prefix', $prefix, $manager, '--no-audit', '--no-fund')
+    }
+    $env:Path = "$binDir$([IO.Path]::PathSeparator)$env:Path"
+}
+
+function Invoke-GoTests {
+    param([string]$Module, [string[]]$TestArguments, [string]$RequiredPassingTest)
+
+    Write-Host "> go -C $Module test -mod=readonly -count=1 -json $($TestArguments -join ' ')"
+    $counts = @{ pass = 0; fail = 0; skip = 0 }
+    $packageOutput = @{}
+    $testNotes = @{}
+    $requiredTestPassed = $false
+
+    & go -C $Module test -mod=readonly -count=1 -json @TestArguments | ForEach-Object {
+        $line = $_
+        try {
+            $event = ConvertFrom-Json -InputObject $line
+        } catch {
+            Write-Host $line
+            return
+        }
+
+        if ($event.Action -eq 'build-output') {
+            Write-Host $event.Output -NoNewline
+        } elseif ($event.Action -eq 'output') {
+            if (-not $packageOutput.ContainsKey($event.Package)) {
+                $packageOutput[$event.Package] = [System.Collections.Generic.List[string]]::new()
+            }
+            $packageOutput[$event.Package].Add($event.Output)
+            if ($event.Test -and $event.Output -match '^\s+.*\.go:\d+: (.+)') {
+                $testNotes["$($event.Package) $($event.Test)"] = $Matches[1].Trim()
+            }
+        } elseif ($counts.ContainsKey($event.Action)) {
+            if ($event.Test) {
+                $counts[$event.Action]++
+                $test = "$($event.Package) $($event.Test)"
+                if ($event.Action -eq 'pass' -and $event.Test -ceq $RequiredPassingTest) {
+                    $requiredTestPassed = $true
+                }
+                if ($event.Action -eq 'skip') {
+                    $note = $testNotes[$test]
+                    if ($note) { Write-Host "SKIP $test ($note)" } else { Write-Host "SKIP $test" }
+                }
+                $testNotes.Remove($test)
+            } else {
+                Write-Host "$($event.Action.ToUpperInvariant()) $($event.Package)"
+                if ($event.Action -eq 'fail' -and $packageOutput.ContainsKey($event.Package)) {
+                    Write-Host ($packageOutput[$event.Package] -join '')
+                }
+                $packageOutput.Remove($event.Package)
+            }
+        }
+    }
+    $testExit = $LASTEXITCODE
+    Write-Host "$Module Go tests (including subtests): $($counts.pass) passed, $($counts.fail) failed, $($counts.skip) skipped."
+    if ($testExit -ne 0) { throw "$Module Go tests failed with exit code $testExit." }
+    if ($RequiredPassingTest -and -not $requiredTestPassed) {
+        throw "$Module Go tests did not report a pass for required test $RequiredPassingTest."
+    }
+}
+
+function Invoke-GoChecks {
+    param([string]$Module, [string[]]$Packages)
+
+    $files = @(git -c core.quotepath=false ls-files --cached --others --exclude-standard -- "$Module/*.go")
+    if ($LASTEXITCODE -ne 0) { throw "Could not list $Module Go files." }
+    $files = @($files | Sort-Object -Unique | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf })
+    if ($files.Count -eq 0) { throw "No Go files found in $Module." }
+
+    $unformatted = @(gofmt -l @files)
+    if ($LASTEXITCODE -ne 0) { throw "gofmt failed for $Module." }
+    if ($unformatted.Count -gt 0) { throw "Run gofmt on the following files:`n$($unformatted -join "`n")" }
+
+    Invoke-Checked go @('-C', $Module, 'mod', 'verify')
+    Invoke-GoTests $Module $Packages
+    Invoke-Checked go (@('-C', $Module, 'vet', '-mod=readonly') + $Packages)
+}
+
+$checkFrontend = $Scope -in 'Check', 'Frontend', 'All'
+$checkCore = $Scope -in 'Check', 'Core', 'All'
+$checkDesktop = $Scope -in 'Check', 'Desktop', 'All'
+$checkBrowser = $Scope -in 'Browser', 'All'
+$checkInstaller = $Scope -in 'Installer', 'All'
+$savedMakeNsis = $env:MAKENSIS
+$savedPath = $env:Path
+
+Push-Location $PSScriptRoot
+try {
+    if (($checkDesktop -or $checkInstaller) -and -not $env:MAKENSIS) {
+        $compiler = Get-Command makensis -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($compiler) { $env:MAKENSIS = $compiler.Source }
+    }
+    if ($checkInstaller -and -not $env:MAKENSIS) {
+        throw 'Install NSIS or set MAKENSIS to the path of makensis.exe before verifying the installer.'
+    }
+
+    if ($checkFrontend -or $checkDesktop -or $checkBrowser -or $checkInstaller) {
+        Initialize-Pnpm
+    }
+    if ($checkFrontend -or $checkDesktop -or $checkBrowser) {
+        Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'install', '--frozen-lockfile')
+    }
+    if ($checkFrontend) {
+        Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'lint:css')
+        Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'test')
+    }
+    if ($checkFrontend -or $checkDesktop) {
+        Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'build')
+    }
+    if ($checkCore) { Invoke-GoChecks engine @('./...') }
+    if ($checkCore -or $checkDesktop) {
+        $coreDir = New-Item -ItemType Directory -Force -Path '.cache/verify'
+        $core = Join-Path $coreDir.FullName 'hypomux-engine.exe'
+        Invoke-Checked go @('-C', 'engine', 'build', '-mod=readonly', '-trimpath', '-o', $core, './cmd/hypomux-engine')
+    }
+    if ($checkDesktop) {
+        $savedEnginePath = $env:HYPOMUX_ENGINE_PATH
+        $savedTestEnginePath = $env:HYPOMUX_TEST_ENGINE_PATH
+        try {
+            $env:HYPOMUX_ENGINE_PATH = $core
+            $env:HYPOMUX_TEST_ENGINE_PATH = $core
+            # Desktop build output can contain local Go programs outside these packages.
+            Invoke-GoChecks desktop @('.', './cmd/...', './frontend', './build', './build/windows/syso', './internal/...')
+        } finally {
+            $env:HYPOMUX_ENGINE_PATH = $savedEnginePath
+            $env:HYPOMUX_TEST_ENGINE_PATH = $savedTestEnginePath
+        }
+    }
+    if ($checkBrowser) {
+        Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'test:browser')
+    }
+    if ($checkInstaller) {
+        Push-Location desktop
+        try {
+            Invoke-Checked wails3 @('task', 'windows:package')
+        } finally {
+            Pop-Location
+        }
+        $savedHelper = $env:HYPOMUX_DESKTOP_HELPER_TEST
+        try {
+            $env:HYPOMUX_DESKTOP_HELPER_TEST = (Resolve-Path 'desktop/bin/hypomux.exe').Path
+            $installerTests = if ($checkDesktop) { '^TestInstallerNativeHelperEntrypoints$' } else { '^TestInstaller(.*NSIS|NativeHelperEntrypoints)$' }
+            Invoke-GoTests desktop @('-run', $installerTests, '.') -RequiredPassingTest 'TestInstallerNativeHelperEntrypoints'
+        } finally {
+            $env:HYPOMUX_DESKTOP_HELPER_TEST = $savedHelper
+        }
+    }
+    Write-Host "Verification passed ($Scope)."
+} finally {
+    $env:MAKENSIS = $savedMakeNsis
+    $env:Path = $savedPath
+    Pop-Location
+}

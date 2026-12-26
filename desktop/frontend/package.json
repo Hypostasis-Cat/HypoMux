@@ -3,12 +3,14 @@
   "private": true,
   "version": "3.0.0-beta.4",
   "type": "module",
+  "packageManager": "pnpm@10.34.5",
   "scripts": {
     "dev": "vite",
     "build:dev": "tsc && vite build --minify false --mode development",
     "build": "tsc && vite build --mode production",
     "preview": "vite preview",
     "test": "vitest run",
+    "test:browser": "node qa/desktop-interactions.mjs --build-fixture && node qa/desktop-interactions.mjs --offline",
     "lint:css": "stylelint \"src/**/*.css\""
   },
   "dependencies": {
@@ -32,6 +34,7 @@
     "@types/react-dom": "^19.2.0",
     "@vitejs/plugin-react": "^6.0.0",
     "jsdom": "^30.0.1",
+    "playwright-core": "1.66.1",
     "stylelint": "^17.16.0",
     "tailwindcss": "^4.1.0",
     "typescript": "^5.2.2",
