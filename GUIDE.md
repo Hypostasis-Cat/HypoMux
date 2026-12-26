@@ -46,7 +46,7 @@ pwsh -NoProfile -File ./Verify.ps1 -Scope All
 | `Check` | `Frontend`、`Core` 和 `Desktop`。具备 NSIS 时也会运行桌面 Go 套件中的安装器夹具 |
 | `All` | `Check`、离线浏览器交互、未签名打包和原生助手检查 |
 
-Go 套件会输出通过、失败和跳过的用例数，包含子用例，并逐条列出跳过原因。`Verify.ps1` 自行编译测试用 Core，并为本次桌面测试设置 `HYPOMUX_ENGINE_PATH` 与 `HYPOMUX_TEST_ENGINE_PATH`。构建产物写入 `desktop/frontend/dist`、`.cache/verify`、`.cache/desktop-fixture` 或 `desktop/bin`。
+Go 套件会输出通过、失败和跳过的用例数，包含子用例，并逐条列出跳过原因。桌面测试与 vet 共用项目的包清单，临时 `build/tray-review` 程序可以保留在原位。`Verify.ps1` 自行编译测试用 Core，并为本次桌面测试设置 `HYPOMUX_ENGINE_PATH` 与 `HYPOMUX_TEST_ENGINE_PATH`。`Installer` 和 `All` 在打包后必须收到 `TestInstallerNativeHelperEntrypoints` 的通过结果。构建产物写入 `desktop/frontend/dist`、`.cache/verify`、`.cache/desktop-fixture` 或 `desktop/bin`。
 
 可视调试时从根目录运行 `pnpm --dir desktop/frontend dev`，在本地地址附加 `/?fixture=design`。网卡数量、重连、TUN 和更新场景的参数见 [桌面预览说明](desktop/README.md#开发)。原生开发在 `desktop/` 中运行 `wails3 task dev`。
 

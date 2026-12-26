@@ -37,12 +37,13 @@ function Initialize-Pnpm {
 }
 
 function Invoke-GoTests {
-    param([string]$Module, [string[]]$TestArguments = @('./...'))
+    param([string]$Module, [string[]]$TestArguments, [string]$RequiredPassingTest)
 
     Write-Host "> go -C $Module test -mod=readonly -count=1 -json $($TestArguments -join ' ')"
     $counts = @{ pass = 0; fail = 0; skip = 0 }
     $packageOutput = @{}
     $testNotes = @{}
+    $requiredTestPassed = $false
 
     & go -C $Module test -mod=readonly -count=1 -json @TestArguments | ForEach-Object {
         $line = $_
@@ -67,6 +68,9 @@ function Invoke-GoTests {
             if ($event.Test) {
                 $counts[$event.Action]++
                 $test = "$($event.Package) $($event.Test)"
+                if ($event.Action -eq 'pass' -and $event.Test -ceq $RequiredPassingTest) {
+                    $requiredTestPassed = $true
+                }
                 if ($event.Action -eq 'skip') {
                     $note = $testNotes[$test]
                     if ($note) { Write-Host "SKIP $test ($note)" } else { Write-Host "SKIP $test" }
@@ -84,10 +88,13 @@ function Invoke-GoTests {
     $testExit = $LASTEXITCODE
     Write-Host "$Module Go tests (including subtests): $($counts.pass) passed, $($counts.fail) failed, $($counts.skip) skipped."
     if ($testExit -ne 0) { throw "$Module Go tests failed with exit code $testExit." }
+    if ($RequiredPassingTest -and -not $requiredTestPassed) {
+        throw "$Module Go tests did not report a pass for required test $RequiredPassingTest."
+    }
 }
 
 function Invoke-GoChecks {
-    param([string]$Module)
+    param([string]$Module, [string[]]$Packages)
 
     $files = @(git -c core.quotepath=false ls-files --cached --others --exclude-standard -- "$Module/*.go")
     if ($LASTEXITCODE -ne 0) { throw "Could not list $Module Go files." }
@@ -99,8 +106,8 @@ function Invoke-GoChecks {
     if ($unformatted.Count -gt 0) { throw "Run gofmt on the following files:`n$($unformatted -join "`n")" }
 
     Invoke-Checked go @('-C', $Module, 'mod', 'verify')
-    Invoke-GoTests $Module
-    Invoke-Checked go @('-C', $Module, 'vet', '-mod=readonly', './...')
+    Invoke-GoTests $Module $Packages
+    Invoke-Checked go (@('-C', $Module, 'vet', '-mod=readonly') + $Packages)
 }
 
 $checkFrontend = $Scope -in 'Check', 'Frontend', 'All'
@@ -134,7 +141,7 @@ try {
     if ($checkFrontend -or $checkDesktop) {
         Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'build')
     }
-    if ($checkCore) { Invoke-GoChecks engine }
+    if ($checkCore) { Invoke-GoChecks engine @('./...') }
     if ($checkCore -or $checkDesktop) {
         $coreDir = New-Item -ItemType Directory -Force -Path '.cache/verify'
         $core = Join-Path $coreDir.FullName 'hypomux-engine.exe'
@@ -146,7 +153,8 @@ try {
         try {
             $env:HYPOMUX_ENGINE_PATH = $core
             $env:HYPOMUX_TEST_ENGINE_PATH = $core
-            Invoke-GoChecks desktop
+            # Desktop build output can contain local Go programs outside these packages.
+            Invoke-GoChecks desktop @('.', './cmd/...', './frontend', './build', './build/windows/syso', './internal/...')
         } finally {
             $env:HYPOMUX_ENGINE_PATH = $savedEnginePath
             $env:HYPOMUX_TEST_ENGINE_PATH = $savedTestEnginePath
@@ -166,7 +174,7 @@ try {
         try {
             $env:HYPOMUX_DESKTOP_HELPER_TEST = (Resolve-Path 'desktop/bin/hypomux.exe').Path
             $installerTests = if ($checkDesktop) { '^TestInstallerNativeHelperEntrypoints$' } else { '^TestInstaller(.*NSIS|NativeHelperEntrypoints)$' }
-            Invoke-GoTests desktop @('-run', $installerTests, '.')
+            Invoke-GoTests desktop @('-run', $installerTests, '.') -RequiredPassingTest 'TestInstallerNativeHelperEntrypoints'
         } finally {
             $env:HYPOMUX_DESKTOP_HELPER_TEST = $savedHelper
         }
