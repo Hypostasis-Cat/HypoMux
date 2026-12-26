@@ -623,6 +623,10 @@ describe("ConnectionsPage interactions", () => {
         { id: "nic_Ethernet", label: "Ethernet" },
       ],
     )).toBe("nic_Ethernet");
+    expect(preferredConnectionRuleOutbound(connection({ outbound: "remote_ab" }), [
+      { id: "remote_ab", label: "Paired", target: "1.1.1.1:443" },
+      { id: "aggregation", label: "Aggregated" },
+    ])).toBe("aggregation");
   });
 
   it("keeps quick-rule dialogs accessible after repeated context-menu transitions", async () => {

@@ -8,22 +8,46 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Checkbox, Chip, Description, Dropdown, FieldError, Input, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea, TextField, Tooltip } from "@heroui/react";
 import { Notice } from "../components/ui/Notice";
 import { Choice } from "../components/ui/Choice";
+import { EgressIcon } from "../components/EgressIcon";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
-import { AppWindow, ArrowDown, ArrowUp, CircleCheck, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
+import { AppWindow, ArrowDown, ArrowRight, ArrowUp, CircleCheck, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
 import { appServices, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot } from "../platform/services";
 import { RuleSetsPanel } from "../components/RuleSetsPanel";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useI18n } from "../i18n/i18n";
 import { isDesktopRuntime } from "../platform/runtime";
 import { LatestSaveQueue } from "../platform/latestSaveQueue";
+import { isRemoteExit, localOutbounds, matchesTarget, remoteTargets, type RemoteTarget } from "../state/multipath";
 import {
   parseRoutingBatchValues,
   ROUTING_BATCH_MAX_VALUES,
   routingRuleIdentity,
 } from "./routingBatch";
-import { routingFeedback } from "./routingEffect";
+import { remoteRestartMessage, routingFeedback } from "./routingEffect";
 
 type MatchType = "process" | "domain" | "ip";
+
+function multipathHint(type: MatchType, target: RemoteTarget | undefined, text: (zh: string, en: string) => string) {
+  if (!target) {
+    if (type === "process") return text("多路径只接管该进程对配对 IP 的访问，其他 IP 沿用原规则。",
+      "Multipath applies only to the paired IP. Other IPs follow normal rules.");
+    if (type === "domain") return text("多路径规则包含子域名，解析结果须包含配对 IP。",
+      "Multipath includes subdomains. The domain must resolve to the paired IP.");
+    return text("多路径锁定配对 IP，仅允许指定的 TCP 端口。",
+      "Multipath locks the IP and allows only the paired TCP port.");
+  }
+  const ip = target.ip;
+  const tcp = `TCP ${target.port}`;
+  if (type === "process") return text(
+    `多路径进程规则只允许该进程访问 ${ip} 的 ${tcp}。该进程访问此 IP 的其他 TCP 端口和 UDP 将被拒绝，其他 IP 仍按普通规则处理。`,
+    `A multipath process rule allows only ${tcp} on ${ip} for this process. Other TCP ports and UDP on this IP are blocked. Other IPs follow normal rules.`);
+  if (type === "domain") return text(
+    `多路径域名规则对该域名和子域名仅允许访问 ${ip} 的 ${tcp}。解析到其他 IP 时拒绝连接，不改写目标。其他 TCP 端口和 UDP 均被拒绝。`,
+    `A multipath domain rule covers the domain and its subdomains. Only ${tcp} on ${ip} is allowed. Other IPs are blocked without rewriting the destination. Other TCP ports and UDP are blocked.`);
+  return text(`仅 ${ip} 的 TCP ${target.port} 走多路径。该 IP 的其他 TCP 端口和 UDP 将被拒绝。`,
+    `Only TCP port ${target.port} on ${ip} uses multipath. Other TCP ports and UDP on this IP are blocked.`);
+}
+
 const typeIcons = { process: <AppWindow size={17} />, domain: <Globe size={17} />, ip: <Plug size={17} /> };
 const matchOrders = ["process,domain,ip", "process,ip,domain", "domain,process,ip", "domain,ip,process", "ip,process,domain", "ip,domain,process"];
 const normalizeOrder = (order?: string[] | null) => matchOrders.includes(order?.join(",") ?? "") ? order!.join(",") : matchOrders[0];
@@ -33,8 +57,9 @@ const newID = () => globalThis.crypto?.randomUUID?.() ?? `rule-${Date.now()}-${M
 export const makeDrafts = (rules: RoutingRule[]): DraftRule[] =>
   rules.map((rule) => ({ ...rule, id: newID() }));
 
-const serializeRule = ({ match_type, value, outbound, disabled, priority }: RoutingRule): RoutingRule => ({
+const serializeRule = ({ match_type, value, outbound, remote_target, disabled, priority }: RoutingRule): RoutingRule => ({
   match_type, value, outbound, ...(disabled ? { disabled } : {}), ...(priority ? { priority } : {}),
+  ...(isRemoteExit(outbound) && remote_target ? { remote_target } : {}),
 });
 
 // Backend normalization can change priority or other editable fields. Row
@@ -88,7 +113,7 @@ const browserRoutingFixture = (): RoutingSnapshot | null => {
   };
 };
 
-export function RoutingPage() {
+export function RoutingPage({ onOpenMultipath }: { onOpenMultipath?: () => void }) {
   const [ruleView, setRuleView] = useState<"manual" | "sets">("manual");
   const pageActive = usePageActive();
   const { locale, t } = useI18n();
@@ -112,7 +137,18 @@ export function RoutingPage() {
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newValue, setNewValue] = useState("");
-  const [newOutbound, setNewOutbound] = useState("aggregation");
+  const [newExit, setNewExit] = useState<{ id: string; target?: string }>({ id: "aggregation" });
+  const newOutbound = newExit.id;
+  const targets = useMemo(() => remoteTargets(outbounds), [outbounds]);
+  const pinned = targets.get(newOutbound);
+  const staleSelection = isRemoteExit(newOutbound) && (!pinned || pinned.address !== newExit.target);
+  const lockIP = activeType === "ip" && isRemoteExit(newOutbound);
+  const composerValue = lockIP ? newExit.target?.split(":")[0] ?? "" : newValue;
+  const targetMismatch = useCallback((rule: RoutingRule) => !rule.disabled && isRemoteExit(rule.outbound)
+    && !matchesTarget(rule, targets.get(rule.outbound)), [targets]);
+  const draftError = useCallback((rule: DraftRule) => targetMismatch(rule)
+    ? text("多路径目标不匹配，请重选出口或禁用该规则。", "Multipath target mismatch. Reselect the exit or disable the rule.")
+    : rule.error, [targetMismatch, text]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [checkingOutbounds, setCheckingOutbounds] = useState(false);
@@ -222,7 +258,8 @@ export function RoutingPage() {
       orderRef.current = normalizeOrder(snapshot.match_order);
       setMatchOrder(orderRef.current);
       const available = new Set((snapshot.outbounds ?? []).map((outbound) => outbound.id));
-      const nextRules = reconcileSavedDrafts(snapshot.rules ?? [], rulesRef.current).map((rule) => rule.disabled || available.has(rule.outbound)
+      const nextRules = reconcileSavedDrafts(snapshot.rules ?? [], rulesRef.current).map((rule) => rule.disabled ||
+        isRemoteExit(rule.outbound) || available.has(rule.outbound)
         ? rule
         : {
             ...rule,
@@ -265,6 +302,28 @@ export function RoutingPage() {
     if (pageActive && !localEdits.current) void load(loaded.current);
   }, [load, pageActive]);
 
+  // The pairing file can be edited outside the app. Recheck only the
+  // catalog when returning to this window, preserving local rule drafts.
+  const checkPairing = targets.size > 0 || isRemoteExit(newOutbound) || rules.some(rule => isRemoteExit(rule.outbound));
+  useEffect(() => {
+    if (!pageActive || !checkPairing) return;
+    let sequence = 0;
+    const refresh = () => {
+      const request = ++sequence;
+      void appServices.routing.snapshot().then(snapshot => {
+        if (sequence === request && hasRevision(snapshot)) setOutbounds(snapshot.outbounds ?? []);
+      }).catch(() => undefined);
+    };
+    const changed = () => { if (localEdits.current) refresh(); };
+    window.addEventListener("focus", refresh);
+    window.addEventListener("hypomux:config-changed", changed);
+    return () => {
+      sequence++;
+      window.removeEventListener("focus", refresh);
+      window.removeEventListener("hypomux:config-changed", changed);
+    };
+  }, [checkPairing, pageActive, outbounds]);
+
   useEffect(() => {
     const changed = () => {
       if (pendingSave || saving) {
@@ -302,7 +361,7 @@ export function RoutingPage() {
       const currentRules = rulesRef.current
         .filter((item) => item.id !== draft.id)
         .map(serializeRule);
-      const result = await appServices.routing.validate(draft, currentRules);
+      const result = await appServices.routing.validate(serializeRule(draft), currentRules);
       if (validationSequence.current.get(draft.id) !== sequence) return;
       const next = rulesRef.current.map((item) =>
         item.id === draft.id
@@ -344,11 +403,11 @@ export function RoutingPage() {
     }
     const submitted = rulesRef.current.map((rule) => ({ ...rule }));
     const submittedEditRevision = editRevision.current;
-    const invalid = submitted.find((rule) => rule.validating || rule.error || !rule.value.trim());
+    const invalid = submitted.find((rule) => rule.validating || draftError(rule) || !rule.value.trim());
     if (invalid) {
       if (showToast) notify(
         text("尚未保存", "Not saved"),
-        invalid.error || text("请等待规则校验完成", "Please wait for rule validation to finish"),
+        draftError(invalid) || text("请等待规则校验完成", "Please wait for rule validation to finish"),
         "error",
       );
       return false;
@@ -382,11 +441,11 @@ export function RoutingPage() {
     } finally {
       if (queue.isCurrent(handle.revision)) setSaving(false);
     }
-  }, [applyResult, applyRules, notify, text]);
+  }, [applyResult, applyRules, draftError, notify, text]);
 
   useEffect(() => {
     if (!loaded.current || !backendRevision.current || !pendingSave || reloadOpen || loading || importPreviewOpen || batchOpen ||
-        rules.some((rule) => rule.validating || rule.error)) {
+        rules.some((rule) => rule.validating || draftError(rule))) {
       return;
     }
     autosaveTimer.current = window.setTimeout(() => {
@@ -402,10 +461,10 @@ export function RoutingPage() {
         autosaveTimer.current = undefined;
       }
     };
-  }, [pendingSave, rules, saveRules, reloadOpen, loading, importPreviewOpen, batchOpen]);
+  }, [pendingSave, rules, saveRules, reloadOpen, loading, importPreviewOpen, batchOpen, draftError]);
 
-  const addRule = useCallback(async (value = newValue, type: MatchType = activeType) => {
-    if (addRulePending.current) return;
+  const addRule = useCallback(async (value = composerValue, type: MatchType = activeType) => {
+    if (addRulePending.current || staleSelection) return;
     addRulePending.current = true;
     try {
       const candidate: DraftRule = {
@@ -413,11 +472,12 @@ export function RoutingPage() {
         match_type: type,
         value,
         outbound: newOutbound,
+        ...(pinned ? { remote_target: pinned.address } : {}),
         validating: true,
         dirty: true,
       };
       const result = await appServices.routing.validate(
-        candidate,
+        serializeRule(candidate),
         rulesRef.current.map(serializeRule),
       );
       if (!result.valid) {
@@ -429,13 +489,14 @@ export function RoutingPage() {
         return;
       }
       applyRules([...rulesRef.current, { ...candidate, ...result.rule, validating: false }], true);
+      if (pinned) setNewExit(current => current === newExit ? { id: "aggregation" } : current);
       setNewValue((current) => current === value ? "" : current);
     } catch (error) {
       notify(text("添加规则失败", "Unable to add rule"), String(error), "error");
     } finally {
       addRulePending.current = false;
     }
-  }, [activeType, applyRules, newOutbound, newValue, notify, text]);
+  }, [activeType, applyRules, newExit, newOutbound, composerValue, pinned, staleSelection, notify, text]);
 
   const importRules = useCallback(async () => {
     try {
@@ -501,7 +562,7 @@ export function RoutingPage() {
 
   const openBatch = useCallback(() => {
     setBatchType(activeType);
-    setBatchOutbound(newOutbound);
+    setBatchOutbound(isRemoteExit(newOutbound) ? "aggregation" : newOutbound);
     setBatchText("");
     invalidateBatch();
     setBatchOpen(true);
@@ -548,11 +609,11 @@ export function RoutingPage() {
       notify(text("没有需要添加的规则", "No rules to add"), text("输入内容均已存在或被跳过。", "All values already exist or were skipped."));
       return;
     }
-    const invalidDraft = rulesRef.current.find((rule) => rule.validating || rule.error || !rule.value.trim());
+    const invalidDraft = rulesRef.current.find((rule) => rule.validating || draftError(rule) || !rule.value.trim());
     if (invalidDraft) {
       notify(
         text("暂时不能批量保存", "Cannot save the batch yet"),
-        invalidDraft.error || text("请先完成当前列表中的规则校验。", "Finish validating the current rules first."),
+        draftError(invalidDraft) || text("请先完成当前列表中的规则校验。", "Finish validating the current rules first."),
         "error",
       );
       return;
@@ -595,6 +656,7 @@ export function RoutingPage() {
       setPendingSave(false);
       setSelected(new Set());
       setActiveType(batchType);
+      setNewExit(current => isRemoteExit(current.id) ? { id: "aggregation" } : current);
       setBatchOpen(false);
       notify(
         text("批量添加完成", "Batch added"),
@@ -611,12 +673,12 @@ export function RoutingPage() {
         setBatchApplying(false);
       }
     }
-  }, [applyResult, applyRules, batchPreview, batchType, notify, replaceBatchConflicts, text]);
+  }, [applyResult, applyRules, batchPreview, batchType, draftError, notify, replaceBatchConflicts, text]);
 
   const activeRules = useMemo(() => rules.filter((rule) => {
     if (rule.match_type !== activeType) return false;
     const keyword = filter.trim().toLowerCase();
-    return !keyword || rule.value.toLowerCase().includes(keyword) ||
+    return !keyword || rule.value.toLowerCase().includes(keyword) || rule.remote_target?.includes(keyword) ||
       (outbounds ?? []).find((outbound) => outbound.id === rule.outbound)?.label.toLowerCase().includes(keyword);
   }), [activeType, filter, outbounds, rules]);
 
@@ -634,10 +696,17 @@ export function RoutingPage() {
     if (id === "aggregation") return t("routing_outbound_aggregation");
     if (id === "direct") return t("routing_outbound_direct");
     if (id === "reject") return t("routing_outbound_reject");
+    if (isRemoteExit(id)) return text(`多路径 · ${id}`, `Multipath · ${id}`);
     return (outbounds ?? []).find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
-  }, [outbounds, t]);
+  }, [outbounds, t, text]);
 
-  const egressOptions = useMemo(() => (outbounds ?? []).map(({ id }) => ({ id, label: outboundLabel(id) })), [outboundLabel, outbounds]);
+  const egressOptions = useMemo(() => localOutbounds(outbounds).map(({ id }) => ({ id, label: outboundLabel(id) })), [outboundLabel, outbounds]);
+  const manualOptions = useMemo(() => [
+    ...egressOptions,
+    ...Array.from(targets, ([id, { ip, port }]) => ({
+      id, label: outboundLabel(id), description: text(`仅 TCP ${ip}:${port}`, `TCP ${ip}:${port} only`),
+    })),
+  ], [egressOptions, outboundLabel, targets, text]);
   const disableUnavailableRules = useCallback(async () => {
     setCheckingOutbounds(true);
     try {
@@ -713,6 +782,10 @@ export function RoutingPage() {
       <div className="routing-notice-slot">
         {revisionMissing && ruleView === "manual" ? (
           <Notice intent="warning">{versionNotice}</Notice>
+        ) : restartRequirement.required && restartRequirement.reason === "remote_exit" ? (
+          <Notice intent="warning">{pendingSave || saving
+            ? text("请先保存更改，再重启 TUN 以应用多路径规则。", "Save your changes, then restart TUN to apply the multipath rules.")
+            : remoteRestartMessage(text)}</Notice>
         ) : engineRuntime.mode !== "tun" ? (
           <Notice intent="info">
             {text(
@@ -737,6 +810,9 @@ export function RoutingPage() {
                   "TUN watches the rule files. New connections use the changes after loading. Existing connections keep their paths.",
                 )}
           </Notice>
+        ) : !pendingSave && !rules.some(targetMismatch) && rules.some(rule => !rule.disabled && !rule.error && isRemoteExit(rule.outbound)) ? (
+          <Notice intent="info">{text("多路径规则已保存，将在下次启动 TUN 时生效。",
+            "Multipath rules saved. They will take effect the next time TUN starts.")}</Notice>
         ) : null}
       </div>
 
@@ -746,9 +822,10 @@ export function RoutingPage() {
           <Tabs
             selectedKey={activeType}
             onSelectionChange={key => {
-            setActiveType(key as MatchType);
-            setSelected(new Set());
-          }}>
+              setActiveType(key as MatchType);
+              if (key !== activeType && isRemoteExit(newOutbound)) setNewExit({ id: "aggregation" });
+              setSelected(new Set());
+            }}>
             <Tabs.ListContainer>
               <Tabs.List aria-label={text("匹配类型", "Rule type")}>
                 {(Object.keys(matchLabels) as MatchType[]).map((type) => (
@@ -837,12 +914,13 @@ export function RoutingPage() {
               spellCheck={false}
               autoComplete="off"
               ref={addRuleInputRef}
-              value={newValue}
+              value={composerValue}
+              readOnly={lockIP}
               placeholder={placeholders[activeType]}
               onChange={event => setNewValue(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                if (event.key === "Enter" && newValue.trim()) {
+                if (event.key === "Enter" && composerValue.trim()) {
                   event.preventDefault();
                   void addRule();
                 }
@@ -851,18 +929,36 @@ export function RoutingPage() {
               <Button
                 className="routing-process-button"
                 aria-label={t("routing_select_process")}
+                isDisabled={staleSelection}
                 onPress={() => setProcessOpen(true)}
                 variant="secondary"
                 size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
-            <Choice label={text("新规则出口", "New rule egress")} value={newOutbound}
-              items={egressOptions} onChange={setNewOutbound} />
-            <Button isDisabled={!newValue.trim()} onPress={() => void addRule()} size="sm">
+            <Choice label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newOutbound}
+              selectedText={pinned ? newOutbound : undefined}
+              icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
+              items={manualOptions} onChange={id => setNewExit({ id, target: targets.get(id)?.address })}
+              descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
+              placeholder={text("请重选出口", "Reselect exit")} />
+            <Button isDisabled={staleSelection || !composerValue.trim()} onPress={() => void addRule()} size="sm">
               {t("routing_add")}
             </Button>
           </div>}
         </div>
 
+        {(activeType === "ip" || targets.size > 0 || staleSelection || activeRules.some(rule => isRemoteExit(rule.outbound))) &&
+        <div className="routing-multipath">
+          <span id="routing-multipath-hint" aria-live="polite">
+            {composing && staleSelection
+              ? text("配对目标已变更或不可用，请重选出口并确认目标。", "The paired target changed or is unavailable. Reselect the exit and check its target.")
+              : targets.size ? multipathHint(activeType, composing ? pinned : undefined, text)
+                : text("要使用多路径，请在 multipath/plan.json 中配对出口并指定目标，核对网卡授权与地址。",
+                  "To use multipath, pair an exit and set its target in multipath/plan.json. Check adapter permissions and addresses.")}
+          </span>
+          {onOpenMultipath && <Button variant="ghost" size="sm" onPress={onOpenMultipath}>
+            {text("多路径实验", "Multipath lab")}<ArrowRight size={14} aria-hidden="true" />
+          </Button>}
+        </div>}
         <div className="routing-grid-surface">
           {loading ? (
             <div key="routing-loading" className="routing-empty motion-state-content"><span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在读取规则", "Loading rules")}</span></div>
@@ -884,8 +980,8 @@ export function RoutingPage() {
                 </>}
             </div>
           ) : (
-            <RuleTable activeRules={activeRules} outbounds={outbounds} outboundLabel={outboundLabel}
-              selected={selected} setSelected={setSelected} updateRule={updateRule} />
+            <RuleTable activeRules={activeRules} options={manualOptions} targets={targets} outboundLabel={outboundLabel}
+              selected={selected} setSelected={setSelected} updateRule={updateRule} draftError={draftError} />
           )}
         </div>
       </Panel>

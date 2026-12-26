@@ -102,6 +102,7 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	}
 	snapshot.IPv4OnlyFallback = s.activeTUN.ipv4OnlyFallback && status.Engine.State == "running"
 	snapshot.Reason = withTUNFallbackNotice(snapshot.Reason, snapshot.IPv4OnlyFallback)
+	s.activeTUN.routes.observe(&snapshot, status, sample)
 	if snapshot.Phase != "running" && snapshot.Phase != "degraded" {
 		s.throughput.Reset()
 		s.lastCDNLog = time.Time{}

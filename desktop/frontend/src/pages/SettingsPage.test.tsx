@@ -23,11 +23,13 @@ const mocks = vi.hoisted(() => ({
   hotspotPreferences: vi.fn(),
   hotspotAdapters: vi.fn(),
   hotspotStatus: vi.fn(),
+  multipathStart: vi.fn(),
 }));
 
 vi.mock("../platform/services", () => ({
   appServices: {
     adapters: { allow: mocks.allow },
+    multipath: { status: async () => ({ state: "idle" }), start: mocks.multipathStart },
     engine: { hotspotAdapters: mocks.hotspotAdapters, hotspotPreferences: mocks.hotspotPreferences, setSteamCDNEnabled: mocks.setSteamCDNEnabled, steamCDNStatus: mocks.steamCDNStatus, hotspotStatus: mocks.hotspotStatus },
     settings: {
       get: mocks.get,
@@ -239,6 +241,16 @@ describe("TUN settings", () => {
     }
   });
 
+  it("never promotes a paired exit to a global default, even as an unavailable adapter", async () => {
+    mocks.get.mockResolvedValue({ ...initial, default_outbound: "remote_ab" });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    fireEvent.click(screen.getByRole("button", { name: /Global default rule$/ }));
+    expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("offers active selected adapters and keeps an unavailable saved exit visible", async () => {
     mocks.get.mockResolvedValue({ ...initial, default_outbound: "nic_old" });
     const adapters = [
@@ -320,6 +332,17 @@ describe("TUN settings", () => {
     fireEvent.click(screen.getByRole("button", { name: "Back to toolbox" }));
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "View aggregation hotspot details" }));
   });
+  it("opens the multipath lab from routing only on request and never starts a test", async () => {
+    const { rerender } = render(<ToolsPage multipathRequest={1} />);
+    expect(await screen.findByText(/Pairing plan and TUN routing/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Back to toolbox" }));
+    rerender(<ToolsPage multipathRequest={1} />);
+    expect(screen.queryByText(/Pairing plan and TUN routing/)).toBeNull();
+    rerender(<ToolsPage multipathRequest={2} />);
+    expect(await screen.findByText(/Pairing plan and TUN routing/)).toBeTruthy();
+    expect(mocks.multipathStart).not.toHaveBeenCalled();
+  });
+
   it("opens tool details separately and restores focus when returning", async () => {
     render(<ToolsPage />);
     const entry = await screen.findByRole("button", { name: "View Steam download optimization details" });

@@ -125,7 +125,13 @@ func releaseNetwork(ctx context.Context, request requestCore, tun bool, restore 
 	return errors.Join(failures...)
 }
 
-func (s *EngineService) clearTUNResourcesLocked() {
+// Reap any private route workers after releasing the lifecycle state lock.
+func (s *EngineService) clearTUNResourcesLocked() *tunRoutes {
+	routes := s.activeTUN.routes
+	if routes != nil {
+		routes.cancel()
+	}
 	s.activeTUN.cancelObservers()
 	s.activeTUN = tunRuntime{}
+	return routes
 }

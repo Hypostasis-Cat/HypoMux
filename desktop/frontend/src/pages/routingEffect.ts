@@ -18,6 +18,10 @@ export const routingApplyState = (
   return snapshot.published ? "published" : "saved";
 };
 
+export function remoteRestartMessage(text: (zh: string, en: string) => string) {
+  return text("多路径规则已保存。请重新启动 TUN 使更改生效。", "Multipath rules saved. Restart TUN to apply the changes.");
+}
+
 // A successful file replacement is observable. sing-box does not acknowledge
 // adoption of each revision, so neither entry point should promise it.
 export function routingFeedback(
@@ -26,6 +30,9 @@ export function routingFeedback(
   mode: string,
   text: (zh: string, en: string) => string,
 ) {
+  if (snapshot.restart_required && snapshot.restart_reason === "remote_exit") {
+    return { message: remoteRestartMessage(text), intent: "warning" as const };
+  }
   switch (routingApplyState(snapshot, phase, mode)) {
     case "published":
       return {

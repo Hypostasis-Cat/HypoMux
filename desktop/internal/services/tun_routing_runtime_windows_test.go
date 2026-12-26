@@ -3,9 +3,11 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"golang.org/x/net/proxy"
 )
@@ -56,6 +59,24 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 		})
 	}
 	local.OnlyApps = true
+	const remote = "remote_lab"
+	process := routing.Rule{MatchType: routing.MatchProcess, Value: filepath.Base(os.Args[0]), Outbound: remote, RemoteTarget: "203.0.113.7:443", Priority: 2}
+	domain := routing.Rule{MatchType: routing.MatchDomain, Value: "example.com", Outbound: remote, RemoteTarget: process.RemoteTarget}
+	ip := routing.Rule{MatchType: routing.MatchIP, Value: "203.0.113.7/32", Outbound: remote, RemoteTarget: process.RemoteTarget}
+	other := process
+	other.Value = "unrelated.exe"
+	subnet := routing.Rule{MatchType: routing.MatchIP, Value: "203.0.113.0/24", Outbound: "nic_wifi", Priority: 1}
+	cases = append(cases,
+		routeCase{name: "remote-process", rules: []routing.Rule{process, subnet}, target: "audit.example:443", want: remote, compat: true},
+		routeCase{name: "remote-other-target", rules: []routing.Rule{process, subnet}, target: "203.0.113.8:443", want: "nic_wifi"},
+		routeCase{name: "remote-other-process", rules: []routing.Rule{other}, target: "203.0.113.7:443", want: "aggregation"},
+		routeCase{name: "remote-other-port", rules: []routing.Rule{process}, target: "203.0.113.7:8443", want: routing.OutboundReject},
+		routeCase{name: "remote-domain", rules: []routing.Rule{domain}, target: "www.example.com:443", want: remote},
+		routeCase{name: "remote-domain-drift", rules: []routing.Rule{domain}, target: "drift.example.com:443", want: routing.OutboundReject},
+		routeCase{name: "remote-unrelated-domain", rules: []routing.Rule{domain}, target: "audit.example:443", want: "aggregation"},
+		routeCase{name: "remote-priority", rules: []routing.Rule{domain, subnet}, target: "www.example.com:443", want: "nic_wifi"},
+		routeCase{name: "remote-shared-listener", rules: []routing.Rule{other, domain, ip}, target: "203.0.113.7:443", want: remote},
+	)
 	cases = append(cases, routeCase{name: "app-list-direct", local: local, target: "audit.example:443", want: "app-0", defaultOutbound: "direct"})
 	orders := [][]string{{routing.MatchProcess, routing.MatchDomain, routing.MatchIP}, {routing.MatchProcess, routing.MatchIP, routing.MatchDomain}, {routing.MatchDomain, routing.MatchProcess, routing.MatchIP}, {routing.MatchDomain, routing.MatchIP, routing.MatchProcess}, {routing.MatchIP, routing.MatchProcess, routing.MatchDomain}, {routing.MatchIP, routing.MatchDomain, routing.MatchProcess}}
 	destinations := map[string]string{routing.MatchProcess: "nic_ethernet", routing.MatchDomain: "direct", routing.MatchIP: "nic_wifi"}
@@ -73,7 +94,14 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			if tc.compat {
 				compat.ProcessNames = []string{filepath.Base(os.Args[0])}
 			}
-			executable, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, tc.rules, compat, true, tunConfigOptions{DNSPolicy: "auto", DefaultOutbound: tc.defaultOutbound, Local: tc.local})
+			opts := tunConfigOptions{DNSPolicy: "auto", DefaultOutbound: tc.defaultOutbound, Local: tc.local}
+			for _, rule := range tc.rules {
+				if rule.Outbound == remote {
+					opts.RemoteTargets = map[string]string{remote: process.RemoteTarget}
+					opts.Remote = map[string]engineclient.MultipathProxy{remote: {Address: "127.0.0.1:42351", User: "fixture", Password: "fake-credential-fixture"}}
+				}
+			}
+			executable, path, _, err := writeSingBoxConfigWithOptions(map[string]string{"nic_ethernet": "127.0.0.1:19101", "nic_wifi": "127.0.0.1:19102", "aggregation": "127.0.0.1:19103"}, AdapterView{}, dnsResolveResult{Transport: "udp", Server: "1.1.1.1"}, tc.rules, compat, true, opts)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -93,7 +121,7 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			port := listener.Addr().(*net.TCPAddr).Port
 			listener.Close()
 			document["inbounds"] = []any{map[string]any{"type": "socks", "tag": "audit", "listen": "127.0.0.1", "listen_port": port}}
-			document["dns"] = map[string]any{"servers": []any{map[string]any{"type": "hosts", "tag": "dns-local", "predefined": map[string]any{"audit.example": []string{"203.0.113.7"}, "www.example.com": []string{"203.0.113.7"}}}}, "final": "dns-local"}
+			document["dns"] = map[string]any{"servers": []any{map[string]any{"type": "hosts", "tag": "dns-local", "predefined": map[string]any{"audit.example": []string{"203.0.113.7"}, "www.example.com": []string{"203.0.113.7"}, "drift.example.com": []string{"203.0.113.8"}}}}, "final": "dns-local"}
 			delete(document, "experimental")
 			route := document["route"].(map[string]any)
 			route["rules"] = route["rules"].([]any)[3:] // Remove sniff and self-process bypass for this local test client.
@@ -106,6 +134,38 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 					t.Fatal(e)
 				}
 				defer endpoint.Close()
+				if tag == remote {
+					// Keep the generated credentials and network settings.
+					// The Agent guard checks this fixture's real process ID.
+					ctx, cancel := context.WithCancel(t.Context())
+					routes := &tunRoutes{cancel: cancel, failed: make(chan struct{})}
+					defer routes.close()
+					p := opts.Remote[remote]
+					p.Address = endpoint.Addr().String()
+					p.WorkerPID = uint32(os.Getpid())
+					guarded, err := routes.guardListener(ctx, ctx, p, ownsRouteConnection)
+					if err != nil {
+						t.Fatal(err)
+					}
+					_, port, _ := net.SplitHostPort(guarded.Address)
+					entry["server_port"] = json.Number(port)
+					go func() {
+						for {
+							c, e := endpoint.Accept()
+							if e != nil {
+								return
+							}
+							ok := readPinnedSOCKS(c, p)
+							c.Close()
+							if ok {
+								observed <- remote
+							} else {
+								observed <- "invalid-remote-connect"
+							}
+						}
+					}()
+					continue
+				}
 				for k := range entry {
 					delete(entry, k)
 				}
@@ -232,6 +292,12 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			if err := refreshRules(disabled, nil); err != nil {
 				t.Fatal(err)
 			}
+			if opts.Remote != nil {
+				// Removing an exit requires a new listener generation. Its old
+				// scope must remain active up to a complete TUN restart.
+				assertRoute(tc.want, false)
+				return
+			}
 			wantDisabled, _ := config.NormalizeDefaultOutbound(tc.defaultOutbound)
 			if len(tc.local.Apps) > 0 && (tc.local.OnlyApps || wantDisabled == "aggregation") {
 				wantDisabled = "app-0"
@@ -242,4 +308,35 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			assertRoute(wantDisabled, true)
 		})
 	}
+}
+
+// Read the exact SOCKS message the Core would receive. A destination
+// encoded as a domain would fail the fixed-address worker's checks even
+// if sing-box appeared to have picked the right outbound.
+func readPinnedSOCKS(c net.Conn, p engineclient.MultipathProxy) bool {
+	_ = c.SetDeadline(time.Now().Add(2 * time.Second))
+	read := func(n int) []byte {
+		data := make([]byte, n)
+		if _, err := io.ReadFull(c, data); err != nil {
+			return nil
+		}
+		return data
+	}
+	head := read(2)
+	if len(head) != 2 || head[0] != 5 || !bytes.Contains(read(int(head[1])), []byte{2}) {
+		return false
+	}
+	if _, err := c.Write([]byte{5, 2}); err != nil {
+		return false
+	}
+	auth := append([]byte{1, byte(len(p.User))}, p.User...)
+	auth = append(auth, byte(len(p.Password)))
+	auth = append(auth, p.Password...)
+	if !bytes.Equal(read(len(auth)), auth) {
+		return false
+	}
+	if _, err := c.Write([]byte{1, 0}); err != nil {
+		return false
+	}
+	return bytes.Equal(read(10), []byte{5, 1, 0, 1, 203, 0, 113, 7, 1, 187})
 }

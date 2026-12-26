@@ -30,10 +30,27 @@
 .routing-add-row { flex-wrap: wrap; padding: 0 15px 14px; animation: motion-content-rise var(--hm-transition-normal); }
 .routing-add-row .hm-input-row { flex: 1 1 190px; }
 .routing-add-row .hm-choice { width: clamp(140px, 19cqw, 240px); }
+.routing-multipath {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: center;
+  padding: 0 15px 12px;
+  color: var(--ink-secondary);
+  font: 450 12px/1.5 var(--ui-font);
+}
+.routing-multipath > span { flex: 1 1 250px; overflow-wrap: anywhere; }
+.routing-multipath .button { flex: none; }
 .routing-grid-surface { flex: 1; min-height: 116px; border-top: 1px solid var(--hairline); }
 .routing-workspace.card:has(.routing-empty) { flex-basis: auto; }
 .routing-grid-surface:has(.routing-empty) { display: flex; flex-basis: auto; }
 .routing-grid.table-root {
+  --rule-check: 46px;
+  --rule-enabled: 76px;
+  --rule-gutter: 10px;
+  --rule-min: 516px;
+  --rule-field: 34px;
+  --rule-padding: max(7px, (var(--item) - var(--rule-field) - 1px) / 2);
   display: block;
   height: 100%;
   padding: 0;
@@ -41,8 +58,8 @@
   box-shadow: none;
   background: transparent;
 }
-.routing-grid .table__scroll-container { width: 100%; height: 100%; overflow: auto; border-radius: 0; padding: 0; }
-.routing-grid .table__content { width: 100%; min-width: 516px; table-layout: fixed; border-spacing: 0; border-collapse: separate; }
+.routing-grid .table__scroll-container { width: 100%; height: 100%; overflow: auto; border-radius: 0; padding: 0; container-type: inline-size; }
+.routing-grid .table__content { width: 100%; min-width: var(--rule-min); table-layout: fixed; border-spacing: 0; border-collapse: separate; }
 .routing-grid .table__header { position: sticky; top: 0; z-index: 3; }
 .routing-grid .table__column {
   height: 38px;
@@ -54,19 +71,21 @@
   font-weight: 520;
   font-size: 12px;
 }
-.routing-grid :is(.table__column, .table__cell):first-child { width: 46px; padding-inline: 8px; }
-.routing-grid .table__column:nth-child(2) { width: 76px; }
+.routing-grid :is(.table__column, .table__cell):first-child { width: var(--rule-check); padding-inline: 8px; }
+.routing-grid .table__column:nth-child(2) { width: var(--rule-enabled); }
 .routing-grid .table__column:nth-child(4) { width: 29%; }
-.routing-grid .table__column:nth-child(5) { width: clamp(104px, 18cqw, 228px); }
-.routing-grid .table__cell { padding: 7px 8px; border-radius: 0; height: var(--item); border-bottom: 1px solid var(--hairline); vertical-align: middle; }
-.routing-grid :is(.table__cell, .table__column):is(:nth-child(3), :nth-child(4)) { padding-inline: 10px; }
+.routing-grid .table__column:nth-child(5) { width: clamp(108px, 16cqi, 150px); }
+.routing-grid .table__cell { padding: var(--rule-padding) 8px; border-radius: 0; height: var(--item); border-bottom: 1px solid var(--hairline); vertical-align: top; }
+.routing-grid :is(.table__cell, .table__column):is(:nth-child(3), :nth-child(4)) { padding-inline: var(--rule-gutter); }
+.routing-grid .routing-control, .routing-rule-status { display: flex; align-items: center; height: var(--rule-field); }
+.routing-grid .table__cell:first-child .routing-control { justify-content: center; }
 .routing-grid .table__cell[role=rowheader] { font-weight: 500; }
 .routing-grid .routing-row.is-disabled .routing-cell-input { color: var(--ink-muted); }
 .routing-grid .checkbox__content { width: 100%; min-width: 28px; justify-content: center; }
 .routing-grid .routing-cell-input, .routing-grid .select__trigger {
   display: flex;
   width: 100%;
-  height: 34px;
+  height: var(--rule-field);
   padding-inline: 10px;
   background: transparent;
   box-shadow: none;
@@ -75,12 +94,30 @@
   transition: background var(--hm-transition-fast), box-shadow var(--hm-transition-fast);
 }
 .routing-grid .routing-cell-input { font-weight: 530; }
+.routing-grid .routing-rule-detail {
+  /* Keep a single keyboard row. The second line starts at Match value
+     and wraps within the table's scrollport, including on narrow screens. */
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 3px 16px;
+  width: calc(max(var(--rule-min), 100cqi) - var(--rule-check) - var(--rule-enabled) - 2 * var(--rule-gutter));
+  margin-top: 6px;
+  padding-inline: var(--rule-gutter);
+  color: var(--ink-muted);
+  font: 450 12px/1.5 var(--ui-font);
+  overflow-wrap: anywhere;
+}
+.routing-grid .routing-endpoint { font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
+.routing-grid .has-error .routing-rule-help { color: var(--hm-danger); }
 .routing-grid .select__trigger { gap: 8px; }
 .routing-grid .routing-cell-input:is(:focus,:hover), .routing-grid .select__trigger:is(:hover, [aria-expanded=true]) {
   background: var(--wash); box-shadow: var(--field-shadow);
 }
 .routing-grid .table__column:nth-child(3), .routing-grid .table__column:nth-child(4) { padding-left: 20px; }
-.routing-rule-status { display: flex; gap: 6px; align-items: center; color: var(--ink-muted); font-size: 12px; line-height: 1.5; overflow-wrap: anywhere; }
+.routing-rule-status { gap: 6px; color: var(--ink-muted); font-size: 12px; line-height: 1.5; white-space: nowrap; }
 .routing-rule-status svg { flex: none; }
 .routing-rule-status.is-valid { color: var(--hm-success); }
 .routing-rule-status.is-error { color: var(--hm-danger); }
@@ -174,11 +211,10 @@
   .routing-delete.button { padding-inline: 7px; }
   .routing-save-state { font-size: 12px; }
   .routing-order-control > span:last-child { display: none; }
-  .routing-grid .table__column:nth-child(2) { width: 64px; }
+  .routing-grid.table-root { --rule-enabled: 64px; --rule-gutter: 6px; }
   .routing-grid .table__column:nth-child(4) { width: 31%; }
   .routing-grid .select__trigger { gap: 4px; }
-  .routing-grid :is(.table__column, .table__cell):is(:nth-child(3), :nth-child(4)) { padding-inline: 6px; }
   .routing-grid .table__column:is(:nth-child(3), :nth-child(4)) { padding-left: 11px; }
-  .routing-grid .table__column:nth-child(5) { width: 88px; }
+  .routing-grid .table__column:nth-child(5) { width: 100px; }
   .routing-grid .routing-cell-input, .routing-grid .select__trigger { padding-inline: 5px; }
 }

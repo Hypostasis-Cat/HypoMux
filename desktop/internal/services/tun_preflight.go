@@ -281,6 +281,9 @@ func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profi
 			break
 		}
 	}
+	// The OS inspection can outlive a pairing edit. Do the file read
+	// outside the cache lock and invalidate any preceding confirmation.
+	changed := check != nil && check.remoteDigest != "" && check.remoteDigest != currentRemoteDigest(s.settings)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -288,7 +291,7 @@ func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profi
 	}
 	if check != nil {
 		s.startupCache = startupPreflightCache{}
-		if !check.revision.SamePlan(s.settings.Revisions(), "tun") {
+		if changed || !check.revision.SamePlan(s.settings.Revisions(), "tun") {
 			return TunPreflightSnapshot{}, config.ErrPlanChanged
 		}
 		if planErr == nil {
@@ -315,7 +318,11 @@ func (s *TunService) ConfirmedPlan(id string) (*ApprovedPlan, error) {
 		!check.revision.SamePlan(s.settings.Revisions(), "tun") {
 		return nil, config.ErrPlanChanged
 	}
-	return &ApprovedPlan{Revisions: check.revision, preflight: &check.tunStartInspection}, nil
+	plan := &ApprovedPlan{Revisions: check.revision, remoteDigest: check.remoteDigest, preflight: &check.tunStartInspection}
+	if !plan.RemotePlanCurrent(s.settings) {
+		return nil, config.ErrPlanChanged
+	}
+	return plan, nil
 }
 
 func preflightKey(settings config.Profile, selected []AdapterView, failed bool, detail string) string {
@@ -338,6 +345,10 @@ func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPrefligh
 	s.mu.Unlock()
 	age := now.Sub(cached.snapshot.CheckedAt)
 	if cached.key == "" || cached.key != key || age < 0 || age > startupPreflightReuseWindow {
+		return TunPreflightSnapshot{}, false
+	}
+	if !cached.revision.SamePlan(s.settings.Revisions(), "tun") ||
+		(cached.remoteDigest != "" && cached.remoteDigest != currentRemoteDigest(s.settings)) {
 		return TunPreflightSnapshot{}, false
 	}
 	return cloneTunPreflight(cached.snapshot), true

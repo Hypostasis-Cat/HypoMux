@@ -32,6 +32,218 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+const paired = [...outbounds,
+  { id: "remote_ab", label: "remote_ab", target: "1.1.1.1:443" },
+  { id: "remote_empty", label: "remote_empty" },
+  { id: "remote_private", label: "remote_private", target: "192.168.1.1:443" },
+];
+const openNewEgress = () => fireEvent.click(screen.getByRole("button", { name: /New rule egress$/ }));
+const selectIP = () => fireEvent.click(screen.getByRole("tab", { name: /routing_tab_ip/ }));
+const dismissOptions = () => fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+
+it("pins the paired IP, explains blocked traffic and requires a TUN restart after autosave", async () => {
+  const onOpenMultipath = vi.fn();
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [], outbounds: paired, restart_required: false });
+  mocks.save.mockImplementation(async rules => ({
+    revision: "r2", rules, outbounds: paired, restart_required: true, restart_reason: "remote_exit",
+  }));
+  render(<RoutingPage onOpenMultipath={onOpenMultipath} />);
+  await screen.findByText(/Saved \d/);
+  selectIP();
+  fireEvent.click(screen.getByRole("button", { name: "Multipath lab" }));
+  expect(onOpenMultipath).toHaveBeenCalledOnce();
+  compose();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(input, { target: { value: "10.0.0.0/8" } });
+  openNewEgress();
+  expect(screen.getAllByRole("option", { name: /remote_/ })).toHaveLength(1);
+  fireEvent.click(screen.getByRole("option", { name: /remote_ab/ }));
+  expect(input).toHaveProperty("value", "1.1.1.1");
+  expect(input).toHaveProperty("readOnly", true);
+  expect(screen.getByText(/TCP port 443 on 1.1.1.1.*UDP.*blocked/)).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Enter" });
+  const row = await screen.findByRole("textbox", { name: "Match value: 1.1.1.1" });
+  expect(row).toHaveProperty("readOnly", true);
+  expect(screen.getByText("TCP 443")).toBeTruthy();
+  expect(row.closest("tr")!.querySelector(".routing-rule-detail")).toBeNull();
+  expect(input).toHaveProperty("value", "10.0.0.0/8");
+  expect(input).toHaveProperty("readOnly", false);
+  await screen.findByText(/Multipath rules saved. Restart TUN/, {}, { timeout: 3500 });
+  expect(mocks.save).toHaveBeenCalledWith(
+    [{ match_type: "ip", value: "1.1.1.1", outbound: "remote_ab", remote_target: "1.1.1.1:443" }], expect.any(Array), "r1",
+  );
+});
+
+it("clears paired selections across match types and excludes them from subscriptions and batches", async () => {
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [], outbounds: paired, restart_required: false });
+  renderPage();
+  await screen.findByText(/Saved \d/);
+  compose();
+  openNewEgress();
+  expect(screen.getByRole("option", { name: /remote_ab/ })).toBeTruthy();
+  dismissOptions();
+  selectIP();
+  openNewEgress();
+  fireEvent.click(screen.getByRole("option", { name: /remote_ab/ }));
+  fireEvent.click(screen.getByRole("tab", { name: /routing_tab_domain/ }));
+  expect(screen.getByRole("textbox", { name: "New rule match value" })).toHaveProperty("value", "");
+  expect(screen.getByRole("button", { name: /New rule egress$/ }).textContent).toContain("routing_outbound_aggregation");
+  openNewEgress();
+  expect(screen.getByRole("option", { name: /remote_ab/ })).toBeTruthy();
+  dismissOptions();
+  fireEvent.click(screen.getByRole("tab", { name: "Rule set subscriptions" }));
+  fireEvent.click(screen.getByRole("button", { name: /rulesets_col_outbound/ }));
+  expect(screen.queryByRole("option", { name: /remote_/ })).toBeNull();
+  dismissOptions();
+  fireEvent.click(screen.getByRole("tab", { name: "Manual rules" }));
+  selectIP();
+  openNewEgress();
+  fireEvent.click(screen.getByRole("option", { name: /remote_ab/ }));
+  chooseAction(/Batch add/);
+  const batch = within(await screen.findByRole("dialog")).getByRole("button", { name: /Egress policy$/ });
+  expect(batch.textContent).toContain("routing_outbound_aggregation");
+  fireEvent.click(batch);
+  expect(screen.queryByRole("option", { name: /remote_/ })).toBeNull();
+  expect(mocks.validate).not.toHaveBeenCalled();
+});
+
+const binding = { outbound: "remote_ab", remote_target: "1.1.1.1:443" };
+const selectDomain = () => fireEvent.click(screen.getByRole("tab", { name: /routing_tab_domain/ }));
+const choosePaired = () => fireEvent.click(screen.getByRole("option", { name: /remote_ab/ }));
+const editEgress = (value: string) => fireEvent.click(within(screen.getByDisplayValue(value).closest("tr")!)
+  .getByRole("button", { name: /Egress: / }));
+
+it("binds multiple editable process and domain rules to the same endpoint and describes their scope", async () => {
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [], outbounds: paired, restart_required: false });
+  mocks.save.mockImplementation(async rules => ({ revision: "r2", rules, outbounds: paired, restart_required: true, restart_reason: "remote_exit" }));
+  renderPage();
+  await screen.findByText(/Saved \d/);
+  compose();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(input, { target: { value: "app.exe" } });
+  openNewEgress();
+  choosePaired();
+  expect(input).toHaveProperty("value", "app.exe");
+  expect(input).toHaveProperty("readOnly", false);
+  expect(screen.getByText(/TCP 443 on 1.1.1.1.*Other IPs follow normal rules/)).toBeTruthy();
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(await screen.findByDisplayValue("app.exe")).toHaveProperty("readOnly", false);
+  selectDomain();
+  openNewEgress();
+  choosePaired();
+  expect(screen.getByText(/subdomains.*TCP 443 on 1.1.1.1.*without rewriting.*UDP/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: "test.example" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(await screen.findByDisplayValue("test.example")).toHaveProperty("readOnly", false);
+  const first = { match_type: "process", value: "app.exe", ...binding };
+  const second = { match_type: "domain", value: "test.example", ...binding };
+  expect(mocks.validate).toHaveBeenLastCalledWith(second, [first]);
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenLastCalledWith([first, second], expect.any(Array), expect.any(String)));
+});
+
+it("writes the selected endpoint on row changes and strips it when returning to a local exit", async () => {
+  const rule = { match_type: "process", value: "app.exe", outbound: "direct" };
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [rule], outbounds: paired, restart_required: false });
+  renderPage();
+  await screen.findByDisplayValue(rule.value);
+  editEgress(rule.value);
+  choosePaired();
+  await waitFor(() => expect(mocks.validate).toHaveBeenCalledWith({ ...rule, ...binding }, []));
+  editEgress(rule.value);
+  fireEvent.click(screen.getByRole("option", { name: "routing_outbound_direct" }));
+  await waitFor(() => expect(mocks.validate).toHaveBeenLastCalledWith(rule, []));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith([rule], expect.any(Array), "r1"), { timeout: 3500 });
+  expect(mocks.save.mock.calls[0][0][0]).not.toHaveProperty("remote_target");
+});
+
+it.each([
+  ["process", "app.exe", "1.1.1.1:8443", "app.exe"],
+  ["domain", "lab.example", "8.8.8.8:443", "lab.example"],
+  ["ip", "8.8.8.8/32", "8.8.8.8:443", "1.1.1.1"],
+])("requires an explicit rebind after the paired target changes for %s", async (match_type, value, remote_target, next) => {
+  mocks.snapshot.mockResolvedValue({ revision: "r1", outbounds: paired, restart_required: false,
+    rules: [{ match_type, value, outbound: "remote_ab", remote_target }] });
+  renderPage();
+  await screen.findByText(/Saved \d/);
+  if (match_type === "domain") selectDomain();
+  if (match_type === "ip") selectIP();
+  const status = screen.getByText("Changed");
+  const detail = screen.getByText(`TCP ${remote_target} → 1.1.1.1:443`).parentElement!;
+  expect(status.getAttribute("aria-describedby")).toBe(detail.id);
+  expect(status.contains(detail)).toBe(false);
+  expect(within(detail).getByText(/Reselect the exit or disable this rule/)).toBeTruthy();
+  expect(screen.getByDisplayValue(value).getAttribute("aria-invalid")).not.toBe("true");
+  expect(mocks.save).not.toHaveBeenCalled();
+  editEgress(value);
+  choosePaired();
+  await waitFor(() => expect(mocks.validate).toHaveBeenCalledWith({ match_type, value: next, ...binding }, []));
+  expect(screen.queryByText("Changed")).toBeNull();
+});
+
+it("rejects implicit retargeting of saved rules and the open composer on a pairing refresh", async () => {
+  const rule = { match_type: "process", value: "old.exe", ...binding };
+  mocks.snapshot.mockResolvedValue({ revision: "r1", outbounds: paired, restart_required: false, rules: [rule] });
+  renderPage();
+  await screen.findByDisplayValue("old.exe");
+  compose();
+  openNewEgress();
+  choosePaired();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(input, { target: { value: "new.exe" } });
+  mocks.snapshot.mockResolvedValue({ revision: "r1", outbounds: [...outbounds,
+    { id: "remote_ab", label: "remote_ab", target: "1.1.1.1:8443" }], rules: [rule], restart_required: false });
+  fireEvent.focus(window);
+  await screen.findByText("Changed");
+  expect(screen.getByText(/The paired target changed/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "routing_add" })).toHaveProperty("disabled", true);
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(mocks.validate).not.toHaveBeenCalled();
+  expect(mocks.save).not.toHaveBeenCalled();
+  openNewEgress();
+  choosePaired();
+  expect(input).toHaveProperty("value", "new.exe");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await screen.findByDisplayValue("new.exe");
+  expect(mocks.validate).toHaveBeenCalledWith({ ...rule, value: "new.exe", remote_target: "1.1.1.1:8443" }, [rule]);
+  fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("lets a stale rule be disabled without accepting the changed endpoint", async () => {
+  const rule = { match_type: "domain", value: "old.example", outbound: "remote_ab", remote_target: "1.1.1.1:8443" };
+  mocks.snapshot.mockResolvedValue({ revision: "r1", outbounds: paired, restart_required: false, rules: [rule] });
+  renderPage();
+  await screen.findByText(/Saved \d/);
+  selectDomain();
+  fireEvent.click(screen.getByRole("switch", { name: "Enable rule old.example" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith([{ ...rule, disabled: true }], expect.any(Array), "r1"), { timeout: 3500 });
+  expect(screen.getByRole("switch", { name: "Enable rule old.example" })).toHaveProperty("disabled", true);
+});
+
+it("shows the next-start notice without a running TUN manifest", async () => {
+  mocks.snapshot.mockResolvedValue({ revision: "r1", outbounds: paired, restart_required: false,
+    rules: [{ match_type: "ip", value: "1.1.1.1/32", outbound: "remote_ab" }] });
+  renderPage();
+  expect(await screen.findByText(/Multipath rules saved.*next time TUN starts/)).toBeTruthy();
+  selectIP();
+  expect(screen.getByDisplayValue("1.1.1.1/32")).toHaveProperty("readOnly", true);
+});
+
+it("allows only matching individual IPv4 rows to switch to a paired exit", async () => {
+  const rules = ["1.1.1.1/32", "1.1.1.0/24", "1.1.1.2"].map(value => ({ value, match_type: "ip", outbound: "direct" }));
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules, outbounds: paired, restart_required: false });
+  renderPage();
+  await screen.findByText(/Saved \d/);
+  selectIP();
+  for (const rule of rules) {
+    const row = within(screen.getByDisplayValue(rule.value).closest("tr")!);
+    fireEvent.click(row.getByRole("button", { name: /Egress: / }));
+    expect(!!screen.queryByRole("option", { name: /remote_ab/ })).toBe(rule.value === "1.1.1.1/32");
+    dismissOptions();
+  }
+});
+
 it("keeps a chosen process local until confirmed and never submits a filtered-out selection", async () => {
   mocks.listProcesses.mockResolvedValue([{ name: "app.exe" }, { name: "other.exe" }]);
   renderPage();

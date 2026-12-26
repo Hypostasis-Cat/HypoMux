@@ -330,13 +330,13 @@ func supportRateKey(text string) (string, string) {
 var (
 	homePathPattern        = regexp.MustCompile(`(?i)[a-z]:\\users\\[^\\\s"]+`)
 	escapedHomePathPattern = regexp.MustCompile(`(?i)[a-z]:\\\\users\\\\[^\\\s"]+`)
-	secretPattern          = regexp.MustCompile(`(?i)(password|passwd|token|secret|authorization|cookie)(["']?\s*[:=]\s*["']?)[^"',\s}]+`)
+	secretPattern          = regexp.MustCompile(`(?i)(username|password|passwd|token|secret|authorization|cookie)((?:\\?["'])?\s*[:=]\s*(?:\\?["'])?)[^"',\s}]+?(\\?["']|[,\s}]|$)`)
 )
 
 func sanitizeLogText(value string) string {
 	value = homePathPattern.ReplaceAllString(value, `%USERPROFILE%`)
 	value = escapedHomePathPattern.ReplaceAllString(value, `%USERPROFILE%`)
-	return secretPattern.ReplaceAllString(value, `${1}${2}[REDACTED]`)
+	return secretPattern.ReplaceAllString(value, `${1}${2}[REDACTED]${3}`)
 }
 
 func isKeySupportEvent(value string) bool {

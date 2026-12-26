@@ -1,11 +1,12 @@
 import { Checkbox, Input, Spinner, Table } from "@heroui/react";
 import { CircleAlert, CircleCheck } from "lucide-react";
-import { memo, useMemo } from "react";
+import { memo } from "react";
 import { EgressIcon } from "../../components/EgressIcon";
-import { Choice } from "../../components/ui/Choice";
+import { Choice, type ChoiceItem } from "../../components/ui/Choice";
 import { Toggle } from "../../components/ui/Toggle";
 import { useI18n } from "../../i18n/i18n";
-import type { RoutingRule, RoutingSnapshot } from "../../platform/services";
+import type { RoutingRule } from "../../platform/services";
+import { isRemoteExit, matchesIP, matchesTarget, type RemoteTarget } from "../../state/multipath";
 
 export type DraftRule = RoutingRule & {
   id: string;
@@ -16,7 +17,9 @@ export type DraftRule = RoutingRule & {
 
 type RuleTableProps = {
   activeRules: DraftRule[];
-  outbounds: RoutingSnapshot["outbounds"];
+  options: ChoiceItem[];
+  targets: ReadonlyMap<string, RemoteTarget>;
+  draftError: (rule: DraftRule) => string | undefined;
   outboundLabel: (id: string) => string;
   selected: Set<string>;
   setSelected: (value: Set<string>) => void;
@@ -25,11 +28,10 @@ type RuleTableProps = {
 
 // Drafting a new rule or opening a menu should not re-render every editable row.
 export const RuleTable = memo(function RuleTable({
-  activeRules, outbounds, outboundLabel, selected, setSelected, updateRule,
+  activeRules, options, targets, outboundLabel, selected, setSelected, updateRule, draftError,
 }: RuleTableProps) {
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
-  const items = useMemo(() => (outbounds ?? []).map(({ id }) => ({ id, label: outboundLabel(id) })), [outbounds, outboundLabel]);
   const checked = activeRules.filter(rule => selected.has(rule.id)).length;
   const selectAll = text("全选当前规则", "Select all current rules");
 
@@ -52,45 +54,90 @@ export const RuleTable = memo(function RuleTable({
             <Table.Column>{text("状态", "Status")}</Table.Column>
           </Table.Header>
           <Table.Body>
-            {activeRules.map(item => (
-              <Table.Row key={item.id} id={item.id} textValue={item.value}
-                className={`routing-row${selected.has(item.id) ? " is-selected" : ""}${item.error ? " has-error" : ""}${item.disabled ? " is-disabled" : ""}`}>
+            {activeRules.map(item => {
+              const remote = isRemoteExit(item.outbound);
+              const target = targets.get(item.outbound);
+              const stale = remote && !matchesTarget(item, target);
+              const error = draftError(item);
+              // Preserve ordinary IP rules. Only an explicit rebind of a stale
+              // exit can replace the old address with its new paired address.
+              const items = item.match_type === "ip" && targets.size
+                ? options.filter(option => !isRemoteExit(option.id) || matchesIP(item.value, targets.get(option.id)?.ip)
+                    || (stale && option.id === item.outbound))
+                : options;
+              const endpoint = item.remote_target ?? (!stale ? target?.address : undefined);
+              // A valid IP already shows the address in the input and the port
+              // in Status. Keep that case as compact as a local rule.
+              const showTarget = remote && (item.match_type !== "ip" || stale || item.disabled || !!error);
+              const detailId = showTarget || error ? `rule-detail-${item.id}` : undefined;
+              const problem = !stale ? text("无效", "Invalid")
+                : target ? text("目标变更", "Changed") : text("不可用", "Missing");
+              const help = stale
+                ? item.disabled ? text("重选出口后可启用", "Reselect the exit to enable this rule.")
+                  : text("请重选出口或禁用此规则", "Reselect the exit or disable this rule.")
+                : error;
+              return <Table.Row key={item.id} id={item.id} textValue={item.value}
+                className={`routing-row${selected.has(item.id) ? " is-selected" : ""}${error ? " has-error" : ""}${item.disabled ? " is-disabled" : ""}`}>
                 <Table.Cell>
-                  <Checkbox slot={null} aria-label={text(`选择 ${item.value}`, `Select ${item.value}`)} isSelected={selected.has(item.id)}
-                    onChange={on => {
-                      const next = new Set(selected);
-                      if (on) next.add(item.id); else next.delete(item.id);
-                      setSelected(next);
-                    }}>
-                    <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
-                  </Checkbox>
+                  <div className="routing-control">
+                    <Checkbox slot={null} aria-label={text(`选择 ${item.value}`, `Select ${item.value}`)} isSelected={selected.has(item.id)}
+                      onChange={on => {
+                        const next = new Set(selected);
+                        if (on) next.add(item.id); else next.delete(item.id);
+                        setSelected(next);
+                      }}>
+                      <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+                    </Checkbox>
+                  </div>
                 </Table.Cell>
                 <Table.Cell>
-                  <Toggle label={text(`启用规则 ${item.value}`, `Enable rule ${item.value}`)} checked={!item.disabled}
-                    onChange={on => updateRule(item.id, { disabled: !on })} />
+                  <div className="routing-control">
+                    <Toggle label={text(`启用规则 ${item.value}`, `Enable rule ${item.value}`)} checked={!item.disabled}
+                      disabled={stale && item.disabled}
+                      onChange={on => updateRule(item.id, { disabled: !on })} />
+                  </div>
                 </Table.Cell>
                 <Table.Cell>
-                  <Input className="routing-cell-input" value={item.value} autoComplete="off" spellCheck={false}
-                    aria-label={text(`匹配值：${item.value}`, `Match value: ${item.value}`)} aria-invalid={Boolean(item.error)}
+                  <Input className="routing-cell-input" value={item.value} autoComplete="off" spellCheck={false} readOnly={remote && item.match_type === "ip"}
+                    aria-label={text(`匹配值：${item.value}`, `Match value: ${item.value}`)} aria-invalid={Boolean(error && !stale)}
+                    aria-describedby={error && !stale ? detailId : undefined}
                     onChange={event => updateRule(item.id, { value: event.target.value })} />
+                  {detailId && <div id={detailId} className="routing-rule-detail" data-copyable="">
+                    {showTarget && <span className="routing-endpoint">
+                      {endpoint ? `TCP ${endpoint}` : text("未绑定目标", "Unbound target")}
+                      {stale && target && ` → ${target.address}`}
+                    </span>}
+                    {help && <span className="routing-rule-help">{help}</span>}
+                  </div>}
                 </Table.Cell>
                 <Table.Cell>
                   <Choice label={text(`出口：${item.value}`, `Egress: ${item.value}`)} className="routing-cell-dropdown"
-                    value={item.outbound} icon={<EgressIcon outbound={item.outbound} />}
-                    items={items.some(option => option.id === item.outbound)
+                    invalid={stale && Boolean(error)}
+                    value={stale ? "" : item.outbound} icon={<EgressIcon outbound={item.outbound} />}
+                    descriptionId={remote ? detailId : undefined}
+                    selectedText={remote ? item.outbound : undefined}
+                    placeholder={remote ? item.outbound : undefined}
+                    items={remote || items.some(option => option.id === item.outbound)
                       ? items : [...items, { id: item.outbound, label: outboundLabel(item.outbound) }]}
-                    onChange={outbound => updateRule(item.id, { outbound })} />
+                    onChange={outbound => {
+                      const next = targets.get(outbound);
+                      const rebind = next && item.match_type === "ip" && !matchesIP(item.value, next.ip);
+                      updateRule(item.id, { outbound, remote_target: next?.address, ...(rebind ? { value: next.ip } : {}) });
+                    }} />
                 </Table.Cell>
                 <Table.Cell>
                   {item.validating
-                    ? <span className="routing-rule-status"><Spinner aria-hidden="true" size="sm" />{text("校验中", "Validating")}</span>
-                    : item.error
-                    ? <span className="routing-rule-status is-error" title={item.error}><CircleAlert size={15} />{item.error}</span>
+                    ? <span className="routing-rule-status"><Spinner aria-hidden="true" size="sm" />{text("校验中", "Checking")}</span>
+                    : error
+                    ? <span className="routing-rule-status is-error" title={error} aria-describedby={detailId}>
+                        <CircleAlert size={15} />{problem}
+                      </span>
                     : item.disabled ? <span className="routing-rule-status">{text("已禁用", "Disabled")}</span>
-                    : <span className="routing-rule-status is-valid"><CircleCheck size={15} />{text("有效", "Valid")}</span>}
+                    : <span className="routing-rule-status is-valid"><CircleCheck size={15} />{target && item.match_type === "ip"
+                      ? `TCP ${target.port}` : text("有效", "Valid")}</span>}
                 </Table.Cell>
-              </Table.Row>
-            ))}
+              </Table.Row>;
+            })}
           </Table.Body>
         </Table.Content>
       </Table.ScrollContainer>

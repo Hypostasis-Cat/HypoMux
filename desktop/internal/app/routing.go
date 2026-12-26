@@ -7,10 +7,13 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/mpcatalog"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
 )
@@ -75,9 +78,27 @@ func (s *Routing) snapshot(state config.RoutingState, inventory []adapters.View)
 	}
 	required, reason := s.publisher.RestartRequirement(rules, state.Sets)
 	return routing.Snapshot{
-		Revision: routingRevision(state), Rules: rules, Outbounds: outboundChoices(inventory),
+		Revision: routingRevision(state), Rules: rules, Outbounds: s.choices(inventory),
 		MatchOrder: routing.MatchOrder(rules, state.Order), RestartRequired: required, RestartReason: reason,
 	}
+}
+
+func (s *Routing) targets(inventory []adapters.View) map[string]string {
+	return mpcatalog.Targets(filepath.Dir(s.settings.ConfigPath()), inventory)
+}
+
+func (s *Routing) choices(inventory []adapters.View) []routing.Outbound {
+	out := outboundChoices(inventory)
+	targets := s.targets(inventory)
+	ids := make([]string, 0, len(targets))
+	for id := range targets {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	for _, id := range ids {
+		out = append(out, routing.Outbound{ID: id, Label: id + " · " + targets[id], Target: targets[id]})
+	}
+	return out
 }
 
 func outboundChoices(adapters []adapters.View) []routing.Outbound {
@@ -106,7 +127,7 @@ func (s *Routing) Validate(rule routing.Rule, existing []routing.Rule) routing.V
 	if err != nil {
 		return routing.Validation{Rule: rule, Message: fmt.Sprintf("读取可用网卡失败：%v", err)}
 	}
-	return routing.Validate(rule, existing, inventory)
+	return routing.Validate(rule, existing, inventory, s.targets(inventory))
 }
 
 func (s *Routing) PreviewBatch(matchType string, values []string, outbound string, existing []routing.Rule) (routing.BatchPreview, error) {
@@ -138,7 +159,7 @@ func (s *Routing) save(state config.RoutingState, rules []routing.Rule) (routing
 	if err != nil {
 		return routing.Snapshot{}, fmt.Errorf("读取可用网卡失败：%w", err)
 	}
-	if err := routing.ValidateOutbounds(normalized, inventory); err != nil {
+	if err := routing.ValidateOutbounds(normalized, inventory, s.targets(inventory)); err != nil {
 		return routing.Snapshot{}, err
 	}
 	state.Rules = normalized
@@ -163,7 +184,7 @@ func (s *Routing) ImportContent(content string) (routing.Snapshot, error) {
 	if err != nil {
 		return routing.Snapshot{}, err
 	}
-	return routing.Snapshot{Rules: backup.Rules, Outbounds: outboundChoices(inventory), MatchOrder: backup.MatchOrder}, nil
+	return routing.Snapshot{Rules: backup.Rules, Outbounds: s.choices(inventory), MatchOrder: backup.MatchOrder}, nil
 }
 
 func (s *Routing) ExportContent(rules []routing.Rule, order []string) (string, error) {

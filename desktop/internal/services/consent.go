@@ -1,11 +1,13 @@
 package services
 
 import (
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/mpcatalog"
 )
 
 // ApprovedPlan is passed only by the Agent. Version and device checks must
@@ -13,9 +15,34 @@ import (
 type ApprovedPlan struct {
 	config.Revisions
 	Adapters AdapterConsent
+	// The pairing file is independent of the profile revision. Keep its
+	// digest in this Agent, never in an approval prompt or public status.
+	remoteDigest string
 	// Only a locally completed desktop TUN check can supply this field.
 	// Automation instead pins the entire set of eligible exits above.
 	preflight *tunStartInspection
+}
+
+func currentRemoteDigest(settings *config.Store) string {
+	_, digest := mpcatalog.Snapshot(filepath.Dir(settings.ConfigPath()), nil)
+	return digest
+}
+
+// PinRemotePlan is used before prompting for an external TUN start.
+// Desktop starts retain the snapshot from their completed preflight.
+func (p *ApprovedPlan) PinRemotePlan(settings *config.Store) error {
+	if !mpcatalog.Referenced(settings.Routing().Rules) {
+		return nil
+	}
+	p.remoteDigest = currentRemoteDigest(settings)
+	if p.remoteDigest == "" {
+		return config.ErrPlanChanged
+	}
+	return nil
+}
+
+func (p ApprovedPlan) RemotePlanCurrent(settings *config.Store) bool {
+	return p.remoteDigest == "" || p.remoteDigest == currentRemoteDigest(settings)
 }
 
 // AdapterConsent never crosses the pipe. Only pin exits the operation can use.

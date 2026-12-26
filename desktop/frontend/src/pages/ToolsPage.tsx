@@ -3,11 +3,12 @@ import { usePageActive } from "../components/shell/PageActivity";
 import { Button, Chip, Tooltip } from "@heroui/react";
 import { IconAction } from "../components/ui/IconAction";
 import { Toggle } from "../components/ui/Toggle";
-import { ArrowLeft, ArrowRight, ChevronRight, Download, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
+import { ArrowLeft, ArrowRight, ChevronRight, Download, Activity, Waypoints, MoveHorizontal, Radio, Split } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { SteamCDNPanel } from "../components/SteamCDNPanel";
 import { HotspotPanel } from "../components/HotspotPanel";
 import { HotspotQuickControl } from "../components/HotspotQuickControl";
+import { MultipathPanel } from "../components/MultipathPanel";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { useI18n } from "../i18n/i18n";
@@ -43,7 +44,12 @@ function ToolTile({ id, name, openLabel, description, icon, entryRef, onOpen, ch
   );
 }
 
-export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat" | "mtu") => void }) {
+type Detail = "steam" | "hotspot" | "multipath";
+
+export function ToolsPage({ onDiagnosis, multipathRequest }: {
+  onDiagnosis?: (view: "link" | "nat" | "mtu") => void;
+  multipathRequest?: number;
+}) {
   const pageActive = usePageActive();
   const { locale } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -54,12 +60,13 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const busy = useRef(false);
-  const [detail, setDetail] = useState<false | "steam" | "hotspot">(false);
+  const [detail, setDetail] = useState<false | Detail>(false);
   const [status, setStatus] = useState<SteamCDNStatus>();
   const [statusError, setStatusError] = useState(false);
   const entryRef = useRef<HTMLButtonElement>(null);
   const hotspotEntryRef = useRef<HTMLButtonElement>(null);
-  const lastDetail = useRef<"steam" | "hotspot">("steam");
+  const multipathEntryRef = useRef<HTMLButtonElement>(null);
+  const lastDetail = useRef<Detail>("steam");
   const titleRef = useRef<HTMLHeadingElement>(null);
   const navigated = useRef(false);
   const scroll = useRef<HTMLElement>(null);
@@ -67,7 +74,7 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   useLayoutEffect(() => {
     if (!navigated.current) return;
     if (scroll.current) scroll.current.scrollTop = detail ? 0 : overviewTop.current;
-    const target = detail ? titleRef : lastDetail.current === "hotspot" ? hotspotEntryRef : entryRef;
+    const target = detail ? titleRef : { hotspot: hotspotEntryRef, steam: entryRef, multipath: multipathEntryRef }[lastDetail.current];
     target.current?.focus({ preventScroll: true });
   }, [detail]);
   useEffect(() => {
@@ -85,14 +92,17 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [detail, loading, saving, enabled, revision, pageActive]);
-  const navigate = (next: false | "steam" | "hotspot") => {
+  const navigate = useCallback((next: false | Detail) => {
     navigated.current = true;
     if (next) {
       lastDetail.current = next;
       overviewTop.current = scroll.current?.scrollTop ?? 0;
     }
     setDetail(next);
-  };
+  }, []);
+  useLayoutEffect(() => {
+    if (multipathRequest) navigate("multipath");
+  }, [multipathRequest, navigate]);
   useEffect(() => {
     const changed = () => setRevision(value => value + 1);
     window.addEventListener("hypomux:config-changed", changed);
@@ -124,6 +134,7 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   };
 
   const name = text("Steam 下载优选", "Steam download optimization");
+  const multipath = text("多路径实验", "Multipath lab");
   const stateText = loading ? text("正在读取设置", "Loading settings")
     : saving ? text("正在保存", "Saving")
     : error ? text("设置读取失败", "Settings unavailable")
@@ -144,14 +155,16 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
     {detail ? <div key={detail} className="tool-view tool-detail page-transition-layer is-entering">
       <PageHeader
         leading={<IconAction onPress={() => navigate(false)} label={text("返回工具箱", "Back to toolbox")}><ArrowLeft size={18} /></IconAction>}
-        title={detail === "hotspot" ? text("聚合热点", "Aggregation hotspot") : name}
+        title={detail === "multipath" ? multipath : detail === "hotspot" ? text("聚合热点", "Aggregation hotspot") : name}
         titleRef={titleRef}
         titleFocusable
-        description={detail === "hotspot"
+        description={detail === "multipath"
+          ? text("测试单条 TCP 连接在多条加密路径上的表现。不会修改系统代理或路由。", "Test a single TCP connection over encrypted paths. System proxy and routing settings stay unchanged.")
+          : detail === "hotspot"
           ? text("把电脑的聚合网络分享给手机，连接 Wi-Fi 即可使用。", "Share your aggregated connection with your phone over Wi-Fi.")
           : text("查看下载表现、候选节点与诊断。开关作用于新连接。", "Inspect downloads, candidate nodes and diagnostics. Changes apply to new connections.")}
       />
-      {detail === "hotspot" ? <HotspotPanel /> : <>
+      {detail === "multipath" ? <MultipathPanel /> : detail === "hotspot" ? <HotspotPanel /> : <>
         <Panel className="tool-control steam-tool-card" aria-label={name}>
           <span className="tool-icon" aria-hidden="true"><Download size={22} /></span>
           <div className="tool-card-copy">
@@ -188,6 +201,13 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
           <HotspotQuickControl onConfigure={() => navigate("hotspot")} />
         </ToolTile>
       </div>
+      <Panel className="multipath-entry" data-tool="multipath">
+        <Button ref={multipathEntryRef} className="plain" variant="ghost" onPress={() => navigate("multipath")}>
+          <span className="tool-icon" aria-hidden="true"><Split size={21} /></span>
+          <span>{multipath}<small>{text("对照单路与多路速度，测试已配对的出口或开启临时代理。", "Compare path speeds, test a paired exit or start a temporary proxy.")}</small></span>
+          <ChevronRight size={16} aria-hidden="true" />
+        </Button>
+      </Panel>
       {onDiagnosis && <section className="diagnostic-shortcuts">
         <h2>{text("诊断与检测", "Diagnostics")}</h2>
         <Panel className="diagnostic-list">

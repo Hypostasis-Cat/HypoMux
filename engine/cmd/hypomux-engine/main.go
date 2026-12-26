@@ -40,6 +40,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	switch command {
+	case "multipath":
+		return runMultipath(args[1:], stdin, stdout)
 	case "signal-tun":
 		if len(args) != 2 {
 			return 2

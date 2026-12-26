@@ -22,6 +22,7 @@ type startAttempt struct {
 	mode          string
 	network       networkPlan
 	stagedTUN     tunRuntime
+	routes        *tunRoutes
 	compatibility compatibilityPlan
 	hello         engineclient.Hello
 	startedAt     time.Time
@@ -140,7 +141,8 @@ func (a *startAttempt) launch(ctx context.Context, expected *ApprovedPlan) (snap
 	a.external = expected != nil && expected.preflight == nil
 	if expected != nil && (!base.SamePlan(expected.Revisions, mode) ||
 		(a.external && (cfg.DisableExternalControl || base.Automation != expected.Automation)) ||
-		(expected.preflight != nil && mode != "tun")) {
+		(expected.preflight != nil && mode != "tun") ||
+		(mode == "tun" && !expected.RemotePlanCurrent(s.settings))) {
 		return EngineSnapshot{}, config.ErrPlanChanged
 	}
 	a.settings, a.base = cfg, base
@@ -172,6 +174,9 @@ func (a *startAttempt) launch(ctx context.Context, expected *ApprovedPlan) (snap
 	}
 	if a.network, err = planForStart(cfg, available, mode == "tun"); err != nil {
 		return EngineSnapshot{}, err
+	}
+	if mode == "tun" && expected != nil && expected.remoteDigest != a.network.remoteDigest {
+		return EngineSnapshot{}, config.ErrPlanChanged
 	}
 	if mode == "tun" && !inspection.valid(s.tun.now(), a.network) {
 		return EngineSnapshot{}, errors.New("TUN 预检已过期或网卡绑定发生变化，请重新检查后启动")
@@ -277,6 +282,9 @@ func (a *startAttempt) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := a.routes.check(); err != nil {
+		return err
+	}
 	r := a.service.settings.Revisions()
 	if !r.SamePlan(a.base, a.mode) || (a.external && r.Automation != a.base.Automation) {
 		return config.ErrPlanChanged
@@ -286,6 +294,8 @@ func (a *startAttempt) check(ctx context.Context) error {
 
 func (a *startAttempt) begin() error {
 	s := a.service
+	var previous *tunRoutes
+	defer func() { previous.close() }()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closing {
@@ -310,7 +320,7 @@ func (a *startAttempt) begin() error {
 	s.domainSyncFailed = false
 	s.recovery.protectionNotice = ""
 	s.beginTransitionLocked("starting")
-	s.clearTUNResourcesLocked()
+	previous = s.clearTUNResourcesLocked()
 	a.policy = a.settings.DNSPolicy
 	if a.mode == "tun" && s.compatibility.dnsFallback && a.policy != "dot" && a.policy != "custom" {
 		a.policy = "off"
@@ -322,6 +332,9 @@ func (a *startAttempt) begin() error {
 // finish without reacquiring the gate, while Stop owns it for cleanup.
 func (a *startAttempt) end() {
 	s := a.service
+	// Commit transfers ownership. Every failure path, including a failed
+	// settings flush or ambiguous activation, reaps the remaining workers.
+	a.routes.close()
 	// Automatic recovery owns a larger transaction. Return its lease even
 	// if the inspection failed, so it can finish its own cleanup in order.
 	if a.recovery && !a.gateHeld {
@@ -373,6 +386,7 @@ type tunStartInspection struct {
 	reused          bool
 	selected        AdapterConsent
 	dnsID, bypassID string
+	remoteDigest    string
 }
 
 func (p tunStartInspection) valid(now time.Time, plan networkPlan) bool {
@@ -384,12 +398,13 @@ func inspectionForPlan(plan networkPlan) tunStartInspection {
 	return tunStartInspection{
 		selected: PinAdapterConsent(plan.bindings),
 		dnsID:    plan.dns.Adapter.ID, bypassID: plan.bypass.Adapter.ID,
+		remoteDigest: plan.remoteDigest,
 	}
 }
 
 func (p tunStartInspection) matches(plan networkPlan) bool {
 	return p.dnsID == plan.dns.Adapter.ID && p.bypassID == plan.bypass.Adapter.ID &&
-		p.selected.Matches(plan.bindings)
+		p.remoteDigest == plan.remoteDigest && p.selected.Matches(plan.bindings)
 }
 
 func (p tunStartInspection) confirms(plan networkPlan, current TunPreflightSnapshot) bool {
@@ -577,10 +592,15 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 		s.mu.Unlock()
 		return EngineSnapshot{}, err
 	}
+	if err := a.routes.check(); err != nil {
+		s.mu.Unlock()
+		return EngineSnapshot{}, err
+	}
 	s.throughput.Reset()
 	s.lastCDNLog = time.Time{}
 	s.lastPerformanceLog = time.Time{}
 	s.activeTUN = a.stagedTUN
+	s.activeTUN.routes, a.routes = a.routes, nil
 	if mode == "tun" {
 		s.activeTUN.traffic = startTUNTraffic(s.activeTUN.clash)
 		s.activeTUN.lastCheck = time.Now()

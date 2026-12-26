@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +43,7 @@ type dnsResolveResult struct {
 // address-family data. It must use the exact rules and DNS behavior of the
 // primary plan, without compiling or publishing a second time.
 type tunRulePlan struct {
+	digest    string
 	publisher *rulepublish.Publisher
 	validate  func() error
 	prepared  *routing.Plan
@@ -58,7 +61,7 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 		}
 		return *p.prepared, nil
 	}
-	plan, err := p.publisher.WritePlan(rules, sets, outbounds, policy, p.validate)
+	plan, err := p.publisher.WritePinnedPlan(rules, sets, outbounds, policy, p.validate, p.digest)
 	if err != nil {
 		return routing.Plan{}, err
 	}
@@ -67,6 +70,8 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 }
 
 type tunConfigOptions struct {
+	Remote          map[string]engineclient.MultipathProxy
+	RemoteTargets   map[string]string
 	Local           config.LocalPolicy
 	Rules           *tunRulePlan
 	DefaultOutbound string
@@ -190,6 +195,10 @@ func writeSingBoxConfigWithOptions(
 	}
 	sort.Strings(nicTargets)
 	ruleSetOutbounds = append(ruleSetOutbounds, nicTargets...)
+	remoteOutbounds, err := remoteSOCKS(rules, options.RemoteTargets, options.Remote)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
 	ruleSetPlan, err := options.Rules.prepare(rules, options.RuleSets, ruleSetOutbounds, dnsPolicy)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -229,7 +238,11 @@ func writeSingBoxConfigWithOptions(
 	// carve-outs that let an explicit rule win back its destinations live inside
 	// the recomposed rule-set files, which hot reload applies.
 	routeRules = append(routeRules, ruleSetPlan.ExternalRouteRules...)
-	routeRules = append(routeRules, ruleSetPlan.UserRouteRules...)
+	userRoutes, err := guardRemoteRules(ruleSetPlan, options.RemoteTargets)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	routeRules = append(routeRules, userRoutes...)
 	appRules, appOutbounds, err := localApplicationRoutes(options.Local, defaultOutbound, aggregationPort)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -259,6 +272,7 @@ func writeSingBoxConfigWithOptions(
 		boundSystemDirectOutbound(systemDirectAdapter),
 	}
 	outbounds = append(outbounds, appOutbounds...)
+	outbounds = append(outbounds, remoteOutbounds...)
 	for _, name := range nicTargets {
 		port, portErr := loopbackPort(endpoints, name)
 		if portErr != nil {
@@ -309,6 +323,9 @@ func writeSingBoxConfigWithOptions(
 			exclusions = append(exclusions, dnsBootstrapRouteExclusions(result)...)
 		}
 		tunInbound["route_exclude_address"] = config.UniqueNonEmpty(exclusions)
+	}
+	if err := checkRemoteExclusions(options.RemoteTargets, tunInbound["route_exclude_address"].([]string)); err != nil {
+		return "", "", clashAPIConfig{}, err
 	}
 	// Keep the database outside runtime: config staging, IPv4 fallback and
 	// sidecar restarts must all reuse the same persistent FakeIP/rule-set store.
@@ -361,13 +378,8 @@ func writeSingBoxConfigWithOptions(
 	if configName := strings.TrimSpace(options.ConfigName); configName != "" {
 		path = filepath.Join(directory, filepath.Base(configName))
 	}
-	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+	if err := atomicWriteFile(path, data, 0o600); err != nil {
 		return "", "", clashAPIConfig{}, fmt.Errorf("写入 TUN 配置失败：%w", err)
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
-		return "", "", clashAPIConfig{}, fmt.Errorf("提交 TUN 配置失败：%w", err)
 	}
 	return singBox, path, clashAPI, nil
 }
@@ -433,6 +445,15 @@ func singBoxCompatibilityRouteRules(compatibility compatibilityPlan, plan routin
 	guard := []any{map[string]any{"type": "logical", "mode": "or", "rules": processes}}
 	if len(plan.PriorityRuleSets) > 0 {
 		guard = append(guard, map[string]any{"rule_set": plan.PriorityRuleSets, "invert": true})
+	}
+	// A file watcher can briefly miss a scope while resolving new priorities.
+	// Keep the compatibility bypass behind the same immutable scope guard.
+	if len(plan.RemoteScopes) > 0 {
+		var scopes []any
+		for _, tag := range slices.Sorted(maps.Keys(plan.RemoteScopes)) {
+			scopes = append(scopes, plan.RemoteScopes[tag])
+		}
+		guard = append(guard, map[string]any{"type": "logical", "mode": "or", "rules": scopes, "invert": true})
 	}
 	result := []any{}
 	for _, raw := range plan.EarlyRouteRules {

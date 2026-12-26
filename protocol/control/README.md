@@ -56,6 +56,8 @@
 | `routing.import`、`routing.export` | `[content]`、`[rules, order]` | 导入返回草稿，另行调用保存。导出使用传入的草稿 |
 | `rulesets.snapshot`、`rulesets.save` | `[]`、`[sets, revision]` | 订阅有独立的编辑版本。更换来源需重新下载 |
 | `rulesets.refresh`、`rulesets.entries` | `[id, revision]`、`[id, query, offset, limit]` | 刷新校验来源和版本，条目按条件分页 |
+| `multipath.start` | `[request]` | 手动启动[多路径实验](#多路径实验)。返回启动状态，同一时刻只接受一个任务 |
+| `multipath.status`、`multipath.stop` | `[]` | 读取实验状态，或取消并等待子进程退出。停止后清除结果与临时口令 |
 | `update.check`、`update.progress` | `[]` | 查询当前渠道的发布信息和后台任务进度 |
 | `update.download`、`update.redownload` | `[release]` | 传回已核验的发布信息。返回本次安装凭据。普通下载允许复用，重新下载成功后替换凭据 |
 | `update.install` | `[id]` | 只接受当前安装凭据。界面进程号来自管道连接。安装交接见[更新流程](../../docs/architecture/installation-transactions.md) |
@@ -63,6 +65,29 @@
 发生编辑版本冲突时，保留本地草稿并重新读取对应快照，再由用户决定如何合并。客户端不得替换为新版本号后直接重发原草稿。
 
 `state.view` 的 `snapshot.binding_refresh` 是可选的恢复原因。自动换绑时 `phase` 为 `starting`，原因包括 `ipv4`、`ipv6`、`dns`、`adapter`、`selection`、`waiting` 和 `retry`。此时允许停止并取消恢复。若有未清理的资源，优先显示 `cleanup_pending`，不提示用户再次启动。
+
+## 多路径实验
+
+手动分流使用原有 `routing.*` 方法。可选的多路径出口提供 `id` 和 `target`。新规则保存 `outbound` 以及对应的 `remote_target`（完整 IPv4 地址和 TCP 端口）。进程和域名规则必须提供该绑定，旧版单地址 IP 规则可省略。选择本地出口时删除此字段。导入、导出与重新编辑都保留原目标。启用的规则在校验、保存和 TUN 启动时都须与当前计划一致。多条规则可共用一个出口。批量预览、全局默认和订阅不接受多路径出口。
+
+进程规则匹配进程名与固定 IP 的交集。域名规则含子域名，识别成功后若目标不含授权 IP 则拒绝连接。IP 规则只允许对应单地址。每条命中规则均仅放行已授权的 TCP 端口。变更已启用的远端规则或配对文件需要重新启动 TUN，`restart_reason` 为 `remote_exit`。配对文件摘要和工作进程身份仅在本机内部核对。
+
+三个方法都要求桌面角色、经传输层核验的进程和本次握手的 `agent_id`。通过 [Agent](../../desktop/internal/agent/multipath.go) 独立运行，使用安装目录中的 [Core 子命令](../../desktop/internal/engineclient/multipath.go)。不启动 Core 服务、不写入现有配置、不接管路由、系统代理或 TUN。修复模式、启动器、CLI 和 MCP 均无此能力。
+
+`request` 是一个对象，`mode` 和 `scheduler` 必填。调度选项为 `adaptive`、`eta`、`balanced`。不接受未声明、重复或空值字段。只有下列两种远端模式会打开当前配置目录下的 `multipath/plan.json`。桌面不能传文件路径、密钥、节点地址或网卡列表。
+
+| mode | 另需字段 | 工作范围 |
+| --- | --- | --- |
+| `independent`、`shared` | 无 | 双路回环下载 1536 KiB。后者对两条路径共用发送限额 |
+| `paired` | `exit_id` | 向已配对实验节点的内置目标上传 1 MiB 合成数据 |
+| `proxy` | `exit_id`、`target` | 监听本机随机端口，只允许带临时认证的 SOCKS5 CONNECT 访问指定公网 IPv4 和 TCP 端口。服务端也须授权同一目标 |
+
+`exit_id` 须匹配 `^remote_[a-z0-9_]{1,41}$`。`target` 的格式为 `IPv4:端口`，不解析域名。Core 再次核对地址、配对身份、网卡和固定目标。合成测试最长 45 秒，代理最长 10 分钟。合成数据量不含协议开销，临时代理按使用者实际请求转发流量。
+
+所有方法返回 `state`。正常状态为 `idle`、`running`、`completed` 或 `listening`。任务状态附带原选项，`plan_path` 仅供展示。失败时 `state` 为 `error`，`error` 字段只包含 `invalid_request`、`busy`、`unavailable`、`plan`、`target`、`timeout`、`transfer` 或 `failed`。对并发启动返回 `busy` 时，读取 `multipath.status` 获取仍在运行的任务。最近 64 次接纳的启动请求只保留去重所需的请求 ID，终态后重放返回控制层 `stale`。回执中断后查询状态，避免自动重启测试。
+
+- `completed` 的 `result` 包含 `direction`、`mbps`、`bytes`、`max_gap_ms` 和按槽位排列的 `paths`。各路径包含 `bytes`、`rtt_ms`。逐路有效交付合计比应用载荷多 52 字节上传头或 112 字节下载回执。自适应结果可含 `adaptive`，记录 `state`、`strategy`、从 1 起的 `primary`（0 表示未选）、`single_mbps`、`joint_mbps` 和 `rounds`。
+- `listening` 只表示本机已监听。远端连通性在发起实际连接时核实。仅此状态返回 `proxy.address`、`proxy.user`、`proxy.password` 和 UTC 时间 `expires_at`。凭据不进入全局快照、操作记录或日志。离开页面后任务保留，重新打开可读取状态。停止、退出或安装交接会撤销任务并等待子进程退出。
 
 ## 变更与重试
 

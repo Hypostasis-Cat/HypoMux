@@ -71,6 +71,7 @@ function HypoMuxWindow() {
   const [pageDirection, setPageDirection] = useState<"forward" | "backward">("forward");
   const [navigationRevision, setNavigationRevision] = useState(0);
   const [diagnostic, setDiagnostic] = useState<{ view: "link" | "nat" | "mtu" }>();
+  const [multipathRequest, setMultipathRequest] = useState(0);
   const [connectionsNavigation, setConnectionsNavigation] = useState({ adapter: "", revision: 0 });
   const [runtime] = useState(createAdapterRuntime);
   const [enginePhase, setEnginePhase] = useState<EnginePhase | undefined>(undefined);
@@ -128,7 +129,8 @@ function HypoMuxWindow() {
       case "about":
         return <AboutPage />;
       case "tools":
-        return <ToolsPage onDiagnosis={view => { setDiagnostic({ view }); navigate("health"); }} />;
+        return <ToolsPage multipathRequest={multipathRequest}
+          onDiagnosis={view => { setDiagnostic({ view }); navigate("health"); }} />;
       case "settings":
         return <SettingsPage adapterRuntime={connectionAdapters} onOpenBlockedDomains={() => navigate("blocked-domains")} />;
       case "blocked-domains":
@@ -148,7 +150,10 @@ function HypoMuxWindow() {
           />
         );
       case "routing":
-        return <RoutingPage />;
+        return <RoutingPage onOpenMultipath={() => {
+          setMultipathRequest(current => current + 1);
+          navigate("tools");
+        }} />;
       case "home":
         return null; // Remains mounted to keep telemetry and pending operations alive.
     }

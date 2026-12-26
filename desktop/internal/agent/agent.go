@@ -36,6 +36,7 @@ type Agent struct {
 	Engine            *services.EngineService
 	Logs              *services.SupportLogStore
 	diagnostics       *services.DiagnosticsService
+	multipath         multipathTool
 	mtu               *services.MTUService
 	state             *observe.Store
 	schedulingMu      sync.Mutex
@@ -334,7 +335,7 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 			}
 		}
 	}
-	op, err := a.withApproval(ctx, p, message, revision, mode, start, func(plan services.ApprovedPlan) (control.Operation, error) {
+	op, err := a.withApproval(ctx, p, message, revision, mode, r.Method, func(plan services.ApprovedPlan) (control.Operation, error) {
 		return submit(&plan)
 	})
 	return projectOperation(p.Role, op), err

@@ -1,7 +1,9 @@
 package routing
 
 import (
+	"maps"
 	"net/netip"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -108,9 +110,21 @@ func overlappingRules(candidates []routingCandidate) map[int][]Rule {
 // headless rules: combining process and destination fields implies AND.
 func headlessMatches(rules []Rule) []any {
 	var processes, domains, suffixes, networks []string
+	var byAddress map[string][]string
 	for _, r := range rules {
 		switch r.MatchType {
 		case MatchProcess:
+			// Keep the IP constraint in every copy of this match, including
+			// priority exclusions in local rules and subscriptions. Otherwise
+			// an application would lose its ordinary routes to unrelated IPs.
+			if Remote(r.Outbound) {
+				ip, _, _ := strings.Cut(r.RemoteTarget, ":")
+				if byAddress == nil {
+					byAddress = make(map[string][]string)
+				}
+				byAddress[ip] = append(byAddress[ip], r.Value)
+				continue
+			}
 			processes = append(processes, r.Value)
 		case MatchDomain:
 			domains = append(domains, r.Value)
@@ -128,6 +142,9 @@ func headlessMatches(rules []Rule) []any {
 	}
 	if len(networks) > 0 {
 		out = append(out, map[string]any{"ip_cidr": networks})
+	}
+	for _, ip := range slices.Sorted(maps.Keys(byAddress)) {
+		out = append(out, map[string]any{"ip_cidr": []string{ip + "/32"}, "process_name": byAddress[ip]})
 	}
 	return out
 }

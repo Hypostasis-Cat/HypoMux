@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/mpcatalog"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
 )
@@ -38,8 +39,23 @@ func (p *Publisher) ManifestPath() string { return filepath.Join(p.directory, ro
 // and the final replacement. A concurrent edit invalidates the start before
 // it can overwrite a more recent watch file or remove a retained source.
 func (p *Publisher) WritePlan(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, validate func() error) (routing.Plan, error) {
+	return p.WritePinnedPlan(rules, sets, outbounds, policy, validate, "")
+}
+
+func (p *Publisher) planChanged(want string) bool {
+	if want == "" {
+		return false
+	}
+	_, got := mpcatalog.Snapshot(filepath.Dir(filepath.Dir(p.directory)), nil)
+	return got != want
+}
+
+func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, validate func() error, digest string) (routing.Plan, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.planChanged(digest) {
+		return routing.Plan{}, errors.New("多路径配对文件在启动期间已变更，请重新启动 TUN")
+	}
 	if validate != nil {
 		if err := validate(); err != nil {
 			return routing.Plan{}, err
@@ -50,7 +66,7 @@ func (p *Publisher) WritePlan(rules []routing.Rule, sets []routing.RuleSet, outb
 		return routing.Plan{}, err
 	}
 	usesFakeIP := routing.NeedsFakeIP(policy, rules, live)
-	plan, files, err := routing.Compile(p.directory, rules, live, payloads, outbounds, usesFakeIP, nil)
+	plan, files, err := routing.CompileWithRemotePlan(p.directory, rules, live, payloads, outbounds, usesFakeIP, nil, digest)
 	if err != nil {
 		return routing.Plan{}, err
 	}
@@ -112,6 +128,9 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return false, fmt.Errorf("读取 sing-box 规则集清单失败：%w", err)
+	case routing.RemoteChanged(rules, manifest) || p.planChanged(manifest.PlanDigest):
+		// Store the next profile and any source update, keeping all watched
+		// files from this session together until a complete TUN restart.
 	default:
 		live, payloads, err := p.loadSources(sets, &manifest, verified)
 		if err != nil {
@@ -157,6 +176,9 @@ func (p *Publisher) RestartRequirement(rules []routing.Rule, sets []routing.Rule
 	}
 	if err != nil {
 		return true, "manifest_unavailable"
+	}
+	if p.planChanged(manifest.PlanDigest) {
+		return true, "remote_exit"
 	}
 	return routing.RestartRequirement(rules, Live(p.directory, sets), manifest)
 }

@@ -1,0 +1,196 @@
+package flow
+
+import (
+	"testing"
+	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/multipath/carrier"
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/multipath/wire"
+)
+
+// A simulated ordered-delivery trace. The controller never sees the link
+// capacity or expected state. Only the optional source shaper is known.
+type trace struct {
+	a   adaptation
+	s   deliverySample
+	now time.Time
+}
+
+func newTrace(live uint8) *trace {
+	x := &trace{now: time.Unix(1, 0), s: deliverySample{live: live, queued: true}}
+	x.s.rtt = [wire.MaxPaths]time.Duration{25 * time.Millisecond, 15 * time.Millisecond, 30 * time.Millisecond, 21 * time.Millisecond}
+	x.a.observe(x.now, x.s)
+	return x
+}
+
+func (x *trace) advance(totalLimit int, speed [wire.MaxPaths]int) {
+	mask := x.a.mask
+	if mask == 0 {
+		mask = x.s.live
+	}
+	total := 0
+	for i, n := range speed {
+		if mask&(1<<i) != 0 {
+			total += n
+		}
+	}
+	for i, n := range speed {
+		if mask&(1<<i) == 0 {
+			continue
+		}
+		if totalLimit > 0 && total > totalLimit {
+			n = n * totalLimit / total
+		}
+		x.s.committed[i] += uint64(n)
+		x.s.acked += uint64(n)
+	}
+	x.s.assigned = x.s.acked + 8192
+	x.now = x.now.Add(10 * time.Millisecond)
+	x.a.observe(x.now, x.s)
+}
+
+func TestAdaptiveDeliveryClasses(t *testing.T) {
+	for _, tc := range []struct {
+		label           string
+		live            uint8
+		cap             int
+		nodeRate        int64
+		queued          bool
+		state, strategy string
+		primary         int
+	}{
+		{"independent", 3, 0, 0, true, "independent", "multi", 0},
+		{"unknown shared link", 3, 2000, 0, true, "shared", "primary", 2},
+		{"node cap", 3, 1800, 180000, false, "shared", "primary", 2},
+		{"app limited", 3, 1800, 0, false, "limited", "multi", 0},
+		{"below provisioned cap", 3, 1200, 200000, false, "limited", "multi", 0},
+		{"weak gain", 3, 2300, 0, true, "unknown", "multi", 0},
+		{"four paths", 15, 0, 0, true, "independent", "multi", 0},
+		{"noncontiguous slots", 13, 2000, 0, true, "shared", "primary", 4},
+		{"one path", 4, 0, 0, true, "single", "single", 3},
+	} {
+		t.Run(tc.label, func(t *testing.T) {
+			x := newTrace(tc.live)
+			x.s.queued, x.s.nodeRate = tc.queued, tc.nodeRate
+			for range 800 {
+				x.advance(tc.cap, [4]int{2000, 2000, 2000, 2000})
+				if x.a.result.Rounds < 2 && x.a.result.Strategy == "primary" {
+					t.Fatal("latched on a single sample")
+				}
+			}
+			r := x.a.result
+			if r.State != tc.state || r.Primary != tc.primary || r.Strategy != tc.strategy {
+				t.Fatalf("got %+v", r)
+			}
+			if tc.state == "limited" && (r.Rounds != 0 || x.a.mask != 0) {
+				t.Fatal("limited demand triggered calibration", r)
+			}
+			if tc.state != "single" && tc.state != "limited" && (r.SingleMbps <= 0 || r.JointMbps <= 0 || r.Rounds != 2) {
+				t.Fatal(r)
+			}
+		})
+	}
+}
+
+func TestAdaptiveAmbiguousPairBacksOff(t *testing.T) {
+	for _, skew := range []bool{true, false} {
+		x := newTrace(3)
+		for range 1200 {
+			speed := [4]int{2000, 2000}
+			limit := 2000
+			if skew {
+				speed[1] = 850
+			} else if x.a.result.Rounds%2 != 0 {
+				limit = 2600
+			}
+			x.advance(limit, speed)
+		}
+		if r := x.a.result; r.Rounds != 2 || r.State != "unknown" || x.a.mask != 0 {
+			t.Fatalf("skew=%v, expected a bounded comparison: %+v", skew, r)
+		}
+	}
+}
+
+func TestAdaptiveReleasesSlowPrimary(t *testing.T) {
+	x := newTrace(3)
+	for range 500 {
+		x.advance(2000, [4]int{2000, 2000})
+	}
+	if x.a.mask != 2 {
+		t.Fatal(x.a.result)
+	}
+	for range 210 {
+		x.advance(0, [4]int{2000, 200})
+	}
+	if x.a.mask != 0 || x.a.result.Primary != 0 {
+		t.Fatal("small continuous acknowledgements pinned a slow path")
+	}
+}
+
+func TestAdaptiveRecheckStallAndChurn(t *testing.T) {
+	speed := [4]int{2000, 2000}
+	x := newTrace(3)
+	for range 500 {
+		x.advance(2000, speed)
+	}
+	if x.a.mask != 2 {
+		t.Fatal("expected live preferred path", x.a)
+	}
+	for range 1700 {
+		x.advance(0, speed)
+	}
+	if x.a.result.State != "independent" || x.a.mask != 0 {
+		t.Fatal("did not resume multipath", x.a)
+	}
+	for range 2500 {
+		x.advance(2000, speed)
+	}
+	if x.a.result.State != "shared" {
+		t.Fatal("did not resume primary mode", x.a)
+	}
+	for range 45 {
+		x.advance(0, [4]int{})
+	}
+	if x.a.mask != 0 || x.a.result.Rounds != 0 {
+		t.Fatal("stalled choice persisted")
+	}
+	x.s.live = 1
+	x.advance(0, speed)
+	if x.a.result.Primary != 1 || x.a.result.State != "single" {
+		t.Fatal(x.a)
+	}
+	x.s.live = 3
+	x.advance(0, speed)
+	if x.a.result.State != "unknown" || x.a.result.Primary != 0 {
+		t.Fatal("reused old generation")
+	}
+}
+
+func TestAdaptiveRepairsBypassSoloWindow(t *testing.T) {
+	b := bridge{opts: Options{Selection: Adaptive}}
+	if err := b.opts.defaults(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 2 {
+		l := &link{Path: &carrier.Path{Index: i}}
+		l.estimate.start(10*time.Millisecond, 0)
+		b.paths[i] = l
+	}
+	b.adapt.mask = 1
+	b.adapt.live = 3
+	b.paths[0].busy = true
+	if b.choose(-1, false) != nil {
+		t.Fatal("solo measurement leaked to second path")
+	}
+	if b.choose(0, true) != b.paths[1] || b.choose(-1, true) != b.paths[1] {
+		t.Fatal("repair blocked")
+	}
+	b.adapt.mask = 3
+	b.paths[0].busy = false
+	b.paths[1].service = 1e6
+	b.adapt.jointStart[1] = 1e6
+	b.paths[0].service = 100
+	if b.choose(-1, false) != b.paths[1] {
+		t.Fatal("old service biased the joint window")
+	}
+}

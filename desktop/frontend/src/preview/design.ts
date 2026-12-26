@@ -2,9 +2,11 @@ import { appServices } from "../platform/services";
 import { desktopPlatform } from "../platform/desktop";
 import type { CompleteAppSettings, NATDetectionResult, RoutingSnapshot } from "../platform/contracts";
 import { emptySettings } from "../pages/preferences/usePreferences";
+import { isRemoteExit, matchesTarget, remoteTargets } from "../state/multipath";
 import { createTraffic, diagnostics, newAdapters } from "./traffic";
 import { designPreviewEnabled } from "./enabled";
 import { previewUpdater } from "./updater";
+import { previewMultipath } from "./multipath";
 
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -15,7 +17,10 @@ export function installDesignPreview() {
   let links = newAdapters(en);
   const traffic = createTraffic();
   const steamSampleAt = new Date().toISOString();
-  const tunPreview = new URLSearchParams(location.search).get("tun") === "1";
+  const query = new URLSearchParams(location.search);
+  const tunPreview = query.get("tun") === "1";
+  const changedPairing = query.get("multipath") === "changed";
+  const multipathPreview = changedPairing || query.get("multipath") === "1";
   let settings: CompleteAppSettings = {
     ...emptySettings, language: en ? "en" : "zh",
     mode: tunPreview ? "tun" : "proxy", strategy: tunPreview ? "round-robin" : "adaptive-throughput",
@@ -46,7 +51,9 @@ export function installDesignPreview() {
     { id: "direct", label: en ? "Direct" : "直连" },
     { id: "reject", label: en ? "Reject" : "拒绝连接" },
     ...links.filter(link => link.allowed || link.selected).map(link => ({ id: "nic_" + link.id, label: link.name })),
+    ...(multipathPreview ? [{ id: "remote_ab", label: "remote_ab", target: "1.1.1.1:443" }] : []),
   ];
+  const pairedTargets = remoteTargets(outbounds());
   let routingVersion = 0;
   let routes: RoutingSnapshot = {
     revision: "preview-0",
@@ -55,6 +62,11 @@ export function installDesignPreview() {
       { match_type: "domain", value: "example.com", outbound: "direct" },
       { match_type: "ip", value: "192.168.0.0/16", outbound: "direct" },
       { match_type: "process", value: "Discord.exe", outbound: "aggregation" },
+      ...(changedPairing ? [
+        { match_type: "process", value: "sample.exe", outbound: "remote_ab", remote_target: "1.1.1.1:8443" },
+        { match_type: "domain", value: "lab.example", outbound: "remote_ab", remote_target: "1.1.1.1:443" },
+        { match_type: "ip", value: "1.1.1.1/32", outbound: "remote_ab", remote_target: "1.1.1.1:443" },
+      ] : []),
     ],
     match_order: ["process", "domain", "ip"], restart_required: false,
     outbounds: outbounds(),
@@ -62,6 +74,7 @@ export function installDesignPreview() {
   const processes = ["cs2.exe", "msedge.exe", "Discord.exe", "steam.exe", "OneDrive.exe"];
   const services: { [K in keyof typeof appServices]?: Partial<typeof appServices[K]> } = {
     updater: previewUpdater(en),
+    multipath: previewMultipath(),
     adapters: {
       list: async () => links,
       refresh: async () => { await delay(480); return links; },
@@ -155,7 +168,21 @@ export function installDesignPreview() {
       snapshot: async () => ({ ...routes, outbounds: outbounds() }),
       listProcesses: async () => [],
       listProcessChoices: async () => processes.map(name => ({ name })),
-      validate: async (rule, rules) => ({ rule, valid: !!rule.value, duplicate: rules.some(existing => existing.value === rule.value) }),
+      validate: async (rule, rules) => {
+        if (isRemoteExit(rule.outbound)) {
+          const target = pairedTargets.get(rule.outbound);
+          if (!rule.disabled && !matchesTarget(rule, target)) return {
+            rule, valid: false, duplicate: false, message: en ? "Reselect the paired exit." : "请重选配对出口。",
+          };
+          const normalized = (value: string) => rule.match_type === "ip"
+            ? value.replace(/\/32$/, "") + "/32" : value.trim().toLowerCase();
+          const value = normalized(rule.value);
+          const duplicate = rules.some(item => item.match_type === rule.match_type && normalized(item.value) === value);
+          return { rule: { ...rule, value }, duplicate, valid: !!value && !duplicate,
+            message: duplicate ? (en ? "Edit the existing rule." : "请编辑已有规则。") : "" };
+        }
+        return { rule, valid: !!rule.value, duplicate: rules.some(existing => existing.value === rule.value) };
+      },
       previewBatch: async (match_type, values, outbound) => ({
         items: values.map(input => ({ input, status: "add", rule: { value: input, match_type, outbound } })),
         add_count: values.length, invalid_count: 0, duplicate_count: 0, conflict_count: 0,
@@ -164,7 +191,14 @@ export function installDesignPreview() {
         if (revision !== routes.revision) {
           throw new Error(en ? "Rules changed. Reload and review the latest version." : "分流规则已变化，请重新载入并核对。");
         }
+        if (rules.some(rule => !rule.disabled && isRemoteExit(rule.outbound) && !matchesTarget(rule, pairedTargets.get(rule.outbound)))) {
+          throw new Error(en ? "Reselect the paired exit." : "请重选配对出口。");
+        }
         routes = { ...routes, rules, match_order, outbounds: outbounds(), revision: `preview-${++routingVersion}` };
+        if (multipathPreview) {
+          routes.restart_required = rules.some(rule => rule.outbound === "remote_ab" && !rule.disabled);
+          routes.restart_reason = routes.restart_required ? "remote_exit" : undefined;
+        }
         return routes;
       },
     },

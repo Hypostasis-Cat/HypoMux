@@ -1,5 +1,39 @@
 // JSON payloads shared with the Agent. This file deliberately has no dependency
 // on Wails bindings or Go service instances. Times are encoded as RFC 3339.
+export type MultipathMode = "independent" | "shared" | "paired" | "proxy";
+export type MultipathScheduler = "adaptive" | "eta" | "balanced";
+export interface MultipathRequest {
+  mode: MultipathMode;
+  scheduler: MultipathScheduler;
+  exit_id?: string;
+  target?: string;
+}
+
+export interface MultipathResult {
+  direction: "download" | "upload";
+  mbps: number;
+  bytes: number;
+  max_gap_ms: number;
+  paths: { bytes: number; rtt_ms: number }[];
+  adaptive?: {
+    state: "unknown" | "independent" | "shared" | "limited" | "single";
+    strategy: "multi" | "primary" | "single";
+    primary: number;
+    rounds: number;
+    single_mbps: number;
+    joint_mbps: number;
+  };
+}
+
+export interface MultipathStatus extends Partial<MultipathRequest> {
+  state: "idle" | "running" | "completed" | "listening" | "error";
+  plan_path?: string;
+  error?: string;
+  result?: MultipathResult;
+  expires_at?: string;
+  proxy?: { address: string; user: string; password: string };
+}
+
 export interface TransferStatus {
   comparison_id?: string;
   fastest_id?: string;
@@ -204,6 +238,7 @@ export interface FamilyRuntimeHealth {
 export interface Outbound {
   id: string;
   label: string;
+  target?: string;
 }
 
 export interface RoutingBatchItem {
@@ -228,6 +263,7 @@ export interface RoutingRule {
   match_type: string;
   value: string;
   outbound: string;
+  remote_target?: string;
 }
 
 export interface RoutingDraft {

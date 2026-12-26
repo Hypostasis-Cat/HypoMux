@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/netip"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -35,6 +36,9 @@ type Rule struct {
 	MatchType string `json:"match_type"`
 	Value     string `json:"value"`
 	Outbound  string `json:"outbound"`
+	// Persist the endpoint the user selected. A pairing plan may be replaced
+	// outside the application and an exit ID alone does not pin a service.
+	RemoteTarget string `json:"remote_target,omitempty"`
 }
 
 func (r *Rule) UnmarshalJSON(data []byte) error {
@@ -66,7 +70,10 @@ func expandRoutingRule(data []byte) ([]Rule, error) {
 			return nil, fmt.Errorf("规则 priority 必须是整数")
 		}
 	}
-	var matchType, outbound string
+	var matchType, outbound, remoteTarget string
+	if payload := raw["remote_target"]; payload != nil && (json.Unmarshal(payload, &remoteTarget) != nil || remoteTarget == "") {
+		return nil, fmt.Errorf("多路径目标必须是非空的 IPv4 地址和端口")
+	}
 	if payload := raw["match_type"]; payload != nil && (json.Unmarshal(payload, &matchType) != nil || string(payload) == "null") {
 		return nil, fmt.Errorf("规则 match_type 必须是字符串")
 	}
@@ -131,9 +138,10 @@ func expandRoutingRule(data []byte) ([]Rule, error) {
 	for _, value := range values {
 		rules = append(rules, Rule{
 			Disabled: disabled, Priority: priority,
-			MatchType: matchType,
-			Value:     value,
-			Outbound:  strings.TrimSpace(outbound),
+			MatchType:    matchType,
+			Value:        value,
+			Outbound:     strings.TrimSpace(outbound),
+			RemoteTarget: remoteTarget,
 		})
 	}
 	return rules, nil
@@ -174,16 +182,21 @@ type Snapshot struct {
 }
 
 type Outbound struct {
-	ID    string `json:"id"`
-	Label string `json:"label"`
+	ID     string `json:"id"`
+	Label  string `json:"label"`
+	Target string `json:"target,omitempty"`
 }
 
-func Validate(rule Rule, existing []Rule, inventory []adapters.View) Validation {
+var remoteID = regexp.MustCompile(`^remote_[a-z0-9_]{1,41}$`)
+
+func Remote(id string) bool { return remoteID.MatchString(id) }
+
+func Validate(rule Rule, existing []Rule, inventory []adapters.View, targets ...map[string]string) Validation {
 	normalized, err := normalizeRule(rule)
 	if err != nil {
 		return Validation{Valid: false, Rule: rule, Message: err.Error()}
 	}
-	if err := ValidateOutbounds([]Rule{normalized}, inventory); err != nil {
+	if err := ValidateOutbounds([]Rule{normalized}, inventory, targets...); err != nil {
 		return Validation{Valid: false, Rule: normalized, Message: err.Error()}
 	}
 	identity := ruleIdentity(normalized)
@@ -328,7 +341,7 @@ func NormalizeStrict(rules []Rule) ([]Rule, error) {
 		identity := ruleIdentity(rule)
 		if previous, duplicate := seen[identity]; duplicate {
 			first := result[previous]
-			if first.Outbound != rule.Outbound || first.Priority != rule.Priority || first.Disabled != rule.Disabled {
+			if first.Outbound != rule.Outbound || first.Priority != rule.Priority || first.Disabled != rule.Disabled || first.RemoteTarget != rule.RemoteTarget {
 				return nil, fmt.Errorf("第 %d 条规则与已有的 %s 匹配项 %q 冲突", index+1, rule.MatchType, rule.Value)
 			}
 			continue
@@ -340,11 +353,33 @@ func NormalizeStrict(rules []Rule) ([]Rule, error) {
 	return result, nil
 }
 
-func ValidateOutbounds(rules []Rule, adapters []adapters.View) error {
+func (rule Rule) matchesService(target string) bool {
+	dst, err := netip.ParseAddrPort(target)
+	if err != nil || !dst.Addr().Is4() || dst.String() != target ||
+		(dst.Port() != 80 && dst.Port() != 443 && dst.Port() < 1024) {
+		return false
+	}
+	switch rule.MatchType {
+	case MatchIP:
+		// The first IP-only profiles did not contain a saved port.
+		return rule.Value == dst.Addr().String()+"/32" && (rule.RemoteTarget == "" || rule.RemoteTarget == target)
+	case MatchProcess, MatchDomain:
+		return rule.Value != "" && rule.RemoteTarget == target
+	}
+	return false
+}
+
+func ValidateOutbounds(rules []Rule, adapters []adapters.View, targets ...map[string]string) error {
 	available := AvailableOutbounds(adapters)
 	for index, rule := range rules {
 		if rule.Disabled {
 			continue
+		}
+		if Remote(rule.Outbound) {
+			if len(targets) == 1 && rule.matchesService(targets[0][rule.Outbound]) {
+				continue
+			}
+			return fmt.Errorf("第 %d 条多路径规则的出口不可用或目标已变更，请检查网卡授权并重新选择配对目标", index+1)
 		}
 		if _, ok := available[rule.Outbound]; !ok {
 			return fmt.Errorf("第 %d 条分流规则引用了未启用或不可用的网卡出口：%s", index+1, rule.Outbound)
@@ -362,7 +397,7 @@ func normalizeRule(rule Rule) (Rule, error) {
 	if rule.MatchType != MatchProcess && rule.MatchType != MatchDomain && rule.MatchType != MatchIP {
 		return Rule{}, fmt.Errorf("未知匹配类型")
 	}
-	if !ValidOutbound(rule.Outbound) {
+	if !ValidOutbound(rule.Outbound) && !Remote(rule.Outbound) {
 		return Rule{}, fmt.Errorf("未知出口通道")
 	}
 	value := strings.TrimSpace(rule.Value)
@@ -410,6 +445,18 @@ func normalizeRule(rule Rule) (Rule, error) {
 		}
 	}
 	rule.Value = value
+	if rule.RemoteTarget != "" {
+		if !Remote(rule.Outbound) || !rule.matchesService(rule.RemoteTarget) {
+			return Rule{}, fmt.Errorf("多路径目标与出口不符或地址、端口无效")
+		}
+	} else if Remote(rule.Outbound) && rule.MatchType == MatchIP {
+		p, err := netip.ParsePrefix(value)
+		if err != nil || !p.Addr().Is4() || p.Bits() != 32 {
+			return Rule{}, fmt.Errorf("多路径出口只能匹配单个 IPv4 地址")
+		}
+	} else if Remote(rule.Outbound) {
+		return Rule{}, fmt.Errorf("多路径进程与域名规则须绑定配对目标")
+	}
 	return rule, nil
 }
 

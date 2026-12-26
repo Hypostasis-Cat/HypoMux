@@ -4,6 +4,7 @@ import { useAppNotifications } from "../../components/notifications/AppNotificat
 import { appServices, type AdapterView, type CompleteAppSettings, type ConfigMigrationStatus } from "../../platform/services";
 import { SettingsSaveQueue, type SaveOutcome } from "../../platform/settingsQueue";
 import { adapterListKey } from "../../state/adapterRuntime";
+import { isRemoteExit } from "../../state/multipath";
 import { publishProxyPreferences } from "../../state/systemProxyTakeover";
 import { ADAPTER_VISIBILITY_EVENT } from "../../state/adapterVisibility";
 import { useAppearance } from "../../theme/appearance.store";
@@ -121,7 +122,7 @@ export function usePreferences({
   if (exits.some(a => a.kind === "ethernet")) defaultOutboundOptions.push({ value: "nic_ethernet", label: text("有线网卡组", "Ethernet group") });
   if (exits.some(a => a.kind === "wifi")) defaultOutboundOptions.push({ value: "nic_wifi", label: text("无线网卡组", "Wi-Fi group") });
   const defaultOutboundUnavailable = !defaultOutboundOptions.some(option => option.value === defaultOutbound);
-  if (defaultOutboundUnavailable) {
+  if (defaultOutboundUnavailable && !isRemoteExit(defaultOutbound)) {
     const name = adapters.find(adapter => `nic_${adapter.id}` === defaultOutbound)?.name ?? defaultOutbound.slice(4);
     defaultOutboundOptions.push({ value: defaultOutbound, label: text(`不可用网卡 · ${name}`, `Unavailable adapter · ${name}`) });
   }

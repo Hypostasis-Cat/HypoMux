@@ -6,6 +6,7 @@ import (
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/mpcatalog"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/networkplan"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
@@ -14,9 +15,11 @@ import (
 // Only the OS supplies interface names, addresses and family-specific indexes.
 type networkPlan struct {
 	networkplan.Plan
-	bindings    []AdapterView
-	rules       []routing.Rule
-	dns, bypass tunDNSEgressDecision
+	bindings     []AdapterView
+	rules        []routing.Rule
+	remote       map[string]string
+	remoteDigest string
+	dns, bypass  tunDNSEgressDecision
 }
 
 func poolMembers(adapters []AdapterView) []AdapterView {
@@ -34,13 +37,24 @@ func planForStart(settings config.Profile, adapters []AdapterView, tun bool) (ne
 		return compileNetwork(settings, adapters, false, "", nil)
 	}
 	alias, routeErr := systemDefaultDNSAdapterID()
-	return compileNetwork(settings, adapters, true, alias, routeErr)
+	var targets map[string]string
+	var digest string
+	if mpcatalog.Referenced(settings.RoutingRules) {
+		targets, digest = mpcatalog.Snapshot(settingsDirectory(), adapters)
+	}
+	p, err := compileWithTargets(settings, adapters, true, alias, routeErr, targets)
+	p.remoteDigest = digest
+	return p, err
 }
 
 // compileNetwork has no OS side effects. The alias is sampled before takeover,
 // while Windows still points at the physical default. An explicit DNS choice
 // cannot move the self process bypass to a different link.
 func compileNetwork(settings config.Profile, inventory []AdapterView, tun bool, alias string, routeErr error) (networkPlan, error) {
+	return compileWithTargets(settings, inventory, tun, alias, routeErr, nil)
+}
+
+func compileWithTargets(settings config.Profile, inventory []AdapterView, tun bool, alias string, routeErr error, targets map[string]string) (networkPlan, error) {
 	var refs []networkplan.Reference
 	if tun {
 		refs = config.ExitReferences(settings)
@@ -81,8 +95,17 @@ func compileNetwork(settings config.Profile, inventory []AdapterView, tun bool, 
 	if err = config.ValidateDefaultOutbound(settings.DefaultOutbound, result.bindings); err != nil {
 		return networkPlan{}, err
 	}
-	if err = routing.ValidateOutbounds(result.rules, result.bindings); err != nil {
+	if err = routing.ValidateOutbounds(result.rules, result.bindings, targets); err != nil {
 		return networkPlan{}, err
+	}
+	for _, rule := range result.rules {
+		if rule.Disabled || !routing.Remote(rule.Outbound) {
+			continue
+		}
+		if result.remote == nil {
+			result.remote = make(map[string]string)
+		}
+		result.remote[rule.Outbound] = targets[rule.Outbound]
 	}
 	if err = routing.ValidateRuleSetOutbounds(settings.RuleSets, result.bindings); err != nil {
 		return networkPlan{}, err

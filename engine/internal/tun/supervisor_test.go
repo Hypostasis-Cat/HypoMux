@@ -25,15 +25,21 @@ func (c *testContainment) Close() error {
 
 func TestSupervisorActivatesStopsAndCleansExactRun(t *testing.T) {
 	supervisor, cleanupCalls, containment := testSupervisor(t, "stable")
-	logs := make(chan string, 16)
+	var checked, ready atomic.Bool
 	supervisor.SetHandlers(func(message string) {
-		logs <- message
+		if strings.Contains(message, "configuration check passed") {
+			checked.Store(true)
+		}
+		if strings.Contains(message, "[sing-box:stderr] helper-ready") {
+			ready.Store(true)
+		}
 	}, nil)
-
-	status, err := supervisor.Activate(
-		context.Background(),
-		testConfig(t),
-	)
+	// A busy host may take longer than the fake readiness interval to
+	// launch the helper. Do not stop it before its first log was read.
+	supervisor.startupReady = func(string) bool { return ready.Load() }
+	cfg := testConfig(t)
+	cfg.StartupTimeout = 3 * time.Second
+	status, err := supervisor.Activate(context.Background(), cfg)
 	if err != nil {
 		t.Fatalf("Activate() failed: %v", err)
 	}
@@ -54,14 +60,8 @@ func TestSupervisorActivatesStopsAndCleansExactRun(t *testing.T) {
 	if containment.closed.Load() == 0 {
 		t.Fatal("process containment was not closed")
 	}
-	close(logs)
-	joined := ""
-	for message := range logs {
-		joined += message
-	}
-	if !strings.Contains(joined, "configuration check passed") ||
-		!strings.Contains(joined, "[sing-box:stderr] helper-ready") {
-		t.Fatalf("forwarded logs = %q", joined)
+	if !checked.Load() || !ready.Load() {
+		t.Fatal("missing configuration check or readiness log")
 	}
 }
 
@@ -137,6 +137,73 @@ func TestSupervisorRejectsConfigBeforeNetworkCleanup(t *testing.T) {
 	}
 	if cleanupCalls.Load() != 0 {
 		t.Fatal("network cleanup ran before configuration validation")
+	}
+}
+
+const credentialEcho = "remote_a testUserAlpha:testPassAlpha remote_b testUserBeta:testUserAlphaBeta local-rate"
+
+func TestSupervisorRedactsOnlyStagedRemoteCredentials(t *testing.T) {
+	for _, mode := range []string{"echo-check", "echo-exit"} {
+		t.Run(mode, func(t *testing.T) {
+			s, _, _ := testSupervisor(t, mode)
+			staged := testConfig(t)
+			data := `{"inbounds":[{"type":"tun","interface_name":"HypoMux-Tun","address":["172.19.0.1/30"]}],
+				"outbounds":[
+					{"type":"socks","tag":"remote_a","username":"testUserAlpha","password":"testPassAlpha"},
+					{"type":"socks","tag":"remote_b","username":"testUserBeta","password":"testUserAlphaBeta"},
+					{"type":"socks","tag":"app-0","password":"local-rate"}
+				]}`
+			if err := os.WriteFile(staged.ConfigPath, []byte(data), 0600); err != nil {
+				t.Fatal(err)
+			}
+			// The original path has no secrets. Only the staged copy is
+			// relevant to the process and its diagnostics.
+			s.stageConfig = func(Config) (string, func(), error) {
+				return staged.ConfigPath, func() {}, nil
+			}
+			logs, failed := make(chan string, 16), make(chan Status, 1)
+			s.SetHandlers(func(line string) { logs <- line }, func(status Status) { failed <- status })
+			cfg := testConfig(t)
+			cfg.StartupTimeout = 3 * time.Second
+			status, err := s.Activate(t.Context(), cfg)
+			if err == nil || status.State != StateFailed {
+				t.Fatal("expected simulated sidecar failure")
+			}
+			check := func(detail string) {
+				t.Helper()
+				if strings.Contains(detail, "testUser") || strings.Contains(detail, "testPass") ||
+					strings.Contains(detail, "Alpha") || strings.Contains(detail, "Beta") ||
+					!strings.Contains(detail, "remote_a [redacted]:[redacted] remote_b [redacted]:[redacted] local-rate") {
+					t.Fatal("unexpected credential exposure or lost unrelated diagnostic")
+				}
+			}
+			check(err.Error())
+			check(status.LastError)
+			check(s.Status().LastError)
+			if mode == "echo-check" {
+				return
+			}
+			select {
+			case event := <-failed:
+				check(event.LastError)
+			case <-time.After(3 * time.Second):
+				t.Fatal("missing failure event")
+			}
+			streams := map[string]bool{}
+			timeout := time.After(3 * time.Second)
+			for len(streams) < 2 {
+				select {
+				case line := <-logs:
+					if strings.HasPrefix(line, "[sing-box:") {
+						check(line)
+						stream, _, _ := strings.Cut(line, "]")
+						streams[stream] = true
+					}
+				case <-timeout:
+					t.Fatal("missing sidecar log")
+				}
+			}
+		})
 	}
 }
 
@@ -385,12 +452,24 @@ func TestTunSidecarHelperProcess(t *testing.T) {
 	mode := os.Getenv("HYPOMUX_TUN_HELPER_MODE")
 	switch action {
 	case "check":
+		if mode == "echo-check" {
+			// The retained 32 KiB tail starts inside a password.
+			end := "\n" + credentialEcho + "\n"
+			_, _ = fmt.Fprint(os.Stderr, "testPassAlpha"+strings.Repeat("x", 32*1024-len(end)-5)+end)
+			os.Exit(9)
+		}
 		if mode == "check-fails" {
 			_, _ = fmt.Fprintln(os.Stderr, "synthetic-check-failure")
 			os.Exit(9)
 		}
 		os.Exit(0)
 	case "run":
+		if mode == "echo-exit" {
+			_, _ = fmt.Fprintln(os.Stdout, credentialEcho)
+			_, _ = fmt.Fprintln(os.Stderr, credentialEcho)
+			time.Sleep(50 * time.Millisecond)
+			os.Exit(17)
+		}
 		_, _ = fmt.Fprintln(os.Stderr, "helper-ready")
 		if mode == "early-exit" {
 			_, _ = fmt.Fprintln(os.Stderr, "helper-crashed")

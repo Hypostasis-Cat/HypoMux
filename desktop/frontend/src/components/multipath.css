@@ -1,0 +1,94 @@
+.multipath-entry.card {
+  --tile: var(--symbol-violet);
+  padding: 0;
+  overflow: hidden;
+}
+.multipath-entry .button.plain {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 14px;
+  width: 100%;
+  padding: 15px clamp(16px, 2.2cqw, 26px);
+  color: var(--ink);
+  font: 610 16px/1.5 var(--display-font);
+  white-space: normal;
+  text-align: start;
+}
+.multipath-entry .button.plain[data-hovered] { background: color-mix(in srgb, var(--tile) 5%, transparent); }
+.multipath-entry .button:focus-visible { outline: 2px solid var(--focus-blue); outline-offset: -3px; }
+.multipath-entry small { display: block; margin-top: 2px; color: var(--ink-muted); font: 430 13px/1.55 var(--ui-font); }
+.multipath-entry .button > svg { color: var(--tile); }
+.multipath-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--tool-gap);
+  color: var(--ink-secondary);
+  font: 430 13px/1.55 var(--ui-font);
+}
+.multipath-panel .tool-surface { color: var(--ink-secondary); gap: 14px; }
+.mp-heading, .mp-private, .mp-action, .mp-classification, .mp-access dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.mp-heading, .mp-action, .mp-classification { flex-wrap: wrap; gap: 8px 14px; }
+.mp-heading, .mp-action { justify-content: space-between; }
+.mp-heading h2 { color: var(--ink); font: 610 15px/1.45 var(--display-font); }
+.mp-heading[role="alert"] { color: var(--hm-danger); }
+.mp-private { color: var(--symbol-teal); gap: 5px; font-size: 12px; }
+.mp-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
+.mp-fields > *, .mp-fields .input { min-width: 0; }
+.mp-target { grid-column: 1 / -1; }
+.mp-action { border-top: 1px solid var(--hairline); padding-top: 13px; }
+.mp-action > div { flex: 1 1 295px; }
+.mp-action .button { flex: none; margin-inline-start: auto; }
+.mp-action .tool-description { margin-top: 3px; }
+.mp-results { font-variant-numeric: tabular-nums; }
+.mp-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+  padding: 12px 14px;
+  gap: 12px;
+  border-radius: var(--field-radius);
+  background: var(--wash);
+}
+.mp-metrics dd { margin-top: 3px; color: var(--ink); font: 610 20px/1.32 var(--display-font); }
+.mp-metrics dt, .mp-metrics small, .mp-classification, .mp-access dt { color: var(--ink-muted); font: 450 12px/1.5 var(--ui-font); }
+.mp-metrics > div:first-child dd { color: var(--symbol-blue); }
+.mp-classification .chip { color: var(--symbol-violet); background: color-mix(in srgb, currentColor 9%, transparent); }
+.mp-contributions { display: grid; gap: 8px; }
+.mp-contributions h3 { color: var(--ink); font-weight: 600; }
+.mp-path {
+  display: grid;
+  grid-template-columns: auto minmax(40px, 1fr) 7ch 14ch 13ch;
+  align-items: center;
+  gap: 10px;
+  font-size: 12px;
+  text-align: end;
+}
+.mp-path strong { color: var(--ink); font-weight: 590; }
+.mp-bar { height: 7px; border-radius: 7px; background: var(--wash); overflow: hidden; }
+.mp-bar span { display: block; height: 100%; border-radius: inherit; background: var(--symbol-blue); }
+.mp-path:nth-of-type(2) .mp-bar span { background: var(--symbol-teal); }
+.mp-path:nth-of-type(3) .mp-bar span { background: var(--symbol-violet); }
+.mp-path:nth-of-type(4) .mp-bar span { background: var(--symbol-amber); }
+.mp-access dl > div { display: grid; grid-template-columns: 82px minmax(0, 1fr); align-items: center; padding-block: 4px; }
+.mp-access dl > div + div { border-top: 1px solid var(--hairline); }
+.multipath-panel code { color: var(--ink); overflow-wrap: anywhere; user-select: text; }
+.mp-plan-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.mp-plan .disclosure__trigger { width: auto; padding-block: 3px; }
+.mp-plan code { font-size: 12px; }
+.mp-plan p + p { margin-top: 6px; }
+.mp-access code { flex: 1; min-width: 0; }
+@container workspace (width < 665px) {
+  .mp-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .mp-path { grid-template-columns: auto minmax(0, 1fr) auto; gap: 3px 10px; }
+  .mp-path span:nth-child(4) { grid-column: 1 / 3; }
+  .mp-path > span:first-child { text-align: start; }
+}
+@container workspace (width < 505px) {
+  .mp-fields { grid-template-columns: minmax(0, 1fr); }
+  .multipath-panel .hm-segments { width: 100%; }
+  .multipath-panel .hm-segment { padding-inline: 7px; }
+  .mp-access dl > div { grid-template-columns: minmax(0, 1fr); }
+}

@@ -516,6 +516,43 @@ async function checkEnglishThemes({ page, first, visit }) {
   await page.setViewportSize({ width: 640, height: 480 });
 }
 
+// Regression for the row that shows a changed multipath destination. Text
+// assertions alone don't catch a dropdown shifted above its match field.
+async function checkRoutingAlignment(browser) {
+  for (const [width, height, en, density] of [[1000, 720, true, "comfortable"], [880, 660, false, "compact"]]) {
+    const { page, visit, first, save, errors } = await preview(browser, { width, height, en, density, engine: "running" });
+    await visit("routing&multipath=changed&tun=1", ".routing-row.has-error .routing-rule-detail");
+    const measure = () => first(".routing-row.has-error").evaluate(row => {
+      const box = selector => row.querySelector(selector).getBoundingClientRect();
+      const controls = [".checkbox__control", ".switch__control", ".routing-cell-input", ".select__trigger", ".routing-rule-status"].map(box);
+      const centers = controls.map(rect => rect.y + rect.height / 2);
+      const detail = box(".routing-rule-detail");
+      const status = row.querySelector(".routing-rule-status");
+      const grid = row.closest(".table__scroll-container");
+      return {
+        offset: Math.max(...centers) - Math.min(...centers),
+        gap: detail.top - Math.max(...controls.map(rect => rect.bottom)),
+        overflow: Math.max(grid.scrollWidth - grid.clientWidth, detail.right - row.getBoundingClientRect().right,
+          status.scrollWidth - status.clientWidth),
+      };
+    });
+    // Exercise a common port change and a long pair of IPv4 endpoints.
+    for (const long of [false, true]) {
+      if (long) {
+        await first(".routing-row.has-error .routing-endpoint").evaluate(el => {
+          el.textContent = "TCP 203.100.100.200:65535 → 198.100.100.200:65535";
+        });
+      }
+      const m = await measure();
+      assert.ok(m.offset <= 1 && m.gap >= 2 && m.overflow <= 1, `Routing ${width}px: ${JSON.stringify(m)}`);
+      if (!long) await save("routing-target-change");
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Multipath rule alignment and wrapping OK");
+}
+
 async function smallWindow(browser) {
   const { page, first, visit, save, errors } = await preview(browser, {
     width: 640, height: 480, en: true, engine: "running", density: "comfortable", touch: true,
@@ -823,6 +860,7 @@ try {
     channel: "msedge", headless: true, chromiumSandbox: true,
     ignoreDefaultArgs: ["--hide-scrollbars"],
   });
+  if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkRoutingAlignment(browser);
   if (offline && !appearanceOnly) await checkMotion(browser, preview);
   if (!process.argv.includes("--motion")) {
     await smallWindow(browser);

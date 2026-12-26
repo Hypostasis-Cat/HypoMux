@@ -137,6 +137,7 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 		}
 		return sets.Refresh(ctx, id, revision)
 	})
+	a.registerMultipath()
 	a.registerUpdates()
 }
 

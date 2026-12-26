@@ -53,8 +53,9 @@ func (s *EngineService) reconcileCoreLoss() {
 	s.runtimeDomainIsolation = false
 	s.runtimeBindingNotice = ""
 	s.throughput.Reset()
-	s.clearTUNResourcesLocked()
+	routes := s.clearTUNResourcesLocked()
 	s.mu.Unlock()
+	routes.close()
 	if s.logs != nil {
 		s.logs.RecordEvent("engine", "core_disconnected", map[string]any{"message": reason})
 		s.logs.Finish("core_disconnected")

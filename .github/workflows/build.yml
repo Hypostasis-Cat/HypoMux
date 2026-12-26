@@ -397,6 +397,21 @@ jobs:
             ${{ env.INSTALLER_PATH }}
           if-no-files-found: error
 
+      # The uninstalled lab and paired node tools are for manual tests only.
+      # Keep them out of signed builds, installer inputs and release downloads.
+      - name: Assemble isolated multipath lab
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'none'
+        shell: pwsh
+        run: ./tools/qualification/Build-MultipathLab.ps1 -OutputDirectory multipath-lab
+
+      - name: Upload isolated multipath lab
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: HypoMux-Multipath-Lab-${{ github.sha }}-${{ github.run_attempt }}
+          path: multipath-lab/
+          if-no-files-found: error
+
   release:
     name: Publish release installer
     needs: build

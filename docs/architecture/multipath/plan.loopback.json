@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "nodes": [
+    {
+      "id": "first",
+      "endpoint": "127.0.0.1:7443",
+      "identity": "device",
+      "peer": "node/identity.pem"
+    },
+    {
+      "id": "second",
+      "endpoint": "127.0.0.1:7444",
+      "identity": "device_b",
+      "peer": "node_b/identity.pem"
+    }
+  ],
+  "adapters": [
+    {
+      "id": "a",
+      "if_index": 0,
+      "source_ipv4": "127.0.0.1",
+      "allow_nodes": ["first"]
+    },
+    {
+      "id": "b",
+      "if_index": 0,
+      "source_ipv4": "127.0.0.1",
+      "allow_nodes": ["first", "second"]
+    }
+  ],
+  "remote_exits": [
+    {"id": "remote_a", "node_id": "first", "adapter_ids": ["a"]},
+    {"id": "remote_ab", "node_id": "first", "adapter_ids": ["a", "b"]},
+    {"id": "remote_b", "node_id": "second", "adapter_ids": ["b"]}
+  ]
+}

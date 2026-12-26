@@ -26,6 +26,7 @@ import {
 import { startSerialPoll } from "../platform/serialPoll";
 import { isDesktopRuntime } from "../platform/runtime";
 import type { createAdapterRuntime } from "../state/adapterRuntime";
+import { localOutbounds } from "../state/multipath";
 import { groupConnectionsByAdapter, groupConnectionsByProcess } from "./connectionGroups";
 import { ConnectionDuration, createDurationClock } from "./ConnectionDuration";
 import {
@@ -69,7 +70,7 @@ export const preferredConnectionRuleOutbound = (
   connection: ConnectionView,
   outbounds: RoutingDraft["outbounds"],
 ) => {
-  const available = outbounds ?? [];
+  const available = localOutbounds(outbounds);
   if (available.some((outbound) => outbound.id === connection.outbound)) return connection.outbound;
   if (connection.outbound === "adapter") {
     const adapterNames = [connection.outbound_detail, connection.adapter]
@@ -348,7 +349,7 @@ export function ConnectionsPage({
       const normalizedSnapshot = {
         ...routingSnapshot,
         rules: routingSnapshot.rules ?? [],
-        outbounds: routingSnapshot.outbounds ?? [],
+        outbounds: localOutbounds(routingSnapshot.outbounds),
       };
       const outbound = preferredConnectionRuleOutbound(connection, normalizedSnapshot.outbounds);
       setQuickRuleSnapshot(normalizedSnapshot);
