@@ -175,9 +175,11 @@ jobs:
       - name: Audit frontend dependencies
         run: pnpm --dir desktop/frontend audit
 
-      - name: Check diagnostic redaction
+      - name: Check Windows support tools
         shell: powershell
-        run: ./tools/support/Test-HypoMuxNetworkDiagnostics.ps1
+        run: |
+          ./tools/support/Test-HypoMuxNetworkDiagnostics.ps1
+          ./tools/support/Test-HypoMuxUpgradeRepair.ps1
 
       - name: Scan the bundled TUN executable
         shell: pwsh

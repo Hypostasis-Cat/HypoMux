@@ -97,11 +97,14 @@ function Assert-SignedRecovery([string]$Path) {
     }
 }
 
-function Get-OwnedProcesses([string[]]$Paths) {
+function Get-OwnedProcesses([string[]]$Paths, [switch]$CheckOnly) {
     foreach ($process in @(Get-Process -Name hypomux,hypomux-engine -ErrorAction SilentlyContinue)) {
         try { $processPath = $process.Path } catch { $processPath = $null }
         if (-not $processPath) {
-            throw "无法核实进程路径： $($process.ProcessName) PID=$($process.Id); 不会仅凭进程名强制结束进程。"
+            $message = "无法核实进程路径： $($process.ProcessName) PID=$($process.Id)"
+            if (-not $CheckOnly) { throw "$message; 不会仅凭进程名强制结束进程。" }
+            Write-Warning "进程检查不完整。$message" -WarningAction Continue
+            continue
         }
         if ($Paths -contains [IO.Path]::GetFullPath($processPath)) { $process }
     }
@@ -199,7 +202,7 @@ try {
             throw 'Core 服务路径与当前安装目录不匹配，未修改服务。'
         }
     }
-    $owned = @(Get-OwnedProcesses $ownedPaths)
+    $owned = @(Get-OwnedProcesses $ownedPaths -CheckOnly:(-not $Repair))
     foreach ($process in $owned) { Write-Host "进程：PID=$($process.Id)；会话=$($process.SessionId)；路径=$($process.Path)" }
 
     if ($Repair) {

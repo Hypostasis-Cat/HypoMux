@@ -26,6 +26,17 @@ func run(args []string, stderr io.Writer) int {
 	outputPath := flags.String("output", "", "path for the raw Ed25519 signature")
 	verificationKey := flags.String("verify-public-key", "", "base64 Ed25519 public key that must verify the signature")
 	verifyOnly := flags.Bool("verify-only", false, "verify an existing signature without reading the private key")
+	// Recognize help before a string option can consume it as its value.
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		switch arg {
+		case "-h", "--h", "-help", "--help":
+			flags.Usage()
+			return 0
+		}
+	}
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return 0

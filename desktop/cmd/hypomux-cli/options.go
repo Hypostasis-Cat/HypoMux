@@ -240,7 +240,7 @@ func usage(topic string) string {
 		"  --agent-id ID   写入或查询时指定后台实例\n" +
 		"  --operation-id ID  使用预先保存的操作 ID，写入时须配合 --agent-id\n" +
 		"  --count N       输出 N 条流量快照后退出\n" +
-		"  --duration DURATION  限制流量监视的总时长（含连接和重连）\n\n")
+		"  --duration DURATION  限制流量监视的总时长（含连接、重连和等待输出）\n\n")
 	fmt.Fprintf(&b, "策略  %s\n", strings.Join(control.SchedulingStrategies(), " | "))
 	b.WriteString("外部写操作需由本机用户确认。即时请求返回 running 和退出码 0 时，已有回执，可按 ID 查询。\n" +
 		"退出码 0 成功，2 参数错误或协议版本不兼容，3 后台不可用，4 拒绝，5 冲突，\n" +

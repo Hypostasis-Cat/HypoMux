@@ -126,6 +126,22 @@ func (a Application) Run(ctx context.Context, req control.Request, wait bool) (c
 		if result.ID != req.ID || result.Method != req.Method {
 			return op, errors.New("操作查询结果与请求不匹配")
 		}
+		if op.State == "unknown" && req.Method == "scheduling.set" {
+			// The earlier record might be for a conflicting reuse of the same ID.
+			// Only a successful scheduling receipt contains the requested strategy.
+			var receipt struct {
+				Strategy string `json:"strategy"`
+			}
+			var strategy string
+			if result.State != "succeeded" || json.Unmarshal(result.Result, &receipt) != nil ||
+				!control.ValidSchedulingStrategy(receipt.Strategy) || len(req.Params) == 0 ||
+				json.Unmarshal(req.Params[0], &strategy) != nil || !control.ValidSchedulingStrategy(strategy) {
+				return op, control.Failure("pending", "操作查询结果无法核实本次调度策略")
+			}
+			if receipt.Strategy != strategy {
+				return control.Operation{}, control.Failure("conflict", "操作 ID 已用于其他调度策略")
+			}
+		}
 		op = result
 	}
 	if op.Error != nil {
