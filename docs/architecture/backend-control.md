@@ -49,17 +49,7 @@
 
 当前实现中，[流量订阅](../../desktop/cmd/hypomux-cli/watch.go)优先通过 `status.wait` 读取脱敏状态。旧 Agent 缺少该能力、调用时限不超过 5 秒或长轮询名额已满时，客户端改用 `status` 并按可用序号去重。短暂断连后在 `--timeout` 内握手恢复。新实例从新序号开始，JSON 行包含 `agentID`，恢复后的首个输出带 `reconnected`，同一实例内跨过的状态序号以十进制字符串 `skippedSequences` 表示。禁用外部控制或版本不兼容时结束订阅。完整链路历史只提供给桌面界面。
 
-**CLI 可以独立使用。** 规范命令名建议为 `hypomux-cli`，避免和启动器混淆。用户可读文本与 `--json` 使用同一个结果模型。MCP 仅为需要工具发现和工具调用的外部宿主提供协议转换，不解析 CLI 文本，不执行 shell，不为主程序增加常驻端口。
-
-| 设计中的 CLI 示例 | 结果 |
-| --- | --- |
-| `hypomux-cli capabilities --json` | Agent 协议方法及 CLI 可用命令语法 |
-| `hypomux-cli status --json` | 后台、聚合、模式、接管、采样时间和进行中的操作。后台不在线时明确区分离线与停止 |
-| `hypomux-cli adapters list --json` | 稳定网卡 ID、可用性、聚合成员及在用原因 |
-| `hypomux-cli traffic watch --json` | 每行一个事件，包含序号、采样时间和缺样本信息。停止订阅不停止聚合 |
-| `hypomux-cli start --wait`、`hypomux-cli stop --wait` | 使用已保存的计划申请启停，等待确定结果或返回可查的操作 ID |
-| `hypomux-cli scheduling set --strategy latency-first --dry-run` | 返回适用范围、影响和审批要求，不改配置也不发起测速 |
-| `hypomux-cli operation get <id> --agent-id <agentID> --json` | 核对回执所属实例并查询原操作，不重放网络操作 |
+[CLI 命令与 JSON 契约](../../desktop/cmd/hypomux-cli/README.md)记录现有命令、匿名链路 ID 的生命周期和操作回执处理。用户可读文本与 `--json` 使用同一个结果模型。MCP 通过 stdio 为外部宿主提供工具发现和调用。
 
 - CLI 查询不隐式拉起后台。显式执行 `hypomux-cli agent start` 时，只有 Windows 报告管道不存在才尝试启动。CLI 等待握手，或在子进程提前退出时返回启动错误。可执行文件使用同一安装目录中的原始名称，并在同一 Windows 登录会话中调用。
 - CLI 按 `schemaVersion` 投影 `data`，保留原有字段名。退出码 0 表示命令成功，包含无 `--wait` 时已提交或已查询到运行中操作的情况。2 表示参数或协议版本错误，3 表示后台不可用，4 表示拒绝或缺权限，5 表示冲突，6 表示尚无最终结果，7 表示执行失败，8 表示需要清理。

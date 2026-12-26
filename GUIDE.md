@@ -32,12 +32,14 @@ go install "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion"
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1
+pwsh -NoProfile -File ./Verify.ps1 -Scope CLI
 pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
 pwsh -NoProfile -File ./Verify.ps1 -Scope All
 ```
 
 | 范围 | 验证内容 |
 | --- | --- |
+| `CLI` | 命令行、MCP、发布工具、Agent 角色和协议契约测试。仅需要 Go |
 | `Frontend` | 冻结锁文件安装、CSS 检查、Vitest、TypeScript 和生产构建 |
 | `Core` | `engine` 的 Go 格式、依赖、测试、vet 和可执行文件构建 |
 | `Desktop` | 生成前端 `dist`，构建测试用 Core，再检查 `desktop` Go 模块。真实 Core 的握手、代理遥测及 TUN 池回环可随套件运行 |
@@ -59,7 +61,7 @@ Go 套件会输出通过、失败和跳过的用例数，包含子用例，并�
 | 配置、会话、网络恢复和系统代理 | [config](desktop/internal/config/)、[session](desktop/internal/session/)、[services](desktop/internal/services/)、[systemproxy](desktop/internal/systemproxy/) |
 | DNS、代理、调度、TUN/WFP | [Core 入口](engine/cmd/hypomux-engine/main.go)、[控制器](engine/internal/control/)、[proxy](engine/internal/proxy/)、[DNS](engine/internal/dns/)、[TUN](engine/internal/tun/)、[WFP](engine/internal/wfp/)、[Core 协议](protocol/v1/README.md) |
 | 安装、升级、诊断及发布 | [安装事务](desktop/internal/setup/)、[更新器](desktop/internal/update/)、[NSIS](desktop/build/windows/nsis/)、[支持工具](tools/support/README.md)、[发布版本](docs/RELEASE_VERSIONING.md) |
-| 外部自动化 | [CLI](desktop/cmd/hypomux-cli/)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
+| 外部自动化 | [CLI 命令与 JSON 契约](desktop/cmd/hypomux-cli/README.md)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
 
 [文档索引](docs/README.md) 可按主题查阅。核对当前实现时优先读上述入口和协议清单。`docs/migration/`、`docs/validation/` 和 `docs/archive/` 提供迁移背景与历史证据。
 

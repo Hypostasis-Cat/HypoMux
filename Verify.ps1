@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Check', 'Frontend', 'Core', 'Desktop', 'Browser', 'Installer', 'All')]
+    [ValidateSet('Check', 'CLI', 'Frontend', 'Core', 'Desktop', 'Browser', 'Installer', 'All')]
     [string]$Scope = 'Check'
 )
 
@@ -19,6 +19,14 @@ function Invoke-Checked {
 }
 
 function Initialize-Pnpm {
+    $nodeMajor = (Get-Content -Raw '.node-version').Trim()
+    if (-not (Get-Command node -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw "Install Node.js $nodeMajor (.node-version) and add it to PATH."
+    }
+    $nodeVersion = & node --version
+    if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch ('^v' + [regex]::Escape($nodeMajor) + '\.')) {
+        throw "Expected Node.js $nodeMajor (.node-version), found '$nodeVersion'. Put the required Node.js on PATH first."
+    }
     $manager = (Get-Content -Raw 'desktop/frontend/package.json' | ConvertFrom-Json).packageManager
     if ($manager -notmatch '^pnpm@(\d+\.\d+\.\d+)$') {
         throw 'Expected an exact pnpm version in desktop/frontend/package.json.'
@@ -130,6 +138,10 @@ try {
 
     if ($checkFrontend -or $checkDesktop -or $checkBrowser -or $checkInstaller) {
         Initialize-Pnpm
+    }
+    if ($Scope -eq 'CLI') {
+        Invoke-GoChecks engine @('./cmd/hypomux-engine', './internal/api/v1')
+        Invoke-GoChecks desktop @('./cmd/hypomux-cli', './cmd/hypomux-mcp', './cmd/release-version', './cmd/update-manifest-sign', './internal/agent', './internal/agentclient', './internal/control', './internal/releaseversion')
     }
     if ($checkFrontend -or $checkDesktop -or $checkBrowser) {
         Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'install', '--frozen-lockfile')

@@ -64,8 +64,7 @@ func (w *sampleOutput) Write(p []byte) (int, error) {
 func TestTrafficStreamSkipsDuplicateSnapshotsAndReportsGaps(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
-	var logs bytes.Buffer
-	out := sampleOutput{remaining: 2, cancel: cancel}
+	var out, logs bytes.Buffer
 	samples := []uint64{1, 1, 15}
 	var calls atomic.Int32
 	app := testApplication("agent", func(req control.Request) (any, *control.Error) {
@@ -77,9 +76,9 @@ func TestTrafficStreamSkipsDuplicateSnapshotsAndReportsGaps(t *testing.T) {
 		}
 		return json.RawMessage(fmt.Appendf(nil, `{"sequence":"%d","session_bytes":"19000000000000001"}`, samples[index])), nil
 	})
-	code := watchTraffic(ctx, testBackend(app, "status", "status.wait"), options{json: true, timeout: time.Minute}, &out, &logs)
+	code := runWithBackend(ctx, []string{"traffic", "watch", "--count=2", "--json"}, &out, &logs, testBackend(app, "status", "status.wait"))
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
-	if code != 0 || logs.Len() != 0 || len(lines) != 2 || !strings.Contains(lines[1], `"sequence":"15"`) ||
+	if code != 0 || calls.Load() != 3 || ctx.Err() != nil || logs.Len() != 0 || len(lines) != 2 || !strings.Contains(lines[1], `"sequence":"15"`) ||
 		!strings.Contains(lines[1], `"skippedSequences":"13"`) {
 		t.Fatal(code, out.String(), logs.String())
 	}
@@ -87,6 +86,21 @@ func TestTrafficStreamSkipsDuplicateSnapshotsAndReportsGaps(t *testing.T) {
 		if !json.Valid([]byte(line)) || !strings.Contains(line, `"session_bytes":"19000000000000001"`) {
 			t.Fatal(line)
 		}
+	}
+}
+
+func TestTrafficDurationBoundsAnIdleStream(t *testing.T) {
+	var calls atomic.Int32
+	app := testApplication("agent", func(control.Request) (any, *control.Error) {
+		calls.Add(1)
+		return json.RawMessage(`{"sequence":"1"}`), nil
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	var out, logs bytes.Buffer
+	code := runWithBackend(ctx, []string{"traffic", "watch", "--count=2", "--duration=500ms", "--json"}, &out, &logs, testBackend(app, "status"))
+	if code != 0 || ctx.Err() != nil || calls.Load() != 1 || !json.Valid(out.Bytes()) || logs.Len() != 0 {
+		t.Fatal(code, calls.Load(), ctx.Err(), out.String(), logs.String())
 	}
 }
 

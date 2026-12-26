@@ -131,3 +131,45 @@ func TestInstallServiceRequiresDesktopPath(t *testing.T) {
 		t.Fatalf("missing desktop path error: %s", stderr.String())
 	}
 }
+
+func TestHelpAndInvalidArgumentsDoNotExecuteCommands(t *testing.T) {
+	originalInstallService, originalRemoveService, originalRecoverTUN := installServiceCommand, removeServiceCommand, recoverTUN
+	installServiceCommand = func(string) error {
+		t.Fatal("unexpected service installation")
+		return nil
+	}
+	removeServiceCommand = func() error {
+		t.Fatal("unexpected service removal")
+		return nil
+	}
+	recoverTUN = func(context.Context) error {
+		t.Fatal("unexpected network recovery")
+		return nil
+	}
+	t.Cleanup(func() {
+		installServiceCommand, removeServiceCommand, recoverTUN = originalInstallService, originalRemoveService, originalRecoverTUN
+	})
+
+	for _, command := range []string{"--help", "serve --help", "service --help", "signal-tun --help",
+		"install-service --help", "install-service --desktop --help", "remove-service --help", "serve-pipe --help", "recover --help",
+		"version --help", "diagnose --help"} {
+		t.Run(command, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(strings.Fields(command), strings.NewReader(""), &stdout, &stderr)
+			if code != 0 || !strings.Contains(stdout.String(), "usage: hypomux-engine") || stderr.Len() != 0 {
+				t.Fatal(code, stdout.String(), stderr.String())
+			}
+		})
+	}
+	for _, command := range []string{"serve unexpected", "service unexpected", "recover unexpected", "version unexpected",
+		"install-service --desktop hypomux.exe unexpected", "remove-service unexpected", "serve-pipe --pipe dummy unexpected",
+		"diagnose --src-ip invalid unexpected", "remove-service --unknown", "recover -- --help"} {
+		t.Run(command, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			code := run(strings.Fields(command), strings.NewReader(""), &stdout, &stderr)
+			if code != 2 || stdout.Len() != 0 || stderr.Len() == 0 {
+				t.Fatal(code, stdout.String(), stderr.String())
+			}
+		})
+	}
+}

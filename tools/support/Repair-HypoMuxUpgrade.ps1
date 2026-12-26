@@ -3,7 +3,7 @@
 .SYNOPSIS
 Diagnose or prepare an installed HypoMux 2.5+ build for an upgrade.
 .DESCRIPTION
-Default: read-only diagnostics (apart from report files).
+Default: menu with read-only diagnostics and an explicit repair option.
 -Repair: close the selected HypoMux UI, stop its verified Core service and
 processes, invoke signed built-in recovery, clear ReadOnly on Core EXEs only,
 and probe write access without changing file contents.
@@ -31,7 +31,7 @@ $transcribing = $false
 $currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 if ($ExpectedUserSid -and $ExpectedUserSid -ne $currentUserSid) {
     Write-Host '提权后账户发生变化，已拒绝执行。请使用原 Windows 用户账户，避免恢复到错误用户的代理设置。' -ForegroundColor Red
-    $null = Read-Host '按回车退出'
+    if (-not $NoPause) { $null = Read-Host '按回车退出' }
     exit 1
 }
 
@@ -49,8 +49,8 @@ if ($Mode -eq 'Menu') {
 }
 $Repair = $Mode -eq 'Repair'
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
-if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host '为完整读取 Core 服务和进程路径，需要管理员权限；检查模式仍不会修改环境。'
+if ($Repair -and -not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    Write-Host '修复模式需要管理员权限。'
     if ((Read-Host '是否申请管理员权限？输入 Y 继续，其他输入退出') -notmatch '^[Yy]$') { exit 2 }
     foreach ($argumentPath in @($PSCommandPath, $ReportDir, $InstallDir)) {
         if ($argumentPath -and $argumentPath.Contains('"')) { throw '路径含不支持的引号，无法安全启动。' }
@@ -58,6 +58,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
     $elevatedArgs = '-NoProfile -ExecutionPolicy Bypass -File "' + $PSCommandPath + '" -Mode ' + $Mode +
         ' -ReportDir "' + $ReportDir + '" -ExpectedUserSid ' + $currentUserSid
     if ($InstallDir) { $elevatedArgs += ' -InstallDir "' + $InstallDir.TrimEnd('\') + '"' }
+    if ($NoPause) { $elevatedArgs += ' -NoPause' }
     try {
         # A visible console is intentional: the user must read and confirm repair.
         $elevated = Start-Process -FilePath "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" `
@@ -161,6 +162,7 @@ try {
             }
         ) | Where-Object { $_ } | Sort-Object -Unique
         if (@($candidates).Count -ne 1) {
+            if ($Mode -eq 'Check' -and $NoPause) { throw '未能唯一识别安装目录，请用 -InstallDir 指定。' }
             Write-Host '未能唯一识别安装目录。请输入现有 HypoMux 的安装文件夹，例如 C:\Program Files\HypoMux。'
             $InstallDir = (Read-Host '安装目录（直接回车取消）').Trim().Trim('"')
             if (-not $InstallDir) { throw '未选择安装目录，已停止。' }

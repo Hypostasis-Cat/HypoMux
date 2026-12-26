@@ -30,32 +30,28 @@ import (
 )
 
 func main() {
-	if code, handled := runNativeHelper(os.Args[1:]); handled {
+	args := os.Args[1:]
+	if code, handled := runNativeHelper(args); handled {
 		os.Exit(code)
 	}
-	if hasArgument(os.Args[1:], "--core-service-self-test") {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		if err := runCoreServiceSelfTest(ctx); err != nil {
-			log.Printf("Core Service self-test failed: %v", err)
-			os.Exit(1)
+	var silent, background bool
+	for _, arg := range args {
+		switch arg {
+		case "--silent":
+			silent = true
+		case "--background":
+			background = true
+		default:
+			if !startup.IsStandardUIRelaunchArgument(arg) {
+				fmt.Fprintf(os.Stderr, "unknown desktop argument %q; see hypomux.exe --help\n", arg)
+				os.Exit(2)
+			}
 		}
-		return
 	}
-
-	if hasArgument(os.Args[1:], "--recover-network") {
-		if err := recoverOffline(); err != nil {
-			log.Printf("recover HypoMux system proxy: %v", err)
-			os.Exit(1)
-		}
-		return
-	}
-	launchSecurity := startup.PrepareDesktopLaunch(os.Args[1:])
+	launchSecurity := startup.PrepareDesktopLaunch(args)
 	if launchSecurity.Relaunched {
 		return
 	}
-	silent := hasArgument(os.Args[1:], "--silent")
-	background := hasArgument(os.Args[1:], "--background")
 	if launchSecurity.Blocked != nil {
 		log.Print(launchSecurity.Blocked)
 		if !silent && !background {
@@ -419,13 +415,4 @@ func waitForSelectedAdapters(
 		case <-ticker.C:
 		}
 	}
-}
-
-func hasArgument(arguments []string, expected string) bool {
-	for _, argument := range arguments {
-		if argument == expected {
-			return true
-		}
-	}
-	return false
 }

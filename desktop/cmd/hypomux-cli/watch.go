@@ -11,6 +11,11 @@ import (
 )
 
 func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer) int {
+	if o.duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.duration)
+		defer cancel()
+	}
 	startup, cancel := context.WithTimeout(ctx, o.timeout)
 	app, hello, err := b.connectCLI(startup)
 	cancel()
@@ -21,6 +26,7 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 		return report(w, errOut, o, connectionFailure(err))
 	}
 	var sequence uint64
+	remaining := o.count
 	var recoveryDeadline time.Time
 	var reconnected, pollNext bool
 	for ctx.Err() == nil {
@@ -66,7 +72,7 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			if reconnected {
 				pause(recovery, 200*time.Millisecond)
 			}
-			next, nextHello, err := b.awaitAgent(recovery, nil)
+			next, nextHello, err := b.awaitAgent(recovery, nil, false)
 			cancel()
 			if ctx.Err() != nil {
 				return 0
@@ -98,6 +104,12 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			}
 			if code := report(w, errOut, o, res); code != 0 {
 				return code
+			}
+			if remaining > 0 {
+				remaining--
+				if remaining == 0 {
+					return 0
+				}
 			}
 			sequence, reconnected = next, false
 		}
