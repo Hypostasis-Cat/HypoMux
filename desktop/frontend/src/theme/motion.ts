@@ -17,6 +17,11 @@ export const motionTiming = {
   windowExit: 180,
 } as const;
 
+// Keep moving ports, their connectors and changing content on one curve.
+export const contentTween = {
+  type: "tween", duration: motionTiming.content / 1000, ease: [.22, .8, .22, 1],
+} as const satisfies Transition;
+
 const query = "(prefers-reduced-motion: reduce)";
 export const systemReducesMotion = () => typeof window !== "undefined" && !!window.matchMedia?.(query).matches;
 export function subscribeToMotionPreference(refresh: () => void) {

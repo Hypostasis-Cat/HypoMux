@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { access, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
+import { checkMotion } from "./motion-interactions.mjs";
 
 const appearanceOnly = process.argv.includes("--appearance");
 const output = process.env.HYPOMUX_QA_DIR || (process.argv.includes("--visual") ? "../../.cache/desktop-ui" : "");
@@ -18,7 +19,7 @@ if (process.argv.includes("--build-fixture")) {
   });
   process.exit(0);
 }
-const offline = appearanceOnly || process.argv.includes("--offline");
+const offline = appearanceOnly || process.argv.includes("--offline") || process.argv.includes("--motion");
 if (offline) {
   try {
     await access(join(fixtureDir, "index.html"));
@@ -33,16 +34,17 @@ const server = offline ? null : await (await import("vite")).createServer({
   logLevel: "error",
 });
 
-async function preview(browser, { width, height, en, engine, density, touch = false, adapters = 3 }) {
+async function preview(browser, { width, height, en, engine, density, touch = false, adapters = 3, beforeAsset }) {
   const page = await browser.newPage({
     viewport: { width, height }, locale: en ? "en-US" : "zh-CN", serviceWorkers: "block",
     hasTouch: touch, acceptDownloads: false, offline, reducedMotion: "no-preference",
   });
   const origin = server ? server.resolvedUrls.local[0] : "http://127.0.0.1/";
-  await page.context().route("**/*", route => {
+  await page.context().route("**/*", async route => {
     const url = new URL(route.request().url());
     if (url.origin + "/" !== origin) return route.abort();
     if (!offline) return route.continue();
+    if (beforeAsset) await beforeAsset(url.pathname);
     // The native Wails host can provide an optional script. In browser mode
     // its HEAD probe must look absent, not fail the local fixture file read.
     if (url.pathname === "/wails/custom.js") return route.fulfill({ status: 404, body: "" });
@@ -161,12 +163,19 @@ async function exercise(browser, settings) {
       return [x, y, width, height];
     }));
   const initial = await positions();
+  const thumbOffset = () => toggle.evaluate(track =>
+    Math.round(track.querySelector(".switch__thumb").getBoundingClientRect().left - track.getBoundingClientRect().left));
+  const selectedOffset = await thumbOffset();
+  assert.ok(selectedOffset > 12);
   for (const selected of [false, true]) {
     await toggle.click();
     const row = ".link-row:first-child[data-selected=" + selected + "]";
     await first(row).waitFor();
     assert.deepEqual(await positions(), initial, "selection displaced a row or a control");
     await first(row + '[aria-busy="false"]').waitFor();
+    await toggle.evaluate(track => Promise.all(track.querySelector(".switch__thumb").getAnimations()
+      .map(animation => animation.finished.catch(() => {}))));
+    assert.equal(await thumbOffset(), selected ? selectedOffset : 2, "thumb stopped outside its track position");
     assert.deepEqual(await positions(), initial, "the saved result moved the controls");
     await page.mouse.move(6, 6);
     await page.waitForFunction(selector => getComputedStyle(document.querySelector(selector), "::before").opacity === "0", row);
@@ -176,12 +185,22 @@ async function exercise(browser, settings) {
   const measureControls = () => page.locator(".links-heading, .session-controls, .link-row:nth-child(2) .link-toggle")
     .evaluateAll(elements => elements.map(el => [el.getBoundingClientRect().x, el.getBoundingClientRect().width]));
   const collapsedLayout = await measureControls();
+  const switchTop = () => first(".link-row:nth-child(2) .link-toggle").evaluate(el =>
+    el.getBoundingClientRect().top - el.closest(".link-row").getBoundingClientRect().top);
+  const collapsedTop = await switchTop();
   await details.click();
   await first(".link-addresses").waitFor();
+  await page.waitForFunction(() => {
+    const wrap = document.querySelector(".link-row:nth-child(2) .link-details-wrap");
+    return !wrap || wrap.clientHeight >= wrap.scrollHeight - 1;
+  });
+  assert.equal(await switchTop(), collapsedTop, "opening details moved the switch within its row");
   assert.equal(await page.locator(".link-addresses code").count(), 2);
   assert.deepEqual(await measureControls(), collapsedLayout, "showing a scrollbar shifted controls");
   await save("dual-stack");
   await details.click();
+  await first(".link-addresses").waitFor({ state: "detached" });
+  assert.equal(await switchTop(), collapsedTop, "closing details moved the switch within its row");
   assert.match(await drag(".device-address [data-copyable]"), /\d+\./);
   await first(".device-title strong").click();
   await first(".link-row:first-child[data-selected=false]").waitFor();
@@ -287,6 +306,58 @@ async function exercise(browser, settings) {
   await first(".routing-delete:focus").waitFor();
   assert.equal(await page.locator(".routing-grid tbody .is-selected").count(), 1);
 
+  await visit("policy", ".policy-link");
+  const policyTabs = page.locator(".policy-tabs [role=tab]");
+  const policyFooter = first(".policy-actions");
+  const footerBefore = await policyFooter.boundingBox();
+  assert.equal(await first(".policy-link .number-field__input").isDisabled(), engine === "running");
+  await save("policies");
+  if (engine === "stopped") {
+    const preferences = page.locator(".policy-preferences .preference");
+    const geometry = () => preferences.evaluateAll(rows => rows.map(row => [row.offsetTop, row.offsetHeight]));
+    const initial = await geometry();
+    assert.equal(initial.length, 3);
+    for (const row of await preferences.all()) {
+      const input = row.getByRole("switch");
+      const checked = await input.isChecked();
+      for (const expected of [!checked, checked]) {
+        await row.locator(".switch__content").click();
+        assert.equal(await input.isChecked(), expected);
+        assert.deepEqual(await geometry(), initial, "switch changed scheduling row height or position");
+      }
+    }
+    await first(".policy-game-info").press("Enter");
+    await first(".policy-game-help").waitFor();
+    assert.deepEqual(await geometry(), initial);
+    await page.keyboard.press("Escape");
+    await first(".policy-game-help").waitFor({state: "hidden"});
+  }
+  await policyTabs.nth(0).press("ArrowRight");
+  await first(".policy-empty").waitFor();
+  if (engine === "stopped") {
+    await first(".policy-heading button").click();
+    await first(".policy-app input:focus").waitFor();
+    await first(".policy-app input").fill("steam.exe");
+    await save("app-limits");
+  }
+  await policyTabs.nth(1).press("ArrowRight");
+  await first(".policy-sites textarea").waitFor();
+  assert.deepEqual(await policyFooter.boundingBox(), footerBefore, "policy actions shifted between tabs");
+  await policyTabs.nth(2).press("ArrowLeft");
+  if (engine === "stopped") assert.equal(await first(".policy-app input").inputValue(), "steam.exe");
+
+  await visit("health", ".transfer-trigger");
+  await first(".transfer-trigger").press("Enter");
+  await page.locator(".transfer-choice").nth(0).click();
+  await page.locator(".transfer-choice").nth(1).click();
+  assert.equal(await first(".transfer-probe input").isChecked(), false);
+  assert.match(await first(".transfer-notes").innerText(), /48 MiB/);
+  await first(".transfer-probe .checkbox__content").click();
+  await first(".transfer-body .input").fill("https://example.test/archive.zip");
+  await page.waitForFunction(() => !document.querySelector(".transfer-probe input").checked);
+  assert.equal(await first(".transfer-actions .button--primary").isDisabled(), true, "preview must not download");
+  await save("transfer");
+
   await visit("settings&settingsCategory=network", ".settings-address-items");
   const doh = first(".settings-custom-doh");
   await doh.locator(".settings-address-add").click();
@@ -323,8 +394,32 @@ async function exercise(browser, settings) {
   const heading = await first("[data-tool=steam] h2").boundingBox();
   await page.mouse.click(heading.x + 8, heading.y + 8);
   await first(".steam-tool-card").waitFor();
+  const history = first(".steam-region-history .disclosure__trigger");
+  await history.press("Enter");
+  await first(".steam-region-history li").waitFor();
+  assert.ok((await history.boundingBox()).height < 48, "region history trigger should stay on one line");
+  await save("steam-regions");
+  await history.press("Space");
+  await first(".steam-region-history li").waitFor({state: "hidden"});
   await first(".tool-view .page-heading-copy button").click();
   await first(".toolbox-tile-open:focus").waitFor();
+  await first("[data-tool=hotspot] .toolbox-tile-open").click();
+  const compatibility = first(".hotspot-compatibility");
+  await compatibility.locator(".switch:not([data-disabled])").waitFor();
+  await page.waitForFunction(() => !document.querySelector(".hotspot-settings-content").getAnimations()
+    .some(animation => animation.playState === "running"));
+  const hotspotRows = () => first(".hotspot-settings").evaluate(card => {
+    const top = card.getBoundingClientRect().top;
+    return Array.from(card.querySelectorAll(".hotspot-fields > *, .hotspot-actions")).filter(row => row.offsetHeight)
+      .map(row => [Math.round(row.getBoundingClientRect().top - top), row.offsetHeight]);
+  });
+  const beforeMode = await hotspotRows();
+  for (const checked of [true, false]) {
+    await compatibility.locator(".switch__content").click();
+    assert.equal(await compatibility.getByRole("switch").isChecked(), checked);
+    assert.deepEqual(await hotspotRows(), beforeMode, "compatibility mode shifted the hotspot fields");
+  }
+  await save("hotspot");
 
   await visit("about&update=available", ".about-notice");
   const license = first(".font-licenses .disclosure__trigger");
@@ -417,6 +512,12 @@ async function smallWindow(browser) {
   const { page, first, visit, save, errors } = await preview(browser, {
     width: 640, height: 480, en: true, engine: "running", density: "comfortable", touch: true,
   });
+  await visit("policy", ".policy-link");
+  for (const tab of await page.locator(".policy-tabs [role=tab]").all()) {
+    await tab.tap();
+    assert.ok(await first(".policy-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    assert.ok(await first(".policy-actions").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  }
   for (const [workspace, toolbar] of [["connections", ".page-heading"], ["routing", ".routing-type-bar"]]) {
     await visit(workspace, ".hm-search input");
     await save(workspace + "-compact");
@@ -714,12 +815,15 @@ try {
     channel: "msedge", headless: true, chromiumSandbox: true,
     ignoreDefaultArgs: ["--hide-scrollbars"],
   });
-  await smallWindow(browser);
-  await checkWindow(browser);
-  await checkNight(browser);
-  if (!appearanceOnly) {
-    await exercise(browser, { width: 1120, height: 800, en: false, engine: "stopped", density: "standard" });
-    await exercise(browser, { width: 960, height: 680, en: true, engine: "running", density: "compact" });
+  if (offline && !appearanceOnly) await checkMotion(browser, preview);
+  if (!process.argv.includes("--motion")) {
+    await smallWindow(browser);
+    await checkWindow(browser);
+    await checkNight(browser);
+    if (!appearanceOnly) {
+      await exercise(browser, { width: 1120, height: 800, en: false, engine: "stopped", density: "standard" });
+      await exercise(browser, { width: 960, height: 680, en: true, engine: "running", density: "compact" });
+    }
   }
 } finally {
   await browser?.close();

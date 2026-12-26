@@ -25,6 +25,7 @@ export function useCardGlowField(page?: string) {
 
     const dispose = (light: Light, card: HTMLElement) => {
       window.clearTimeout(light.fadeTimer);
+      resize.unobserve(card);
       light.dispose();
       lights.delete(card);
       if (!lights.size) shared.fill = undefined;
@@ -71,6 +72,7 @@ export function useCardGlowField(page?: string) {
           light = createCardLight(card, shared);
           if (!light) continue;
           lights.set(card, light);
+          resize.observe(card, { box: "border-box" });
         }
         if (light.fadeTimer !== undefined) {
           window.clearTimeout(light.fadeTimer);
@@ -95,12 +97,14 @@ export function useCardGlowField(page?: string) {
       else if (frame || lights.size) clear();
     };
 
-    const onScroll = () => {
+    const onLayoutChange = () => {
       if (!sourceCard) return;
       sourceCard = document.elementFromPoint(pointerX, pointerY)?.closest<HTMLElement>(".hm-card") ?? null;
       if (sourceCard) schedule();
       else clear();
     };
+    // A disclosure or an optional field can move the lit border under a stationary pointer.
+    const resize = new ResizeObserver(onLayoutChange);
 
     forcedColors.addEventListener?.("change", reset);
     document.addEventListener("pointermove", onPointerMove, { passive: true });
@@ -108,7 +112,7 @@ export function useCardGlowField(page?: string) {
     document.addEventListener("visibilitychange", reset);
     window.addEventListener("blur", reset);
     window.addEventListener("resize", reset);
-    window.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    window.addEventListener("scroll", onLayoutChange, { capture: true, passive: true });
 
     return () => {
       forcedColors.removeEventListener?.("change", reset);
@@ -117,7 +121,8 @@ export function useCardGlowField(page?: string) {
       document.removeEventListener("visibilitychange", reset);
       window.removeEventListener("blur", reset);
       window.removeEventListener("resize", reset);
-      window.removeEventListener("scroll", onScroll, true);
+      window.removeEventListener("scroll", onLayoutChange, true);
+      resize.disconnect();
       reset();
     };
   }, [motion, settings.cardGlow, settings.radius, accent, resolvedMode, page]);

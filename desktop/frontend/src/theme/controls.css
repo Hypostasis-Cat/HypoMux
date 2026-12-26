@@ -95,15 +95,29 @@
 .switch__content { min-height: 26px; }
 .switch__content:has(.visually-hidden) { gap: 0; }
 .switch {
+  --hm-track-width: 2.5rem;
   --switch-control-bg: color-mix(in srgb, var(--default), var(--ink-secondary) 29%);
   --switch-control-bg-hover: color-mix(in srgb, var(--default), var(--ink-secondary) 39%);
   --switch-control-bg-pressed: color-mix(in srgb, var(--default), var(--ink-secondary) 49%);
 }
-.switch__control { border-radius: 999px; }
+/* HeroUI owns selection and the hit area. Translate the circular thumb so
+   a quick reversal can continue from the current position without layout. */
+.switch__control { width: var(--hm-track-width); border-radius: 999px; }
 .switch__thumb {
   width: 1rem;
   border-radius: 50%;
-  --switch-thumb-offset: calc(100% - 1rem - var(--spacing));
+  --switch-thumb-offset: 0px;
+  translate: 0;
+  transition: translate var(--hm-transition-switch), scale var(--hm-transition-release),
+    background-color var(--hm-transition-normal), box-shadow var(--hm-transition-normal);
+}
+.switch[data-selected] .switch__thumb { translate: calc(var(--hm-track-width) - 100% - var(--spacing)); }
+.switch[data-selected]:dir(rtl) .switch__thumb { translate: calc(100% + var(--spacing) - var(--hm-track-width)); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .switch:not([data-disabled], [data-readonly]):is([data-pressed], :active) .switch__thumb {
+    scale: 1.12 .92;
+    transition-duration: var(--hm-motion-switch), var(--hm-motion-instant), var(--hm-motion-normal), var(--hm-motion-normal);
+  }
 }
 .switch:not([data-disabled], [data-readonly]) .switch__content { cursor: pointer; }
 .switch:has(input:focus-visible) .switch__control { outline: 2px solid var(--focus-blue); outline-offset: 3px; }
@@ -132,6 +146,7 @@
   min-width: 0;
   cursor: text;
   border-radius: var(--field-radius);
+  transition: box-shadow var(--hm-transition-normal), background-color var(--hm-transition-fast);
 }
 .hm-search .search-field__input {
   height: 100%;
@@ -146,6 +161,7 @@
   box-shadow: 0 0 0 4px color-mix(in srgb, var(--focus-blue) 10%, transparent);
 }
 .hm-search .search-field__group:focus-within .search-field__search-icon { color: var(--focus-blue); }
+.hm-search .search-field__search-icon { transition: color var(--hm-transition-fast); }
 .hm-search .search-field__clear-button { width: 24px; height: 24px; margin-inline-end: 6px; }
 .hm-search[data-empty="true"] .search-field__clear-button { position: absolute; inset-inline-end: 0; visibility: hidden; }
 .hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
@@ -188,6 +204,7 @@
   color: var(--ink-secondary);
   background: transparent;
   isolation: isolate;
+  transition: color var(--hm-transition-fast);
 }
 .hm-segments .hm-segment:is([data-selected], :hover) { color: var(--foreground); }
 .hm-segment-highlight { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: var(--surface-shadow); background: var(--segment); z-index: -1; }
@@ -197,6 +214,31 @@
 .tabs .tabs__list-container { min-width: 0; max-width: 100%; scrollbar-width: none; }
 .tabs__list-container::-webkit-scrollbar { display: none; }
 .tabs__tab svg { flex: none; }
+/* Retain HeroUI's measured indicator position and disclosure height. */
+.tabs__indicator:not([data-animation-ready="false"]) {
+  transition-duration: var(--hm-motion-switch);
+  transition-timing-function: var(--hm-spring-smooth);
+}
+:is(.accordion__panel, .disclosure__content) {
+  transition: height var(--hm-transition-normal), opacity var(--hm-transition-fast);
+}
+:is(.accordion__panel, .disclosure__content)[data-expanded="true"] {
+  transition-duration: var(--hm-motion-page), var(--hm-motion-normal);
+  will-change: auto;
+}
+:is(.accordion__indicator, .disclosure__indicator, .hm-choice .select__indicator) {
+  transition: rotate var(--hm-transition-release), color var(--hm-transition-fast);
+}
+/* On small targets, move the symbol without shifting text or focus rings. */
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] :is(.hm-segment, .button--icon-only:not(.titlebar *), .nav-theme) > .lucide {
+    transition: scale var(--hm-transition-release), transform var(--hm-transition-normal), color var(--hm-transition-fast);
+  }
+  [data-motion="standard"] :is(.hm-segment, .button--icon-only:not(.titlebar *), .nav-theme):where(:not([data-disabled], [aria-expanded="true"]))[data-pressed="true"] > .lucide {
+    scale: .88;
+    transition-duration: var(--hm-motion-instant), var(--hm-motion-normal), var(--hm-motion-fast);
+  }
+}
 .alert {
   background: color-mix(in srgb, var(--notice-hue, var(--down)) 7%, var(--paper));
   color: var(--ink-secondary);

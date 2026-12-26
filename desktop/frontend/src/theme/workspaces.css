@@ -49,7 +49,7 @@
 .tun-preflight-issue { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--field-radius); background: var(--wash); padding: 12px; }
 .tun-preflight-issue strong { color: var(--ink); }
 
-:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) {
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty, .policy-empty) {
   display: flex;
   flex: 1 0 auto;
   flex-direction: column;
@@ -63,7 +63,7 @@
   font-size: 13px;
   line-height: 1.55;
 }
-:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) > svg {
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty, .policy-empty) > svg {
   flex: none;
   width: 44px;
   height: 44px;
@@ -73,10 +73,10 @@
   color: var(--symbol-blue);
   background: color-mix(in srgb, currentColor 9%, transparent);
 }
-:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) strong { font: 620 15px/1.4 var(--ui-font); color: var(--ink); }
+:is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty, .policy-empty) strong { font: 620 15px/1.4 var(--ui-font); color: var(--ink); }
 :is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty) > span { max-width: 48ch; text-wrap: pretty; }
 :is(.routing-empty, .connections-empty) > .button { margin-top: 5px; }
-.routing-rulesets-empty, .blocked-empty, .routing-empty { min-height: 140px; }
+.routing-rulesets-empty, .blocked-empty, .routing-empty, .policy-empty { min-height: 140px; }
 .blocked-domains-surface.card { flex: 1 0 240px; padding: 0; overflow: hidden; gap: 0; }
 .blocked-domains-surface.card:has(.blocked-empty, .blocked-error) { flex-basis: auto; }
 .blocked-error { margin: 0 18px 14px; max-height: 30vh; overflow: auto; flex: none; }

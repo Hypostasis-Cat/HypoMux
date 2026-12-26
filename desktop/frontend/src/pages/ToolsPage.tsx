@@ -1,6 +1,7 @@
 import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
 import { Button, Chip, Tooltip } from "@heroui/react";
+import { IconAction } from "../components/ui/IconAction";
 import { Toggle } from "../components/ui/Toggle";
 import { ArrowLeft, ArrowRight, ChevronRight, Download, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
@@ -140,31 +141,30 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{text("重试", "Retry")}</Button></div>;
 
   return <main className="tools-page" ref={scroll}>
-    {detail === "hotspot" ? <div key="hotspot" className="tool-view hotspot-view page-transition-layer is-entering">
+    {detail ? <div key={detail} className="tool-view tool-detail page-transition-layer is-entering">
       <PageHeader
-        leading={<Button onPress={() => navigate(false)} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回工具箱", "Back to toolbox")}</Button>}
-        title={text("聚合热点", "Aggregation hotspot")}
+        leading={<IconAction onPress={() => navigate(false)} label={text("返回工具箱", "Back to toolbox")}><ArrowLeft size={18} /></IconAction>}
+        title={detail === "hotspot" ? text("聚合热点", "Aggregation hotspot") : name}
         titleRef={titleRef}
         titleFocusable
-        description={text("把电脑的聚合网络分享给手机，连接 Wi-Fi 即可使用。", "Share your aggregated connection with your phone over Wi-Fi.")}
+        description={detail === "hotspot"
+          ? text("把电脑的聚合网络分享给手机，连接 Wi-Fi 即可使用。", "Share your aggregated connection with your phone over Wi-Fi.")
+          : text("查看下载表现、候选节点与诊断。开关作用于新连接。", "Inspect downloads, candidate nodes and diagnostics. Changes apply to new connections.")}
       />
-      <HotspotPanel />
-    </div> : detail ? <div key="detail" className="tool-view page-transition-layer is-entering">
-      <PageHeader
-        leading={<Button onPress={() => navigate(false)} variant="ghost" size="sm"><ArrowLeft size={17} />{text("返回工具箱", "Back to toolbox")}</Button>}
-        title={name}
-        titleRef={titleRef}
-        titleFocusable
-        description={text("查看下载表现、候选节点与诊断。开关作用于新连接。", "Inspect downloads, candidate nodes and diagnostics. Changes apply to new connections.")}
-      />
-      <Panel className="tool-card steam-tool-card" aria-label={name}>
-        <header className="tool-card-heading">
+      {detail === "hotspot" ? <HotspotPanel /> : <>
+        <Panel className="tool-control steam-tool-card" aria-label={name}>
           <span className="tool-icon" aria-hidden="true"><Download size={22} /></span>
-          <div className="tool-card-copy"><div className="tool-title"><h2>{text("下载地区与节点优选", "Region and node optimization")}</h2><Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip></div><p>{text("开启后只读本机 Steam 下载记录，推荐地区并优先试用匹配的 CDN 节点。", "Use local Steam download history to suggest regions and prioritize matching CDN nodes.")}</p></div>
+          <div className="tool-card-copy">
+            <div className="tool-title">
+              <h2>{text("下载地区与节点优选", "Region and node optimization")}</h2>
+              <Chip variant="soft" size="sm">{text("实验性", "Experimental")}</Chip>
+            </div>
+            <p>{text("开启后只读本机 Steam 下载记录，推荐地区并优先试用匹配的 CDN 节点。", "Use local Steam download history to suggest regions and prioritize matching CDN nodes.")}</p>
+          </div>
           {control}
-        </header>
+        </Panel>
         {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
-      </Panel>
+      </>}
     </div> : <div key="overview" className={`tool-view${navigated.current ? " page-transition-layer is-entering" : ""}`} data-direction="backward">
       <PageHeader title={text("工具箱", "Toolbox")} />
       <div className="toolbox-grid">

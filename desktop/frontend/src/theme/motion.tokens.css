@@ -14,6 +14,9 @@
   --hm-motion-ease-out: var(--hm-spring-snappy);
   --hm-transition-fast: var(--hm-motion-fast) var(--hm-spring-snappy);
   --hm-transition-normal: var(--hm-motion-normal) var(--hm-spring-smooth);
+  --hm-motion-switch: 220ms;
+  --hm-transition-switch: var(--hm-motion-switch) cubic-bezier(.22,.75,.24,1);
+  --hm-transition-release: var(--hm-motion-normal) var(--hm-spring-release);
   --hm-transition-rail: 230ms cubic-bezier(.22,.74,.2,1);
   --hm-transition-sample: 680ms cubic-bezier(.2,.76,.26,1);
 }

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { lazy, useState } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import { AppShell } from "./AppShell";
 import { usePageActive } from "./PageActivity";
@@ -69,6 +69,36 @@ it("mounts pages on demand and preserves drafts, scroll and DOM identity across 
   expect(scroller.scrollTop).toBe(240);
   expect(scroller.dataset.active).toBe("true");
   expect(screen.getByTestId("settings").dataset.active).toBe("false");
+});
+
+it.each([true, false])("keeps cold navigation interruptible without exposing a loading page (reverse=%s)", async reverse => {
+  let finish!: () => void;
+  const moduleReady = new Promise<void>(resolve => { finish = resolve; });
+  const Policy = lazy(async () => {
+    await moduleReady;
+    return { default: () => <DraftPage page="policy" /> };
+  });
+  const shell = (page: AppPage) => (
+    <AppShell page={page} onPageChange={() => {}} pageDirection="forward" animatePage
+      loading={<div>Loading workspace</div>} persistentPage="home" persistentChildren={<DraftPage page="home" />}
+      renderPage={item => item === "policy" ? <Policy /> : <DraftPage page={item} />} />
+  );
+  const view = render(shell("home"));
+  const viewport = view.container.querySelector("#page-content")!;
+  const home = screen.getByTestId("home");
+  view.rerender(shell("policy"));
+  expect(screen.queryByText("Loading workspace")).toBeNull();
+  expect(home.closest("[hidden]")).toBeNull();
+  expect(home.dataset.active).toBe("false");
+  expect(viewport.hasAttribute("inert")).toBe(true);
+  expect(screen.getByRole("button", { name: "Policies" }).getAttribute("aria-current")).toBe("page");
+  if (reverse) view.rerender(shell("home"));
+  await act(async () => { finish(); await moduleReady; });
+  expect(viewport.hasAttribute("inert")).toBe(false);
+  expect(screen.queryByText("Loading workspace")).toBeNull();
+  expect(home).toBe(screen.getByTestId("home"));
+  expect(home.dataset.active).toBe(String(reverse));
+  expect(!!screen.queryByTestId("policy")).toBe(!reverse);
 });
 
 it("keeps Select All in a copyable surface and leaves native editing alone", () => {

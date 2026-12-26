@@ -31,7 +31,7 @@
   outline-offset: -3px;
 }
 .preference-content { width: min(100%, var(--panel-width)); margin-inline: auto; }
-.preference-content { display: grid; gap: 22px; animation: motion-content-rise var(--hm-motion-page) var(--hm-spring-smooth); }
+.preference-content { display: grid; gap: 22px; }
 .pref-section { min-width: 0; }
 .pref-section > h2 {
   margin: 0 0 8px 6px;
@@ -39,7 +39,7 @@
   font: 620 16px/1.44 var(--display-font);
   letter-spacing: -.01em;
 }
-.settings-page .pref-list {
+.pref-list.card {
   gap: 0;
   padding: 0;
   overflow: visible;
@@ -62,6 +62,18 @@
   height: 1px;
   background: var(--hairline);
 }
+.pref-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: var(--field-radius);
+  color: var(--symbol, var(--symbol-blue));
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.pref-icon .lucide { color: inherit; }
+.preference:has(.pref-icon) { gap: 13px; }
 .pref-copy { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .pref-copy strong { display: block; font: 545 14px/1.45 var(--ui-font); }
 .pref-copy p { margin: 3px 0 0; color: var(--ink-muted); font: 400 12px/1.52 var(--ui-font); }

@@ -1,3 +1,5 @@
+import { Chip, Meter } from "@heroui/react";
+import { Activity, Gamepad2 } from "lucide-react";
 import { Panel } from "../ui/Surfaces";
 import { useI18n } from "../../i18n/i18n";
 import type { EngineSnapshot, AdapterView } from "../../platform/contracts";
@@ -26,17 +28,21 @@ function GameStatus({snapshot, adapters}: StatusProps) {
   const en = useI18n().locale === "en";
   const active = (snapshot.adapters ?? []).filter(link => link.game_udp);
   return <Panel className="scheduling-status">
-    <h2>{en ? "Game mode · UDP" : "游戏优化 · UDP"}</h2>
+    <div className="policy-heading">
+      <h2><Gamepad2 size={18} aria-hidden="true" />{en ? "Game mode · UDP" : "游戏优化 · UDP"}</h2>
+    </div>
     {!active.length && <p>{en ? "Waiting for eligible UDP traffic." : "已开启，等待符合条件的 UDP 流量。"}</p>}
     {active.map(link => {
       const {target, reference, fallback} = link.game_udp!;
       const count = target + reference + fallback;
-      return <div key={link.id} className="schedule-row">
+      return <div key={link.id} className="schedule-row schedule-udp">
         <strong>{adapters.find(a => a.id === link.id)?.name ?? link.id}</strong>
-        <span>{en ? `${count} UDP flows` : `${count} 条 UDP 流`}</span>
-        {target > 0 && <span>{en ? `Destination probes · ${target}` : `目标探测 ${target} 条`}</span>}
-        {reference > 0 && <span>{en ? `Reference probes · ${reference}` : `参考估计 ${reference} 条`}</span>}
-        {fallback > 0 && <span>{en ? `No comparable samples · ${fallback}` : `缺少可比样本 ${fallback} 条`}</span>}
+        <Chip variant="soft" size="sm" color="accent">{en ? `${count} UDP flows` : `${count} 条 UDP 流`}</Chip>
+        <div className="schedule-probes">
+          {target > 0 && <span>{en ? `Destination probes · ${target}` : `目标探测 ${target} 条`}</span>}
+          {reference > 0 && <span>{en ? `Reference probes · ${reference}` : `参考估计 ${reference} 条`}</span>}
+          {fallback > 0 && <span>{en ? `No comparable samples · ${fallback}` : `缺少可比样本 ${fallback} 条`}</span>}
+        </div>
       </div>;
     })}
     {active.length > 0 && <p>{en ? "Counts reflect how each open flow chose its link. Probes do not measure in-game ping." : "按当前连接建立时的选路依据统计。探测延迟与游戏内延迟可能不同。"}</p>}
@@ -63,23 +69,35 @@ function TCPStatus({ snapshot, adapters }: StatusProps) {
       ? (en ? "One link is taking regular new connections." : "当前仅一条线路接收常规新连接。")
       : reasons[state][en ? 1 : 0];
   return <Panel className="scheduling-status">
-    <h2>{en ? "TCP scheduling" : "TCP 调度"}</h2>
-    <p>{summary}</p>
+    <div className="policy-heading">
+      <h2><Activity size={18} aria-hidden="true" />{en ? "TCP scheduling" : "TCP 调度"}</h2>
+      <p>{summary}</p>
+    </div>
     {links.map(link => {
       const s = link.scheduling!;
       const age = s.sample_age_ms;
       const activity = s.activity;
       const standby = link.quota ? "quota" : activity?.standby;
+      const name = adapters.find(a => a.id === link.id)?.name ?? link.id;
+      const target = en ? "Target" : "目标份额";
+      const share = !standby && available > 1 && s.allocation_share != null ? Math.round(100 * s.allocation_share) : null;
       return <div key={link.id} className="schedule-row">
-        <strong>{adapters.find(a => a.id === link.id)?.name ?? link.id}</strong>
-        <span>{(link.download_bps / 1048576).toFixed(2)} MiB/s</span>
-        {activity
-          ? <span>{en ? `${activity.downloading} downloading · ${activity.pending} connecting` : `${activity.downloading} 条下载中 · ${activity.pending} 条连接中`}</span>
-          : <span>{s.active_downloads} {en ? "active / pending" : "条下载或待连接"}</span>}
-        {standby && <span>{(standbyReasons[standby] ?? standbyReasons.unavailable)[en ? 1 : 0]}</span>}
-        {!standby && activity?.no_reply && <span>{en ? "Fewer connections to unresponsive destinations" : "暂时减少发往无响应目标的新连接"}</span>}
-        {!standby && available > 1 && s.allocation_share != null && <span>{en ? "Target" : "目标份额"} {Math.round(100 * s.allocation_share)}%</span>}
-        <span>{age < 0 ? (en ? "No sample" : "暂无样本") : en ? `Sample ${Math.floor(age / 1000)}s ago` : `样本距今 ${Math.floor(age / 1000)} 秒`}</span>
+        <strong>{name}</strong>
+        <span className="schedule-rate">{(link.download_bps / 1048576).toFixed(2)} <small>MiB/s</small></span>
+        <div className="schedule-counts">
+          {activity
+            ? <span>{en ? `${activity.downloading} downloading · ${activity.pending} connecting` : `${activity.downloading} 条下载中 · ${activity.pending} 条连接中`}</span>
+            : <span>{s.active_downloads} {en ? "active / pending" : "条下载或待连接"}</span>}
+          <small>{age < 0 ? (en ? "No sample" : "暂无样本") : en ? `Sample ${Math.floor(age / 1000)}s ago` : `样本距今 ${Math.floor(age / 1000)} 秒`}</small>
+        </div>
+        {share != null && <div className="schedule-share">
+          <span>{target} {share}%</span>
+          <Meter size="sm" aria-label={`${name} · ${target}`} value={share}>
+            <Meter.Track><Meter.Fill /></Meter.Track>
+          </Meter>
+        </div>}
+        {standby && <span className="schedule-standby" data-quota={!!link.quota}>{(standbyReasons[standby] ?? standbyReasons.unavailable)[en ? 1 : 0]}</span>}
+        {!standby && activity?.no_reply && <span className="schedule-note">{en ? "Fewer connections to unresponsive destinations" : "暂时减少发往无响应目标的新连接"}</span>}
       </div>;
     })}
     <p>{en ? "Rates are measured traffic. Assignment targets only affect new connections." : "速率为实际转发量。调度只影响新连接，目标份额与实际流量占比可能不同。"}</p>

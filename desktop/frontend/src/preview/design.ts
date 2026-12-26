@@ -14,6 +14,7 @@ export function installDesignPreview() {
   const en = localStorage.getItem("hypomux.language") === "en";
   let links = newAdapters(en);
   const traffic = createTraffic();
+  const steamSampleAt = new Date().toISOString();
   const tunPreview = new URLSearchParams(location.search).get("tun") === "1";
   let settings: CompleteAppSettings = {
     ...emptySettings, language: en ? "en" : "zh",
@@ -91,7 +92,17 @@ export function installDesignPreview() {
         state: "stopped", ssid: "", band: "auto", clients: 0, shared_adapter: "", sharing_verified: false, ready: false,
       }),
       hotspotPreferences: async () => ({ ssid: "HypoMux", password: "", band: "auto" }),
-      steamCDNStatus: async () => ({ available: true, enabled: !!settings.steam_cdn_enabled, probing: 0, replacements: 0, fallbacks: 0, entries: [] }),
+      steamCDNStatus: async () => ({
+        available: true, enabled: !!settings.steam_cdn_enabled, probing: 0, replacements: 0, fallbacks: 0, entries: [],
+        region_supported: true, region_target: 170,
+        region: {
+          state: "ready", latest: 33, target: 170, latest_at: steamSampleAt,
+          regions: [
+            {cell: 170, name: "cn_zhengzhou", samples: 8, runs: 3, median_mbps: 304.2, seen: steamSampleAt},
+            {cell: 33, name: "cn_hongkong", samples: 5, runs: 2, median_mbps: 201.6, seen: steamSampleAt},
+          ],
+        },
+      }),
       setSteamCDNEnabled: async enabled => settings = { ...settings, steam_cdn_enabled: enabled },
     },
     settings: {

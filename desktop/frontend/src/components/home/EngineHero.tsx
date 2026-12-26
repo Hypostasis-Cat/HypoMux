@@ -1,5 +1,7 @@
 import { IconAction } from "../ui/IconAction";
-import { useEffect, useId, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { AnimatePresence, m, useIsPresent } from "motion/react";
+import { contentTween, motionTiming, useMotionMode } from "../../theme/motion";
 import { Button, Chip, Spinner, Tabs } from "@heroui/react";
 import { ChartSpline, Clock3, Network, Power, RotateCcw, ShieldAlert, X } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
@@ -33,6 +35,47 @@ type Controls = {
   strategy?: ReactNode;
   summary?: ReactNode;
 };
+
+function MonitorView({ children }: { children: ReactNode }) {
+  const present = useIsPresent();
+  return <m.div className="monitor-view" inert={!present} aria-hidden={present ? undefined : true}
+    initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}
+    transition={contentTween}
+    exit={{ opacity: 0, y: -3, transition: { duration: motionTiming.fade / 1000 } }}>
+    {children}
+  </m.div>;
+}
+
+function Monitor({ live, children }: { live: boolean; children: ReactNode }) {
+  const viewport = useRef<HTMLDivElement>(null);
+  const height = useRef(0);
+  const motion = useMotionMode();
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!node || motion !== "standard") return;
+    // Remember the last painted size, including resizes and interrupted transitions.
+    const observer = new ResizeObserver(([entry]) => { height.current = entry.contentRect.height; });
+    observer.observe(node);
+    return () => { observer.disconnect(); height.current = 0; };
+  }, [motion]);
+  useLayoutEffect(() => {
+    const node = viewport.current;
+    if (!node?.animate || !height.current) return;
+    // The desktop grid normally holds this height steady. A stacked layout needs
+    // to move the controls below it as the graph replaces the route preview.
+    const next = node.getBoundingClientRect().height;
+    if (!next || Math.abs(next - height.current) < 1) return;
+    const animation = node.animate([{ height: height.current + "px" }, { height: next + "px" }],
+      { duration: motionTiming.content, easing: "cubic-bezier(.22,.8,.22,1)" });
+    return () => animation.cancel();
+  }, [live, motion]);
+
+  return <div className="monitor-viewport" ref={viewport}>
+    <AnimatePresence initial={false}>
+      <MonitorView key={live ? "traffic" : "routes"}>{children}</MonitorView>
+    </AnimatePresence>
+  </div>;
+}
 
 function Elapsed({ since }: { since?: string }) {
   const active = usePageActive();
@@ -153,6 +196,7 @@ export function EngineHero(props: Controls) {
       </header>
       <div className="session-layout">
         <Panel className="traffic-card" aria-label={en ? "Network overview" : "网络概览"}>
+          <Monitor live={live || !!stale}>
           {live || stale ? (
             <Tabs className="traffic" selectedKey={String(period)} onSelectionChange={key => setPeriod(Number(key))}>
               <div className="session-overview">
@@ -203,7 +247,7 @@ export function EngineHero(props: Controls) {
           ) : (
             <div className="session-idle" data-ready={selectedCount > 0}>
               {retry ? <ShieldAlert className="recovery-symbol" size={32} aria-hidden="true" /> : <NetworkStack links={links} />}
-              <h2 key={retry ? "recovery" : ready} aria-live="polite">
+              <h2 key={recovery || (busy || retry ? phase : ready)} aria-live="polite">
                 {retry ? (en ? "Restore network settings before starting." : "请先恢复网络设置，再启动聚合") :
                   waiting ? (en ? "Aggregation will start when the selected links are ready." : "所选网卡就绪后将自动启动聚合。") :
                   recovery || (starting ? (en ? "Connecting selected links…" : "正在接入所选链路…") :
@@ -211,6 +255,7 @@ export function EngineHero(props: Controls) {
               </h2>
             </div>
           )}
+          </Monitor>
         </Panel>
         <Panel className="session-controls" aria-label={en ? "Aggregation controls" : "聚合控制"}>
           {props.mode}
@@ -221,7 +266,7 @@ export function EngineHero(props: Controls) {
             <span key={phase} aria-hidden="true" className="power-glyph">
               {starting ? <X size={18} /> : phase === "stopping" ? <Spinner size="sm" /> : retry ? <RotateCcw size={18} /> : <Power size={18} />}
             </span>
-            {buttonText}
+            <span key={buttonText} className="power-label">{buttonText}</span>
           </Button>
         </Panel>
       </div>

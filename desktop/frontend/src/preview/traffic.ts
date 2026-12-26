@@ -100,11 +100,14 @@ export function createTraffic() {
       phase: waiting ? "waiting_network" : binding ? "starting" : failed ? "failed" : live ? "running" : "stopped",
       cleanup_pending: failed && params.get("cleanup") === "pending",
       mode: settings.mode, strategy: settings.strategy, weighted: settings.weighted,
+      scheduling_state: live && settings.strategy === "adaptive-throughput" ? "adapting" : undefined,
       active_proxy: activeProxy, started_at: start ? iso(start) : undefined, sampled_at: iso(now), core_connected: true, core_elevated: false,
       download_bps: current, upload_bps: up, connections: active.length, session_bytes: bytes, nic: final?.nic, tun: final?.tun,
       adapters: live ? selected.map(link => {
         const share = (final?.links[link.id] ?? 0) / (current || 1);
         return { id: link.id, download_bps: share * current, upload_bps: share * up,
+          scheduling: {sample_age_ms: 1000, allocation_share: share, active_downloads: 3,
+            activity: {downloading: 2, pending: 1}},
           connections: active.filter(row => row.adapter === link.name).length,
           bytes_down: bytes * share * .8, bytes_up: bytes * share * .2, health_state: "healthy" };
       }) : [],

@@ -49,9 +49,11 @@ describe("TCP scheduling status", () => {
     expect(screen.getAllByText("2 条下载中 · 1 条连接中")).toHaveLength(2);
     expect(screen.getByText(/按需待命/)).toBeTruthy();
     expect(screen.queryByText(/^目标份额 \d+%$/)).toBeNull();
+    expect(screen.queryByRole("meter")).toBeNull();
     rerender(panel([link("有线"), link("手机")]));
     expect(screen.queryByText(/按需待命/)).toBeNull();
     expect(screen.getAllByText("目标份额 50%")).toHaveLength(2);
+    expect(screen.getByRole("meter", {name: "有线 · 目标份额"}).getAttribute("aria-valuenow")).toBe("50");
   });
 
   it("shows a destination-specific restriction separately from standby and quota", () => {

@@ -1,8 +1,10 @@
-import { Button } from "@heroui/react";
-import { ArrowUpRight, Globe2 } from "lucide-react";
+import { Button, Chip, Disclosure } from "@heroui/react";
+import { ArrowUpRight, Globe2, History, MapPin, Gauge, Compass } from "lucide-react";
 import { useState } from "react";
 import type { SteamCDNStatus, SteamRegion, SteamRegionReport } from "../platform/services";
 import { desktopPlatform } from "../platform/desktop";
+import { Notice } from "./ui/Notice";
+import { Panel } from "./ui/Surfaces";
 
 // Localized labels follow Steam's loc_name keys. Cell numbers are read from
 // the installed client's catalog and never hardcoded as a city mapping.
@@ -34,7 +36,7 @@ export function SteamRegionPanel({ status, report, en }: Props) {
   const latest = report.regions.find(r => r.cell === report.latest);
   const pick = report.regions.find(r => r.cell === report.target);
   const comparable = report.regions.filter(r => r.samples >= 2 && r.median_mbps > 0).length >= 2;
-  const matches = status.entries.filter(e => e.region_cell && e.region_cell === report.target).length;
+  const matches = (status.entries ?? []).filter(e => e.region_cell && e.region_cell === report.target).length;
   const confirmed = trial && !!report.latest && Date.parse(report.latest_at) > trial.after &&
     (trial.cell ? report.latest === trial.cell : report.latest !== trial.previous);
   const name = (row: SteamRegion) => regionName(row, row.cell, en);
@@ -49,40 +51,63 @@ export function SteamRegionPanel({ status, report, en }: Props) {
     : pick.cell === report.latest ? (en ? "Keep the latest region. No alternative is over 15% faster." : "建议保留最近地区，其他地区的历史中位数未高出 15%。")
     : (en ? "Try the suggested region in Steam. New sources refresh node scores automatically." : "可在 Steam 试用推荐地区，检测到换区后会重新评估节点。");
   const rows = (items: SteamRegion[], older = false) => items.map(row =>
-    <li key={row.cell}>
-      <span><strong>{name(row)}</strong> <small>Cell {row.cell}</small></span>
-      <span>{row.samples ? row.median_mbps.toFixed(1) + " Mbps" : "—"}</span>
-      <small>{row.samples}{en ? " samples" : " 条"} · {row.seen.slice(0, 10)}</small>
+    <li key={row.cell} data-suggested={!older && comparable && row.cell === report.target}>
+      <span className="steam-region-name"><strong>{name(row)}</strong> <small>Cell {row.cell}</small></span>
+      <span className="steam-region-speed">{row.samples ? <>{row.median_mbps.toFixed(1)} <small>Mbps</small></> : "—"}</span>
+      <small>{row.samples}{en ? " samples" : " 条样本"} · {row.seen.slice(0, 10)}</small>
       {row.cell !== report.latest && row.name
-        ? <Button variant="ghost" size="sm" aria-label={(en ? "Try " : "试用") + name(row)} onPress={() => open(row)}>{en ? "Try" : "试用"}</Button>
-        : <small>{!older && row.cell === report.latest ? (en ? "Latest" : "最近") : ""}</small>}
+        ? <Button variant="ghost" size="sm" aria-label={(en ? "Try " : "试用") + name(row)} onPress={() => open(row)}>
+          {en ? "Try" : "试用"}<ArrowUpRight size={13} aria-hidden="true" />
+        </Button>
+        : !older && row.cell === report.latest && <Chip variant="soft" size="sm">{en ? "Latest" : "最近"}</Chip>}
     </li>);
-  return <section className="steam-region" aria-label={en ? "Download region" : "下载地区"}>
+  return <Panel className="steam-region tool-surface" aria-label={en ? "Download region" : "下载地区"}>
     <header>
       <h3><Globe2 size={16} aria-hidden="true" />{en ? "Download region" : "下载地区"}</h3>
       <Button size="sm" variant="secondary" onPress={() => open(pick?.cell !== report.latest && pick?.name ? pick : undefined)}>
         {en ? "Steam download settings" : "打开 Steam 下载设置"}<ArrowUpRight size={14} aria-hidden="true" />
       </Button>
     </header>
-    {report.state !== "unavailable" && <div className="steam-region-summary">
-      <div><small>{en ? "Latest source" : "最近下载来源"}</small><strong>{regionName(latest, report.latest, en)}</strong></div>
-      <div><small>{comparable ? (en ? "Suggested region" : "推荐地区") : (en ? "Measured region" : "已有样本")}</small><strong>{pick ? name(pick) : "—"}</strong></div>
-      <div><small>{en ? "30-day median" : "近 30 天中位数"}</small><strong>{pick ? pick.median_mbps.toFixed(1) + " Mbps" : "—"}</strong></div>
-    </div>}
+    {report.state !== "unavailable" && <dl className="steam-region-summary">
+      <div>
+        <dt><MapPin size={14} aria-hidden="true" />{en ? "Latest source" : "最近下载来源"}</dt>
+        <dd>{regionName(latest, report.latest, en)}</dd>
+      </div>
+      <div data-suggested={comparable && !!pick}>
+        <dt><Compass size={14} aria-hidden="true" />{comparable ? (en ? "Suggested region" : "推荐地区") : (en ? "Measured region" : "已有样本")}</dt>
+        <dd>{pick ? name(pick) : "—"}</dd>
+      </div>
+      <div>
+        <dt><Gauge size={14} aria-hidden="true" />{en ? "30-day median" : "近 30 天中位数"}</dt>
+        <dd>{pick ? <>{pick.median_mbps.toFixed(1)} <small>Mbps</small></> : "—"}</dd>
+      </div>
+    </dl>}
     <p>{hint}</p>
-    {trial && <p role="status" className="steam-region-trial">{confirmed
+    {trial && <Notice intent={confirmed ? "success" : "info"}>{confirmed
       ? (en ? `New download source confirmed in ${regionName(latest, report.latest, en)}.` : `已从新下载记录确认来源为${regionName(latest, report.latest, en)}。`)
       : (en ? `In Steam → Settings → Downloads, choose ${trial.label || "a nearby region"} and resume your download. HypoMux never edits Steam settings.`
-        : `请在 Steam → 设置 → 下载 → 下载地区选择${trial.label || "附近地区"}，继续下载后查看来源。HypoMux 不会代改设置。`)}</p>}
+        : `请在 Steam → 设置 → 下载 → 下载地区选择${trial.label || "附近地区"}，继续下载后查看来源。HypoMux 不会代改设置。`)}</Notice>}
     {status.enabled && !!pick && <small>{!status.region_supported ? (en ? "Update the Core to link regions to nodes." : "更新核心后可联动地区与节点。")
       : status.region_target !== report.target ? (en ? "Waiting for Core sync" : "等待核心同步地区")
       : (en ? `${matches} verified matches · ${status.region_switches ?? 0} switches to matching nodes this session`
         : `已验证匹配节点 ${matches} 个 · 本轮切到匹配节点 ${status.region_switches ?? 0} 次`)}</small>}
-    {(report.regions.length > 0 || !!report.history?.length) && <details>
-      <summary>{en ? "Region history and sample counts" : "查看各地区表现与样本数"}</summary>
-      <p>{en ? "30 days · median of download run medians. Steam reports client-wide rates. Network and drive conditions may vary." : "近 30 天按下载段取中位数再汇总。Steam 记录的是客户端总速率，线路和磁盘负载可能不同。"}</p>
-      <ul>{rows(report.regions)}</ul>
-      {!!report.history?.length && <><p>{en ? "31–90 days ago · reference only" : "31 至 90 天前 · 仅供参考，不参与优选"}</p><ul>{rows(report.history, true)}</ul></>}
-    </details>}
-  </section>;
+    {(report.regions.length > 0 || !!report.history?.length) && <Disclosure className="steam-region-history">
+      <Disclosure.Heading level={4}>
+        <Disclosure.Trigger>
+          <History size={15} aria-hidden="true" />{en ? "Region history and sample counts" : "各地区表现与样本数"}
+          <Disclosure.Indicator />
+        </Disclosure.Trigger>
+      </Disclosure.Heading>
+      <Disclosure.Content><Disclosure.Body>
+        {!!report.regions.length && <>
+          <p>{en ? "30 days · median of download run medians. Steam reports client-wide rates. Network and drive conditions may vary." : "近 30 天按下载段取中位数再汇总。Steam 记录的是客户端总速率，线路和磁盘负载可能不同。"}</p>
+          <ul>{rows(report.regions)}</ul>
+        </>}
+        {!!report.history?.length && <>
+          <p>{en ? "31–90 days ago · reference only" : "31 至 90 天前 · 仅供参考，不参与优选"}</p>
+          <ul>{rows(report.history, true)}</ul>
+        </>}
+      </Disclosure.Body></Disclosure.Content>
+    </Disclosure>}
+  </Panel>;
 }

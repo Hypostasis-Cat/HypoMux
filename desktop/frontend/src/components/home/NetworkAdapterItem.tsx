@@ -1,5 +1,7 @@
 import { Button, Checkbox, Chip, NumberField, Spinner, Tooltip } from "@heroui/react";
 import { useEffect, useId, useRef, useState } from "react";
+import { AnimatePresence, m, useIsPresent } from "motion/react";
+import { contentTween, motionTiming, useMotionMode } from "../../theme/motion";
 import { ArrowDown, ArrowUp, Activity, Check, ChevronDown, ChevronRight, Copy, Link2, Minus, Plus, TriangleAlert } from "lucide-react";
 import { IconAction } from "../ui/IconAction";
 import { Toggle } from "../ui/Toggle";
@@ -121,6 +123,7 @@ function LinkAddress({ family, value }: { family: "IPv4" | "IPv6"; value: string
 }
 
 function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable, id }: LinkProps & { id: string }) {
+  const present = useIsPresent();
   const { locale } = useI18n();
   const en = locale === "en";
   const label = (state?: string) => {
@@ -134,7 +137,7 @@ function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable,
   };
   const measure = (v: number | undefined, unit: string) => v === undefined ? "—" : v.toLocaleString(locale, { maximumFractionDigits: 1 }) + unit;
   return (
-    <div className="link-details" id={id} onClick={event => event.stopPropagation()}>
+    <div className="link-details" id={id} inert={!present} onClick={event => event.stopPropagation()}>
       {(adapter.address || adapter.source_ipv6) && <div className="link-inspector link-addresses">
         {adapter.address && <LinkAddress key={adapter.address} family="IPv4" value={adapter.address} />}
         {adapter.source_ipv6 && <LinkAddress key={adapter.source_ipv6} family="IPv6" value={adapter.source_ipv6} />}
@@ -172,6 +175,7 @@ export const hasLinkIssue = (adapter: HomeAdapter) =>
 
 export function NetworkAdapterItem(props: LinkProps) {
   const detailsId = useId();
+  const animate = useMotionMode() === "standard";
   const { adapter, feedback, disabled, weighted, telemetryUnavailable, onOpenConnections, onSelectedChange, expanded } = props;
   const en = useI18n().locale === "en";
   const { name, selected, allowed, address, source_ipv6: v6, health } = adapter;
@@ -220,7 +224,7 @@ export function NetworkAdapterItem(props: LinkProps) {
           onPress={() => onOpenConnections()}>
           {quiet ? <>
             {!showDetails && adapter.description && <span className="link-model">{adapter.description}</span>}
-            <span className="link-standby">{standby}</span><ChevronRight size={15} />
+            <span className="link-standby" key={standby}>{standby}</span><ChevronRight size={15} />
           </> : <>
             <LinkHistory samples={props.history} id={adapter.id} hidden={inactive || !!telemetryUnavailable} />
             {inactive ? <span className="link-off">{standby}</span> : <>
@@ -255,7 +259,16 @@ export function NetworkAdapterItem(props: LinkProps) {
           </IconAction>
         </div>
       )}
-      {showDetails && <LinkDetails {...props} id={detailsId} />}
+      {animate ? <AnimatePresence initial={false}>
+        {showDetails && <m.div key="details" className="link-details-wrap"
+          initial={{ height: 0, opacity: 0 }}
+          animate={{ height: "auto", opacity: 1 }}
+          exit={{ height: 0, opacity: 0, transition: { duration: motionTiming.detailsExit / 1000, ease: "easeInOut" } }}
+          transition={contentTween}
+          onClick={event => event.stopPropagation()}>
+          <LinkDetails {...props} id={detailsId} />
+        </m.div>}
+      </AnimatePresence> : showDetails && <LinkDetails {...props} id={detailsId} />}
     </article>
   );
 }

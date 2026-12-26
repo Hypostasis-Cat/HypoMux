@@ -2,13 +2,13 @@
 // it actually renders HeroUI. Report intrinsic controls even when intentional.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, relative } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 
 const controls = new Set("a button input textarea select label option fieldset form details summary progress meter table dialog menu kbd".split(" "));
 
-function inventory(source) {
+export function inventory(source) {
   const root = fileURLToPath(source);
   const components = new Set();
   const native = [];
@@ -30,7 +30,7 @@ function inventory(source) {
     const code = readFileSync(path, "utf8");
     const report = (tag, line, attributes) => {
       const recipe = attributes.match(/\b(?:nativeLink|\w+Variants)\s*\(/)?.[0].split("(")[0];
-      native.push(`  ${relative(process.cwd(), path)}:${line}  <${tag}>${recipe ? "  " + recipe : ""}`);
+      native.push({file, line, tag, recipe});
     };
     if (file.endsWith(".vue")) {
       if (!parseVue) continue;
@@ -64,13 +64,22 @@ function inventory(source) {
     visit(doc);
   }
 
+  return {root, components, native};
+}
+
+function printInventory(source) {
+  const {root, components, native} = inventory(source);
   console.log(`\n${relative(process.cwd(), root)} · ${components.size} HeroUI React components`);
   console.log([...components].sort().join(", "));
   console.log(`Native controls and links (${native.length}):`);
-  for (const line of native) console.log(line);
+  for (const {file, line, tag, recipe} of native) {
+    console.log(`  ${relative(process.cwd(), join(root, file))}:${line}  <${tag}>${recipe ? "  " + recipe : ""}`);
+  }
 }
 
-inventory(new URL("../src/", import.meta.url));
-const website = new URL("../../../website/.vitepress/theme/", import.meta.url);
-if (existsSync(website)) inventory(website);
-else console.warn("Website skipped. The optional website submodule is not present.");
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  printInventory(new URL("../src/", import.meta.url));
+  const website = new URL("../../../website/.vitepress/theme/", import.meta.url);
+  if (existsSync(website)) printInventory(website);
+  else console.warn("Website skipped. The optional website submodule is not present.");
+}

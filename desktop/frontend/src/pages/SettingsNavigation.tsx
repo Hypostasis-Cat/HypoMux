@@ -1,5 +1,6 @@
 import { Tabs } from "@heroui/react";
 import { useEffect, useState } from "react";
+import { useTabReveal } from "../components/ui/useTabReveal";
 
 const categories = ["general", "appearance", "network", "advanced", "configuration"] as const;
 export type SettingsCategory = typeof categories[number];
@@ -44,6 +45,7 @@ export function SettingsNavigation({ category, onSelect, networkDirty, text, chi
   text: Translate;
   children: React.ReactNode;
 }) {
+  const content = useTabReveal(categories.indexOf(category));
   return (
     <Tabs className="settings-tabs" selectedKey={category}
       onSelectionChange={key => onSelect(key as SettingsCategory)}>
@@ -62,7 +64,7 @@ export function SettingsNavigation({ category, onSelect, networkDirty, text, chi
         </Tabs.ListContainer>
       </header>
       <Tabs.Panel className="settings-category-panel" id={category}>
-        <div className="preference-content" key={category}>{children}</div>
+        <div className="preference-content" ref={content} key={category}>{children}</div>
       </Tabs.Panel>
     </Tabs>
   );

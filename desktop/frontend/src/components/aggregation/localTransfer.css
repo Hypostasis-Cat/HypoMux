@@ -1,8 +1,102 @@
-.local-transfer.card { padding: 8px 12px; font-size: 13px; }
-.local-transfer .transfer-trigger { width: 100%; height: auto; padding: 8px; justify-content: start; font-size: 14px; font-weight: 600; white-space: normal; }
-.transfer-trigger > :last-child { margin-inline-start: auto; }
-.local-transfer .transfer-body { display: grid; gap: 12px; padding: 10px 8px; }
-.transfer-choice { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; }
-.local-transfer p { margin: 0; line-height: 1.65; color: var(--ink-muted); overflow-wrap: anywhere; }
-.local-transfer-row { display: flex; align-items: center; gap: 10px 18px; flex-wrap: wrap; }
-.local-transfer [role="status"] { font-variant-numeric: tabular-nums; line-height: 1.75; }
+.local-transfer.card { padding: 5px 9px; font-size: 13px; scroll-margin-block: 8px; }
+.local-transfer .transfer-trigger {
+  width: 100%;
+  min-height: 48px;
+  height: auto;
+  padding: 6px 9px;
+  gap: 10px;
+  border-radius: var(--field-radius);
+  justify-content: start;
+  text-align: start;
+  white-space: normal;
+  font-size: 15px;
+  font-weight: 620;
+}
+.transfer-icon {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex: none;
+  color: var(--symbol-blue);
+  border-radius: var(--field-radius);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+}
+.transfer-trigger .disclosure__indicator { margin-inline-start: auto; color: var(--ink-muted); }
+.local-transfer .transfer-body {
+  display: grid;
+  gap: calc(14px * var(--hm-density-multiplier));
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0 9px;
+  padding: 14px 0 4px;
+  border-top: 1px solid var(--hairline);
+  font-size: 13px;
+}
+.transfer-body :is(p, .description), .transfer-heading > span:not(.chip), .transfer-availability {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ink-muted);
+  overflow-wrap: anywhere;
+}
+.transfer-body strong { font-weight: 590; color: var(--ink); }
+.transfer-heading, .transfer-actions, .transfer-shortcut {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px 10px;
+}
+.transfer-selection { display: grid; gap: 7px; min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.transfer-links.health-adapter-list {
+  grid-template-columns: repeat(auto-fit, minmax(min(182px, 100%), 1fr));
+  padding: 2px;
+  margin-inline: -2px;
+}
+.transfer-links .checkbox .transfer-choice { padding: 8px 12px; }
+.transfer-links .checkbox[data-disabled]:not([data-selected]) { opacity: .55; }
+.transfer-links .checkbox:not([data-disabled]) .transfer-choice:is(:hover, [data-hovered]) {
+  border-color: color-mix(in srgb, var(--focus-blue) 54%, var(--hairline));
+}
+.transfer-probe.checkbox { width: 100%; min-width: 0; }
+.transfer-probe .checkbox__content { font-size: 13px; }
+.transfer-notes { display: flex; gap: 8px; padding: 11px 13px; background: var(--wash); border-radius: var(--field-radius); }
+.transfer-notes p + p { margin-top: 3px; }
+.transfer-notes svg { color: var(--symbol-blue); flex: none; margin-top: 2px; }
+.transfer-actions { justify-content: flex-end; }
+.transfer-availability { flex: 1 1 auto; display: flex; flex-wrap: wrap; gap: 3px 10px; }
+.transfer-availability:empty { display: none; }
+.transfer-shortcut { justify-content: space-between; color: var(--ink-secondary); }
+.transfer-shortcut .button { height: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; }
+.transfer-result {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  padding-top: 14px;
+  border-top: 1px solid var(--hairline);
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.transfer-result .progress-bar { width: 100%; }
+.transfer-phase { display: inline-flex; align-items: center; gap: 4px; }
+.transfer-rate .meter__fill {
+  transform-origin: left center;
+  transition: scale var(--hm-spring-smooth-duration) var(--hm-spring-smooth), width var(--hm-transition-normal);
+}
+@starting-style {
+  .transfer-rate .meter__fill { scale: 0 1; }
+}
+.transfer-rate {
+  display: grid;
+  grid-template-columns: minmax(100px, 22%) minmax(0, 1fr) minmax(100px, auto);
+  align-items: center;
+  gap: 12px;
+}
+.transfer-rate .meter { width: 100%; min-width: 0; }
+.transfer-rate strong { text-align: end; }
+.transfer-gain { justify-self: end; }
+@container workspace (width < 520px) {
+  .local-transfer .transfer-body { margin-inline: 4px; }
+  .transfer-rate { grid-template-columns: minmax(0, 1fr) auto; gap: 4px; }
+  .transfer-rate .meter { grid-column: 1/-1; grid-row: 2; }
+  .transfer-heading > span:not(.chip) { flex-basis: 100%; }
+}

@@ -37,6 +37,10 @@ it("opens only the fixed Steam URL and confirms the target only after a new matc
 it("labels a single sample group and historical data without claiming a winner", () => {
   render(<SteamRegionPanel status={status} report={{ ...report, regions: [target], latest: 170 }} en />);
   expect(screen.getByText(/Only one region/)).toBeTruthy();
+  const history = screen.getByRole("button", { name: "Region history and sample counts" });
+  expect(history.getAttribute("aria-expanded")).toBe("false");
+  fireEvent.click(history);
+  expect(history.getAttribute("aria-expanded")).toBe("true");
   expect(screen.getByText(/reference only/)).toBeTruthy();
   expect(screen.queryByText("Suggested region")).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Try Los Angeles" }));

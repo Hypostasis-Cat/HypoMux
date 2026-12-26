@@ -1,5 +1,7 @@
 import { usePageActiveRef } from "./shell/PageActivity";
 import { Button, Chip, Disclosure, Input, Table } from "@heroui/react";
+import { RefreshCw, RotateCcw, Server, Stethoscope } from "lucide-react";
+import { Panel } from "./ui/Surfaces";
 import { Choice } from "./ui/Choice";
 import { useEffect, useRef, useState } from "react";
 import { appServices, type SteamCDNStatus } from "../platform/services";
@@ -87,103 +89,132 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
   stages.http_speed_probe_failed = en ? "Short test unavailable; awaiting real transfer" : "短测未完成，等待实际传输";
   const counts = status?.stage_counts ?? {};
   const eligible = (counts.http_eligible ?? 0) + (counts.http_signed_eligible ?? 0);
+  const hasActivity = entries.length > 0 || !!(status?.recognized || status?.replacements || status?.fallbacks ||
+    status?.effective_replacements || status?.switched_bytes || status?.original_bytes || status?.transfer_failures ||
+    eligible || counts.verified);
   return <div className="steam-cdn-panel">
-    <div className="steam-status-banner" data-active={enabled && !!status?.enabled && !error}>
-      <span className="steam-status-orb" aria-hidden="true" />
-      <div><strong role="status">{saving ? (en ? "Saving settings…" : "正在保存设置…") : !status && !error ? (en ? "Loading optimization status…" : "正在读取优选状态…") : guidance.title}</strong><p>{guidance.body}</p></div>
-      <Chip variant="soft" size="sm">{error ? (en ? "Stale" : "待刷新") : status?.enabled ? (en ? "Live" : "运行中") : (en ? "Standby" : "待机")}</Chip>
-    </div>
-    {error && <div className="steam-feedback" role="alert"><strong>{en ? "Status refresh failed" : "状态刷新失败"}</strong><p>{en ? "Displayed values are from the last successful refresh." : "当前保留的是上次成功读取的数据。"} {error}</p><Button isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{en ? "Retry" : "重试"}</Button></div>}
-    {notice && <p className="steam-feedback" role="status">{notice}</p>}
     {enabled && status?.region && !error && <SteamRegionPanel status={status} report={status.region} en={en} />}
-    <div className="steam-live-summary">
-      <div><span>{en ? "Observed download rate · 5 seconds" : "观测下载吞吐 · 最近 5 秒"}</span><strong>{status && !error ? (totalRate / 1048576).toFixed(2) : "—"}<small> MiB/s</small></strong></div>
-      <div><span>{en ? "Through switched connections" : "其中优选连接吞吐"}</span><strong>{status?.accounting_version === 1 && !error ? (switchedRate / 1048576).toFixed(2) : "—"}<small> MiB/s</small></strong></div>
-      <p>{en ? "Measured forwarding traffic. Steam installation and disk activity are not included in node evaluation." : "以实际转发流量为准，Steam 安装及磁盘活动不作为节点评分。"}</p>
-    </div>
-    <div className="tool-metrics" aria-label={en ? "Download activity" : "下载概览"}>
-      {[
-        [en ? "Connections switched" : "已切换连接", status?.replacements ?? 0],
-        [en ? "Connections with data" : "已传输连接", status?.effective_replacements ?? 0],
-        [en ? "Preferred nodes" : "优先候选", entries.filter(entry => steamNodeState(entry) === "preferred").length],
-        [en ? "Connection fallbacks" : "连接回退", status?.fallbacks ?? 0],
-      ].map(([label, value]) => <div className="tool-metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}
-    </div>
-    {status?.accounting_version === 1 && <div className="steam-transfer-summary">
-      <span>{en ? "Switched traffic" : "切换流量"}<strong>{formatSteamBytes(status.switched_bytes ?? 0)}</strong></span>
-      <span>{en ? "Original traffic" : "原路流量"}<strong>{formatSteamBytes(status.original_bytes ?? 0)}</strong></span>
-      <span>{en ? "Transfer failures" : "传输失败"}<strong>{status.transfer_failures ?? 0}</strong></span>
-    </div>}
-    <div className="tool-activity">
-      <span>{en ? `Recognized downloads: ${status?.recognized ?? 0}` : `已识别下载连接：${status?.recognized ?? 0}`}</span>
-      <span>{en ? `Eligible chunk requests: ${eligible} · Candidate validations passed: ${counts.verified ?? 0}` : `可评估内容块请求：${eligible} · 候选校验通过：${counts.verified ?? 0}`}</span>
-    </div>
-    <div className="tool-actions steam-node-heading"><div><h3>{en ? "Download nodes" : "下载节点"} <Chip variant="soft" size="sm">{entries.length}</Chip></h3><p>{updatedAt ? (en ? "Updated " : "更新于 ") + updatedAt.toLocaleTimeString() : (en ? "Waiting for status" : "等待状态")}{en ? " · refreshes every 2.5s" : " · 每 2.5 秒刷新"}</p></div><div className="steam-action-buttons"><Button isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{en ? "Refresh" : "刷新状态"}</Button><Button
-      isDisabled={!status?.enabled || saving || resetting || !!error}
-      onPress={() => void reset()}
-      variant="secondary"
-      size="sm">{resetting ? (en ? "Restarting…" : "正在重新评估…") : (en ? "Re-evaluate nodes" : "重新评估节点")}</Button></div></div>
-    <p className="tool-description">{en ? "Re-evaluation clears this session’s node learning and counters. New connections discover candidates again; existing transfers continue." : "重新评估会清空本轮节点学习和统计，新连接重新发现候选；不会中断已有传输。"}</p>
-    {entries.length > 0 && <div className="steam-node-filters">
-      <Input
-        aria-label={en ? "Search nodes" : "搜索节点"}
-        placeholder={en ? "Search IP, domain or adapter" : "搜索 IP、域名或网卡"}
-        value={query}
-        onChange={event => setQuery(event.target.value)} />
-      <Choice label={en ? "Filter node state" : "筛选节点状态"} value={filter} onChange={setFilter} items={[
-        { id: "all", label: en ? "All states" : "全部状态" },
-        { id: "active", label: en ? "Active" : "正在传输" },
-        { id: "preferred", label: en ? "Preferred" : "优先候选" },
-        { id: "attention", label: en ? "Unavailable / paused" : "暂不可用 / 已暂缓" },
-      ]} />
-      <Choice label={en ? "Filter adapter" : "筛选网卡"} value={adapter} onChange={setAdapter} items={[
-        { id: "", label: en ? "All adapters" : "全部网卡" },
-        ...[...new Set([...adapters, ...(adapter ? [adapter] : [])])].map(value => ({ id: value, label: value })),
-      ]} />
-      <span>{visibleEntries.length} / {entries.length}</span>
-    </div>}
-    {entries.length === 0 && <div className="steam-empty"><strong>{en ? "No download nodes yet" : "暂无下载节点"}</strong><p>{guidance.body}</p><ol><li>{en ? "Enable optimization" : "开启下载优选"}</li><li>{en ? "Start aggregation on Home" : "在首页启动聚合"}</li><li>{en ? "Start a Steam download through HypoMux" : "让 Steam 下载流量经过 HypoMux"}</li></ol></div>}
-    {entries.length > 0 && visibleEntries.length === 0 && <div className="steam-empty"><strong>{en ? "No matching nodes" : "没有匹配的节点"}</strong><Button onPress={() => { setQuery(""); setFilter("all"); setAdapter(""); }} variant="secondary" size="sm">{en ? "Clear filters" : "清除筛选"}</Button></div>}
-    {visibleEntries.length > 0 && <div className="tool-node-table" tabIndex={0} role="region" aria-label={en ? "Download nodes" : "下载节点"}>
-      <p className="node-table-caption">{en ? "Original and verified nodes (observed throughput, not link capacity)" : "原节点与已验证候选（观测吞吐，不代表线路带宽）"}</p>
-      <Table><Table.ScrollContainer>
-        <Table.Content aria-label={en ? "Download nodes" : "下载节点"}>
-        <Table.Header>{(en ? ["Node", "Adapter", "Switched rate (5s)", "Total rate (5s)", "Connections", "State"] : ["节点", "网卡", "切换吞吐（5秒）", "总吞吐（5秒）", "连接", "状态"]).map((label, index) => <Table.Column isRowHeader={index === 0} key={label}>{label}</Table.Column>)}</Table.Header>
-        <Table.Body>{visibleEntries.map(entry => <Table.Row textValue={entry.ip} key={`${entry.adapter}/${entry.domain}/${entry.port}/${entry.ip}`}>
-          <Table.Cell className="steam-node-identity"><strong>{entry.ip}</strong><span>{entry.domain}:{entry.port}</span><small>{entry.ip.includes(":") ? "IPv6" : "IPv4"} · {entry.source === "session" ? (en ? "Session" : "会话观察") : entry.source === "dns_and_session" ? (en ? "DNS + session" : "DNS + 会话") : entry.source === "dns" ? "DNS" : (en ? "Original" : "原路")}{!!entry.region_cell && (en ? " · Region match" : " · 地区匹配")}</small></Table.Cell>
-          <Table.Cell>{entry.adapter}</Table.Cell>
-          <Table.Cell>{status?.accounting_version === 1 ? `${((entry.switched_bps ?? 0) / 1048576).toFixed(2)} MiB/s` : "—"}</Table.Cell>
-          <Table.Cell>{entry.active_connections ? `${((entry.total_bps ?? 0) / 1024 / 1024).toFixed(2)} MiB/s` : (en ? "Idle" : "空闲")}</Table.Cell>
-          <Table.Cell>{entry.active_connections ?? "—"}</Table.Cell>
-          <Table.Cell className="steam-node-state"><strong className="steam-state-label" data-state={steamNodeState(entry)}>{nodeLabels[steamNodeState(entry)]}</strong>
-          <span>{decisions[entry.decision_reason ?? ""] ?? ""}</span>{entry.admission_reason && <div>{decisions[entry.admission_reason] ?? "—"}</div>}{entry.evaluated_at && Date.parse(entry.evaluated_at) > 0 && <div>{new Date(entry.evaluated_at).toLocaleTimeString()}</div>}
-          <Disclosure className="steam-node-evidence">
-      <Disclosure.Heading><Disclosure.Trigger>{en ? "Samples and traffic" : "样本与流量"}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>
-      <Disclosure.Content><Disclosure.Body><dl>
-            <dt>{en ? "Useful samples" : "有效样本"}</dt><dd>{entry.samples ?? 0}</dd>
-            <dt>{en ? "Useful sample bytes" : "有效样本流量"}</dt><dd>{formatSteamBytes(entry.effective_bytes ?? 0)}</dd>
-            <dt>{en ? "Switched traffic" : "切换流量"}</dt><dd>{status?.accounting_version === 1 ? formatSteamBytes(entry.switched_bytes ?? 0) : "—"}</dd>
-            <dt>{en ? "Original traffic" : "原路流量"}</dt><dd>{status?.accounting_version === 1 ? formatSteamBytes(entry.original_bytes ?? 0) : "—"}</dd>
-            <dt>{en ? "Transfer failures" : "传输失败"}</dt><dd>{status?.accounting_version === 1 ? entry.transfer_failures ?? 0 : "—"}</dd>
-          </dl></Disclosure.Body></Disclosure.Content>
-    </Disclosure></Table.Cell>
-        </Table.Row>)}</Table.Body>
-        </Table.Content>
-      </Table.ScrollContainer></Table>
-    </div>}
-    {<Disclosure className="tool-diagnostics">
-      <Disclosure.Heading><Disclosure.Trigger>{en ? "Discovery and verification details" : "发现与验证详情"}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>
-      <Disclosure.Content><Disclosure.Body>
-    <div className="steam-core-info"><span>Core {status?.core_version || "—"}{status?.core_commit ? " · " + status.core_commit.slice(0, 12) : ""}</span><span>{en ? "Mode" : "模式"}: {status?.configured_mode || "—"}</span></div>
-    <p className="tool-description">{en ? "No fixed country or public DNS override. Single-address hosts, LAN caches and unsupported authentication keep their original route; encrypted downloads are not decrypted." : "不固定国家节点，不覆盖你的 DNS。仅有一个地址、局域网缓存或不支持的鉴权继续沿用原路；不解密加密下载。"}</p>
-    <p className="tool-description">{en ? "Uses DNS candidates for the same domain and observed download rates. Initial HTTP verification reads up to a 4 KiB prefix. Improvement depends on available CDN nodes; disable if performance worsens." : "使用同域名 DNS 候选及真实下载观测速率，HTTP 初步校验读取最多 4 KiB 前缀。效果取决于可用节点，效果不好可关闭。"}</p>
-      {(status?.speed_probe_limit ?? 0) > 0 && <p>{en ? `Short tests: ${((status?.speed_probe_bytes ?? 0) / 1048576).toFixed(2)} / ${((status?.speed_probe_limit ?? 0) / 1048576).toFixed(0)} MiB reserved this minute. Up to 256 KiB per request; results only order trials.` : `短测：本分钟已预留 ${((status?.speed_probe_bytes ?? 0) / 1048576).toFixed(2)} / ${((status?.speed_probe_limit ?? 0) / 1048576).toFixed(0)} MiB。单次最多 256 KiB，仅用于安排试用顺序。`}</p>}
-      {entries.some(entry => (entry.probe_bps ?? 0) > 0) && <ul aria-label={en ? "Short-test references" : "短测参考"}>{entries.filter(entry => (entry.probe_bps ?? 0) > 0).map(entry => <li key={`${entry.adapter}/${entry.domain}/${entry.port}/${entry.ip}`}>{entry.adapter} · {entry.ip} · {((entry.probe_bps ?? 0) / 1048576).toFixed(2)} MiB/s · {en ? "short-test reference, not actual download rate" : "短测参考，非实际下载速度"}{(!entry.probed_at || Date.now() - Date.parse(entry.probed_at) >= 60000 || !entry.validated || Date.parse(entry.expires_at) <= Date.now()) ? (en ? " · expired" : " · 已过期") : ""}</li>)}</ul>}
-      <p>{en ? "Forwarded bytes include protocol overhead and are not a measured speedup." : "转发字节包含协议开销，不代表净提速收益。"}</p>
-      {!Object.keys(counts).length && !(status?.diagnostics?.length) && <p>{en ? "No discovery or validation events in this session." : "本轮尚无发现或验证记录。"}</p>}
-      <p>{Object.entries(counts).map(([key,value])=>`${stages[key] ?? key}: ${value}`).join(" · ")}</p>
-      <ul>{(status?.diagnostics ?? []).slice(-12).map((item,index)=><li key={index}>{new Date(item.at).toLocaleTimeString()} · {item.domain} · {item.adapter} {item.ip} · {stages[item.stage] ?? item.stage}</li>)}</ul>
-    </Disclosure.Body></Disclosure.Content>
-    </Disclosure>}
+    <Panel className="tool-surface steam-nodes">
+      <header className="steam-node-heading">
+        <div>
+          <h3><Server size={16} aria-hidden="true" />{en ? "Download nodes" : "下载节点"}
+            <Chip variant="soft" size="sm">{entries.length}</Chip>
+          </h3>
+          <p>{updatedAt ? (en ? "Updated " : "更新于 ") + updatedAt.toLocaleTimeString() : (en ? "Waiting for status" : "等待状态")}{en ? " · refreshes every 2.5s" : " · 每 2.5 秒刷新"}</p>
+        </div>
+        <div className="steam-action-buttons">
+          <Button isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)} variant="ghost" size="sm">
+            <RefreshCw size={15} aria-hidden="true" />{en ? "Refresh" : "刷新状态"}
+          </Button>
+          <Button isDisabled={!status?.enabled || saving || resetting || !!error} onPress={() => void reset()}
+            variant="secondary" size="sm">
+            <RotateCcw size={15} aria-hidden="true" />
+            {resetting ? (en ? "Restarting…" : "正在重新评估…") : (en ? "Re-evaluate nodes" : "重新评估节点")}
+          </Button>
+        </div>
+      </header>
+      <div className="steam-status-banner" data-active={enabled && !!status?.enabled && !error}>
+        <span className="steam-status-orb" aria-hidden="true" />
+        <div><strong role="status">{saving ? (en ? "Saving settings…" : "正在保存设置…") : !status && !error ? (en ? "Loading optimization status…" : "正在读取优选状态…") : guidance.title}</strong><p>{guidance.body}</p></div>
+        <Chip variant="soft" size="sm">{error ? (en ? "Stale" : "待刷新") : status?.enabled ? (en ? "Live" : "运行中") : (en ? "Standby" : "待机")}</Chip>
+      </div>
+      {error && <div className="steam-feedback" role="alert"><strong>{en ? "Status refresh failed" : "状态刷新失败"}</strong><p>{en ? "Displayed values are from the last successful refresh." : "当前保留的是上次成功读取的数据。"} {error}</p><Button isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{en ? "Retry" : "重试"}</Button></div>}
+      {notice && <p className="steam-feedback" role="status">{notice}</p>}
+      {!hasActivity && !enabled && !error && <ol className="tool-steps steam-steps">
+        <li><div><strong>{en ? "Enable optimization" : "开启下载优选"}</strong>
+          <p>{en ? "The switch above applies to new connections." : "打开上方开关，对新连接生效。"}</p></div></li>
+        <li><div><strong>{en ? "Start aggregation" : "启动网络聚合"}</strong>
+          <p>{en ? "Select your adapters on Aggregate and start." : "在「网络聚合」中选择网卡并启动。"}</p></div></li>
+        <li><div><strong>{en ? "Download in Steam" : "开始 Steam 下载"}</strong>
+          <p>{en ? "Route the download through HypoMux to see nodes here." : "让 Steam 下载流量经过 HypoMux。"}</p></div></li>
+      </ol>}
+      {hasActivity && <>
+        <div className="steam-live-summary">
+          <div><span>{en ? "Observed download rate · 5 seconds" : "观测下载吞吐 · 最近 5 秒"}</span><strong>{status && !error ? (totalRate / 1048576).toFixed(2) : "—"}<small> MiB/s</small></strong></div>
+          <div><span>{en ? "Through switched connections" : "其中优选连接吞吐"}</span><strong>{status?.accounting_version === 1 && !error ? (switchedRate / 1048576).toFixed(2) : "—"}<small> MiB/s</small></strong></div>
+          <p>{en ? "Measured forwarding traffic. Steam installation and disk activity are not included in node evaluation." : "以实际转发流量为准，Steam 安装及磁盘活动不作为节点评分。"}</p>
+        </div>
+        <div className="tool-metrics" aria-label={en ? "Download activity" : "下载概览"}>
+          {[
+            [en ? "Connections switched" : "已切换连接", status?.replacements ?? 0],
+            [en ? "Connections with data" : "已传输连接", status?.effective_replacements ?? 0],
+            [en ? "Preferred nodes" : "优先候选", entries.filter(entry => steamNodeState(entry) === "preferred").length],
+            [en ? "Connection fallbacks" : "连接回退", status?.fallbacks ?? 0],
+          ].map(([label, value]) => <div className="tool-metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+        </div>
+        {status?.accounting_version === 1 && <div className="steam-transfer-summary">
+          <span>{en ? "Switched traffic" : "切换流量"}<strong>{formatSteamBytes(status.switched_bytes ?? 0)}</strong></span>
+          <span>{en ? "Original traffic" : "原路流量"}<strong>{formatSteamBytes(status.original_bytes ?? 0)}</strong></span>
+          <span>{en ? "Transfer failures" : "传输失败"}<strong>{status.transfer_failures ?? 0}</strong></span>
+        </div>}
+        <div className="tool-activity">
+          <span>{en ? `Recognized downloads: ${status?.recognized ?? 0}` : `已识别下载连接：${status?.recognized ?? 0}`}</span>
+          <span>{en ? `Eligible chunk requests: ${eligible} · Candidate validations passed: ${counts.verified ?? 0}` : `可评估内容块请求：${eligible} · 候选校验通过：${counts.verified ?? 0}`}</span>
+        </div>
+        <p className="tool-description">{en ? "Re-evaluation clears this session’s node learning and counters. New connections discover candidates again; existing transfers continue." : "重新评估会清空本轮节点学习和统计，新连接重新发现候选；不会中断已有传输。"}</p>
+      </>}
+      {entries.length > 0 && <div className="steam-node-filters">
+        <Input
+          aria-label={en ? "Search nodes" : "搜索节点"}
+          placeholder={en ? "Search IP, domain or adapter" : "搜索 IP、域名或网卡"}
+          value={query}
+          onChange={event => setQuery(event.target.value)} />
+        <Choice label={en ? "Filter node state" : "筛选节点状态"} value={filter} onChange={setFilter} items={[
+          { id: "all", label: en ? "All states" : "全部状态" },
+          { id: "active", label: en ? "Active" : "正在传输" },
+          { id: "preferred", label: en ? "Preferred" : "优先候选" },
+          { id: "attention", label: en ? "Unavailable / paused" : "暂不可用 / 已暂缓" },
+        ]} />
+        <Choice label={en ? "Filter adapter" : "筛选网卡"} value={adapter} onChange={setAdapter} items={[
+          { id: "", label: en ? "All adapters" : "全部网卡" },
+          ...[...new Set([...adapters, ...(adapter ? [adapter] : [])])].map(value => ({ id: value, label: value })),
+        ]} />
+        <span>{visibleEntries.length} / {entries.length}</span>
+      </div>}
+      {entries.length > 0 && visibleEntries.length === 0 && <div className="steam-empty"><strong>{en ? "No matching nodes" : "没有匹配的节点"}</strong><Button onPress={() => { setQuery(""); setFilter("all"); setAdapter(""); }} variant="secondary" size="sm">{en ? "Clear filters" : "清除筛选"}</Button></div>}
+      {visibleEntries.length > 0 && <div className="tool-node-table" tabIndex={0} role="region" aria-label={en ? "Download nodes" : "下载节点"}>
+        <p className="node-table-caption">{en ? "Original and verified nodes (observed throughput, not link capacity)" : "原节点与已验证候选（观测吞吐，不代表线路带宽）"}</p>
+        <Table><Table.ScrollContainer>
+          <Table.Content aria-label={en ? "Download nodes" : "下载节点"}>
+          <Table.Header>{(en ? ["Node", "Adapter", "Switched rate (5s)", "Total rate (5s)", "Connections", "State"] : ["节点", "网卡", "切换吞吐（5秒）", "总吞吐（5秒）", "连接", "状态"]).map((label, index) => <Table.Column isRowHeader={index === 0} key={label}>{label}</Table.Column>)}</Table.Header>
+          <Table.Body>{visibleEntries.map(entry => <Table.Row textValue={entry.ip} key={`${entry.adapter}/${entry.domain}/${entry.port}/${entry.ip}`}>
+            <Table.Cell className="steam-node-identity"><strong>{entry.ip}</strong><span>{entry.domain}:{entry.port}</span><small>{entry.ip.includes(":") ? "IPv6" : "IPv4"} · {entry.source === "session" ? (en ? "Session" : "会话观察") : entry.source === "dns_and_session" ? (en ? "DNS + session" : "DNS + 会话") : entry.source === "dns" ? "DNS" : (en ? "Original" : "原路")}{!!entry.region_cell && (en ? " · Region match" : " · 地区匹配")}</small></Table.Cell>
+            <Table.Cell>{entry.adapter}</Table.Cell>
+            <Table.Cell>{status?.accounting_version === 1 ? `${((entry.switched_bps ?? 0) / 1048576).toFixed(2)} MiB/s` : "—"}</Table.Cell>
+            <Table.Cell>{entry.active_connections ? `${((entry.total_bps ?? 0) / 1024 / 1024).toFixed(2)} MiB/s` : (en ? "Idle" : "空闲")}</Table.Cell>
+            <Table.Cell>{entry.active_connections ?? "—"}</Table.Cell>
+            <Table.Cell className="steam-node-state"><strong className="steam-state-label" data-state={steamNodeState(entry)}>{nodeLabels[steamNodeState(entry)]}</strong>
+            <span>{decisions[entry.decision_reason ?? ""] ?? ""}</span>{entry.admission_reason && <div>{decisions[entry.admission_reason] ?? "—"}</div>}{entry.evaluated_at && Date.parse(entry.evaluated_at) > 0 && <div>{new Date(entry.evaluated_at).toLocaleTimeString()}</div>}
+            <Disclosure className="steam-node-evidence">
+        <Disclosure.Heading><Disclosure.Trigger>{en ? "Samples and traffic" : "样本与流量"}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>
+        <Disclosure.Content><Disclosure.Body><dl>
+              <dt>{en ? "Useful samples" : "有效样本"}</dt><dd>{entry.samples ?? 0}</dd>
+              <dt>{en ? "Useful sample bytes" : "有效样本流量"}</dt><dd>{formatSteamBytes(entry.effective_bytes ?? 0)}</dd>
+              <dt>{en ? "Switched traffic" : "切换流量"}</dt><dd>{status?.accounting_version === 1 ? formatSteamBytes(entry.switched_bytes ?? 0) : "—"}</dd>
+              <dt>{en ? "Original traffic" : "原路流量"}</dt><dd>{status?.accounting_version === 1 ? formatSteamBytes(entry.original_bytes ?? 0) : "—"}</dd>
+              <dt>{en ? "Transfer failures" : "传输失败"}</dt><dd>{status?.accounting_version === 1 ? entry.transfer_failures ?? 0 : "—"}</dd>
+            </dl></Disclosure.Body></Disclosure.Content>
+      </Disclosure></Table.Cell>
+          </Table.Row>)}</Table.Body>
+          </Table.Content>
+        </Table.ScrollContainer></Table>
+      </div>}
+      <Disclosure className="tool-diagnostics">
+        <Disclosure.Heading><Disclosure.Trigger><Stethoscope size={16} aria-hidden="true" />
+          {en ? "Discovery and verification details" : "发现与验证详情"}<Disclosure.Indicator />
+        </Disclosure.Trigger></Disclosure.Heading>
+        <Disclosure.Content><Disclosure.Body>
+          <div className="steam-core-info"><span>Core {status?.core_version || "—"}{status?.core_commit ? " · " + status.core_commit.slice(0, 12) : ""}</span><span>{en ? "Mode" : "模式"}: {status?.configured_mode || "—"}</span></div>
+          <p className="tool-description">{en ? "No fixed country or public DNS override. Single-address hosts, LAN caches and unsupported authentication keep their original route; encrypted downloads are not decrypted." : "不固定国家节点，不覆盖你的 DNS。仅有一个地址、局域网缓存或不支持的鉴权继续沿用原路；不解密加密下载。"}</p>
+          <p className="tool-description">{en ? "Uses DNS candidates for the same domain and observed download rates. Initial HTTP verification reads up to a 4 KiB prefix. Improvement depends on available CDN nodes; disable if performance worsens." : "使用同域名 DNS 候选及真实下载观测速率，HTTP 初步校验读取最多 4 KiB 前缀。效果取决于可用节点，效果不好可关闭。"}</p>
+            {(status?.speed_probe_limit ?? 0) > 0 && <p>{en ? `Short tests: ${((status?.speed_probe_bytes ?? 0) / 1048576).toFixed(2)} / ${((status?.speed_probe_limit ?? 0) / 1048576).toFixed(0)} MiB reserved this minute. Up to 256 KiB per request; results only order trials.` : `短测：本分钟已预留 ${((status?.speed_probe_bytes ?? 0) / 1048576).toFixed(2)} / ${((status?.speed_probe_limit ?? 0) / 1048576).toFixed(0)} MiB。单次最多 256 KiB，仅用于安排试用顺序。`}</p>}
+            {entries.some(entry => (entry.probe_bps ?? 0) > 0) && <ul aria-label={en ? "Short-test references" : "短测参考"}>{entries.filter(entry => (entry.probe_bps ?? 0) > 0).map(entry => <li key={`${entry.adapter}/${entry.domain}/${entry.port}/${entry.ip}`}>{entry.adapter} · {entry.ip} · {((entry.probe_bps ?? 0) / 1048576).toFixed(2)} MiB/s · {en ? "short-test reference, not actual download rate" : "短测参考，非实际下载速度"}{(!entry.probed_at || Date.now() - Date.parse(entry.probed_at) >= 60000 || !entry.validated || Date.parse(entry.expires_at) <= Date.now()) ? (en ? " · expired" : " · 已过期") : ""}</li>)}</ul>}
+            <p>{en ? "Forwarded bytes include protocol overhead and are not a measured speedup." : "转发字节包含协议开销，不代表净提速收益。"}</p>
+            {!Object.keys(counts).length && !(status?.diagnostics?.length) && <p>{en ? "No discovery or validation events in this session." : "本轮尚无发现或验证记录。"}</p>}
+            <p>{Object.entries(counts).map(([key,value])=>`${stages[key] ?? key}: ${value}`).join(" · ")}</p>
+          <ul>{(status?.diagnostics ?? []).slice(-12).map((item,index)=><li key={index}>{new Date(item.at).toLocaleTimeString()} · {item.domain} · {item.adapter} {item.ip} · {stages[item.stage] ?? item.stage}</li>)}</ul>
+        </Disclosure.Body></Disclosure.Content>
+      </Disclosure>
+    </Panel>
   </div>;
 }

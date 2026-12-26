@@ -18,13 +18,65 @@ vi.mock("../../platform/services", () => ({
       update: vi.fn(async value => value),
     },
     routing: {snapshot: vi.fn(async () => ({rules: [], outbounds: [], revision: "", restart_required: false}))},
-    transfers: {usage: async () => ({})},
+    transfers: {usage: vi.fn(async () => ({}))},
   },
 }));
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("local application policies", () => {
+  it("counts distinct hostnames and flags the site limit across tabs", async () => {
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Sites" }));
+    const field = await screen.findByLabelText("Hostnames");
+    fireEvent.change(field, {target: {value: "docs.example, DOCS.example\nexample.org"}});
+    expect(screen.getByText("2 / 128")).toBeTruthy();
+    const save = screen.getByRole("button", {name: "Save changes"}) as HTMLButtonElement;
+    expect(save.disabled).toBe(false);
+    fireEvent.change(field, {target: {value: Array.from({length: 129}, (_, i) => i + ".example").join("\n")}});
+    expect(field.getAttribute("aria-invalid")).toBe("true");
+    fireEvent.click(screen.getByRole("tab", { name: "Link usage" }));
+    expect(save.disabled).toBe(true);
+    expect(screen.getByText(/128 hostnames/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", {name: "Discard edits"}));
+    expect(screen.queryByText(/128 hostnames/)).toBeNull();
+  });
+
+  it("caps the meter but shows actual usage for a link over its daily quota", async () => {
+    const settings = await appServices.settings.get();
+    vi.mocked(appServices.settings.get).mockResolvedValueOnce({...settings, local_policy: {
+      links: [{id: "cell", role: "always", daily_mib: 10}],
+    }});
+    vi.mocked(appServices.transfers.usage).mockResolvedValueOnce({
+      cell: {day_bytes: 12 * 1048576, month_bytes: 24 * 1048576},
+    });
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const meter = await screen.findByRole("meter", {name: "Today"});
+    expect(meter.getAttribute("aria-valuenow")).toBe("10");
+    expect(screen.getByText("12.0")).toBeTruthy();
+    expect(screen.getByText("Limit reached")).toBeTruthy();
+    expect(screen.queryByRole("meter", {name: "This month"})).toBeNull();
+  });
+
+  it("keeps the probe notice in place and shows extra guidance separately from the switch", async () => {
+    const settings = await appServices.settings.get();
+    vi.mocked(appServices.settings.get).mockResolvedValueOnce({...settings, local_policy: {only_apps: true}});
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const toggle = await screen.findByRole("switch", {name: "Game mode"});
+    const row = screen.getByRole("group", {name: "Game mode"});
+    const copy = row.textContent;
+    expect(copy).toContain("ICMP probes");
+    fireEvent.click(toggle);
+    expect(row.textContent).toBe(copy);
+    fireEvent.click(toggle);
+    expect(row.textContent).toBe(copy);
+    fireEvent.click(screen.getByRole("button", {name: "About game mode"}));
+    const help = await screen.findByRole("dialog");
+    expect(help.textContent).toContain("53 and 443");
+    expect(help.textContent).toContain("app list");
+    expect(row.contains(help)).toBe(false);
+  });
+
   it("keeps game mode opt-in and saves it alongside app rules", async () => {
     const { rerender } = render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
     const toggle = await screen.findByRole("switch", {name: "Game mode"}) as HTMLInputElement;
@@ -42,6 +94,21 @@ describe("local application policies", () => {
     rerender(<LocalPolicyEditor adapters={[]} live liveTun preview={false} />);
     expect(toggle.checked).toBe(true);
     expect(toggle.disabled).toBe(true);
+  });
+
+  it("focuses a newly added executable after a removal, but does not refocus it on tab changes", async () => {
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const tab = await screen.findByRole("tab", {name: "App limits"});
+    fireEvent.click(tab);
+    await screen.findByDisplayValue("launcher.exe");
+    fireEvent.click(screen.getAllByRole("button", {name: "Remove application"})[1]);
+    fireEvent.click(screen.getByRole("button", {name: "Add application"}));
+    expect(document.activeElement).toBe(screen.getAllByPlaceholderText("steam.exe")[1]);
+    fireEvent.click(screen.getByRole("button", {name: "Add application"}));
+    expect(document.activeElement).toBe(screen.getAllByPlaceholderText("steam.exe")[2]);
+    fireEvent.click(screen.getByRole("tab", {name: "Sites"}));
+    fireEvent.click(tab);
+    expect(document.activeElement).not.toBe(screen.getAllByPlaceholderText("steam.exe")[2]);
   });
 
   async function openApps(liveTun: boolean) {

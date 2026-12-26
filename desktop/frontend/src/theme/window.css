@@ -150,7 +150,8 @@
   width: 20px;
   height: 20px;
   stroke-width: 1.85;
-  transition: stroke-width var(--hm-transition-fast), filter var(--hm-transition-fast);
+  transition: stroke-width var(--hm-transition-fast), filter var(--hm-transition-fast),
+    scale var(--hm-transition-release), translate var(--hm-transition-normal);
 }
 .nav-lens {
   position: absolute;
@@ -168,6 +169,17 @@
 .nav-destination:not([aria-current]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
 .nav-destination:hover .lucide { stroke-width: 2.15; filter: saturate(1.22); }
 .nav-destination:active .lucide { stroke-width: 2.35; }
+@media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .nav-destination:is([data-hovered], [data-focus-visible]):not([aria-current], [data-pressed]) .lucide {
+    translate: 0 -1px;
+    scale: 1.055;
+  }
+  [data-motion="standard"] .nav-destination[data-pressed="true"] .lucide {
+    translate: 0;
+    scale: .91;
+    transition-duration: var(--hm-motion-instant);
+  }
+}
 .nav-name, .nav-caption {
   flex: none;
   transition: opacity var(--hm-motion-fast) ease-out 45ms, transform var(--hm-transition-rail);

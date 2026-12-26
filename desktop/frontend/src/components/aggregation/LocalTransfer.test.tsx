@@ -58,6 +58,25 @@ it("never adds the extra probe to a link comparison", async () => {
   await waitFor(() => expect(appServices.transfers.start).toHaveBeenCalledWith(url, ["LAN", "Wi-Fi"], true, false));
 });
 
+it("uses a shared speed scale and withholds the gain when the comparison is unstable", async () => {
+  const result = {
+    state: "done", compare: true, single: false, total: 48, downloaded: 48,
+    results: [
+      {name: "LAN", bps: 1048576, aggregate: false},
+      {name: "", bps: 2097152, aggregate: true},
+    ],
+  };
+  await openTransfer();
+  expect(screen.getByText(/48 MiB plus overhead/)).toBeTruthy();
+  vi.mocked(appServices.transfers.start).mockResolvedValueOnce(result);
+  vi.mocked(appServices.transfers.status).mockResolvedValue(result);
+  fireEvent.click(screen.getByRole("button", {name: "Compare links"}));
+  expect(await screen.findByText("Too much variance to compare")).toBeTruthy();
+  const meters = screen.getAllByRole("meter");
+  expect(meters.map(m => m.getAttribute("aria-valuemax"))).toEqual(["2097152", "2097152"]);
+  expect(screen.getByText("2.00 MiB/s")).toBeTruthy();
+});
+
 async function compareWithHint() {
   const {input, probe} = await openTransfer();
   fireEvent.click(probe);

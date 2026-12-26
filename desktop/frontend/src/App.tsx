@@ -172,6 +172,7 @@ function HypoMuxWindow() {
           onPageChange={navigate}
           pageDirection={pageDirection}
           animatePage={navigationRevision > 0 || launchEntered}
+          loading={loading}
           persistentPage="home"
           persistentChildren={
             <HomePage
@@ -182,13 +183,9 @@ function HypoMuxWindow() {
               onPolicySession={runtime.publishPolicySession}
             />
           }
-          renderPage={target => (
-            <Suspense fallback={loading}>
-              {target === "settings" || target === "health"
-                ? <WithAdapters runtime={runtime}>{links => renderPage(target, links)}</WithAdapters>
-                : renderPage(target)}
-            </Suspense>
-          )}
+          renderPage={target => target === "settings" || target === "health"
+            ? <WithAdapters runtime={runtime}>{links => renderPage(target, links)}</WithAdapters>
+            : renderPage(target)}
         />
       </AppNotificationProvider>
     </div>

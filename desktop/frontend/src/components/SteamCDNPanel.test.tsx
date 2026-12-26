@@ -31,6 +31,8 @@ describe("Steam diagnostics", () => {
     mocks.status.mockResolvedValue({ available: true, enabled: false, probing: 0, replacements: 0, fallbacks: 0, entries: [] });
     render(<SteamCDNPanel enabled={false} saving={false} />);
     expect(await screen.findByText(/Optimization is off/)).toBeTruthy();
+    expect(screen.queryByLabelText("Download activity")).toBeNull();
+    expect(screen.getByText("Download in Steam")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Re-evaluate nodes" }).hasAttribute("disabled")).toBe(true);
   });
   it("distinguishes original observation from a verified candidate and shows totals", async () => {
@@ -40,6 +42,8 @@ describe("Steam diagnostics", () => {
     ] });
     render(<SteamCDNPanel enabled saving={false} />);
     expect(await screen.findByText("Original node · observation only")).toBeTruthy();
+    expect(screen.getByLabelText("Download activity")).toBeTruthy();
+    expect(screen.queryByText("Download in Steam")).toBeNull();
     expect(screen.getByText("Verified candidate")).toBeTruthy();
     expect(screen.getByText("Waiting for a fresh original-node baseline")).toBeTruthy();
     expect(screen.getByText("20.00 MiB/s")).toBeTruthy();

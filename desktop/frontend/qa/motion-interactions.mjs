@@ -1,0 +1,118 @@
+import assert from "node:assert/strict";
+
+// Sample painted frames in the isolated desktop fixture. Avoid assumptions
+// about the monitor's refresh rate or the speed of a particular CI runner.
+export async function checkMotion(browser, preview) {
+  const ready = Promise.withResolvers();
+  const { page, visit, first, errors } = await preview(browser, {
+    width: 1120, height: 800, en: false, engine: "stopped", density: "standard",
+    beforeAsset: path => /\/PolicyPage-[\w-]+\.js$/.test(path) ? ready.promise : undefined,
+  });
+  try {
+    await visit("home", ".traffic-card");
+    // Hold a real lazy chunk until the user has changed their mind.
+    try {
+      await page.keyboard.press("Control+7");
+      await first("#page-content[inert]").waitFor();
+      assert.equal(await first(".traffic-card").isVisible(), true);
+      assert.equal(await page.locator("#page-content > .page-loading").count(), 0);
+      await page.keyboard.press("Control+1");
+      await first("#page-content:not([inert])").waitFor();
+    } finally {
+      ready.resolve();
+    }
+    await page.keyboard.press("Control+7");
+    await first(".policy-link").waitFor();
+    await page.waitForFunction(() => !document.querySelector("#page-content > :not([hidden])").getAnimations().length);
+    const toggle = first(".policy-preferences .switch");
+    await toggle.scrollIntoViewIfNeeded();
+    const switchFrames = await toggle.evaluate(async node => {
+      const track = node.querySelector(".switch__control");
+      const thumb = node.querySelector(".switch__thumb");
+      const input = node.querySelector("input");
+      const box = () => track.getBoundingClientRect();
+      const base = box();
+      const offset = () => thumb.getBoundingClientRect().left - box().left;
+      const start = offset();
+      const samples = [];
+      const pressed = input.checked;
+      let moved = false;
+      let reversed = false;
+      input.focus({ preventScroll: true });
+      input.click();
+      const begin = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const delta = offset() - start;
+        samples.push(Math.round(delta * 100) / 100);
+        moved ||= box().width !== base.width || box().x !== base.x || box().y !== base.y;
+        if (!reversed && Math.abs(delta) > 3) {
+          reversed = true;
+          input.click();
+        }
+      } while (performance.now() - begin < 600);
+      return { samples, moved, reversed, restored: pressed === input.checked, focus: document.activeElement === input };
+    });
+    assert.ok(switchFrames.reversed && switchFrames.restored && switchFrames.focus, JSON.stringify(switchFrames));
+    assert.equal(switchFrames.moved, false, "switch shifted its hit area");
+    assert.ok(new Set(switchFrames.samples).size >= 3, "no intermediate thumb positions");
+    assert.ok(Math.abs(switchFrames.samples.at(-1)) < .1, "interrupted switch did not return to its starting edge");
+
+    const sampleTab = async (root, target) => first(root).evaluate(async (tabs, target) => {
+      const tab = tabs.querySelectorAll('[role="tab"]')[target];
+      tab.focus({ preventScroll: true });
+      tab.click();
+      const frames = [];
+      let overflow = false;
+      const begin = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const content = tabs.querySelector(".policy-content, .preference-content");
+        if (!content) continue;
+        const parent = content.parentElement;
+        overflow ||= parent.scrollWidth > parent.clientWidth + 1;
+        const style = getComputedStyle(content);
+        frames.push([Number(new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41.toFixed(2)),
+          Number(style.opacity)]);
+      } while (performance.now() - begin < 440);
+      return { frames, overflow, selected: tab.ariaSelected, focus: document.activeElement === tab };
+    }, target);
+    const check = async (root, target, direction) => {
+      const { frames, overflow, selected, focus } = await sampleTab(root, target);
+      assert.equal(selected, "true");
+      assert.ok(focus, "tab lost focus");
+      assert.equal(overflow, false, "tab transition added a horizontal scrollbar");
+      assert.deepEqual(frames.at(-1), [0, 1]);
+      if (direction) {
+        assert.ok(frames.some(([x]) => x * direction > .1), JSON.stringify(frames));
+        assert.ok(frames.every(([x]) => x * direction >= -.1), "tab content overshot its resting position");
+      } else {
+        assert.ok(frames.every(([x]) => x === 0), "spatial movement with reduced motion");
+      }
+    };
+    await check(".policy-tabs", 1, 1);
+    await check(".policy-tabs", 0, -1);
+    await visit("settings&settingsCategory=general", ".preference-content");
+    await check(".settings-tabs", 2, 1);
+    await check(".settings-tabs", 0, -1);
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".switch__thumb")).transitionDuration === "0s");
+    await check(".settings-tabs", 3, 0);
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+    await page.waitForFunction(() => getComputedStyle(document.querySelector(".sidebar")).transitionDuration !== "0s");
+
+    for (const key of ["7", "1", "4", "7"]) await page.keyboard.press("Control+" + key);
+    await first('.app-shell[data-page="policy"] .policy-link').waitFor();
+    await page.waitForFunction(() => {
+      const destination = document.querySelector(".nav-destination[aria-current]");
+      const marker = destination?.querySelector(".nav-lens");
+      return !!marker && Math.abs(marker.getBoundingClientRect().y - destination.getBoundingClientRect().y) < .5;
+    });
+    assert.equal(await page.locator(".nav-lens").count(), 1);
+    assert.equal(await page.locator("#page-content > :not([hidden])").count(), 1);
+    assert.deepEqual(errors, []);
+    console.log("Reversed switch, bidirectional policy/settings tabs, keyboard focus, reduced motion and rapid navigation OK");
+  } finally {
+    await page.close();
+  }
+}

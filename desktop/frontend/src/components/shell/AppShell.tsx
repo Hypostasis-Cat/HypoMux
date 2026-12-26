@@ -1,5 +1,5 @@
 import { Link, Surface } from "@heroui/react";
-import { useCallback, useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
+import { Suspense, useCallback, useDeferredValue, useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import { PageActivity } from "./PageActivity";
 import { useCardGlowField } from "../material/useCardGlowField";
 import { CompactNavigation, type AppPage } from "./CompactNavigation";
@@ -121,6 +121,7 @@ export function AppShell({
   onPageChange,
   pageDirection,
   animatePage,
+  loading,
   wallpaper,
   persistentPage,
   persistentChildren,
@@ -131,12 +132,22 @@ export function AppShell({
   onPageChange: (page: AppPage) => void;
   pageDirection: "forward" | "backward";
   animatePage: boolean;
+  loading?: ReactNode;
   wallpaper?: ReactNode;
   persistentPage?: AppPage;
   persistentChildren?: ReactNode;
   renderPage?: (page: AppPage) => ReactNode;
 }>) {
-  useCardGlowField(page);
+  const [visited, setVisited] = useState<AppPage[]>([page]);
+  // Keep one Suspense boundary mounted across destinations. While a new
+  // module loads, the rail follows the latest intent and the last frame
+  // stays visible but can't be clicked. Cached screens can switch directly.
+  const deferred = useDeferredValue(page);
+  const visible = !renderPage || page === persistentPage || visited.includes(page) ? page : deferred;
+  const pending = visible !== page;
+  const pages = visited.includes(visible) ? visited : [...visited, visible];
+  useEffect(() => { setVisited(current => current.includes(visible) ? current : [...current, visible]); }, [visible]);
+  useCardGlowField(visible);
   useEffect(() => {
     window.addEventListener("keydown", selectCurrentText);
     window.addEventListener("pointerdown", clearStaleSelection, true);
@@ -146,33 +157,35 @@ export function AppShell({
     };
   }, []);
   const { locale } = useI18n();
-  const [visited, setVisited] = useState<AppPage[]>([page]);
-  const pages = visited.includes(page) ? visited : [...visited, page];
-  useEffect(() => { setVisited(current => current.includes(page) ? current : [...current, page]); }, [page]);
 
   return (
-    <Surface className="app-shell" data-page={page}>
+    <Surface className="app-shell" data-page={visible}>
       {wallpaper}
       <Link className="skip-to-content" href="#page-content" onClick={(event) => {
         event.preventDefault();
         document.getElementById("page-content")?.focus();
       }}>{locale === "en" ? "Skip to content" : "跳转到页面内容"}</Link>
       <WindowChrome page={page} onPageChange={onPageChange} />
-      <div id="page-content" className="page-viewport" tabIndex={-1}>
+      <div id="page-content" className="page-viewport" tabIndex={-1} inert={pending} aria-busy={pending}>
         {persistentPage && persistentChildren ? (
           <div
-            className={`page-transition-layer${page === persistentPage && animatePage ? " is-entering" : ""}`}
+            className={`page-transition-layer${visible === persistentPage && animatePage ? " is-entering" : ""}`}
             data-direction={pageDirection}
-            hidden={page !== persistentPage}
+            hidden={visible !== persistentPage}
           >
             <PageActivity.Provider value={page === persistentPage}>{persistentChildren}</PageActivity.Provider>
           </div>
         ) : null}
-        {renderPage ? pages.filter(item => item !== persistentPage).map(item => (
-          <div key={item} className={`page-transition-layer${page === item && animatePage ? " is-entering" : ""}`} data-direction={pageDirection} hidden={page !== item}>
-            <PageActivity.Provider value={page === item}>{renderPage(item)}</PageActivity.Provider>
-          </div>
-        )) : page !== persistentPage ? (
+        {renderPage ? (
+          <Suspense fallback={loading}>
+            {pages.filter(item => item !== persistentPage).map(item => (
+              <div key={item} className={`page-transition-layer${visible === item && animatePage ? " is-entering" : ""}`}
+                data-direction={pageDirection} hidden={visible !== item}>
+                <PageActivity.Provider value={page === item}>{renderPage(item)}</PageActivity.Provider>
+              </div>
+            ))}
+          </Suspense>
+        ) : page !== persistentPage ? (
           <div
             key={page}
             className={`page-transition-layer${animatePage ? " is-entering" : ""}`}
