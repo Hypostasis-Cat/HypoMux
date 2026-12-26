@@ -25,12 +25,13 @@ func hideCommand(c *exec.Cmd) {
 // Run is called before desktop/WebView initialization. No public API exposes
 // arbitrary transaction roots: machine journals always use protected ProgramData.
 func Run(args []string, out io.Writer) int {
-	if len(args) == 0 {
-		fmt.Fprintln(out, "missing setup operation")
-		return 2
-	}
 	fs := flag.NewFlagSet("setup", flag.ContinueOnError)
 	fs.SetOutput(out)
+	fs.Usage = func() {
+		fmt.Fprintln(out, "usage: hypomux.exe --setup-transaction OPERATION [OPTIONS]")
+		fmt.Fprintln(out, "operations: recover, check-space, begin, network-recovery, apply, commit, cancel-prepared, rollback, close, cleanup-previous")
+		fs.PrintDefaults()
+	}
 	scope := fs.String("scope", "machine", "machine or user")
 	install := fs.String("install-dir", "", "desktop destination")
 	payload := fs.String("payload", "", "staged installer payload")
@@ -38,7 +39,39 @@ func Run(args []string, out io.Writer) int {
 	sizes := fs.String("payload-sizes", "", "uncompressed sizes before extraction")
 	uninstaller := fs.Uint64("uninstaller-bytes", 0, "size of the signed uninstaller")
 	previous := fs.String("previous-dir", "", "previous desktop directory")
+	if len(args) == 0 {
+		fs.Usage()
+		return 2
+	}
+	switch args[0] {
+	case "--help", "-h":
+		fs.Usage()
+		if len(args) == 1 {
+			return 0
+		}
+		return 2
+	case "recover", "check-space", "begin", "network-recovery", "apply", "commit", "cancel-prepared", "rollback", "close", "cleanup-previous":
+	default:
+		fmt.Fprintln(out, "unknown setup operation")
+		return 2
+	}
+	for _, arg := range args[1:] {
+		if arg == "--" {
+			break
+		}
+		if arg == "--help" || arg == "-h" || arg == "-help" {
+			fs.Usage()
+			return 0
+		}
+	}
 	if e := fs.Parse(args[1:]); e != nil {
+		if errors.Is(e, flag.ErrHelp) {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() != 0 {
+		fmt.Fprintln(out, "unexpected positional setup arguments")
 		return 2
 	}
 	if *scope != "machine" && *scope != "user" {
@@ -145,8 +178,6 @@ func Run(args []string, out io.Writer) int {
 		if e == nil {
 			e = cleanupPrevious(*previous, *install, platform)
 		}
-	default:
-		e = errors.New("unknown setup operation")
 	}
 	if e != nil {
 		t.log(args[0] + " FAILED: " + e.Error())

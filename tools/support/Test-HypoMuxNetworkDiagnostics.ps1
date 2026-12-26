@@ -28,6 +28,10 @@ try {
 }
 $redacted = Protect-Text '{"secret":"hidden1","password":"hidden2","url":"https://user:pass@example.com/dns?key=hidden3"}'
 Assert ($redacted -notmatch 'hidden[123]|user:pass') 'Secret redaction failed'
+$escaped = @{ password = 'synthetic"suffix\value'; mode = 'tun' } | ConvertTo-Json -Compress
+$redacted = Protect-Text $escaped
+$parsed = $redacted | ConvertFrom-Json
+Assert ($parsed.password -ceq '<REDACTED>' -and $parsed.mode -ceq 'tun' -and $redacted -notmatch 'synthetic|suffix') 'Escaped credential was not fully redacted'
 if ($env:USERPROFILE) {
     $redactedPath = Protect-Text ($env:USERPROFILE | ConvertTo-Json)
     Assert ($redactedPath -match '<USERPROFILE>') 'JSON-escaped profile path was not redacted'

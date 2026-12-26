@@ -79,4 +79,6 @@ TUN 确认与当前后台、配置版本、出口绑定和风险提示关联。�
 
 操作获接纳后由 Agent 继续执行，状态为 `running`、`succeeded`、`canceled` 或 `failed`。停止会先取消未完成的启动并等待回滚。Agent 在内存中保留最近 128 个已结束操作。[客户端](../../desktop/internal/agentclient/application.go)核对实例、操作 ID、方法、起止时间、结果与错误的对应关系。若提交回执中断或无效，使用 `operation.get` 传入原请求 ID 和是否等待完成，查询原实例。遇到 `stale` 或 `unknown` 先读取状态，不自动重发变更。
 
+调度策略写入丢失提交回执时，查询结果须包含与本次请求一致的 `strategy` 才能确认成功。策略冲突返回 `conflict`。如果结果缺少策略，CLI 保留待确认状态。
+
 [角色契约测试](../../desktop/internal/agent/agent_test.go)将四种角色实际返回的能力逐一与清单对照。[依赖测试](../../desktop/architecture_test.go)检查各程序编译依赖。长期目标与实机验收范围分别见[架构设计](../../docs/architecture/backend-control.md)和[本轮验收](../../docs/validation/backend-completion-2026-12-21.md)。

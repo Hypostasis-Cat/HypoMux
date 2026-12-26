@@ -16,6 +16,8 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
 
+var version = "dev"
+
 type backend struct {
 	connect func(context.Context) (agentclient.Application, control.Hello, error)
 	start   func(context.Context) (<-chan error, error)
@@ -31,7 +33,7 @@ func (b backend) connectCLI(ctx context.Context) (agentclient.Application, contr
 
 // awaitAgent waits within the caller's budget after a launch or a watch
 // disconnect. A clean child exit can mean a concurrent launch won the pipe.
-func (b backend) awaitAgent(ctx context.Context, exited <-chan error) (agentclient.Application, control.Hello, error) {
+func (b backend) awaitAgent(ctx context.Context, exited <-chan error, stopOnAbsent bool) (agentclient.Application, control.Hello, error) {
 	var lastErr error
 	for {
 		if err := ctx.Err(); err != nil {
@@ -49,7 +51,7 @@ func (b backend) awaitAgent(ctx context.Context, exited <-chan error) (agentclie
 		default:
 		}
 		app, hello, err := b.connectCLI(ctx)
-		if err == nil || !reconnectable(err) {
+		if err == nil || (stopOnAbsent && errors.Is(err, agentclient.ErrAgentAbsent)) || !reconnectable(err) {
 			return app, hello, err
 		}
 		lastErr = err
@@ -82,7 +84,7 @@ func command(ctx context.Context, b backend, o options) output {
 	app, hello, err := b.connectCLI(ctx)
 	var detail *control.Error
 	if o.command.mode == launch && errors.As(err, &detail) && detail.Code == "busy" {
-		app, hello, err = b.awaitAgent(ctx, nil)
+		app, hello, err = b.awaitAgent(ctx, nil, true)
 	}
 	if o.command.mode == launch && errors.Is(err, agentclient.ErrAgentAbsent) {
 		if ctx.Err() != nil {
@@ -92,33 +94,43 @@ func command(ctx context.Context, b backend, o options) output {
 		if startErr != nil {
 			return failed(startErr, "execution")
 		}
-		app, hello, err = b.awaitAgent(ctx, exited)
+		app, hello, err = b.awaitAgent(ctx, exited, false)
 		if err != nil && ctx.Err() != nil {
 			return failed(errors.New("等待 HypoMux 后台就绪超时或已取消"), "offline")
 		}
 	}
 	if err != nil {
-		return connectionFailure(err)
+		res := connectionFailure(err)
+		if o.command.mode == query {
+			res.AgentID, res.OperationID = o.agentID, o.operationID
+		}
+		return res
 	}
 	if o.command.mode == launch || o.command.mode == discover {
-		return output{Status: "ok", Data: capabilitiesFor(hello)}
+		return output{Status: "ok", AgentID: app.AgentID, Data: capabilitiesFor(hello)}
+	}
+	if o.agentID != "" && o.agentID != app.AgentID {
+		res := failed(errors.New("原后台已更换，请核对当前网络状态"), "stale")
+		res.AgentID, res.OperationID = o.agentID, o.operationID
+		return res
 	}
 	method := o.command.method
 	if !slices.Contains(hello.Methods, method) {
-		return failed(errors.New("该后台未提供所需能力"), "forbidden")
+		res := failed(errors.New("该后台未提供所需能力"), "forbidden")
+		res.AgentID = app.AgentID
+		if o.command.mode == query {
+			res.OperationID = o.operationID
+		}
+		return res
 	}
 	if o.command.mode == query {
-		if o.agentID != "" && o.agentID != app.AgentID {
-			res := failed(errors.New("原后台已更换，请核对当前网络状态"), "stale")
-			res.AgentID, res.OperationID = o.agentID, o.operationID
-			return res
-		}
 		op, err := app.Get(ctx, o.operationID, o.wait)
 		if err != nil {
 			res := connectionFailure(err)
 			res.AgentID, res.OperationID = app.AgentID, o.operationID
 			if o.wait && (timedOut(err) || errors.Is(err, context.Canceled)) {
-				res = pending(op, app.AgentID, o.operationID, err)
+				res.Status = "unknown"
+				res.Error = control.Failure("pending", "尚未取得原操作的最终结果，请用同一操作 ID 再次查询")
 			}
 			return res
 		}
@@ -134,6 +146,9 @@ func command(ctx context.Context, b backend, o options) output {
 		return failed(err, "invalid")
 	}
 	if o.mutation() {
+		if o.operationID != "" {
+			req.ID = o.operationID
+		}
 		op, err := app.Run(ctx, req, o.wait)
 		var detail *control.Error
 		if errors.As(err, &detail) && detail.Code == "pending" && detail.OperationID == req.ID {
@@ -145,11 +160,15 @@ func command(ctx context.Context, b backend, o options) output {
 		if op.ID != "" {
 			return operationOutput(op, app.AgentID)
 		}
-		return connectionFailure(err)
+		res := connectionFailure(err)
+		res.AgentID = app.AgentID
+		return res
 	}
 	raw, err := app.Invoke(ctx, req)
 	if err != nil {
-		return connectionFailure(err)
+		res := connectionFailure(err)
+		res.AgentID = app.AgentID
+		return res
 	}
 	var data any
 	switch o.command.mode {
@@ -163,14 +182,15 @@ func command(ctx context.Context, b backend, o options) output {
 	if err != nil {
 		return failed(err, "protocol")
 	}
-	return output{Status: "ok", Data: data}
+	return output{Status: "ok", AgentID: app.AgentID, Data: data}
 }
 
 func capabilitiesFor(hello control.Hello) capabilities {
-	data := capabilities{Hello: hello, Commands: []string{}}
+	data := capabilities{Hello: hello, Commands: []string{}, AvailableCommands: []string{}}
 	for _, spec := range commands {
 		if spec.mode == launch || slices.Contains(hello.Methods, spec.method) {
 			data.Commands = append(data.Commands, spec.syntax())
+			data.AvailableCommands = append(data.AvailableCommands, spec.path)
 		}
 	}
 	return data
@@ -191,10 +211,22 @@ func runWithBackend(ctx context.Context, args []string, w, errOut io.Writer, b b
 		}
 		return 0
 	}
-	if o.command.mode == watch {
+	switch o.command.mode {
+	case showVersion:
+		if o.json {
+			return report(w, errOut, o, output{Status: "ok", Data: versionData{Version: version}})
+		}
+		if _, err := fmt.Fprintln(w, "hypomux-cli", version); err != nil {
+			return 7
+		}
+		return 0
+	case listCommands:
+		return report(w, errOut, o, output{Status: "ok", Data: commandCatalog()})
+	case watch:
 		return watchTraffic(ctx, b, o, w, errOut)
+	default:
+		return report(w, errOut, o, command(ctx, b, o))
 	}
-	return report(w, errOut, o, command(ctx, b, o))
 }
 
 func run(ctx context.Context, args []string, w, errOut io.Writer) int {

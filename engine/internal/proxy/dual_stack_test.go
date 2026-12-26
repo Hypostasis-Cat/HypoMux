@@ -190,8 +190,6 @@ func TestIPv6OnlyProxyRealSOCKSTCPAndUDP(t *testing.T) {
 	requireIPv6Loopback(t, "tcp6")
 	tcp, stopTCP := startEchoServerIPv6(t)
 	defer stopTCP()
-	udp, packets, stopUDP := startUDPEchoServerIPv6(t)
-	defer stopUDP()
 	server, err := New(Config{Adapters: []Adapter{{Name: "v6-only", SourceIPv6: "::1"}}, Channels: []Channel{
 		{Name: ChannelEthernet, AdapterNames: []string{"v6-only"}},
 		{Name: ChannelWiFi, AdapterNames: []string{"v6-only"}},
@@ -210,19 +208,24 @@ func TestIPv6OnlyProxyRealSOCKSTCPAndUDP(t *testing.T) {
 	assertEcho(t, connection, []byte("ipv6-only-tcp"))
 	assertEcho(t, connection, bytes.Repeat([]byte{0xa5}, 256*1024))
 	connection.Close()
-	control, relay := startUDPAssociation(t, endpoint, 0)
-	defer control.Close()
-	client := listenUDPClient(t)
-	defer client.Close()
-	for _, payload := range [][]byte{[]byte("ipv6-only-udp"), bytes.Repeat([]byte{0xa5}, 1200), bytes.Repeat([]byte{0x3c}, 8192)} {
-		sendSOCKSUDP(t, client, relay, udp, payload)
-		if !bytes.Equal(readSOCKSUDP(t, client), payload) {
-			t.Fatal("IPv6-only UDP payload changed")
+	t.Run("UDP", func(t *testing.T) {
+		requireIPv6Loopback(t, "udp6")
+		udp, packets, stopUDP := startUDPEchoServerIPv6(t)
+		defer stopUDP()
+		control, relay := startUDPAssociation(t, endpoint, 0)
+		defer control.Close()
+		client := listenUDPClient(t)
+		defer client.Close()
+		for _, payload := range [][]byte{[]byte("ipv6-only-udp"), bytes.Repeat([]byte{0xa5}, 1200), bytes.Repeat([]byte{0x3c}, 8192)} {
+			sendSOCKSUDP(t, client, relay, udp, payload)
+			if !bytes.Equal(readSOCKSUDP(t, client), payload) {
+				t.Fatal("IPv6-only UDP payload changed")
+			}
 		}
-	}
-	if packets.Load() != 3 {
-		t.Fatal("IPv6-only UDP flow did not relay all packets")
-	}
+		if packets.Load() != 3 {
+			t.Fatal("IPv6-only UDP flow did not relay all packets")
+		}
+	})
 }
 
 func TestDualStackConnectionFailureFallsBackAndRetriesAddresses(t *testing.T) {

@@ -26,8 +26,10 @@ func run() error {
 	check := flag.Bool("check", false, "verify version metadata without changing files")
 	notes := flag.Bool("notes", false, "require nonempty versioned release notes")
 	output := flag.String("github-output", "", "append version/channel outputs to this file")
+	previous := flag.String("previous-manifest", "", "current update channel manifest")
+	candidate := flag.String("candidate-manifest", "", "new update channel manifest")
 	flag.Parse()
-	if flag.NArg() != 0 || (*write && *check) || (*tag != "" && *version != "") {
+	if flag.NArg() != 0 || (*write && *check) || (*tag != "" && *version != "") || (*previous == "") != (*candidate == "") {
 		return fmt.Errorf("invalid or conflicting arguments")
 	}
 	value := *version
@@ -47,6 +49,19 @@ func run() error {
 	v, err := releaseversion.Parse(value)
 	if err != nil {
 		return err
+	}
+	if *previous != "" {
+		oldData, err := os.ReadFile(*previous)
+		if err != nil {
+			return err
+		}
+		newData, err := os.ReadFile(*candidate)
+		if err != nil {
+			return err
+		}
+		if err := releaseversion.CheckChannelAdvance(v, oldData, newData); err != nil {
+			return err
+		}
 	}
 	if *notes {
 		path := filepath.Join(*root, "..", ".github", "release-notes", "v"+v.String()+".md")

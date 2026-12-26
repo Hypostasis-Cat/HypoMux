@@ -33,19 +33,76 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
+const usage = "usage: hypomux-engine [serve|serve-pipe|service|install-service|remove-service|version|recover|diagnose|signal-tun]"
+
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command := "serve"
 	if len(args) > 0 {
-		command = args[0]
+		command, args = args[0], args[1:]
+	}
+
+	flags := flag.NewFlagSet(command, flag.ContinueOnError)
+	flags.SetOutput(stderr)
+	flags.Usage = func() {}
+	commandUsage := "usage: hypomux-engine " + command
+	var desktopPath, pipeName string
+	var diagnosticConfig diagnostic.Config
+	var timeoutMS, positionalArgs int
+	switch command {
+	case "help", "--help", "-help", "-h":
+		if len(args) != 0 {
+			fmt.Fprintln(stderr, usage)
+			return 2
+		}
+		fmt.Fprintln(stdout, usage)
+		return 0
+	case "signal-tun":
+		commandUsage += " PID"
+		positionalArgs = 1
+	case "install-service":
+		commandUsage += " --desktop PATH"
+		flags.StringVar(&desktopPath, "desktop", "", "installed HypoMux desktop executable")
+	case "serve-pipe":
+		commandUsage += " --pipe NAME"
+		flags.StringVar(&pipeName, "pipe", "", "authenticated host pipe name")
+	case "diagnose", "diagnostic":
+		flags.StringVar(&diagnosticConfig.SourceIP, "src-ip", "", "source IPv4 or IPv6 address")
+		flags.StringVar(&diagnosticConfig.TargetIP, "target-ip", "", "target IP address (defaults to the source address family)")
+		flags.IntVar(&diagnosticConfig.Count, "count", diagnostic.DefaultCount, "number of probes")
+		flags.IntVar(&timeoutMS, "timeout-ms", int(diagnostic.DefaultTimeout/time.Millisecond), "timeout per probe")
+	case "serve", "service", "remove-service", "version", "--version", "-version", "recover":
+	default:
+		fmt.Fprintf(stderr, "unknown command %q\n", command)
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	// Recognize help before a string option can consume it as its value.
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		switch arg {
+		case "--help", "-help", "-h":
+			fmt.Fprintln(stdout, commandUsage)
+			flags.SetOutput(stdout)
+			flags.PrintDefaults()
+			return 0
+		}
+	}
+	if err := flags.Parse(args); err != nil {
+		fmt.Fprintln(stderr, commandUsage)
+		return 2
+	}
+	if flags.NArg() != positionalArgs {
+		fmt.Fprintln(stderr, commandUsage)
+		return 2
 	}
 
 	switch command {
 	case "signal-tun":
-		if len(args) != 2 {
-			return 2
-		}
-		pid, err := strconv.ParseUint(args[1], 10, 32)
+		pid, err := strconv.ParseUint(flags.Arg(0), 10, 32)
 		if err != nil || pid == 0 {
+			fmt.Fprintln(stderr, "signal-tun requires a valid process ID")
 			return 2
 		}
 		if err := tun.InterruptConsoleProcess(uint32(pid)); err != nil {
@@ -58,17 +115,11 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "service":
 		return runWindowsService(stderr, baseServerMetadata())
 	case "install-service":
-		flags := flag.NewFlagSet("install-service", flag.ContinueOnError)
-		flags.SetOutput(stderr)
-		desktopPath := flags.String("desktop", "", "installed HypoMux desktop executable")
-		if err := flags.Parse(args[1:]); err != nil {
-			return 2
-		}
-		if strings.TrimSpace(*desktopPath) == "" {
+		if strings.TrimSpace(desktopPath) == "" {
 			fmt.Fprintln(stderr, "install-service requires --desktop")
 			return 2
 		}
-		if err := installServiceCommand(*desktopPath); err != nil {
+		if err := installServiceCommand(desktopPath); err != nil {
 			fmt.Fprintf(stderr, "install HypoMux Core Service: %v\n", err)
 			return 1
 		}
@@ -82,18 +133,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "HypoMux Core Service removed")
 		return 0
 	case "serve-pipe":
-		flags := flag.NewFlagSet("serve-pipe", flag.ContinueOnError)
-		flags.SetOutput(stderr)
-		pipeName := flags.String("pipe", "", "authenticated host pipe name")
-		if err := flags.Parse(args[1:]); err != nil {
-			return 2
-		}
-		if *pipeName == "" {
+		if pipeName == "" {
 			fmt.Fprintln(stderr, "serve-pipe requires --pipe")
 			return 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		connection, err := connectAuthenticatedPipe(ctx, *pipeName, verifyDesktopHostProcess)
+		connection, err := openAuthenticatedHostPipe(ctx, pipeName)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "connect authenticated host pipe: %v\n", err)
@@ -114,31 +159,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "HypoMux network state recovered")
 		return 0
 	case "diagnose", "diagnostic":
-		flags := flag.NewFlagSet("diagnose", flag.ContinueOnError)
-		flags.SetOutput(stderr)
-		sourceIP := flags.String("src-ip", "", "source IPv4 address")
-		targetIP := flags.String("target-ip", diagnostic.DefaultTargetIP, "target IPv4 address")
-		count := flags.Int("count", diagnostic.DefaultCount, "number of probes")
-		timeoutMS := flags.Int("timeout-ms", int(diagnostic.DefaultTimeout/time.Millisecond), "timeout per probe")
-		if err := flags.Parse(args[1:]); err != nil {
-			return 2
+		if timeoutMS > 0 {
+			diagnosticConfig.Timeout = time.Duration(min(timeoutMS, 10_000)) * time.Millisecond
 		}
-		result := diagnostic.Run(context.Background(), diagnostic.Config{
-			SourceIP: *sourceIP,
-			TargetIP: *targetIP,
-			Count:    *count,
-			Timeout:  time.Duration(*timeoutMS) * time.Millisecond,
-		})
+		result := diagnostic.Run(context.Background(), diagnosticConfig)
 		if err := json.NewEncoder(stdout).Encode(result); err != nil {
 			fmt.Fprintf(stderr, "encode diagnostic result: %v\n", err)
 			return 1
 		}
 		return 0
-	default:
-		fmt.Fprintf(stderr, "unknown command %q\n", command)
-		fmt.Fprintln(stderr, "usage: hypomux-engine [serve|serve-pipe|service|install-service --desktop PATH|remove-service|version|recover|diagnose]")
-		return 2
 	}
+	return 2
 }
 
 func runServer(input io.Reader, output, stderr io.Writer) int {

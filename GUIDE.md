@@ -32,21 +32,25 @@ go install "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion"
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1
+pwsh -NoProfile -File ./Verify.ps1 -Scope CLI
 pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
 pwsh -NoProfile -File ./Verify.ps1 -Scope All
 ```
 
 | 范围 | 验证内容 |
 | --- | --- |
+| `CLI` | 命令行、MCP、发布工具、Agent 角色和协议契约测试。仅需要 Go |
 | `Frontend` | 冻结锁文件安装、CSS 检查、Vitest、TypeScript 和生产构建 |
 | `Core` | `engine` 的 Go 格式、依赖、测试、vet 和可执行文件构建 |
 | `Desktop` | 生成前端 `dist`，构建测试用 Core，再检查 `desktop` Go 模块。真实 Core 的握手、代理遥测及 TUN 池回环可随套件运行 |
 | `Browser` | 构建隔离的 Vite 夹具，通过 Edge 执行离线交互回归 |
-| `Installer` | Wails/NSIS 未签名打包、NSIS 夹具和原生安装更新助手入口检查 |
+| `Installer` | Wails/NSIS 未签名打包、NSIS 夹具、原生安装更新助手和打包后的 CLI 端到端检查 |
 | `Check` | `Frontend`、`Core` 和 `Desktop`。具备 NSIS 时也会运行桌面 Go 套件中的安装器夹具 |
-| `All` | `Check`、离线浏览器交互、未签名打包和原生助手检查 |
+| `All` | `Check`、`Browser` 与 `Installer` |
 
-Go 套件会输出通过、失败和跳过的用例数，包含子用例，并逐条列出跳过原因。桌面测试与 vet 共用项目的包清单，临时 `build/tray-review` 程序可以保留在原位。`Verify.ps1` 自行编译测试用 Core，并为本次桌面测试设置 `HYPOMUX_ENGINE_PATH` 与 `HYPOMUX_TEST_ENGINE_PATH`。`Installer` 和 `All` 在打包后必须收到 `TestInstallerNativeHelperEntrypoints` 的通过结果。构建产物写入 `desktop/frontend/dist`、`.cache/verify`、`.cache/desktop-fixture` 或 `desktop/bin`。
+Go 套件会输出通过、失败和跳过的用例数，包含子用例，并逐条列出跳过原因。桌面测试与 vet 共用项目的包清单，临时 `build/tray-review` 程序可以保留在原位。`Verify.ps1` 自行编译测试用 Core，并为本次桌面测试设置 `HYPOMUX_ENGINE_PATH` 与 `HYPOMUX_TEST_ENGINE_PATH`。`Installer` 和 `All` 在打包后必须通过原生助手和 CLI 端到端检查。CLI 夹具需要当前 Windows 用户的 Agent 管道空闲，请在隔离的测试会话运行。构建产物写入 `desktop/frontend/dist`、`.cache/verify`、`.cache/desktop-fixture` 或 `desktop/bin`。
+
+Core 会先探测主机的 IPv6 UDP 回环，再运行依赖它的集成用例。主机探测失败时会记录跳过原因。CI 设置 `HYPOMUX_REQUIRE_IPV6_UDP_LOOPBACK=1`，要求这些用例完成实际验证。
 
 可视调试时从根目录运行 `pnpm --dir desktop/frontend dev`，在本地地址附加 `/?fixture=design`。网卡数量、重连、TUN 和更新场景的参数见 [桌面预览说明](desktop/README.md#开发)。原生开发在 `desktop/` 中运行 `wails3 task dev`。
 
@@ -59,7 +63,7 @@ Go 套件会输出通过、失败和跳过的用例数，包含子用例，并�
 | 配置、会话、网络恢复和系统代理 | [config](desktop/internal/config/)、[session](desktop/internal/session/)、[services](desktop/internal/services/)、[systemproxy](desktop/internal/systemproxy/) |
 | DNS、代理、调度、TUN/WFP | [Core 入口](engine/cmd/hypomux-engine/main.go)、[控制器](engine/internal/control/)、[proxy](engine/internal/proxy/)、[DNS](engine/internal/dns/)、[TUN](engine/internal/tun/)、[WFP](engine/internal/wfp/)、[Core 协议](protocol/v1/README.md) |
 | 安装、升级、诊断及发布 | [安装事务](desktop/internal/setup/)、[更新器](desktop/internal/update/)、[NSIS](desktop/build/windows/nsis/)、[支持工具](tools/support/README.md)、[发布版本](docs/RELEASE_VERSIONING.md) |
-| 外部自动化 | [CLI](desktop/cmd/hypomux-cli/)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
+| 外部自动化 | [CLI 命令与 JSON 契约](desktop/cmd/hypomux-cli/README.md)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
 
 [文档索引](docs/README.md) 可按主题查阅。核对当前实现时优先读上述入口和协议清单。`docs/migration/`、`docs/validation/` 和 `docs/archive/` 提供迁移背景与历史证据。
 

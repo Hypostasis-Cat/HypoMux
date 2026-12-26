@@ -56,7 +56,7 @@ tasks:
       - '{{if eq .OBFUSCATED "true"}}garble {{.GARBLE_ARGS}} build{{else}}go build{{end}} {{.BUILD_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}.exe"'
       # Wails resolves the stable Bridge.Invoke name at runtime.
       - 'go build {{.UI_FLAGS}} -o "{{.BIN_DIR}}/{{.APP_NAME}}-ui.exe" ./cmd/hypomux-ui'
-      - 'go build -trimpath -buildvcs=false -ldflags="-w -s" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli.exe" ./cmd/hypomux-cli'
+      - 'go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.APP_VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli.exe" ./cmd/hypomux-cli'
       - cmd: powershell -NoProfile -Command "Remove-Item -LiteralPath 'wails_windows_{{.ARCH}}.syso','cmd/hypomux-ui/wails_windows_{{.ARCH}}.syso','cmd/hypomux-cli/wails_windows_{{.ARCH}}.syso' -ErrorAction Stop"
         platforms: [windows]
       - cmd: rm -f wails_windows_{{.ARCH}}.syso cmd/hypomux-ui/wails_windows_{{.ARCH}}.syso cmd/hypomux-cli/wails_windows_{{.ARCH}}.syso
@@ -129,7 +129,7 @@ tasks:
         platforms: [linux, darwin]
       # Wails resolves the stable Bridge.Invoke name at runtime.
       - 'GOOS=windows CGO_ENABLED=0 GOARCH={{.DOCKER_ARCH}} go build -tags production -trimpath -buildvcs=false -ldflags="-w -s -H windowsgui" -o "{{.BIN_DIR}}/{{.APP_NAME}}-ui.exe" ./cmd/hypomux-ui'
-      - 'GOOS=windows CGO_ENABLED=0 GOARCH={{.DOCKER_ARCH}} go build -trimpath -buildvcs=false -ldflags="-w -s" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli.exe" ./cmd/hypomux-cli'
+      - 'GOOS=windows CGO_ENABLED=0 GOARCH={{.DOCKER_ARCH}} go build -trimpath -buildvcs=false -ldflags="-w -s -X main.version={{.APP_VERSION}}" -o "{{.BIN_DIR}}/{{.APP_NAME}}-cli.exe" ./cmd/hypomux-cli'
       - rm -f wails_windows_{{.DOCKER_ARCH}}.syso cmd/hypomux-ui/wails_windows_{{.DOCKER_ARCH}}.syso cmd/hypomux-cli/wails_windows_{{.DOCKER_ARCH}}.syso
     vars:
       DOCKER_ARCH: '{{.ARCH | default "amd64"}}'

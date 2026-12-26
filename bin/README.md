@@ -9,6 +9,10 @@
 - `sing-box.exe` SHA-256: `60b7336156e510111d69ebe58a82d3cef4f96450ee1c4aa65927bd2c4bf4f663`
 - Upstream revision: `b6687472371b340a3eb800beeba34d899c5df659`
 
+The release workflow scans the shipped executable with `govulncheck -mode=binary`.
+The 1.14.10 and 1.14.11 upstream Windows builds both report affected symbols.
+The binary scan must pass before the workflow signs an installer for publication.
+
 The official binary includes gVisor support. HypoMux explicitly selects the
 1.14+ TUN DNS mode: `disabled` for the system DNS policy and `hijack` for the
 other policies. Stop and restart TUN after upgrading to load the new core and
