@@ -89,15 +89,15 @@ func TestLocalUsageClockAndSampleIsolation(t *testing.T) {
 func TestLocalUsageChargesRetriesAndPersists(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "usage.json")
 	meter := &meteredTransport{book: &usageBook{path: path}, link: config.LocalLink{ID: "a", Daily: 1}}
-	if err := meter.record(1<<20, false); err != nil {
+	if err := meter.record(1<<20, nil); err != nil {
 		t.Fatal(err)
 	}
 	meter.book = &usageBook{path: path}
-	if meter.record(0, true) == nil {
+	if meter.admit(0, false) == nil {
 		t.Fatal("forgot cap after restart")
 	}
 	meter.link.ID = "b"
-	if err := meter.record(0, true); err != nil {
+	if err := meter.admit(0, false); err != nil {
 		t.Fatal("charged another interface")
 	}
 }

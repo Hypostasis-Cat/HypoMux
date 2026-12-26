@@ -18,6 +18,10 @@ type transferMeta struct {
 	size      int64
 }
 
+// A different representation on a secondary path may be isolated.
+// The probing path remains authoritative for this one download.
+const errOtherCopy transferError = "这条线路返回了网页或其他文件版本"
+
 func requestTransfer(ctx context.Context, c *http.Client, m transferMeta, start, end int64) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, m.url, nil)
 	if err != nil {
@@ -35,9 +39,18 @@ func requestTransfer(ctx context.Context, c *http.Client, m transferMeta, start,
 	if err != nil {
 		return nil, err
 	}
-	if enc := resp.Header.Get("Content-Encoding"); (enc != "" && enc != "identity") || strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+	if enc := resp.Header.Get("Content-Encoding"); len(resp.Header.Values("Content-Encoding")) > 1 || enc != "" && !strings.EqualFold(enc, "identity") || len(resp.Header.Values("Content-Type")) > 1 {
 		resp.Body.Close()
-		return nil, transferError("链接返回网页或压缩内容，请使用文件直链")
+		return nil, transferError("链接返回压缩内容或重复的响应头，请使用文件直链")
+	}
+	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
+		resp.Body.Close()
+		tags := resp.Header.Values("ETag")
+		if end >= 0 && strongTransferTag(m.etag) && resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Range")) == 0 &&
+			(len(tags) == 0 || len(tags) == 1 && strongTransferTag(tags[0])) {
+			return nil, errOtherCopy
+		}
+		return nil, transferError("链接返回网页，请使用文件直链")
 	}
 	return resp, nil
 }
@@ -113,6 +126,11 @@ func strongTransferTag(tag string) bool {
 }
 
 func (t *localTransfers) single(ctx context.Context, c *http.Client, m transferMeta, file io.Writer) error {
+	if meter, ok := c.Transport.(*meteredTransport); ok {
+		if err := meter.admitFile(m.size, false); err != nil {
+			return err
+		}
+	}
 	resp, err := requestTransfer(ctx, c, m, 0, -1)
 	if err != nil {
 		return err
@@ -124,6 +142,12 @@ func (t *localTransfers) single(ctx context.Context, c *http.Client, m transferM
 func (t *localTransfers) writeSingle(resp *http.Response, m transferMeta, file io.Writer) error {
 	if resp.StatusCode != http.StatusOK || resp.ContentLength < 0 || (m.size >= 0 && resp.ContentLength != m.size) {
 		return transferError("文件长度不明或内容已变化")
+	}
+	if body, ok := resp.Body.(*meteredBody); ok && body.meter.limited() {
+		if err := body.meter.admitFile(resp.ContentLength, true); err != nil {
+			return err
+		}
+		body.left = resp.ContentLength
 	}
 	t.update(func(s *TransferStatus) { s.Total = resp.ContentLength })
 	buf := make([]byte, 128<<10)
@@ -160,10 +184,15 @@ func readBlock(ctx context.Context, c *http.Client, m transferMeta, start int64,
 		return 0, err
 	}
 	defer resp.Body.Close()
+	tag := resp.Header.Get("ETag")
+	sameRange := len(resp.Header.Values("Content-Range")) == 1 &&
+		resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", start, end, m.size) && resp.ContentLength == int64(len(buf))
+	if strongTransferTag(m.etag) && len(resp.Header.Values("ETag")) == 1 && strongTransferTag(tag) && tag != m.etag &&
+		(resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Range")) == 0 || resp.StatusCode == http.StatusPartialContent && sameRange) {
+		return 0, errOtherCopy
+	}
 	if resp.StatusCode != http.StatusPartialContent || !strongTransferTag(m.etag) ||
-		len(resp.Header.Values("ETag")) != 1 || resp.Header.Get("ETag") != m.etag ||
-		len(resp.Header.Values("Content-Range")) != 1 || resp.Header.Get("Content-Range") != fmt.Sprintf("bytes %d-%d/%d", start, end, m.size) ||
-		resp.ContentLength != int64(len(buf)) {
+		len(resp.Header.Values("ETag")) != 1 || tag != m.etag || !sameRange {
 		return 0, transferError("分段版本、长度或范围不一致，已停止拼接")
 	}
 	total := 0

@@ -87,7 +87,7 @@ func (p *rangePlan) chooseWorkerLink(worker int, pending int64, now time.Time) i
 		b.count, b.trial = 0, rangeTrial{}
 		return home
 	}
-	if home == fast || p.alternate(home, now) != fast {
+	if home == fast || p.alternate(home, now, downloadBlock) != fast {
 		return home
 	}
 	for _, id := range b.borrowers[:b.count] {

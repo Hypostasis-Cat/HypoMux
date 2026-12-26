@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -29,23 +30,24 @@ type rangePlan struct {
 }
 
 type rangeLink struct {
-	bps        float64
-	sampled    time.Time
-	avoidUntil time.Time
+	incompatible bool
+	bps          float64
+	sampled      time.Time
+	avoidUntil   time.Time
 }
 
 func (l rangeLink) rate(now time.Time) float64 {
-	if now.Sub(l.sampled) > 30*time.Second || now.Before(l.avoidUntil) {
+	if l.incompatible || now.Sub(l.sampled) > 30*time.Second || now.Before(l.avoidUntil) {
 		return 0
 	}
 	return l.bps
 }
 
 type rangeAttempt struct {
-	link, length, block   int
-	started               time.Time
-	cancel                context.CancelCauseFunc
-	received, first, last atomic.Int64
+	link, length, block, offset int
+	started                     time.Time
+	cancel                      context.CancelCauseFunc
+	received, first, last       atomic.Int64
 }
 
 func (a *rangeAttempt) advance(n int) {
@@ -64,13 +66,13 @@ func newRangePlan(t *localTransfers, clients []*http.Client, size int64, complet
 
 // Only consider the explicitly selected interfaces. The transport performs
 // the authoritative quota check again immediately before each request.
-func (p *rangePlan) alternate(link int, now time.Time) int {
+func (p *rangePlan) alternate(link int, now time.Time, need int64, skipped ...int) int {
 	best := -1
 	for i, l := range p.links {
-		if i == link || now.Before(l.avoidUntil) || (best >= 0 && l.rate(now) <= p.links[best].rate(now)) {
+		if i == link || l.incompatible || now.Before(l.avoidUntil) || slices.Contains(skipped, i) || (best >= 0 && l.rate(now) <= p.links[best].rate(now)) {
 			continue
 		}
-		if m, ok := p.clients[i].Transport.(*meteredTransport); ok && m.record(0, true) != nil {
+		if m, ok := p.clients[i].Transport.(*meteredTransport); ok && m.admit(need, false) != nil {
 			continue
 		}
 		best = i
@@ -146,7 +148,13 @@ func (p *rangePlan) review(ctx context.Context, now time.Time) {
 		if n >= int64(a.length) || (!stalled && !tail) {
 			continue
 		}
-		other := p.alternate(a.link, now)
+		// The next GET covers the rest of the checkpoint, even when the
+		// current slow-path request only covers a short prefix.
+		need := int64(a.block - a.offset)
+		if n >= minPrefix {
+			need -= n
+		}
+		other := p.alternate(a.link, now, need)
 		if other < 0 {
 			continue
 		}
@@ -185,9 +193,12 @@ func (p *rangePlan) fetch(ctx context.Context, worker int, m transferMeta, start
 	p.mu.Lock()
 	now := time.Now()
 	link := worker % len(p.clients)
-	if now.Before(p.links[link].avoidUntil) {
-		if alt := p.alternate(link, now); alt >= 0 {
+	if p.links[link].incompatible || now.Before(p.links[link].avoidUntil) {
+		if alt := p.alternate(link, now, int64(len(block))); alt >= 0 {
 			link = alt
+		} else if p.links[link].incompatible {
+			p.mu.Unlock()
+			return errOtherCopy
 		}
 	} else if len(p.clients) == 2 && start >= rangeWorkers*downloadBlock && int64(len(block)) == downloadBlock {
 		link = p.chooseWorkerLink(worker, (p.size-start-1)/downloadBlock+1, now)
@@ -201,8 +212,16 @@ func (p *rangePlan) fetch(ctx context.Context, worker int, m transferMeta, start
 		run, cancel := context.WithCancelCause(ctx)
 		p.mu.Lock()
 		begin := time.Now()
+		if p.links[link].incompatible {
+			link = p.alternate(link, begin, int64(len(block)-pos))
+			if link < 0 {
+				p.mu.Unlock()
+				cancel(nil)
+				return errOtherCopy
+			}
+		}
 		size := p.requestSize(link, len(block)-pos, begin)
-		a := &rangeAttempt{link: link, started: begin, length: size, block: len(block), cancel: cancel}
+		a := &rangeAttempt{link: link, started: begin, length: size, block: len(block), offset: pos, cancel: cancel}
 		p.active[a] = struct{}{}
 		p.mu.Unlock()
 
@@ -213,7 +232,8 @@ func (p *rangePlan) fetch(ctx context.Context, worker int, m transferMeta, start
 		p.mu.Lock()
 		delete(p.active, a)
 		var invalid transferError
-		if ctx.Err() != nil || errors.As(err, &invalid) {
+		different := link != 0 && n == 0 && errors.Is(err, errOtherCopy)
+		if ctx.Err() != nil || errors.As(err, &invalid) && !different && !errors.Is(err, errRangeLimit) {
 			p.mu.Unlock()
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -237,7 +257,17 @@ func (p *rangePlan) fetch(ctx context.Context, worker int, m transferMeta, start
 			p.observe(link, n, begin)
 		}
 		now = time.Now()
-		alt := p.alternate(link, now)
+		alt := p.alternate(link, now, int64(len(block)-pos))
+		if different {
+			// Client zero supplied the strong ETag. Read only from that
+			// client on this retry, with all original validators in force.
+			p.links[link].incompatible = true
+			if now.Before(p.links[0].avoidUntil) {
+				p.mu.Unlock()
+				return err
+			}
+			alt = 0
+		}
 		if err == nil && (alt < 0 || p.size-p.completed.Load() > 8*int64(len(block)) ||
 			!worthMoving(p.links[link].rate(now), p.links[alt].rate(now), int64(len(block)-pos))) {
 			p.mu.Unlock()
@@ -247,25 +277,52 @@ func (p *rangePlan) fetch(ctx context.Context, worker int, m transferMeta, start
 			p.mu.Unlock()
 			return err
 		}
-		if err != nil && (!handoff || n < minPrefix) {
+		if err != nil && !different && !errors.Is(err, errRangeLimit) && (!handoff || n < minPrefix) {
 			p.links[link].avoidUntil = now.Add(5 * time.Second)
 		}
 		p.mu.Unlock()
 
-		// One cross-link attempt at most per checkpoint, also after an
-		// ordinary transport failure. Never retry a validator or disk error.
+		return p.retry(ctx, link, alt, different, m, start+int64(pos), block[pos:])
+	}
+	return nil
+}
+
+// A reservation lost to a concurrent worker makes no network request.
+// Skip that path and try another selected link, but send at most one GET.
+func (p *rangePlan) retry(ctx context.Context, link, alt int, primaryOnly bool, m transferMeta, start int64, buf []byte) error {
+	var skipped []int
+	for alt >= 0 {
 		if err := p.job.wait(ctx); err != nil {
 			return err
 		}
-		p.job.update(func(s *TransferStatus) { s.Handoffs++ })
-		begin = time.Now()
-		n, err = readBlock(ctx, p.clients[alt], m, start+int64(pos), block[pos:], nil)
-		if err == nil {
-			p.mu.Lock()
-			p.observe(alt, n, begin)
-			p.mu.Unlock()
+		p.mu.Lock()
+		available := !p.links[alt].incompatible && !time.Now().Before(p.links[alt].avoidUntil)
+		p.mu.Unlock()
+		if available {
+			begin := time.Now()
+			n, err := readBlock(ctx, p.clients[alt], m, start, buf, nil)
+			if !errors.Is(err, errRangeLimit) {
+				p.job.update(func(s *TransferStatus) { s.Handoffs++ })
+				p.mu.Lock()
+				if err == nil {
+					p.observe(alt, n, begin)
+				} else if alt != 0 && errors.Is(err, errOtherCopy) {
+					p.links[alt].incompatible = true
+				}
+				p.mu.Unlock()
+				return err
+			}
 		}
-		return err
+		if primaryOnly {
+			if !available {
+				return errOtherCopy
+			}
+			return errRangeLimit
+		}
+		skipped = append(skipped, alt)
+		p.mu.Lock()
+		alt = p.alternate(link, time.Now(), int64(len(buf)), skipped...)
+		p.mu.Unlock()
 	}
-	return nil
+	return errRangeLimit
 }
