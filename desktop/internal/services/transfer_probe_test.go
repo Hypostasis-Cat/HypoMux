@@ -146,6 +146,47 @@ func TestLocalProbeReusesWholeResponse(t *testing.T) {
 	}
 }
 
+func TestLocalWholeFileRejectsPartialBodyMarkedOK(t *testing.T) {
+	for _, mode := range []string{"probe", "single", "alternate"} {
+		t.Run(mode, func(t *testing.T) {
+			var calls atomic.Int32
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				n := calls.Add(1)
+				if mode == "alternate" && n == 2 {
+					rangeTestResponse(w, 0, 0, 100)
+					_, _ = io.WriteString(w, "a")
+					return
+				}
+				// Some intermediaries preserve the partial body and Content-Range
+				// while changing the status to 200. One byte is not a whole file.
+				w.Header().Set("Content-Range", "bytes 0-0/100")
+				w.WriteHeader(http.StatusOK)
+				_, _ = io.WriteString(w, "a")
+			}))
+			defer srv.Close()
+			clients, book := transferTestClients(t, srv)
+			var job localTransfers
+			if mode == "single" {
+				var dst bytes.Buffer
+				err := job.single(t.Context(), clients[0], transferMeta{url: srv.URL, size: 1}, &dst)
+				if err == nil || dst.Len() != 0 || calls.Load() != 1 || book.data["first"].DayBytes != 0 {
+					t.Fatal("accepted partial body on single-link fallback", err, dst.Len(), calls.Load())
+				}
+				return
+			}
+			p, err := job.probeLinks(t.Context(), clients, srv.URL, mode == "alternate")
+			defer p.close()
+			if mode == "alternate" {
+				if err != nil || p.first != 1 || p.meta.size != 100 || p.full != nil || calls.Load() != 2 {
+					t.Fatal("invalid partial response won the probe", err, p.first, p.meta.size, calls.Load())
+				}
+			} else if err == nil || p.full != nil || calls.Load() != 1 {
+				t.Fatal("accepted a one-byte probe as a whole file", err, calls.Load())
+			}
+		})
+	}
+}
+
 func TestLocalRejectsInvalidTransferTags(t *testing.T) {
 	for _, tag := range []string{"", "W/\"v1\"", "v1", "\"v 1\"", "\"a\",\"b\"", "\"a\tb\"", "\"a\x7f\""} {
 		if strongTransferTag(tag) {

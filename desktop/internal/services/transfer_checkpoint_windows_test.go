@@ -5,11 +5,45 @@ package services
 import (
 	"bytes"
 	"context"
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestLocalResumeSurvivesExitButNotExplicitCancel(t *testing.T) {
+	dir := t.TempDir()
+	meta := transferMeta{url: "https://example.test/file", etag: `"v1"`, size: downloadBlock + 5}
+	part, err := openCheckpoint(dir, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload := bytes.Repeat([]byte{'x'}, int(downloadBlock))
+	if _, err = part.WriteAt(payload, 0); err != nil {
+		part.discard()
+		t.Fatal(err)
+	}
+	part.abort(errTransferInterrupted)
+	resumed, err := openCheckpoint(dir, meta)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !resumed.has(0, make([]byte, downloadBlock)) {
+		t.Error("lost verified block on Agent exit")
+	}
+	resumed.abort(context.Canceled)
+	plain, err := openCheckpoint(dir, transferMeta{size: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain.abort(errTransferInterrupted)
+	for _, path := range []string{part.Name(), part.index.Name(), plain.Name()} {
+		if _, err = os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("unexpected temporary file after cleanup %s: %v", path, err)
+		}
+	}
+}
 
 func TestLocalResumeVerifiesBlocksAndRejectsChangedVersion(t *testing.T) {
 	dir := t.TempDir()

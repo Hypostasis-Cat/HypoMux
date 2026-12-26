@@ -64,15 +64,18 @@ func (a *Agent) drain(ctx context.Context) error {
 		a.host.CancelBoot()
 	}
 	a.revokeApproval()
-	a.diagnostics.Shutdown()
+	transferDone := a.diagnostics.Shutdown()
 	a.mtu.Cancel()
 	a.ruleSets.Pause()
 	if err := a.operations.Close(ctx); err != nil {
 		return err
 	}
-	if idle != nil {
+	for _, done := range []<-chan struct{}{idle, transferDone} {
+		if done == nil {
+			continue
+		}
 		select {
-		case <-idle:
+		case <-done:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -81,6 +84,7 @@ func (a *Agent) drain(ctx context.Context) error {
 }
 
 func (a *Agent) resumeAfterFailure() {
+	a.diagnostics.ResumeAfterFailedExit()
 	a.ruleSets.Resume()
 	a.operations.ResumeAfterFailedExit()
 	a.draining.Store(false)

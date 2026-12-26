@@ -777,7 +777,9 @@ func (s *Server) verifySteamCandidate(ctx context.Context, adapter Adapter, host
 // prepareSteamCDN retains the working original connection until a verified
 // candidate connects. It never replays application data or changes the NIC.
 func (s *Server) prepareSteamCDN(session *connection, original net.Conn, adapter Adapter, host, port string, paths ...string) net.Conn {
-	if session.channel == ChannelDirect || !s.cdn.active() || (port != "80" && port != "443") || !steamDownloadHost(host) {
+	// A SOCKS domain can reach here without sniffing. Like IP-based requests,
+	// paced connections must not use an application ceiling as a CDN sample.
+	if session.limit != nil || session.channel == ChannelDirect || !s.cdn.active() || (port != "80" && port != "443") || !steamDownloadHost(host) {
 		return original
 	}
 	host = normalizeDomain(host)

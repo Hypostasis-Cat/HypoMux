@@ -1,5 +1,9 @@
 version: '3'
 
+vars:
+  # Task already parses the command. A second cmd /C pass strips quotes from paths with spaces.
+  PNPM_RUNNER: '{{if and (eq OS "windows") .PNPM_CLI .NODE_DIR}}PATH="{{.NODE_DIR}};$PATH" {{end}}{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}}'
+
 tasks:
   go:mod:tidy:
     summary: Runs `go mod tidy`
@@ -51,10 +55,10 @@ tasks:
     generates:
       - node_modules
     preconditions:
-      - sh: '{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} --version'
+      - sh: '{{.PNPM_RUNNER}} --version'
         msg: "pnpm not found"
     cmds:
-      - '{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} install --frozen-lockfile'
+      - '{{.PNPM_RUNNER}} install --frozen-lockfile'
 
   install:frontend:deps:yarn:
     dir: frontend
@@ -115,7 +119,7 @@ tasks:
   frontend:run:pnpm:
     dir: frontend
     cmds:
-      - '{{if and (eq OS "windows") .PNPM_CLI}}cmd /D /S /C "set ""PATH={{.NODE_DIR}};%PATH%"" && ""{{.NODE}}"" ""{{.PNPM_CLI}}"" run {{.SCRIPT}}"{{else}}{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} run {{.SCRIPT}}{{end}}'
+      - '{{.PNPM_RUNNER}} run {{.SCRIPT}}'
     vars:
       SCRIPT: "{{.SCRIPT}}"
 
@@ -200,7 +204,7 @@ tasks:
   frontend:dev:pnpm:
     dir: frontend
     cmds:
-      - '{{if and (eq OS "windows") .PNPM_CLI}}cmd /D /S /C "set ""PATH={{.NODE_DIR}};%PATH%"" && ""{{.NODE}}"" ""{{.PNPM_CLI}}"" dev --port {{.VITE_PORT}} --strictPort"{{else}}{{if .PNPM_CLI}}"{{.NODE}}" "{{.PNPM_CLI}}"{{else}}"{{.PNPM}}"{{end}} dev --port {{.VITE_PORT}} --strictPort{{end}}'
+      - '{{.PNPM_RUNNER}} dev --port {{.VITE_PORT}} --strictPort'
 
   frontend:dev:bun:
     dir: frontend

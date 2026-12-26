@@ -401,7 +401,10 @@ func (s *DiagnosticsService) LogDirectory() (string, error) {
 	return path, nil
 }
 
-func (s *DiagnosticsService) Shutdown() {
+// Start cancellation before the Agent waits for active operations. A link
+// comparison may hold the engine lifecycle gate until this signal arrives.
+// The returned channel closes after the file and quota book have been flushed.
+func (s *DiagnosticsService) Shutdown() <-chan struct{} {
 	s.mu.Lock()
 	cancel := s.cancel
 	natCancel := s.natCancel
@@ -412,6 +415,21 @@ func (s *DiagnosticsService) Shutdown() {
 	if natCancel != nil {
 		natCancel()
 	}
+	t := &s.transfers
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.draining = true
+	if t.cancel != nil {
+		t.cancel(errTransferInterrupted)
+		t.status.State = "cancelling"
+	}
+	return t.done
+}
+
+func (s *DiagnosticsService) ResumeAfterFailedExit() {
+	s.transfers.mu.Lock()
+	s.transfers.draining = false
+	s.transfers.mu.Unlock()
 }
 
 func (s *DiagnosticsService) runAdapter(ctx context.Context, adapter AdapterView) DiagnosticResult {

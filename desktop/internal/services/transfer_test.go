@@ -67,8 +67,8 @@ func TestLocalRangesIntegrityAndVersion(t *testing.T) {
 }
 
 func TestLocalCompareAndCancel(t *testing.T) {
-	ctx, stop := context.WithCancel(context.Background())
-	defer stop()
+	ctx, stop := context.WithCancelCause(context.Background())
+	defer stop(nil)
 	srv, calls := rangeFixture(t, "\"v1\"", make([]byte, 8<<20))
 	m, err := probeTransfer(ctx, srv.Client(), srv.URL)
 	if err != nil {
@@ -124,5 +124,101 @@ func TestLocalDownloadNeverReplacesExisting(t *testing.T) {
 	got, _ := os.ReadFile(dst)
 	if string(got) != "original" {
 		t.Fatal(string(got))
+	}
+}
+
+func TestLocalTransferShutdownInterruptsComparison(t *testing.T) {
+	entered := make(chan context.Context, 1)
+	release := make(chan struct{})
+	waitForStart := func() context.Context {
+		t.Helper()
+		select {
+		case ctx := <-entered:
+			return ctx
+		case <-time.After(2 * time.Second):
+			t.Fatal("comparison did not reach the lifecycle gate")
+			return nil
+		}
+	}
+	s := &DiagnosticsService{
+		listAdapters: func() ([]AdapterView, error) {
+			return []AdapterView{
+				{ID: "a", Operational: true, Selected: true, Allowed: true, Address: "127.0.0.1"},
+				{ID: "b", Operational: true, Selected: true, Allowed: true, Address: "127.0.0.2"},
+			}, nil
+		},
+		natAcquireIdle: func(ctx context.Context) (func(), error) {
+			entered <- ctx
+			<-ctx.Done()
+			<-release
+			return nil, ctx.Err()
+		},
+	}
+	req := TransferRequest{URL: "https://example.test/file.bin", Adapters: []string{"a", "b"}, Compare: true}
+	if _, err := s.StartLocalTransfer(req); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		select {
+		case <-release:
+		default:
+			close(release)
+		}
+		s.LocalTransferAction("cancel")
+	})
+	running := waitForStart()
+	done := s.Shutdown()
+	if !errors.Is(context.Cause(running), errTransferInterrupted) {
+		t.Error("shutdown left the comparison alive or treated exit as a user cancel")
+	}
+	select {
+	case <-done:
+		t.Error("reported shutdown before the worker returned")
+	default:
+	}
+	close(release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("comparison did not finish during shutdown")
+	}
+	if status := s.LocalTransferStatus(); status.State != "failed" || status.Error != string(errTransferInterrupted) {
+		t.Fatal("unexpected interruption status", status)
+	}
+	if _, err := s.StartLocalTransfer(req); !errors.Is(err, errTransferInterrupted) {
+		t.Fatal("allowed a new job during shutdown", err)
+	}
+	s.ResumeAfterFailedExit()
+	if _, err := s.StartLocalTransfer(req); err != nil {
+		t.Fatal("could not start again after failed exit", err)
+	}
+	again := waitForStart()
+	if _, err := s.LocalTransferAction("cancel"); err != nil {
+		t.Fatal(err)
+	}
+	if done = s.Shutdown(); done != nil {
+		select {
+		case <-done:
+		case <-time.After(2 * time.Second):
+			t.Fatal("explicit cancellation did not finish")
+		}
+	}
+	if !errors.Is(context.Cause(again), context.Canceled) || s.LocalTransferStatus().State != "cancelled" {
+		t.Fatal("exit overrode an explicit cancellation")
+	}
+}
+
+func TestLocalTransferShutdownDuringAdapterScan(t *testing.T) {
+	s := &DiagnosticsService{}
+	s.listAdapters = func() ([]AdapterView, error) {
+		// Simulate an admitted request completing its scan after drain begins.
+		if s.Shutdown() != nil {
+			t.Fatal("unexpected active job")
+		}
+		return []AdapterView{{ID: "a", Operational: true, Selected: true, Allowed: true, Address: "127.0.0.1"}}, nil
+	}
+	req := TransferRequest{URL: "http://127.0.0.1:1/file.bin", Adapters: []string{"a"}}
+	if _, err := s.StartLocalTransfer(req); !errors.Is(err, errTransferInterrupted) {
+		t.Fatal("admitted a new download after teardown began", err)
 	}
 }

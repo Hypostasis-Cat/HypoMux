@@ -324,7 +324,15 @@ async function exercise(browser, settings) {
         await row.locator(".switch__content").click();
         assert.equal(await input.isChecked(), expected);
         assert.deepEqual(await geometry(), initial, "switch changed scheduling row height or position");
+        assert.equal(await policyFooter.getAttribute("data-dirty"), String(expected !== checked));
       }
+    }
+    const daily = first(".policy-link .number-field__input");
+    for (const value of ["125", ""]) {
+      await daily.fill(value);
+      await daily.press("Tab");
+      assert.equal(await policyFooter.getAttribute("data-dirty"), String(!!value));
+      assert.equal(await first(".policy-refresh").isDisabled(), !!value);
     }
     await first(".policy-game-info").press("Enter");
     await first(".policy-game-help").waitFor();

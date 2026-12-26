@@ -138,6 +138,30 @@ func TestSteamOptionalProbesRespectLinkQuota(t *testing.T) {
 	}
 }
 
+func TestSteamPacedAppIsExcludedFromNodeLearning(t *testing.T) {
+	s, err := New(Config{SteamCDNEnabled: true, Adapters: []Adapter{{Name: "a", SourceIP: "127.0.0.1"}},
+		Local: LocalPolicy{Limits: map[string]AppLimit{"app-0": {Download: 128}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _, base, _ := evaluationFixture(t)
+	s.ctx, s.cdn = t.Context(), c
+	up, peer := net.Pipe()
+	defer up.Close()
+	defer peer.Close()
+	original := cdnRemoteConn{up, base.ip + ":80"}
+	// A SOCKS request can name the CDN directly, without IP-based sniffing.
+	session := &connection{channel: ChannelAggregation, limit: s.limits["app-0"], startedAt: time.Now()}
+	s.dialTCP = func(context.Context, *net.Dialer, string) (net.Conn, error) {
+		t.Fatal("attempted a node trial for a paced application")
+		return nil, net.ErrClosed
+	}
+	got := s.prepareSteamCDN(session, original, s.config.Adapters[0], base.domain, base.port, testSteamChunk)
+	if got != original || session.cdnKey.domain != "" || c.recognized != 0 {
+		t.Fatal("application ceiling can still train node scores")
+	}
+}
+
 func TestSteamReplacementRechecksLinkQuota(t *testing.T) {
 	for _, mode := range []string{"available", "before", "during", "switched-back"} {
 		t.Run(mode, func(t *testing.T) {

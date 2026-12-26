@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Button, Chip, Description, FieldError, Input, Label, Spinner, Tabs, TextArea, TextField } from "@heroui/react";
 import { AppWindow, Globe2, Info, LockKeyhole, Plus, RefreshCw, RotateCcw, Save, Trash2, Unplug } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
@@ -20,6 +20,22 @@ const parseHosts = (value: string) => [...new Set(value.split(/[\n,，]+/).map(s
 const empty = (): LocalPolicy => ({ apps: [], links: [], sticky: [], only_apps: false });
 type Props = { adapters: AdapterView[]; live: boolean; liveTun: boolean; preview: boolean; snapshot?: EngineSnapshot };
 
+// Go omits zero values. App positions identify running limit classes, while
+// link rules are keyed by adapter and may be reinserted in a different order.
+function policyKey(policy: LocalPolicy, activeLimits?: LocalPolicy["apps"]) {
+  return JSON.stringify([
+    !!policy.game_mode, !!policy.disable_startup, !!policy.reuse_recent, !!policy.only_apps,
+    (policy.apps ?? []).map((a, i) => {
+      // Only rates on an already limited class may change during a TUN session.
+      const active = activeLimits?.[i];
+      const rates = active?.download_kib || active?.upload_kib ? active : a;
+      return [a.process, a.domain ?? "", a.port ?? 0, rates.download_kib ?? 0, rates.upload_kib ?? 0];
+    }),
+    (policy.links ?? []).map(l => [l.id, l.role, l.daily_mib ?? 0, l.monthly_mib ?? 0, l.reference_mbps ?? 0])
+      .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
+  ]);
+}
+
 export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: Props) {
   const en = useI18n().locale === "en";
   const tr = (zh: string, english: string) => en ? english : zh;
@@ -27,7 +43,8 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   const [data, setData] = useState<LocalPolicy>();
   const [original, setOriginal] = useState<LocalPolicy>();
   const [usage, setUsage] = useState<Record<string, LinkUsage>>({});
-  const [error, setError] = useState("");
+  const [settingsError, setSettingsError] = useState("");
+  const [usageError, setUsageError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [section, setSection] = useState("links");
@@ -36,9 +53,15 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   const tooManyHosts = hostnames.length > 128;
   const [revision, setRevision] = useState(0);
   const routing = useApplicationRouting(active && !preview && section === "apps", revision);
-  const tuning = live && liveTun && section === "apps";
+  const error = settingsError || (section === "links" ? usageError : "");
+  const savedKey = useMemo(() => original && policyKey(original), [original]);
+  const editedKey = useMemo(() => data && policyKey(data), [data]);
+  const sitesChanged = hosts !== (original?.sticky ?? []).join("\n");
+  const dirty = sitesChanged || editedKey !== savedKey;
+  const blockedDraft = useMemo(() => live && liveTun && dirty && !!data &&
+    (sitesChanged || policyKey(data, original?.apps) !== savedKey), [live, liveTun, dirty, data, sitesChanged, original, savedKey]);
+  const tuning = live && liveTun && section === "apps" && !blockedDraft;
   const locked = busy || (live && !tuning);
-  const dirty = data !== original || hosts !== (original?.sticky ?? []).join("\n");
   const draft = useRef(false);
   const focusNewApp = useRef(false);
   const onLastProcessInput = useCallback((input: HTMLInputElement | null) => {
@@ -51,7 +74,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
     setData(p);
     setHosts((p.sticky ?? []).join("\n"));
     setNotice("");
-    setError("");
+    setSettingsError("");
   }, []);
   useEffect(() => {
     if (!active) return;
@@ -63,11 +86,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
           if (disposed) return;
           if (!draft.current) { setOriginal(saved); reset(saved); }
         }
-        if (!preview) {
-          const latest = await appServices.transfers.usage();
-          if (!disposed) setUsage(latest);
-        }
-      } catch (e) { if (!disposed) setError(String(e)); }
+      } catch (e) { if (!disposed) setSettingsError(String(e)); }
     }
     void load();
     return () => { disposed = true; };
@@ -76,17 +95,26 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   useEffect(() => {
     if (!active || preview || section !== "links") return;
     let disposed = false;
-    const timer = window.setInterval(() => {
-      void appServices.transfers.usage().then(value => { if (!disposed) setUsage(value); })
-        .catch(e => { if (!disposed) setError(String(e)); });
-    }, 5000);
-    return () => { disposed = true; window.clearInterval(timer); };
-  }, [active, preview, section]);
+    let timer: number | undefined;
+    async function refreshUsage() {
+      try {
+        const latest = await appServices.transfers.usage();
+        if (!disposed) { setUsage(latest); setUsageError(""); }
+      } catch (e) {
+        if (!disposed) setUsageError(String(e));
+      } finally {
+        if (!disposed) timer = window.setTimeout(refreshUsage, 5000);
+      }
+    }
+    void refreshUsage();
+    return () => { disposed = true; window.clearTimeout(timer); };
+  }, [active, preview, section, revision]);
   async function save() {
     if (!data || locked || preview || tooManyHosts) return;
-    setError(""); setNotice(""); setBusy(true);
+    setSettingsError(""); setNotice(""); setBusy(true);
     try {
-      const next = {
+      // Keep the saved link order and hostname spelling intact for live rate updates.
+      const next = tuning && original ? {...original, sticky: original.sticky ?? [], apps: data.apps} : {
         ...data,
         sticky: hostnames,
         apps: (data.apps ?? []).map(a => ({ ...a, process: a.process.trim(), domain: a.domain?.trim().toLowerCase() })),
@@ -94,7 +122,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
       const saved = (await appServices.settings.update({local_policy: next}, ["local_policy"])).local_policy ?? empty();
       reset(saved); setOriginal(saved);
       setNotice(tuning ? tr("应用限速已更新。", "Application limits updated.") : tr("已保存，下次启动聚合时生效。", "Saved for the next aggregation session."));
-    } catch(e) { setError(String(e)); }
+    } catch(e) { setSettingsError(String(e)); }
     finally { setBusy(false); }
   }
   const links = data?.links ?? [];
@@ -104,8 +132,11 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
     ...links.filter(l => !adapters.some(a => a.id === l.id)).map(l => l.id)];
   function changeLink(id: string, patch: Partial<LocalLink>) {
     const link: LocalLink = {role: "always", ...links.find(l => l.id === id), id, ...patch};
-    const rows = links.filter(l => l.id !== id);
-    if (link.role !== "always" || link.daily_mib || link.monthly_mib || link.reference_mbps) rows.push(link);
+    const rows = links.slice();
+    const index = rows.findIndex(l => l.id === id);
+    if (link.role !== "always" || link.daily_mib || link.monthly_mib || link.reference_mbps) {
+      rows[index < 0 ? rows.length : index] = link;
+    } else if (index >= 0) rows.splice(index, 1);
     setData({...data, links: rows});
   }
   const tabs = [["links", tr("线路与用量", "Link usage")], ["apps", tr("应用与限速", "App limits")], ["sites", tr("站点出口", "Sites")]];
@@ -137,9 +168,10 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
           onPress={() => setRevision(n => n + 1)}><RefreshCw size={17}/></IconAction>} />
       <Tabs.Panel className="policy-scroll" id={section} key={section}>
         <div className="policy-content" ref={content}>
-          {!data && !error && <div className="page-loading"><Spinner size="sm" /></div>}
+          {!data && !settingsError && <div className="page-loading"><Spinner size="sm" /></div>}
           {live && <div className="policy-lock"><LockKeyhole size={14} aria-hidden="true" />
-            {tuning ? tr("运行中只可调整已限速应用。首次启用或完全取消后再启用，请先停止聚合。", "Only active limits can be adjusted. Stop aggregation to enable a new or removed limit.")
+            {blockedDraft ? tr("当前草稿需要停止聚合后才能保存。撤销修改后，可调整已限速应用。", "Stop aggregation to save this draft, or discard changes to adjust active limits.")
+              : tuning ? tr("运行中只可调整已限速应用。首次启用或完全取消后再启用，请先停止聚合。", "Only active limits can be adjusted. Stop aggregation to enable a new or removed limit.")
               : tr("聚合运行期间已锁定，停止聚合后即可编辑。", "Stop aggregation to edit these settings.")}
           </div>}
           {section === "links" && snapshot && <SchedulingStatus adapters={adapters} snapshot={snapshot} />}

@@ -43,10 +43,16 @@ func requestTransfer(ctx context.Context, c *http.Client, m transferMeta, start,
 		resp.Body.Close()
 		return nil, transferError("链接返回压缩内容或重复的响应头，请使用文件直链")
 	}
+	// A 200 response may be reused as the complete file, including when the
+	// server ignored a one-byte probe. Never publish an ambiguous partial body.
+	if resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Range")) != 0 {
+		resp.Body.Close()
+		return nil, transferError("整文件响应包含分段范围，已停止下载")
+	}
 	if strings.HasPrefix(strings.ToLower(resp.Header.Get("Content-Type")), "text/html") {
 		resp.Body.Close()
 		tags := resp.Header.Values("ETag")
-		if end >= 0 && strongTransferTag(m.etag) && resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Range")) == 0 &&
+		if end >= 0 && strongTransferTag(m.etag) && resp.StatusCode == http.StatusOK &&
 			(len(tags) == 0 || len(tags) == 1 && strongTransferTag(tags[0])) {
 			return nil, errOtherCopy
 		}
@@ -188,7 +194,7 @@ func readBlock(ctx context.Context, c *http.Client, m transferMeta, start int64,
 	sameRange := len(resp.Header.Values("Content-Range")) == 1 &&
 		resp.Header.Get("Content-Range") == fmt.Sprintf("bytes %d-%d/%d", start, end, m.size) && resp.ContentLength == int64(len(buf))
 	if strongTransferTag(m.etag) && len(resp.Header.Values("ETag")) == 1 && strongTransferTag(tag) && tag != m.etag &&
-		(resp.StatusCode == http.StatusOK && len(resp.Header.Values("Content-Range")) == 0 || resp.StatusCode == http.StatusPartialContent && sameRange) {
+		(resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent && sameRange) {
 		return 0, errOtherCopy
 	}
 	if resp.StatusCode != http.StatusPartialContent || !strongTransferTag(m.etag) ||

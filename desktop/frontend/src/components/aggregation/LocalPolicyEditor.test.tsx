@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PageActivity } from "../shell/PageActivity";
 import { manualOverlaps } from "./ApplicationRouting";
@@ -25,6 +25,64 @@ vi.mock("../../platform/services", () => ({
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
 describe("local application policies", () => {
+  it("recovers usage on return without showing link errors on other tabs or losing edits", async () => {
+    vi.mocked(appServices.transfers.usage).mockRejectedValueOnce(new Error("usage unavailable"));
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    await screen.findByText(/usage unavailable/);
+    fireEvent.click(await screen.findByRole("switch", {name: "Game mode"}));
+    fireEvent.click(screen.getByRole("tab", {name: "Sites"}));
+    expect(screen.queryByText(/usage unavailable/)).toBeNull();
+    fireEvent.click(screen.getByRole("tab", {name: "Link usage"}));
+    await waitFor(() => expect(screen.queryByText(/usage unavailable/)).toBeNull());
+    expect(appServices.transfers.usage).toHaveBeenCalledTimes(2);
+    expect((screen.getByRole("switch", {name: "Game mode"}) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("Unsaved changes")).toBeTruthy();
+  });
+
+  it("ignores late usage failures and preserves save errors across successful usage refreshes", async () => {
+    let fail!: (reason: Error) => void;
+    vi.mocked(appServices.transfers.usage).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    vi.mocked(appServices.settings.update).mockRejectedValueOnce(new Error("save failed"));
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    fireEvent.click(await screen.findByRole("switch", {name: "Game mode"}));
+    fireEvent.click(screen.getByRole("button", {name: "Save changes"}));
+    await screen.findByText(/save failed/);
+    fireEvent.click(screen.getByRole("tab", {name: "Sites"}));
+    fireEvent.click(screen.getByRole("tab", {name: "Link usage"}));
+    await act(async () => fail(new Error("stale response")));
+    expect(screen.queryByText(/stale response/)).toBeNull();
+    expect(screen.getByText(/save failed/)).toBeTruthy();
+    expect(appServices.transfers.usage).toHaveBeenCalledTimes(2);
+  });
+
+  it("re-enables reload when the last policy change is reversed", async () => {
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const toggle = await screen.findByRole("switch", {name: "Game mode"});
+    const reload = screen.getByRole("button", {name: "Reload"}) as HTMLButtonElement;
+    fireEvent.click(toggle);
+    expect(reload.disabled).toBe(true);
+    fireEvent.click(toggle);
+    expect(reload.disabled).toBe(false);
+    expect((screen.getByRole("button", {name: "Save changes"}) as HTMLButtonElement).disabled).toBe(true);
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("recognizes restored quotas even if the last edited link was first in the saved list", async () => {
+    const settings = await appServices.settings.get();
+    vi.mocked(appServices.settings.get).mockResolvedValueOnce({...settings, local_policy: {
+      links: [{id: "cell", role: "busy"}, {id: "lan", role: "always", daily_mib: 200}],
+    }});
+    render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
+    const input = (await screen.findAllByLabelText("Daily"))[0];
+    for (const value of ["5", ""]) {
+      fireEvent.focus(input);
+      fireEvent.input(input, {target: {value}});
+      fireEvent.blur(input);
+      expect(!!screen.queryByText("Unsaved changes")).toBe(!!value);
+    }
+    expect(appServices.settings.update).not.toHaveBeenCalled();
+  });
+
   it("counts distinct hostnames and flags the site limit across tabs", async () => {
     render(<LocalPolicyEditor adapters={[]} live={false} liveTun={false} preview={false} />);
     fireEvent.click(await screen.findByRole("tab", { name: "Sites" }));
@@ -206,6 +264,21 @@ describe("local application policies", () => {
     }, ["local_policy"]);
   });
 
+  it("locks a reordered draft when TUN starts and restores the correct limits on discard", async () => {
+    const editor = (live: boolean) => <LocalPolicyEditor adapters={[]} live={live} liveTun={live} preview={false} />;
+    const view = render(editor(false));
+    fireEvent.click(await screen.findByRole("tab", {name: "App limits"}));
+    await screen.findByDisplayValue("launcher.exe");
+    fireEvent.click(screen.getAllByRole("button", {name: "Remove application"})[0]);
+    view.rerender(editor(true));
+    expect(screen.getByDisplayValue("chat.exe")).toBeTruthy();
+    expect(screen.getByLabelText("Down").matches(":disabled")).toBe(true);
+    expect(screen.getByRole("button", {name: "Save changes"}).matches(":disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", {name: "Discard edits"}));
+    expect(screen.getAllByLabelText("Down").map(field => field.matches(":disabled"))).toEqual([false, true]);
+    expect(appServices.settings.update).not.toHaveBeenCalled();
+  });
+
   it("edits active limits without changing the live process map", async () => {
     await openApps(true);
     const [first, second] = screen.getAllByLabelText("Down") as HTMLInputElement[];
@@ -222,6 +295,38 @@ describe("local application policies", () => {
         {process: "launcher.exe", download_kib: 256},
         {process: "chat.exe"},
       ]},
+    }, ["local_policy"]);
+  });
+
+  it("keeps the saved hostname spelling and link order in a live rate update", async () => {
+    const settings = await appServices.settings.get();
+    const links = [{id: "lan", role: "always", daily_mib: 100}, {id: "cell", role: "busy"}] as const;
+    const policy = {...settings.local_policy, sticky: ["CDN.Example.com"], links: [...links]};
+    vi.mocked(appServices.settings.get).mockResolvedValueOnce({...settings, local_policy: policy});
+    const lan = {id: "lan", selected: true, name: "LAN", address: "192.0.2.1"} as import("../../platform/services").AdapterView;
+    const editor = (live: boolean) => <LocalPolicyEditor adapters={[lan]} live={live} liveTun={live} preview={false} />;
+    const view = render(editor(false));
+    const edit = (field: HTMLElement, value: string) => {
+      fireEvent.focus(field);
+      fireEvent.input(field, {target: {value}});
+      fireEvent.blur(field);
+    };
+    const daily = (await screen.findAllByLabelText("Daily"))[0];
+    edit(daily, "");
+    fireEvent.click(screen.getByRole("tab", {name: "App limits"}));
+    view.rerender(editor(true));
+    expect(screen.getAllByLabelText("Down")[0].matches(":disabled")).toBe(true);
+    view.rerender(editor(false));
+    fireEvent.click(screen.getByRole("tab", {name: "Link usage"}));
+    edit(screen.getAllByLabelText("Daily")[0], "100");
+    expect(screen.queryByText("Unsaved changes")).toBeNull();
+    view.rerender(editor(true));
+    fireEvent.click(screen.getByRole("tab", {name: "App limits"}));
+    edit(screen.getAllByLabelText("Down")[0], "128");
+    fireEvent.click(screen.getByRole("button", {name: "Save changes"}));
+    await screen.findByText("Application limits updated.");
+    expect(appServices.settings.update).toHaveBeenCalledWith({
+      local_policy: {...policy, apps: [{process: "launcher.exe", download_kib: 128}, {process: "chat.exe"}]},
     }, ["local_policy"]);
   });
 

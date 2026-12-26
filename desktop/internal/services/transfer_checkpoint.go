@@ -1,6 +1,7 @@
 package services
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -109,6 +110,17 @@ func (c *checkpoint) discard() {
 	}
 	os.Remove(c.Name())
 }
+
+// Only a deliberate cancel removes a resumable download. An Agent restart,
+// timeout or network failure must leave verified blocks available for reuse.
+func (c *checkpoint) abort(cause error) {
+	if c.index == nil || errors.Is(cause, context.Canceled) {
+		c.discard()
+		return
+	}
+	c.close()
+}
+
 func blockDigestOffset(start int64) int64 {
 	return int64(len("HypoMux-ranges-v1\n")) + sha256.Size + (start/downloadBlock)*sha256.Size
 }

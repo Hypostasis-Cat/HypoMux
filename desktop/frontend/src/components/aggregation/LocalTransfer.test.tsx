@@ -10,6 +10,7 @@ vi.mock("../../platform/services", () => ({
   appServices: {transfers: {
     status: vi.fn(async () => ({state: ""})),
     start: vi.fn(async () => ({state: "done", downloaded: 0, total: 0})),
+    action: vi.fn(),
   }},
 }));
 
@@ -56,6 +57,52 @@ it("never adds the extra probe to a link comparison", async () => {
   fireEvent.click(probe);
   fireEvent.click(screen.getByRole("button", {name: "Compare links"}));
   await waitFor(() => expect(appServices.transfers.start).toHaveBeenCalledWith(url, ["LAN", "Wi-Fi"], true, false));
+});
+
+it("recovers from a missed status poll without restarting the download or losing its controls", async () => {
+  await openTransfer();
+  const job = {state: "running", downloaded: 0, total: 1048576, compare: false, single: false};
+  vi.mocked(appServices.transfers.start).mockResolvedValueOnce(job);
+  vi.mocked(appServices.transfers.status)
+    .mockRejectedValueOnce(new Error("temporary interruption"))
+    .mockResolvedValue({...job, state: "done", downloaded: job.total, file: "result.bin"});
+  fireEvent.click(screen.getByRole("button", {name: "Download file"}));
+  expect(await screen.findByText(/temporary interruption/)).toBeTruthy();
+  expect(screen.getByRole("button", {name: "Cancel task"})).toBeTruthy();
+  expect(await screen.findByText("result.bin", {}, {timeout: 3500})).toBeTruthy();
+  expect(screen.queryByText(/temporary interruption/)).toBeNull();
+  expect(screen.queryByRole("button", {name: "Cancel task"})).toBeNull();
+  expect(appServices.transfers.start).toHaveBeenCalledTimes(1);
+});
+
+it("keeps a rejected start visible after the idle status refresh", async () => {
+  await openTransfer();
+  vi.mocked(appServices.transfers.start).mockRejectedValueOnce(new Error("invalid file link"));
+  vi.mocked(appServices.transfers.status).mockClear();
+  fireEvent.click(screen.getByRole("button", {name: "Download file"}));
+  await waitFor(() => expect(appServices.transfers.status).toHaveBeenCalled());
+  expect(screen.getByText(/invalid file link/)).toBeTruthy();
+});
+
+it("keeps a running file visible when a pause is rejected and shows its eventual completion", async () => {
+  await openTransfer();
+  const job = {state: "running", downloaded: 0, total: 1048576, compare: false, single: false};
+  vi.mocked(appServices.transfers.start).mockResolvedValueOnce(job);
+  vi.mocked(appServices.transfers.status).mockResolvedValue(job);
+  fireEvent.click(screen.getByRole("button", {name: "Download file"}));
+  const pause = await screen.findByRole("button", {name: "Pause chunks"});
+  vi.mocked(appServices.transfers.action).mockRejectedValueOnce(new Error("cannot pause a single stream"));
+  vi.mocked(appServices.transfers.status)
+    .mockResolvedValueOnce({...job, single: true})
+    .mockResolvedValue({...job, single: true, state: "done", downloaded: job.total, file: "complete.bin"});
+  fireEvent.click(pause);
+  await screen.findByText(/cannot pause/);
+  await waitFor(() => expect(screen.queryByRole("button", {name: "Pause chunks"})).toBeNull());
+  expect(screen.getByRole("progressbar", {name: "Transfer progress"})).toBeTruthy();
+  await screen.findByText("complete.bin", {}, {timeout: 2500});
+  expect(screen.queryByText(/cannot pause/)).toBeNull();
+  expect(appServices.transfers.action).toHaveBeenCalledTimes(1);
+  expect(appServices.transfers.start).toHaveBeenCalledTimes(1);
 });
 
 it("uses a shared speed scale and withholds the gain when the comparison is unstable", async () => {

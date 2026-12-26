@@ -42,11 +42,15 @@ type TransferStatus struct {
 	Gain         *float64       `json:"gain,omitempty"`
 }
 type localTransfers struct {
-	mu     sync.Mutex
-	status TransferStatus
-	cancel context.CancelFunc
-	paused chan struct{}
+	mu       sync.Mutex
+	status   TransferStatus
+	cancel   context.CancelCauseFunc
+	paused   chan struct{}
+	done     chan struct{}
+	draining bool
 }
+
+const errTransferInterrupted transferError = "任务因程序退出或更新而中断"
 
 func (t *localTransfers) update(fn func(*TransferStatus)) {
 	t.mu.Lock()
@@ -69,7 +73,7 @@ func (s *DiagnosticsService) LocalTransferAction(action string) (TransferStatus,
 	}
 	switch action {
 	case "cancel":
-		t.cancel()
+		t.cancel(context.Canceled)
 		t.status.State = "cancelling"
 	case "pause":
 		if t.status.State != "running" || t.status.Compare || t.status.Single {
@@ -141,6 +145,11 @@ func (s *DiagnosticsService) StartLocalTransfer(req TransferRequest) (TransferSt
 	t := &s.transfers
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	// An admitted start may still have been enumerating adapters when the
+	// Agent began draining. Check under the same lock as shutdown.
+	if t.draining {
+		return t.status, errTransferInterrupted
+	}
 	if t.cancel != nil {
 		return t.status, errors.New("已有本地下载或对照正在进行")
 	}
@@ -148,26 +157,32 @@ func (s *DiagnosticsService) StartLocalTransfer(req TransferRequest) (TransferSt
 	if req.Compare {
 		timeout = 3 * time.Minute
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	deadline, stop := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithCancelCause(deadline)
 	t.status = TransferStatus{State: "running", Compare: req.Compare}
 	if req.Compare {
 		// Match a completed comparison to its initiating UI instance
 		// without publishing the file URL or reusing it for a later job.
 		t.status.ComparisonID = time.Now().UTC().Format(time.RFC3339Nano)
 	}
-	t.cancel = cancel
+	done := make(chan struct{})
+	t.cancel, t.done = cancel, done
 	go func() {
-		defer cancel()
+		defer close(done)
+		defer stop()
+		defer cancel(nil)
 		runErr := s.runLocalTransfer(ctx, u, links, req)
 		t.mu.Lock()
 		defer t.mu.Unlock()
-		t.cancel = nil
+		t.cancel, t.done = nil, nil
 		t.paused = nil
 		switch {
 		case runErr == nil:
 			t.status.State = "done"
-		case errors.Is(ctx.Err(), context.Canceled):
+		case errors.Is(context.Cause(ctx), context.Canceled):
 			t.status.State = "cancelled"
+		case errors.Is(context.Cause(ctx), errTransferInterrupted):
+			t.status.State, t.status.Error = "failed", string(errTransferInterrupted)
 		default:
 			t.status.State = "failed"
 			// Never return errors from net/http verbatim: they may contain signed URLs.
@@ -277,13 +292,8 @@ func (s *DiagnosticsService) runLocalTransfer(ctx context.Context, u *url.URL, l
 	part := file.Name()
 	published := false
 	defer func() {
-		if published {
-			return
-		}
-		if file.index == nil || errors.Is(ctx.Err(), context.Canceled) {
-			file.discard()
-		} else {
-			file.close()
+		if !published {
+			file.abort(context.Cause(ctx))
 		}
 	}()
 	t.update(func(st *TransferStatus) { st.Total = meta.size; st.Single = meta.etag == "" })

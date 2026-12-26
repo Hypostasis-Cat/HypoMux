@@ -22,7 +22,9 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
   const [probeAlternate, setProbeAlternate] = useState(false);
   const [comparison, setComparison] = useState<string>();
   const [job, setJob] = useState<TransferStatus>();
-  const [error, setError] = useState("");
+  const [startError, setStartError] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [pollError, setPollError] = useState("");
   const [saving, setSaving] = useState(false);
   const [expanded, setExpanded] = useState(false);
   const busy = inFlight(job?.state);
@@ -52,9 +54,16 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
         const data = await appServices.transfers.status();
         if (stopped) return;
         setJob(data);
-        if (inFlight(data.state)) timer = setTimeout(poll, 800);
+        setPollError("");
+        if (inFlight(data.state)) {
+          setStartError("");
+          timer = setTimeout(poll, 800);
+        } else setActionError("");
       } catch (e) {
-        if (!stopped) setError(String(e));
+        if (stopped) return;
+        setPollError(String(e));
+        // The Agent owns the job. Retry only the read, never a transfer command.
+        timer = setTimeout(poll, 2000);
       }
     }
     void poll();
@@ -62,9 +71,10 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
   }, [active, expanded, preview, saving]);
 
   async function submit(action: "download" | "compare" | "pause" | "resume" | "cancel", only?: string) {
-    setError(""); setSaving(true);
+    setStartError(""); setActionError(""); setPollError(""); setSaving(true);
+    const starting = action === "download" || action === "compare";
     try {
-      if (action === "download" || action === "compare") {
+      if (starting) {
         const compare = action === "compare";
         const links = only ? [only] : included;
         const result = await appServices.transfers.start(url.trim(), links, compare,
@@ -78,7 +88,10 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
       } else {
         setJob(await appServices.transfers.action(action));
       }
-    } catch (e) { setError(String(e)); }
+    } catch (e) {
+      if (starting) setStartError(String(e));
+      else setActionError(String(e));
+    }
     finally { setSaving(false); }
   }
   const linksLabel = tr("本次使用的网卡", "Links for this task");
@@ -166,9 +179,10 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
             </Button>
           </>}
         </div>
-        {error && <Notice intent="error">{error}</Notice>}
-        {job?.state && !error && <TransferResult job={job} />}
-        {faster && !error && <div className="transfer-shortcut">
+        {(startError || actionError) && <Notice intent="error">{startError || actionError}</Notice>}
+        {pollError && <Notice intent="warning">{tr("状态刷新失败，正在重试。", "Could not refresh status. Retrying.")} {pollError}</Notice>}
+        {job?.state && !startError && !pollError && <TransferResult job={job} />}
+        {faster && !startError && !pollError && <div className="transfer-shortcut">
           <span>{tr("两轮对照中，这张网卡单独下载都更快。", "This link was faster on its own in both rounds.")}</span>
           <Button size="sm" variant="secondary" isDisabled={blocked} onPress={() => submit("download", faster.id)}>
             {tr(`仅用 ${faster.name} 下载`, `Download via ${faster.name} only`)}
