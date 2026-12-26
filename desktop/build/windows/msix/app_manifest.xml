@@ -10,7 +10,7 @@
   <Identity
     Name="io.hypomux.desktop"
     Publisher="CN=HypoMux"
-    Version="3.0.0.4"
+    Version="3.0.0.5"
     ProcessorArchitecture="x64" />
 
   <Properties>
