@@ -172,6 +172,29 @@ jobs:
         shell: pwsh
         run: ./Verify.ps1 -Scope All
 
+      - name: Audit frontend dependencies
+        run: pnpm --dir desktop/frontend audit
+
+      - name: Check diagnostic redaction
+        shell: powershell
+        run: ./tools/support/Test-HypoMuxNetworkDiagnostics.ps1
+
+      - name: Scan the bundled TUN executable
+        shell: pwsh
+        env:
+          SIGNING_MODE: ${{ inputs.signing_mode }}
+        run: |
+          $env:GOBIN = $env:RUNNER_TEMP
+          go install golang.org/x/vuln/cmd/govulncheck@v1.6.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & (Join-Path $env:GOBIN 'govulncheck.exe') -mode=binary ./bin/sing-box.exe
+          $scanExit = $LASTEXITCODE
+          if ($scanExit -eq 3 -and $env:SIGNING_MODE -ne 'publish') {
+            Write-Warning 'Bundled sing-box has known affected symbols. Publishing is blocked until the binary scan passes.'
+            exit 0
+          }
+          exit $scanExit
+
       - name: Stage unsigned executables for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         shell: pwsh
@@ -527,6 +550,48 @@ jobs:
           fi
           echo "Release tag ${tag} is synchronized at ${expected_commit}."
 
+      - name: Reject stale or changed update channel versions
+        id: channel_preflight
+        shell: bash
+        env:
+          CHANNEL: ${{ steps.version.outputs.channel }}
+        run: |
+          set -euo pipefail
+          channel_ref="refs/heads/${CHANNEL}"
+          cnb_url="https://cnb.cool/Hypostasis-Cat/HypoMux"
+          github_head="$(git ls-remote origin "${channel_ref}" | cut -f1)"
+          cnb_head="$(git ls-remote "${cnb_url}" "${channel_ref}" | cut -f1)"
+
+          check_manifest() {
+            local repository="$1"
+            local head="$2"
+            [[ -n "${head}" ]] || return 0
+            git fetch --no-tags "${repository}" "${channel_ref}"
+            if [[ "$(git rev-parse FETCH_HEAD)" != "${head}" ]]; then
+              echo "Update channel changed during preflight."
+              exit 1
+            fi
+            git show "${head}:latest.json" > artifacts/previous-channel.json
+            go -C desktop run ./cmd/release-version -tag "${GITHUB_REF_NAME}" \
+              -previous-manifest ../artifacts/previous-channel.json \
+              -candidate-manifest ../artifacts/latest.json
+          }
+
+          check_manifest origin "${github_head}"
+          if [[ "${github_head}" != "${cnb_head}" ]]; then
+            check_manifest "${cnb_url}" "${cnb_head}"
+          fi
+          if [[ -n "${github_head}" && -n "${cnb_head}" ]] &&
+             ! git merge-base --is-ancestor "${cnb_head}" "${github_head}"; then
+            echo "CNB channel history is ahead of or diverges from GitHub."
+            exit 1
+          fi
+          {
+            printf 'github=%s\n' "${github_head}"
+            printf 'cnb=%s\n' "${cnb_head}"
+            printf 'parent=%s\n' "${github_head:-${cnb_head}}"
+          } >> "${GITHUB_OUTPUT}"
+
       - name: Ensure CNB Release and upload installer
         shell: bash
         env:
@@ -694,6 +759,9 @@ jobs:
         shell: bash
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
+          CHANNEL_PARENT: ${{ steps.channel_preflight.outputs.parent }}
+          GITHUB_CHANNEL_HEAD: ${{ steps.channel_preflight.outputs.github }}
+          CNB_CHANNEL_HEAD: ${{ steps.channel_preflight.outputs.cnb }}
         run: |
           set -euo pipefail
           channel_ref="refs/heads/${{ steps.version.outputs.channel }}"
@@ -715,10 +783,13 @@ jobs:
 
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          parent="$(git ls-remote origin "${channel_ref}" | awk 'NR == 1 {print $1}')"
-          if [[ -n "${parent}" ]]; then
-            git fetch --no-tags origin "${channel_ref}:refs/remotes/origin/${{ steps.version.outputs.channel }}"
+          github_head="$(git ls-remote origin "${channel_ref}" | cut -f1)"
+          cnb_head="$(git ls-remote cnb "${channel_ref}" | cut -f1)"
+          if [[ "${github_head}" != "${GITHUB_CHANNEL_HEAD}" || "${cnb_head}" != "${CNB_CHANNEL_HEAD}" ]]; then
+            echo "Update channel changed after preflight. Retry with the current channel."
+            exit 1
           fi
+          parent="${CHANNEL_PARENT}"
 
           manifest_blob="$(git hash-object -w artifacts/latest.json)"
           signature_blob="$(git hash-object -w artifacts/latest.json.sig)"

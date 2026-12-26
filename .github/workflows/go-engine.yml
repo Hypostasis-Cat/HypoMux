@@ -37,6 +37,8 @@ jobs:
 
       - name: Verify Core module
         shell: pwsh
+        env:
+          HYPOMUX_REQUIRE_IPV6_UDP_LOOPBACK: '1'
         run: ./Verify.ps1 -Scope Core
 
       - name: Scan known vulnerabilities
@@ -44,3 +46,21 @@ jobs:
         shell: pwsh
         run: |
           go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 ./...
+
+  portable:
+    strategy:
+      matrix:
+        os: [linux, darwin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - name: Build the standalone Core
+        env:
+          GOOS: ${{ matrix.os }}
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: go -C engine build -mod=readonly ./...

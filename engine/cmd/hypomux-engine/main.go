@@ -138,7 +138,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return 2
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		connection, err := connectAuthenticatedPipe(ctx, pipeName, verifyDesktopHostProcess)
+		connection, err := openAuthenticatedHostPipe(ctx, pipeName)
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "connect authenticated host pipe: %v\n", err)

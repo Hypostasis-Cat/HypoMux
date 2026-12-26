@@ -190,6 +190,13 @@ try {
         } finally {
             $env:HYPOMUX_DESKTOP_HELPER_TEST = $savedHelper
         }
+        $savedCLI = $env:HYPOMUX_CLI_E2E_EXE
+        try {
+            $env:HYPOMUX_CLI_E2E_EXE = (Resolve-Path 'desktop/bin/hypomux-cli.exe').Path
+            Invoke-GoTests desktop @('-run', '^TestCLIFreshAgentProcess$', './cmd/hypomux-cli') -RequiredPassingTest 'TestCLIFreshAgentProcess'
+        } finally {
+            $env:HYPOMUX_CLI_E2E_EXE = $savedCLI
+        }
     }
     Write-Host "Verification passed ($Scope)."
 } finally {

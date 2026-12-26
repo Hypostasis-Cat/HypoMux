@@ -17,7 +17,7 @@ function Protect-Text([string]$Text) {
     }
     $Text = [regex]::Replace($Text, '(?i)(https?://[^\s"<>?]+)\?[^\s"<>]+', '$1?<REDACTED>')
     $Text = [regex]::Replace($Text, '(?i)(https?://)[^/\s"<>@]+@', '$1<REDACTED>@')
-    $Text = [regex]::Replace($Text, '(?i)("(?:secret|password|token|api_key|apikey|authorization)"\s*:\s*")[^"]*', '$1<REDACTED>')
+    $Text = [regex]::Replace($Text, '(?i)("(?:secret|password|token|api_key|apikey|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")', '$1<REDACTED>$2')
     $Text = [regex]::Replace($Text, '(?im)((?:authorization|proxy-authorization):\s*)[^\r\n]+', '$1<REDACTED>')
     return $Text
 }

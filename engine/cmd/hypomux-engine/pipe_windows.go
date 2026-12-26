@@ -45,6 +45,10 @@ type bufferedPipeConnection struct {
 // tests supply a stub because the test pipe server lives in the test binary.
 type pipeHostVerifier func(serverPID uint32) error
 
+func openAuthenticatedHostPipe(ctx context.Context, name string) (io.ReadWriteCloser, error) {
+	return connectAuthenticatedPipe(ctx, name, verifyDesktopHostProcess)
+}
+
 func connectAuthenticatedPipe(
 	ctx context.Context,
 	name string,
