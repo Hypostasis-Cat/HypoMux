@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 type TunPreflightIssue struct {
@@ -182,8 +184,12 @@ func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profi
 			"no_adapter", "未选择活动网卡", "请至少选择一张具有有效 IPv4 或 IPv6 地址的活动网卡。",
 		))
 	}
-	if err := config.ValidateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
-		snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
+	// planForStart already validated a cloud default against the pinned
+	// pairing and full inventory. The local binding subset cannot do that.
+	if !routing.Remote(settings.DefaultOutbound) {
+		if err := config.ValidateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
+			snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
+		}
 	}
 	if planErr != nil && len(snapshot.Issues) == 0 {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("network_plan_invalid", "检查分流与 DNS 出口", planErr.Error()))
@@ -281,6 +287,9 @@ func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profi
 			break
 		}
 	}
+	// The OS inspection can outlive a pairing edit. Do the file read
+	// outside the cache lock and invalidate any preceding confirmation.
+	changed := check != nil && check.remoteDigest != "" && check.remoteDigest != currentRemoteDigest(s.settings)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := ctx.Err(); err != nil {
@@ -288,7 +297,7 @@ func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profi
 	}
 	if check != nil {
 		s.startupCache = startupPreflightCache{}
-		if !check.revision.SamePlan(s.settings.Revisions(), "tun") {
+		if changed || !check.revision.SamePlan(s.settings.Revisions(), "tun") {
 			return TunPreflightSnapshot{}, config.ErrPlanChanged
 		}
 		if planErr == nil {
@@ -315,7 +324,11 @@ func (s *TunService) ConfirmedPlan(id string) (*ApprovedPlan, error) {
 		!check.revision.SamePlan(s.settings.Revisions(), "tun") {
 		return nil, config.ErrPlanChanged
 	}
-	return &ApprovedPlan{Revisions: check.revision, preflight: &check.tunStartInspection}, nil
+	plan := &ApprovedPlan{Revisions: check.revision, remoteDigest: check.remoteDigest, preflight: &check.tunStartInspection}
+	if !plan.RemotePlanCurrent(s.settings) {
+		return nil, config.ErrPlanChanged
+	}
+	return plan, nil
 }
 
 func preflightKey(settings config.Profile, selected []AdapterView, failed bool, detail string) string {
@@ -327,7 +340,7 @@ func preflightKey(settings config.Profile, selected []AdapterView, failed bool, 
 // once, when the selected network identity and strict-route inputs are still
 // identical. The short window removes duplicate PowerShell inspection without
 // turning a diagnostic snapshot into long-lived authorization for takeover.
-func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPreflightSnapshot, bool) {
+func (s *TunService) consumeRecentPreflight(selected []AdapterView, approvedSlots map[string]string) (TunPreflightSnapshot, bool) {
 	settings := s.settings.Cached()
 	rememberedWFPFailure, rememberedWFPDetail := s.settings.RememberedWFPCompatibilityFailure()
 	key := preflightKey(settings, selected, rememberedWFPFailure, rememberedWFPDetail)
@@ -338,6 +351,10 @@ func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPrefligh
 	s.mu.Unlock()
 	age := now.Sub(cached.snapshot.CheckedAt)
 	if cached.key == "" || cached.key != key || age < 0 || age > startupPreflightReuseWindow {
+		return TunPreflightSnapshot{}, false
+	}
+	if !cached.revision.SamePlan(s.settings.Revisions(), "tun") || !maps.Equal(cached.approvedSlots, approvedSlots) ||
+		(cached.remoteDigest != "" && cached.remoteDigest != currentRemoteDigest(s.settings)) {
 		return TunPreflightSnapshot{}, false
 	}
 	return cloneTunPreflight(cached.snapshot), true

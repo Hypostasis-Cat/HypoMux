@@ -4,16 +4,13 @@ package proxy
 
 import (
 	"fmt"
-	"math/bits"
 	"net"
 	"syscall"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/netbind"
 	"golang.org/x/sys/windows"
 )
-
-const ipUnicastIF = 31
-const ipv6UnicastIF = 31
 
 func boundDialer(adapter Adapter, timeout time.Duration) (*net.Dialer, error) {
 	return boundNetworkDialer(adapter, timeout, "tcp4")
@@ -46,33 +43,7 @@ func boundNetworkDialer(adapter Adapter, timeout time.Duration, network string) 
 	if ifIndex <= 0 {
 		return dialer, nil
 	}
-	// IPv4 expects IP_UNICAST_IF in network byte order. IPv6 expects
-	// IPV6_UNICAST_IF in host byte order. LocalAddr additionally makes the
-	// selected source address explicit for both families.
-	dialer.Control = func(_, _ string, raw syscall.RawConn) error {
-		var controlErr error
-		if err := raw.Control(func(handle uintptr) {
-			if ipv6 {
-				controlErr = windows.SetsockoptInt(
-					windows.Handle(handle),
-					windows.IPPROTO_IPV6,
-					ipv6UnicastIF,
-					ifIndex,
-				)
-			} else {
-				networkOrderIndex := int(bits.ReverseBytes32(uint32(ifIndex)))
-				controlErr = windows.SetsockoptInt(
-					windows.Handle(handle),
-					windows.IPPROTO_IP,
-					ipUnicastIF,
-					networkOrderIndex,
-				)
-			}
-		}); err != nil {
-			return err
-		}
-		return controlErr
-	}
+	dialer.Control = netbind.Interface(ifIndex, ipv6)
 	return dialer, nil
 }
 

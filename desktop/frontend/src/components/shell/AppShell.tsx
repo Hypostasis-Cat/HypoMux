@@ -2,6 +2,7 @@ import { Link, Surface } from "@heroui/react";
 import { Suspense, useCallback, useDeferredValue, useEffect, useState, type PropsWithChildren, type ReactNode } from "react";
 import { PageActivity } from "./PageActivity";
 import { useCardGlowField } from "../material/useCardGlowField";
+import { usePageReveal } from "../ui/usePageReveal";
 import { CompactNavigation, type AppPage } from "./CompactNavigation";
 import { TitleBar } from "./TitleBar";
 import { overlayOwnsKeyboard } from "./useListShortcuts";
@@ -145,6 +146,7 @@ export function AppShell({
   const deferred = useDeferredValue(page);
   const visible = !renderPage || page === persistentPage || visited.includes(page) ? page : deferred;
   const pending = visible !== page;
+  const viewport = usePageReveal(visible, animatePage, pageDirection);
   const pages = visited.includes(visible) ? visited : [...visited, visible];
   useEffect(() => { setVisited(current => current.includes(visible) ? current : [...current, visible]); }, [visible]);
   useCardGlowField(visible);
@@ -166,7 +168,7 @@ export function AppShell({
         document.getElementById("page-content")?.focus();
       }}>{locale === "en" ? "Skip to content" : "跳转到页面内容"}</Link>
       <WindowChrome page={page} onPageChange={onPageChange} />
-      <div id="page-content" className="page-viewport" tabIndex={-1} inert={pending} aria-busy={pending}>
+      <div ref={viewport} id="page-content" className="page-viewport" tabIndex={-1} inert={pending} aria-busy={pending}>
         {persistentPage && persistentChildren ? (
           <div
             className={`page-transition-layer${visible === persistentPage && animatePage ? " is-entering" : ""}`}

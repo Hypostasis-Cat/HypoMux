@@ -345,7 +345,7 @@ describe("HomePage adapter interactions", () => {
     expect(state.selectAll).toHaveBeenCalledWith(false);
   });
 
-  it("switches strategies and only exposes weights for weighted scheduling", () => {
+  it("switches strategies and only exposes weights for weighted scheduling", async () => {
     const state = engineState();
     mocks.useEngineState.mockReturnValue(state);
     const { rerender } = renderPage(<HomePage />);
@@ -357,7 +357,7 @@ describe("HomePage adapter interactions", () => {
     expect(state.setWeighted).toHaveBeenLastCalledWith(true);
     mocks.useEngineState.mockReturnValue({ ...state, weighted: true });
     rerender(<HomePage />);
-    expect((screen.getByRole("textbox", { name: "Ethernet Weight" }) as HTMLInputElement).value).toBe("3");
+    expect((await screen.findByRole<HTMLInputElement>("textbox", { name: "Ethernet Weight" })).value).toBe("3");
     fireEvent.click(screen.getByRole("button", { name: "Increase Ethernet Weight" }));
     expect(state.updateWeight).toHaveBeenCalledWith("Ethernet", 4);
     fireEvent.click(selector);
@@ -401,7 +401,7 @@ describe("HomePage adapter interactions", () => {
     expect((screen.getByRole("button", { name: /Scheduling strategy$/ }) as HTMLSelectElement).disabled).toBe(true);
   });
 
-  it.each(["running", "degraded"])("allows live scheduling edits while %s", (phase) => {
+  it.each(["running", "degraded"])("allows live scheduling edits while %s", async (phase) => {
     const state = { ...engineState(), phase, weighted: true };
     mocks.useEngineState.mockReturnValue(state);
     renderPage(<HomePage />);
@@ -410,7 +410,7 @@ describe("HomePage adapter interactions", () => {
     fireEvent.click(selector);
     fireEvent.click(screen.getByRole("option", { name: "Maximum speed first" }));
     expect(state.setWeighted).toHaveBeenCalledWith(false);
-    fireEvent.click(screen.getByRole("button", { name: "Increase Ethernet Weight" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Increase Ethernet Weight" }));
     expect(state.updateWeight).toHaveBeenCalledWith("Ethernet", 4);
     fireEvent.click(screen.getByRole("switch", { name: "Disable Ethernet" }));
     expect(state.toggleAdapter).toHaveBeenCalledWith("Ethernet", false);
@@ -459,13 +459,13 @@ describe("HomePage adapter interactions", () => {
     expect(inactiveEngine.toggleAdapter).toHaveBeenCalledWith("Ethernet", true);
   });
 
-  it("keeps weight and membership editable during a weight-only save", () => {
+  it("keeps weight and membership editable during a weight-only save", async () => {
     const state = { ...engineState(), weighted: true };
     const changes = [{ id: adapter.id, name: adapter.name, weight: 3 }];
     mocks.useEngineState.mockReturnValue({ ...state, adapterFeedback: { status: "pending", changes } });
     renderPage(<HomePage />);
     expect(screen.getByRole("article").getAttribute("aria-busy")).toBe("true");
-    const input = screen.getByRole("textbox", { name: "Ethernet Weight" });
+    const input = await screen.findByRole("textbox", { name: "Ethernet Weight" });
     input.focus();
     fireEvent.keyDown(input, { key: "ArrowUp" });
     expect(state.updateWeight).toHaveBeenCalledWith(adapter.id, 4);
@@ -474,13 +474,13 @@ describe("HomePage adapter interactions", () => {
     expect(state.toggleAdapter).toHaveBeenCalledWith(adapter.id, false);
   });
 
-  it("keeps adapter controls from triggering connection navigation", () => {
+  it("keeps adapter controls from triggering connection navigation", async () => {
     mocks.useEngineState.mockReturnValue({ ...engineState(), weighted: true });
     const onNavigate = vi.fn();
     renderPage(<HomePage onNavigate={onNavigate} />);
 
     fireEvent.click(screen.getByRole("switch", { name: "Disable Ethernet" }));
-    fireEvent.click(screen.getByRole("button", { name: "Increase Ethernet Weight" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Increase Ethernet Weight" }));
 
     expect(onNavigate).not.toHaveBeenCalled();
   });

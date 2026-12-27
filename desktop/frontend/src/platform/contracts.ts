@@ -1,5 +1,84 @@
 // JSON payloads shared with the Agent. This file deliberately has no dependency
 // on Wails bindings or Go service instances. Times are encoded as RFC 3339.
+export type GatewayTransport = "auto" | "tcp" | "quic" | "split";
+export interface GatewayProfile {
+  version: 1 | 2 | 3;
+  endpoint: string;
+  target: string;
+  certificate: string;
+}
+export interface GatewayNIC { if_index: number; source_ipv4: string; name: string }
+export type GatewayAdapter = Omit<GatewayNIC, "name"> & { transport: GatewayTransport };
+export type GatewayBondingMode = "auto" | "speed" | "latency" | "redundant" | "failover";
+export type GatewaySelection = "fixed" | "smart" | "failover";
+export interface GatewayPolicy {
+  bonding_mode?: GatewayBondingMode;
+  server_selection?: GatewaySelection;
+  fallback_ids?: string[];
+}
+export interface GatewayServer extends GatewayPolicy {
+  id: string;
+  exit_id: string;
+  name?: string;
+  profile: GatewayProfile;
+  adapters: GatewayAdapter[];
+  error?: "profile";
+}
+export type GatewayRequest =
+  | { action: "inspect" }
+  | { action: "identity"; profile: GatewayProfile }
+  | { action: "verify"; profile: GatewayProfile; adapters: GatewayAdapter[] }
+  | ({ action: "save"; profile: GatewayProfile; adapters: GatewayAdapter[]; revision: string; server_id?: string; name?: string } & GatewayPolicy)
+  | { action: "rename"; server_id: string; name: string; revision: string }
+  | { action: "clear_fallbacks"; server_id: string; revision: string }
+  | { action: "delete"; server_id: string; revision: string };
+export interface GatewayReply {
+  state: "ok" | "error";
+  error?: string;
+  revision?: string;
+  inventory?: GatewayNIC[];
+  servers?: GatewayServer[];
+  profile?: GatewayProfile;
+  device?: string;
+  adapters?: GatewayAdapter[];
+  exit_id?: string;
+  paths?: { if_index: number; transport: "tcp" | "quic" | ""; rtt_ms: number; kbps: number; quic_ready?: boolean }[];
+}
+
+export type MultipathMode = "independent" | "shared" | "paired" | "proxy";
+export type MultipathScheduler = "adaptive" | "eta" | "balanced";
+export interface MultipathRequest {
+  mode: MultipathMode;
+  scheduler: MultipathScheduler;
+  exit_id?: string;
+  target?: string;
+}
+
+export interface MultipathResult {
+  direction: "download" | "upload";
+  mbps: number;
+  bytes: number;
+  max_gap_ms: number;
+  paths: { bytes: number; rtt_ms: number }[];
+  adaptive?: {
+    state: "unknown" | "independent" | "shared" | "limited" | "single";
+    strategy: "multi" | "primary" | "single";
+    primary: number;
+    rounds: number;
+    single_mbps: number;
+    joint_mbps: number;
+  };
+}
+
+export interface MultipathStatus extends Partial<MultipathRequest> {
+  state: "idle" | "running" | "completed" | "listening" | "error";
+  plan_path?: string;
+  error?: string;
+  result?: MultipathResult;
+  expires_at?: string;
+  proxy?: { address: string; user: string; password: string };
+}
+
 export interface TransferStatus {
   comparison_id?: string;
   fastest_id?: string;
@@ -162,7 +241,22 @@ export type RateSource = "aggregate" | "tun" | "nic";
 export type ByteRates = { download_bps: number; upload_bps: number };
 export type NICRates = { total?: ByteRates; links: Record<string, ByteRates> };
 
+export interface GatewayLivePath {
+  exit_id: string;
+  server_id?: string;
+  if_index: number;
+  state: "idle" | "connecting" | "active" | "degraded" | "offline" | "stale";
+  // The gateway reports payload rates in bits per second.
+  up_bps: number;
+  down_bps: number;
+  rtt_ms: number;
+  tcp: number;
+  udp: number;
+  sampled_at: string;
+}
+
 export interface EngineSnapshot {
+  gateway_paths?: GatewayLivePath[];
   game_mode?: boolean;
   scheduling_state?: string;
   effective_tcp_strategy?: string;
@@ -204,6 +298,7 @@ export interface FamilyRuntimeHealth {
 export interface Outbound {
   id: string;
   label: string;
+  target?: string;
 }
 
 export interface RoutingBatchItem {
@@ -228,6 +323,7 @@ export interface RoutingRule {
   match_type: string;
   value: string;
   outbound: string;
+  remote_target?: string;
 }
 
 export interface RoutingDraft {

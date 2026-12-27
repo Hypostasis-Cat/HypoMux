@@ -11,9 +11,31 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
   const en = locale === "en";
   const formatClock = useMemo(() => createClockFormatter(locale), [locale]);
   const { visible, groups, y, ticks, unit } = useMemo(() => timeline(samples, seconds), [samples, seconds]);
-  const curves = useMemo(() => (["down", "up"] as const).map(series => ({
-    series, paths: groups.map(group => trace(group, series, y)),
-  })), [groups, y]);
+  // Pointer and keyboard inspection move only the guide and readout.
+  // Keep the SVG subtree intact until the actual time series changes.
+  const curves = useMemo(() => {
+    const traces = (["down", "up"] as const).map(series => ({
+      series, paths: groups.map(group => trace(group, series, y)),
+    }));
+    return (
+      <svg className="traffic-curves" viewBox={`0 0 ${chartWidth} ${baseline}`} aria-hidden="true" preserveAspectRatio="none">
+        {traces.map(({ series, paths }) => (
+          <g key={series} className={`trace is-${series}`}>
+            <defs>
+              <linearGradient id={id + series} x1="0" y1="0" x2="0" y2="1">
+                <stop stopColor="currentColor" stopOpacity=".24" />
+                <stop offset="1" stopColor="currentColor" stopOpacity=".015" />
+              </linearGradient>
+            </defs>
+            {paths.map((path, i) => path && <g key={i}>
+              <path d={path.fill} className="throughput-fill" fill={`url(#${id + series})`} />
+              <path d={path.line} className="throughput-line" vectorEffect="non-scaling-stroke" fill="none" />
+            </g>)}
+          </g>
+        ))}
+      </svg>
+    );
+  }, [groups, y, id]);
   const [cursor, setCursor] = useState<number | null>(null);
   // Only a change of sample needs a render. Retain the exact x coordinate
   // so new samples can move under a stationary pointer, including across gaps.
@@ -83,22 +105,7 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
           </span>)}
         </div>
         {!recent && <span className="plot-wait">{en ? "Waiting for traffic samples…" : "等待速率采样…"}</span>}
-        <svg className="traffic-curves" viewBox={`0 0 ${chartWidth} ${baseline}`} aria-hidden="true" preserveAspectRatio="none">
-          {curves.map(({ series, paths }) => (
-            <g key={series} className={`trace is-${series}`}>
-              <defs>
-                <linearGradient id={id + series} x1="0" y1="0" x2="0" y2="1">
-                  <stop stopColor="currentColor" stopOpacity=".24" />
-                  <stop offset="1" stopColor="currentColor" stopOpacity=".015" />
-                </linearGradient>
-              </defs>
-              {paths.map((path, i) => path && <g key={i}>
-                <path d={path.fill} className="throughput-fill" fill={`url(#${id + series})`} />
-                <path d={path.line} className="throughput-line" vectorEffect="non-scaling-stroke" fill="none" />
-              </g>)}
-            </g>
-          ))}
-        </svg>
+        {curves}
         {reading && <>
           {hover >= 0 && <>
             <div className="plot-guide" style={{ left: position }} />

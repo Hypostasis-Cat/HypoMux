@@ -354,8 +354,12 @@ async function exercise(browser, settings) {
   await policyTabs.nth(2).press("ArrowLeft");
   if (engine === "stopped") assert.equal(await first(".policy-app input").inputValue(), "steam.exe");
 
-  await visit("health", ".transfer-trigger");
-  await first(".transfer-trigger").press("Enter");
+  await visit("tools", "[data-tool=transfer]");
+  const openTransfer = first("[data-tool=transfer]");
+  await openTransfer.press("Enter");
+  await first(".health-page h1:focus").waitFor();
+  const diagnostics = page.locator(".health-subnav [role=tab]");
+  assert.equal(await diagnostics.nth(3).getAttribute("aria-selected"), "true");
   await page.locator(".transfer-choice").nth(0).click();
   await page.locator(".transfer-choice").nth(1).click();
   assert.equal(await first(".transfer-probe input").isChecked(), false);
@@ -365,6 +369,24 @@ async function exercise(browser, settings) {
   await page.waitForFunction(() => !document.querySelector(".transfer-probe input").checked);
   assert.equal(await first(".transfer-actions .button--primary").isDisabled(), true, "preview must not download");
   await save("transfer");
+  // Keep a draft through both a tab switch and a round trip to the toolbox.
+  await diagnostics.nth(0).click();
+  await first(".health-link-page").waitFor();
+  await diagnostics.nth(3).click();
+  const backToTools = page.getByRole("button", { name: en ? "Back to toolbox" : "返回工具箱" });
+  await backToTools.click();
+  await first("[data-tool=transfer]:focus").waitFor();
+  for (const [index, id] of ["link", "nat", "mtu"].entries()) {
+    const selector = `[data-diagnostic=${id}]`;
+    await first(selector).click();
+    await first(".health-page h1:focus").waitFor();
+    await page.waitForFunction(i => document.querySelectorAll(".health-subnav [role=tab]")[i]?.ariaSelected === "true", index);
+    await backToTools.click();
+    await first(selector + ":focus").waitFor();
+  }
+  await openTransfer.click();
+  await first(".transfer-body .input:visible").waitFor();
+  assert.equal(await first(".transfer-body .input").inputValue(), "https://example.test/archive.zip");
 
   await visit("settings&settingsCategory=network", ".settings-address-items");
   const doh = first(".settings-custom-doh");
@@ -385,7 +407,7 @@ async function exercise(browser, settings) {
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     assert(await first(".toolbox-grid").isVisible(), "a disabled switch opened its card");
   }
-  for (const selector of [".toolbox-tile-open", ".diagnostic-list .button"]) {
+  for (const selector of [".toolbox-tile-open", "[data-tool=transfer]", ".diagnostic-list .button"]) {
     const item = first(selector);
     await item.hover();
     const before = await item.boundingBox();
@@ -516,6 +538,83 @@ async function checkEnglishThemes({ page, first, visit }) {
   await page.setViewportSize({ width: 640, height: 480 });
 }
 
+// Regression for the row that shows a changed multipath destination. Text
+// assertions alone don't catch a dropdown shifted above its match field.
+async function checkRoutingAlignment(browser) {
+  for (const [width, height, en, density] of [[1000, 720, true, "comfortable"], [880, 660, false, "compact"]]) {
+    const { page, visit, first, save, errors } = await preview(browser, { width, height, en, density, engine: "running" });
+    await visit("routing&multipath=changed&tun=1", ".routing-row.has-error .routing-rule-detail");
+    const measure = () => first(".routing-row.has-error").evaluate(row => {
+      const box = selector => row.querySelector(selector).getBoundingClientRect();
+      const controls = [".checkbox__control", ".switch__control", ".routing-cell-input", ".select__trigger", ".routing-rule-status"].map(box);
+      const centers = controls.map(rect => rect.y + rect.height / 2);
+      const detail = box(".routing-rule-detail");
+      const status = row.querySelector(".routing-rule-status");
+      const grid = row.closest(".table__scroll-container");
+      return {
+        offset: Math.max(...centers) - Math.min(...centers),
+        gap: detail.top - Math.max(...controls.map(rect => rect.bottom)),
+        overflow: Math.max(grid.scrollWidth - grid.clientWidth, detail.right - row.getBoundingClientRect().right,
+          status.scrollWidth - status.clientWidth),
+      };
+    });
+    // Exercise a common port change and a long pair of IPv4 endpoints.
+    for (const long of [false, true]) {
+      if (long) {
+        await first(".routing-row.has-error .routing-endpoint").evaluate(el => {
+          el.textContent = "TCP 203.100.100.200:65535 → 198.100.100.200:65535";
+        });
+      }
+      const m = await measure();
+      assert.ok(m.offset <= 1 && m.gap >= 2 && m.overflow <= 1, `Routing ${width}px: ${JSON.stringify(m)}`);
+      if (!long) await save("routing-target-change");
+    }
+    await first(".routing-compose").click();
+    const draft = first(".routing-add-row input");
+    await draft.fill("unfinished.exe");
+    await first(".routing-multipath button").click();
+    await first(".gateway-page h1:focus").waitFor();
+    await page.getByRole("button", { name: en ? "Advanced tools" : "高级工具" }).click();
+    await first(".gateway-exits .alert").waitFor();
+    await save("gateway-target-change");
+    await page.getByRole("button", { name: en ? "Back to routing" : "返回分流规则" }).click();
+    await first(".routing-multipath button:focus").waitFor();
+    assert.equal(await draft.inputValue(), "unfinished.exe");
+    await page.keyboard.press("Control+4");
+    await first(".toolbox-grid").waitFor();
+    await page.keyboard.press("Control+8");
+    await first(".gateway-actions .button--secondary").click();
+    await first(".routing-page h1:focus").waitFor();
+    assert.equal(await draft.inputValue(), "unfinished.exe");
+    await page.getByRole("button", { name: en ? "Back to Cloud Gateway" : "返回云端网关" }).click();
+    await first(".gateway-actions button:focus").waitFor();
+    await first(".gateway-list button").click();
+    const fields = page.locator(".mp-fields input:visible");
+    assert.equal(await fields.nth(0).inputValue(), "remote_ab");
+    assert.equal(await fields.nth(1).inputValue(), "1.1.1.1:443");
+    await save("gateway-proxy");
+    await first(".mp-action button").click();
+    await first(".mp-access").waitFor();
+    await page.getByRole("button", { name: en ? "Show password" : "显示密码" }).click();
+    assert.match(await first(".mp-access").innerText(), /offline-preview-only/);
+    const tabs = page.locator(".gateway-page [role=tab]");
+    await tabs.nth(2).click();
+    assert.equal(await first(".mp-action button").isDisabled(), true);
+    await tabs.nth(1).click();
+    assert.doesNotMatch(await first(".mp-access").innerText(), /offline-preview-only/);
+    await first(".mp-action button").click();
+    await first(".mp-access").waitFor({ state: "hidden" });
+    await tabs.nth(2).click();
+    await first(".mp-action button").click();
+    await first(".mp-results").waitFor();
+    assert.equal(await page.locator(".mp-path").count(), 2);
+    await save("gateway-result");
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Multipath rule alignment and wrapping OK");
+}
+
 async function smallWindow(browser) {
   const { page, first, visit, save, errors } = await preview(browser, {
     width: 640, height: 480, en: true, engine: "running", density: "comfortable", touch: true,
@@ -525,6 +624,21 @@ async function smallWindow(browser) {
     await tab.tap();
     assert.ok(await first(".policy-scroll").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     assert.ok(await first(".policy-actions").evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+  }
+  await visit("gateway&multipath=1", ".gw-setup");
+  await first(".gateway-page .page-heading .button--secondary").tap();
+  await first(".gateway-list").waitFor();
+  for (const expanded of [false, true]) {
+    if (expanded) {
+      await first(".sidebar-toggle").tap();
+      await page.waitForFunction(() => document.querySelector(".sidebar-toggle").ariaExpanded === "true"
+        && !document.querySelector(".sidebar").getAnimations().length);
+    }
+    assert.ok(await first(".sidebar").evaluate(el => el.scrollHeight <= el.clientHeight + 1), "sidebar overflow");
+    for (const tab of await page.locator(".gateway-page [role=tab]").all()) {
+      await tab.tap();
+      assert.ok(await first(".gateway-page").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "gateway overflow");
+    }
   }
   for (const [workspace, toolbar] of [["connections", ".page-heading"], ["routing", ".routing-type-bar"]]) {
     await visit(workspace, ".hm-search input");
@@ -731,7 +845,7 @@ async function checkWindow(browser) {
   assert.match((await fill(".palette-popover"))[1], /blur/);
   await page.keyboard.press("Escape");
   await popup.waitFor({ state: "detached" });
-  for (const [key, selector] of [["1", ".traffic-card"], ["2", ".connections-surface"], ["3", ".routing-workspace"]]) {
+  for (const [key, selector] of [["1", ".traffic-card"], ["8", ".gw-welcome"], ["2", ".connections-surface"], ["3", ".routing-workspace"]]) {
     await page.keyboard.press("Control+" + key);
     await first(selector).waitFor();
     assert.deepEqual(await fill(selector), sample, selector);
@@ -815,6 +929,131 @@ async function checkNight(browser) {
   console.log("Graphite and wisteria black workspaces, dual curves and keyboard history OK");
 }
 
+async function checkGatewaySetup(browser) {
+  for (const [width, height, en] of [[1120,800,false],[640,480,true]]) {
+    const { page, first, visit, save, errors } = await preview(browser, { width, height, en, engine: "stopped", density: "standard" });
+    const press = (zh, english) => page.getByRole("button", { name: en ? english : zh, exact: true }).click();
+    const check = async name => {
+      assert.ok(await first(".gateway-page").evaluate(el => el.scrollWidth <= el.clientWidth + 1), name+" overflow");
+      await save(name);
+    };
+    await visit("gateway", ".gw-welcome");
+    await check("gateway-welcome");
+    await press("部署服务端","Set up server");
+    const fields = page.locator(".gw-setup .mp-fields input");
+    await fields.nth(0).fill("8.8.8.8:7443");
+    assert.match(await first(".gw-command").innerText(), /setup -endpoint 8.8.8.8:7443/);
+    assert.match(await first(".gw-command").innerText(), /-target dual/);
+    await check("gateway-deploy");
+    await press("导入连接资料","Import profile");
+    await first(".gw-setup textarea").fill(JSON.stringify({ version: 3, endpoint: "8.8.8.8:7443", target: "dual",
+      certificate: "-----BEGIN CERTIFICATE-----\npreview\n-----END CERTIFICATE-----" }));
+    await press("生成设备公证书","Prepare device certificate");
+    await first(".gw-command").waitFor();
+    await page.getByLabel(en ? "Server name" : "服务器名称", { exact: true }).fill(en ? "Singapore" : "新加坡");
+    await first(".gw-nic .hm-choice").getByText(en ? "Auto" : "自动选择", { exact: true }).first().waitFor();
+    await check("gateway-approve");
+    await press("验证连接","Verify connection");
+    await first(".gw-nic .gw-result strong").waitFor();
+    await check("gateway-paths");
+    await press("验证并保存","Verify and save");
+    await first(".gw-routing").waitFor();
+    await page.getByText(en ? "0 matching rules" : "已关联 0 条规则").waitFor();
+    await check("gateway-saved");
+    await press("配置分流规则","Configure routing");
+    await first(".routing-add-row input:focus").waitFor();
+    await page.locator(".routing-add-row").getByText(en ? "Cloud Gateway · Singapore" : "云端网关 · 新加坡", {exact:true}).first().waitFor();
+    await first(".routing-add-row input").fill("steam.exe");
+    await first(".routing-add-row input").press("Enter");
+    await page.locator(".routing-rule-detail").getByText(/IPv4 \+ IPv6 · TCP \/ UDP/).first().waitFor();
+    await page.locator(".routing-page").getByText(/^(已保存|Saved) \d/).first().waitFor();
+    await save("gateway-rule");
+    await press("返回云端网关", "Back to Cloud Gateway");
+    await page.getByText(en ? "1 matching rule" : "已关联 1 条规则", { exact: true }).waitFor();
+    await press("添加服务器", "Add server");
+    await press("已有服务器，导入连接资料", "Import existing server");
+    await first(".gw-setup textarea").fill(JSON.stringify({ version: 3, endpoint: "9.9.9.9:7443", target: "dual",
+      certificate: "-----BEGIN CERTIFICATE-----\nsecond\n-----END CERTIFICATE-----" }));
+    await press("生成设备公证书", "Prepare device certificate");
+    const name = page.getByLabel(en ? "Server name" : "服务器名称", { exact: true });
+    await name.fill(en ? "Tokyo" : "东京");
+    await page.locator(".gw-nic-label").getByText("Wi-Fi", { exact: true }).click();
+    await press("验证连接", "Verify connection");
+    await press("验证并保存", "Verify and save");
+    await first(".gw-server-bar").waitFor();
+    assert.equal(await name.inputValue(), en ? "Tokyo" : "东京");
+    await first(".gw-server-bar .select__trigger").click();
+    await page.getByRole("option", { name: en ? /Singapore/ : /新加坡/ }).click();
+    await page.getByText(en ? "1 matching rule" : "已关联 1 条规则", { exact: true }).waitFor();
+    await first(".gw-server-bar .select__trigger").click();
+    await page.getByRole("option", { name: en ? /Tokyo/ : /东京/ }).click();
+    await page.getByText(en ? "0 matching rules" : "已关联 0 条规则", { exact: true }).waitFor();
+    await name.fill(en ? "Tokyo 2" : "东京 2");
+    await press("保存名称", "Save name");
+    await first(".gw-server-bar .select__trigger").getByText(en ? "Tokyo 2" : "东京 2", { exact: true }).waitFor();
+    await check("gateway-servers");
+    const controls = page.locator(".gw-policy-options .select__trigger");
+    await controls.nth(0).click();
+    await page.getByRole("option", { name: en ? /Hot standby/ : /主备切换/ }).click();
+    await controls.nth(1).click();
+    await page.getByRole("option", { name: en ? /Smart selection/ : /智能选择/ }).click();
+    assert.ok(await page.getByRole("button", { name: en ? "Verify and save" : "验证并保存" }).isDisabled());
+    await first(".gw-candidates .gw-nic-label").click();
+    await check("gateway-policy");
+    await press("验证并保存", "Verify and save");
+    await first(".gw-default").waitFor();
+    assert.ok(await first(".gw-candidates input").isChecked());
+    for (const label of [en ? "Set as global default" : "设为全局默认", en ? "Use local aggregation" : "改用本地聚合"]) {
+      await page.locator(".gw-default").getByRole("button", { name: label }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: label }).click();
+      await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+      await page.getByText(en ? /Default saved/ : /已保存全局默认出口/).waitFor();
+      await check("gateway-default");
+    }
+    await press("删除服务器", "Delete server");
+    await page.getByRole("alertdialog").waitFor();
+    await check("gateway-delete");
+    await press("确认删除", "Confirm deletion");
+    await page.getByText(en ? "1 matching rule" : "已关联 1 条规则", { exact: true }).waitFor();
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  for (const [width, height, en] of [[1120,800,false],[640,480,true]]) {
+    const { page, first, visit, save, errors } = await preview(browser, { width, height, en, engine: "running", density: "standard" });
+    await visit("gateway&tun=1&gateway=live", ".gw-live-row[data-state=active]");
+    await first(".gw-live-row[data-state=degraded]").waitFor();
+    assert.equal(await page.locator(".gw-live-row").count(), 2);
+    await page.waitForFunction(() => document.querySelector(".gw-trend [data-metric=down_bps]")?.getAttribute("d")?.split("L").length >= 5);
+    assert.ok(await first(".gw-live").evaluate(el => [el, ...el.querySelectorAll(".gw-live-row, dd")].every(e => e.scrollWidth <= e.clientWidth + 1)), "live monitor overflow");
+    await save("gateway-live");
+    if (width === 1120 && process.env.HYPOMUX_QA_LIVE_HISTORY === "1") {
+      await page.waitForFunction(() => document.querySelector(".gw-trend [data-metric=down_bps]")?.getAttribute("d")?.split("L").length >= 24,
+        undefined, { timeout: 45000 });
+      await save("gateway-live-history");
+    }
+    await page.getByRole("radio", { name: en ? "Latency" : "延迟", exact: true }).click();
+    await first(".gw-trend [data-metric=rtt_ms]").waitFor({ state: "attached" });
+    await page.getByRole("button", { name: en ? "Pause updates" : "暂停刷新" }).click();
+    await page.getByText(en ? "Updates paused" : "已暂停刷新", { exact: true }).waitFor();
+    await save("gateway-latency");
+    await page.getByRole("button", { name: en ? "Resume updates" : "继续刷新" }).click();
+    await first(".gw-server-bar .select__trigger").click();
+    const tokyo = page.getByRole("option", { name: en ? /Tokyo/ : /东京/ });
+    await tokyo.waitFor();
+    await save("gateway-picker");
+    await tokyo.click();
+    await page.getByText(en ? /inactive in the current TUN/ : /当前 TUN 未启用此网关/).waitFor();
+    assert.equal(await page.locator(".gw-live-row").count(), 0);
+    await visit("gateway&tun=1&gateway=live&pool=1", ".gw-live-row[data-state=idle]");
+    assert.equal(await page.locator(".gw-live-row").count(), 4);
+    await first(".gw-live-row[data-state=idle]").getByText(en ? "Frankfurt" : "法兰克福").waitFor();
+    await save("gateway-pool");
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Cloud Gateway dual-stack pairing, routing and live traffic/latency charts OK");
+}
+
 let browser;
 try {
   if (output) await mkdir(output, { recursive: true });
@@ -823,14 +1062,18 @@ try {
     channel: "msedge", headless: true, chromiumSandbox: true,
     ignoreDefaultArgs: ["--hide-scrollbars"],
   });
-  if (offline && !appearanceOnly) await checkMotion(browser, preview);
-  if (!process.argv.includes("--motion")) {
-    await smallWindow(browser);
-    await checkWindow(browser);
-    await checkNight(browser);
-    if (!appearanceOnly) {
-      await exercise(browser, { width: 1120, height: 800, en: false, engine: "stopped", density: "standard" });
-      await exercise(browser, { width: 960, height: 680, en: true, engine: "running", density: "compact" });
+  if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
+  if (!process.argv.includes("--gateway")) {
+    if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkRoutingAlignment(browser);
+    if (offline && !appearanceOnly) await checkMotion(browser, preview);
+    if (!process.argv.includes("--motion")) {
+      await smallWindow(browser);
+      await checkWindow(browser);
+      await checkNight(browser);
+      if (!appearanceOnly) {
+        await exercise(browser, { width: 1120, height: 800, en: false, engine: "stopped", density: "standard" });
+        await exercise(browser, { width: 960, height: 680, en: true, engine: "running", density: "compact" });
+      }
     }
   }
 } finally {

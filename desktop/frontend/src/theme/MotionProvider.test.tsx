@@ -59,6 +59,19 @@ function setupCard(width = 100) {
   return { reduced, forced, context, canvas, light, move, navigate: () => view.rerender(mount("health")) };
 }
 
+it("skips neighbouring card measurements in the interior of a large panel", async () => {
+  const { canvas } = setupCard(900);
+  const card = screen.getByText("Card");
+  vi.mocked(card.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 900, 700));
+  const other = render(<div className="hm-card">Neighbour<CardLight /></div>);
+  const measure = vi.spyOn(other.getByText("Neighbour"), "getBoundingClientRect");
+  fireEvent.pointerMove(card, { pointerType: "mouse", clientX: 430, clientY: 325 });
+  await waitFor(() => expect(canvas()).toBeTruthy());
+  expect(measure).not.toHaveBeenCalled();
+  fireEvent.pointerMove(card, { pointerType: "mouse", clientX: 885, clientY: 325 });
+  await waitFor(() => expect(measure).toHaveBeenCalled());
+});
+
 it("clears the card under a stationary pointer as soon as motion is reduced", async () => {
   const { light, canvas, reduced } = setupCard();
   const patch = await light();

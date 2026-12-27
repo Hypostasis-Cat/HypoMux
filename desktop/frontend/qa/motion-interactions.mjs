@@ -95,7 +95,52 @@ export async function checkMotion(browser, preview) {
     await visit("settings&settingsCategory=general", ".preference-content");
     await check(".settings-tabs", 2, 1);
     await check(".settings-tabs", 0, -1);
+    // Use a retained page to measure actual frames without including the cost
+    // of loading chunks. The panels should not flash at rest before the stagger.
+    await visit("gateway&multipath=1", ".gw-setup");
+    await first(".gateway-page .page-heading .button--secondary").click();
+    await first(".gateway-list").waitFor();
+    await page.keyboard.press("Control+1");
+    await first(".traffic-card").waitFor();
+    const enterGateway = () => page.evaluate(async () => {
+      document.querySelector('[aria-keyshortcuts="Control+8"]').click();
+      const frames = [];
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const gateway = document.querySelector('.app-shell[data-page="gateway"]');
+        if (!gateway) continue;
+        const matrix = selector => {
+          const transform = getComputedStyle(gateway.querySelector(selector)).transform;
+          return new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
+        };
+        frames.push({
+          // The live panel now leads the four-card reveal. The pairing
+          // guide is fifth and intentionally outside usePageReveal's cap.
+          top: matrix(".gw-live").m42,
+          bottom: matrix(".gateway-test").m42,
+          rail: matrix(".nav-lens").m42,
+          icon: matrix(".nav-destination[aria-current] svg").a,
+        });
+      } while (performance.now() - start < 620);
+      return frames;
+    });
+    const atRest = { top: 0, bottom: 0, rail: 0, icon: 1 };
+    const entries = await enterGateway();
+    assert.ok(entries[0].top > 0 && entries[0].rail < 0, "first frame appeared at rest");
+    assert.ok(entries.some(frame => frame.bottom > frame.top + 3), "no stagger between gateway cards");
+    assert.ok(entries.some(frame => frame.icon > 1.05), "selection icon did not respond");
+    assert.deepEqual(entries.at(-1), atRest);
+    await first(".gateway-page [role=tab]").press("ArrowRight");
+    await first(".gateway-page .mp-fields").waitFor();
+    await first(".gateway-page [role=tab][aria-selected=true]").press("ArrowLeft");
+    await first(".gateway-list").waitFor();
     await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.keyboard.press("Control+1");
+    await first(".traffic-card").waitFor();
+    for (const frame of await enterGateway()) assert.deepEqual(frame, atRest);
+    await page.keyboard.press("Control+,");
+    await first(".preference-content").waitFor();
     await page.waitForFunction(() => getComputedStyle(document.querySelector(".switch__thumb")).transitionDuration === "0s");
     await check(".settings-tabs", 3, 0);
     await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -111,7 +156,7 @@ export async function checkMotion(browser, preview) {
     assert.equal(await page.locator(".nav-lens").count(), 1);
     assert.equal(await page.locator("#page-content > :not([hidden])").count(), 1);
     assert.deepEqual(errors, []);
-    console.log("Reversed switch, bidirectional policy/settings tabs, keyboard focus, reduced motion and rapid navigation OK");
+    console.log("Reversible switch, panel stagger, sidebar spring, tab focus, reduced motion and rapid navigation OK");
   } finally {
     await page.close();
   }

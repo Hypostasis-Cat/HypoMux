@@ -1,19 +1,24 @@
 import { Kbd, ToggleButton, ToggleButtonGroup, Tooltip } from "@heroui/react";
-import { Activity, Gauge, Info, Layers, LayoutGrid, Monitor, Moon, Settings2, SlidersHorizontal, Sun, Waypoints, type LucideIcon } from "lucide-react";
+import { Activity, Cloud, Gauge, Info, Layers, LayoutGrid, Monitor, Moon, Settings2, SlidersHorizontal, Sun, Waypoints, type LucideIcon } from "lucide-react";
+import { animate } from "motion/react";
 import { SelectionHighlight } from "../ui/SelectionHighlight";
-import { memo, useEffect, useId } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useRef, type Ref } from "react";
 import { useI18n } from "../../i18n/i18n";
 import { useAppearance } from "../../theme/appearance.store";
+import { useMotionMode } from "../../theme/motion";
 import { ChromeButton } from "./ChromeButton";
 import { overlayOwnsKeyboard } from "./useListShortcuts";
 
-export type AppPage = "home" | "policy" | "tools" | "routing" | "health" | "connections" | "settings" | "blocked-domains" | "about" | "appearance";
+export type AppPage = "home" | "gateway" | "connections" | "policy" | "routing" | "tools" | "health" | "settings" | "blocked-domains" | "about" | "appearance";
 
 type Destination = readonly [id: AppPage, zh: string, english: string, icon: LucideIcon, shortcut: string];
-const workspace: readonly Destination[] = [
+const monitor: readonly Destination[] = [
   ["home", "网络聚合", "Aggregate", Layers, "1"],
-  ["policy", "聚合策略", "Policies", SlidersHorizontal, "7"],
+  ["gateway", "云端网关", "Cloud Gateway", Cloud, "8"],
   ["connections", "活动连接", "Connections", Activity, "2"],
+];
+const traffic: readonly Destination[] = [
+  ["policy", "聚合策略", "Policies", SlidersHorizontal, "7"],
   ["routing", "分流规则", "Routing", Waypoints, "3"],
 ];
 const utilities: readonly Destination[] = [
@@ -24,7 +29,16 @@ const application: readonly Destination[] = [
   ["settings", "设置", "Settings", Settings2, ","],
   ["about", "关于", "About", Info, "6"],
 ];
-const destinations = [...workspace, ...utilities, ...application];
+const groups = [
+  { zh: "网络运行", en: "Network", items: monitor },
+  { zh: "流量管理", en: "Traffic control", items: traffic },
+  { zh: "工具与诊断", en: "Utilities", items: utilities },
+];
+const destinations = [...groups.flatMap(group => group.items), ...application];
+// Visual order, arrow-key movement and page transitions use the same list.
+// Keep the original shortcuts independent of each destination's position.
+export const pageOrder = destinations.flatMap(([id]): AppPage[] =>
+  id === "settings" ? [id, "blocked-domains", "appearance"] : [id]);
 
 function ThemeControl({ collapsed }: { collapsed: boolean }) {
   const { settings, resolvedMode, update } = useAppearance();
@@ -77,26 +91,72 @@ type NavigationProps = {
   onPageChange: (id: AppPage) => void;
 };
 
+// Read the positions of the stationary buttons. A new selection always owns
+// the only highlight, even while the previous selection was still moving.
+function useRailHighlight(current: AppPage) {
+  const mode = useMotionMode();
+  const marker = useRef<HTMLSpanElement>(null);
+  const previous = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const lens = marker.current;
+    const from = previous.current;
+    const to = lens?.parentElement ?? null;
+    previous.current = to;
+    if (mode !== "standard" || !lens || !from || !to || from === to) return;
+    const { top, height } = to.getBoundingClientRect();
+    const delta = from.getBoundingClientRect().top - top;
+    if (!height || Math.abs(delta) < 1) return;
+
+    // Nearby rows share a continuous slide. For long jumps, enter from the
+    // same direction without sweeping through unrelated groups.
+    const adjacent = Math.abs(delta) <= height * 1.5;
+    const offset = adjacent ? delta : Math.sign(delta) * height * .32;
+    lens.style.transform = `translateY(${offset}px) scaleY(${adjacent ? 1 : .91})`;
+    lens.style.opacity = adjacent ? "1" : ".35";
+    const glide = animate(lens, {
+      y: [offset, 0],
+      opacity: [adjacent ? 1 : .35, 1],
+      scaleX: [1, .963, 1.012, 1],
+      scaleY: [adjacent ? 1 : .91, 1.13, .965, 1],
+    }, {
+      duration: .29, times: [0, .25, .66, 1], ease: "easeInOut",
+      y: { type: "spring", visualDuration: .18, bounce: .2 },
+      opacity: { duration: .14, ease: "easeOut" },
+    });
+    const icon = to.querySelector("svg");
+    const rebound = icon && animate(icon, {
+      transform: ["scale(1)", "scale(1.13)", "scale(.975)", "scale(1)"],
+    }, { duration: .31, times: [0, .38, .73, 1], ease: "easeInOut" });
+    return () => {
+      glide.cancel();
+      rebound?.cancel();
+      lens.style.removeProperty("transform");
+      lens.style.removeProperty("opacity");
+      icon?.style.removeProperty("transform");
+    };
+  }, [current, mode]);
+  return marker;
+}
+
 // Opening a label does not change a destination, its tooltip or key binding.
-const NavGroup = memo(function NavGroup({ items, caption, current, markerId, onPageChange }: {
+const NavGroup = memo(function NavGroup({ items, caption, current, marker, onPageChange }: {
   items: readonly Destination[];
   caption?: string;
   current: AppPage;
-  markerId: string;
+  marker: Ref<HTMLSpanElement>;
   onPageChange: NavigationProps["onPageChange"];
 }) {
   const en = useI18n().locale === "en";
-  const marker = (
-    <SelectionHighlight className="nav-lens" id={markerId} destination={current} />
-  );
 
   function destination([id, zh, english, Icon, shortcut]: Destination) {
     const label = en ? english : zh;
+    // React Aria filters aria-keyshortcuts out of the button's forwarded props.
+    const exposeShortcut = (button: HTMLButtonElement | null) => button?.setAttribute("aria-keyshortcuts", "Control+" + shortcut);
     return (
       <ChromeButton key={id} className="nav-destination" placement="right" title={label} shortcut={shortcut}
-        aria-label={label} aria-keyshortcuts={"Control+" + shortcut}
+        ref={exposeShortcut} aria-label={label}
         aria-current={current === id ? "page" : undefined} onPress={() => onPageChange(id)}>
-        {current === id && marker}
+        {current === id && <span aria-hidden="true" className="nav-lens" ref={marker} />}
         <Icon size={20} aria-hidden="true" />
         <span className="nav-name">{label}</span>
         <Kbd className="nav-shortcut" variant="light" aria-hidden="true"><Kbd.Content>Ctrl+{shortcut}</Kbd.Content></Kbd>
@@ -105,8 +165,8 @@ const NavGroup = memo(function NavGroup({ items, caption, current, markerId, onP
   }
 
   return (
-    <div className="nav-track">
-      {caption && <span className="nav-caption">{caption}</span>}
+    <div className="nav-track" role="group" aria-label={caption ?? (en ? "Application" : "应用")}>
+      {caption && <span className="nav-caption" aria-hidden="true">{caption}</span>}
       {items.map(destination)}
     </div>
   );
@@ -115,8 +175,8 @@ const NavGroup = memo(function NavGroup({ items, caption, current, markerId, onP
 export function CompactNavigation({ page, onPageChange, collapsed = false }: NavigationProps) {
   const en = useI18n().locale === "en";
   const current = page === "blocked-domains" || page === "appearance" ? "settings" : page;
-  const markerId = useId();
-  const group = { current, markerId, onPageChange };
+  const marker = useRailHighlight(current);
+  const group = { current, marker, onPageChange };
 
   useEffect(() => {
     const jump = (event: KeyboardEvent) => {
@@ -145,8 +205,8 @@ export function CompactNavigation({ page, onPageChange, collapsed = false }: Nav
         event.preventDefault();
         items[target]?.focus();
       }}>
-      <NavGroup {...group} items={workspace} caption={en ? "Workspace" : "工作区"} />
-      <NavGroup {...group} items={utilities} caption={en ? "Utilities" : "工具与诊断"} />
+      {groups.map(({ zh, en: title, items }) =>
+        <NavGroup key={zh} {...group} items={items} caption={en ? title : zh} />)}
       <div className="nav-utilities">
         {import.meta.env.DEV && new URLSearchParams(location.search).has("lab") &&
           <ChromeButton className="nav-destination" title="Appearance Lab" onPress={() => onPageChange("appearance")}>Lab</ChromeButton>}

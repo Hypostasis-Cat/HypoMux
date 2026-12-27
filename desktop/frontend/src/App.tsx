@@ -1,5 +1,5 @@
 import { Spinner } from "@heroui/react";
-import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import "./theme/hero.css";
 import "./theme/material.tokens.css";
 import "./theme/motion.tokens.css";
@@ -7,10 +7,6 @@ import "./app.css";
 import "./theme/controls.css";
 import "./theme/window.css";
 import "./theme/workspaces.css";
-import "./pages/connections.css";
-import "./pages/tools.css";
-import "./pages/diagnostics.css";
-import "./pages/routing/rules.css";
 import "./pages/preferences/preferences.css";
 import "./components/home/home.css";
 import "./theme/icons.css";
@@ -21,7 +17,8 @@ import { AppShell } from "./components/shell/AppShell";
 import { usePageActive } from "./components/shell/PageActivity";
 import { createAdapterRuntime } from "./state/adapterRuntime";
 import { LaunchOverlay } from "./components/shell/LaunchOverlay";
-import type { AppPage } from "./components/shell/CompactNavigation";
+import { pageOrder, type AppPage } from "./components/shell/CompactNavigation";
+import type { DiagnosticView } from "./pages/diagnosticViews";
 import { HomePage } from "./pages/HomePage";
 import { advanceConnectionsNavigation } from "./pages/connectionNavigation";
 import type { EnginePhase, HomeAdapter } from "./state/useEngineState";
@@ -35,6 +32,7 @@ const AppearanceLab = lazy(() => import("./pages/AppearanceLab").then((module) =
 const AboutPage = lazy(() => import("./pages/AboutPage").then((module) => ({ default: module.AboutPage })));
 const BlockedDomainsPage = lazy(() => import("./pages/BlockedDomainsPage").then((module) => ({ default: module.BlockedDomainsPage })));
 const PolicyPage = lazy(() => import("./pages/PolicyPage").then(module => ({ default: module.PolicyPage })));
+const GatewayPage = lazy(() => import("./pages/GatewayPage").then(module => ({ default: module.GatewayPage })));
 const HealthPage = lazy(() => import("./pages/HealthPage").then((module) => ({ default: module.HealthPage })));
 const ConnectionsPage = lazy(() => import("./pages/ConnectionsPage").then((module) => ({ default: module.ConnectionsPage })));
 const RoutingPage = lazy(() => import("./pages/RoutingPage").then((module) => ({ default: module.RoutingPage })));
@@ -59,50 +57,46 @@ function HypoMuxWindow() {
   const { locale } = useI18n();
   const [page, setPage] = useState<AppPage>(() => {
     const requested = new URLSearchParams(window.location.search).get("page");
-    if (import.meta.env.DEV && (
-      requested === "policy" || requested === "tools" || requested === "appearance" || requested === "routing" ||
-      requested === "health" || requested === "connections" || requested === "settings" ||
-      requested === "blocked-domains" || requested === "about"
-    )) {
-      return requested;
-    }
+    if (import.meta.env.DEV) return pageOrder.find(id => id === requested) ?? "home";
     return "home";
   });
   const [pageDirection, setPageDirection] = useState<"forward" | "backward">("forward");
   const [navigationRevision, setNavigationRevision] = useState(0);
-  const [diagnostic, setDiagnostic] = useState<{ view: "link" | "nat" | "mtu" }>();
+  const [diagnostic, setDiagnostic] = useState<{ view: DiagnosticView }>();
+  const [generalRequest, setGeneralRequest] = useState(0);
+  const [origin, setOrigin] = useState<{ page: "routing" | "gateway" | "tools"; trigger: Element; exit?: { id: string; target: string } }>();
+  const restoreFocus = useRef<Element | null>(null);
   const [connectionsNavigation, setConnectionsNavigation] = useState({ adapter: "", revision: 0 });
   const [runtime] = useState(createAdapterRuntime);
   const [enginePhase, setEnginePhase] = useState<EnginePhase | undefined>(undefined);
   const [startupRevealed, setStartupRevealed] = useState(false);
-  // The launch handoff slides the first page in, like a navigation would.
+  // The first page enters as the launch mark settles into the title bar.
   const [launchEntered, setLaunchEntered] = useState(false);
   const enterWindow = useCallback(() => setLaunchEntered(true), []);
   const { windowReady } = useAppearance();
-  const pageOrder: AppPage[] = [
-    "home",
-    "policy",
-    "connections",
-    "routing",
-    "tools",
-    "health",
-    "settings",
-    "blocked-domains",
-    "about",
-    "appearance",
-  ];
-
-  const navigate = (nextPage: AppPage, adapterName?: string) => {
+  const navigate = (nextPage: AppPage, adapterName?: string, from?: typeof origin) => {
     if (nextPage === "connections") {
       setConnectionsNavigation((current) => advanceConnectionsNavigation(current, adapterName));
     }
     if (nextPage === page) return;
+    setOrigin(from);
     const currentIndex = pageOrder.indexOf(page);
     const nextIndex = pageOrder.indexOf(nextPage);
     setPageDirection(nextIndex >= currentIndex ? "forward" : "backward");
     setNavigationRevision((current) => current + 1);
     setPage(nextPage);
   };
+
+  // Shortcuts link two already-mounted pages. Preserve the initiating page's
+  // draft and scroll position, then restore the control that opened the tool.
+  const goBack = origin && (() => {
+    restoreFocus.current = origin.trigger;
+    navigate(origin.page);
+  });
+  useLayoutEffect(() => {
+    if (restoreFocus.current instanceof HTMLElement) restoreFocus.current.focus({ preventScroll: true });
+    restoreFocus.current = null;
+  }, [page]);
 
   useEffect(() => {
     if (!windowReady) return;
@@ -127,16 +121,20 @@ function HypoMuxWindow() {
         return import.meta.env.DEV ? <AppearanceLab /> : null;
       case "about":
         return <AboutPage />;
+      case "gateway":
+        return <GatewayPage onBack={origin?.page === "routing" ? goBack : undefined}
+          onOpenRouting={(trigger, exit) => navigate("routing", undefined, { page: "gateway", trigger, exit })} />;
       case "tools":
-        return <ToolsPage onDiagnosis={view => { setDiagnostic({ view }); navigate("health"); }} />;
+        return <ToolsPage onDiagnosis={(view, trigger) => { setDiagnostic({ view }); navigate("health", undefined, { page: "tools", trigger }); }} />;
       case "settings":
-        return <SettingsPage adapterRuntime={connectionAdapters} onOpenBlockedDomains={() => navigate("blocked-domains")} />;
+        return <SettingsPage generalRequest={generalRequest} adapterRuntime={connectionAdapters} onOpenBlockedDomains={() => navigate("blocked-domains")} />;
       case "blocked-domains":
         return <BlockedDomainsPage onBack={() => navigate("settings")} />;
       case "policy":
         return <PolicyPage runtime={runtime} />;
       case "health":
-        return <HealthPage navigation={diagnostic} adapterRuntime={connectionAdapters} enginePhase={enginePhase}
+        return <HealthPage navigation={diagnostic} onBack={origin?.page === "tools" ? goBack : undefined}
+          adapterRuntime={connectionAdapters} enginePhase={enginePhase}
           onHealthUpdate={runtime.publishHealth} />;
       case "connections":
         return (
@@ -148,7 +146,8 @@ function HypoMuxWindow() {
           />
         );
       case "routing":
-        return <RoutingPage />;
+        return <RoutingPage gatewayExit={origin?.exit} onBack={origin?.page === "gateway" ? goBack : undefined}
+          onOpenGateway={trigger => navigate("gateway", undefined, { page: "routing", trigger })} />;
       case "home":
         return null; // Remains mounted to keep telemetry and pending operations alive.
     }
@@ -176,7 +175,10 @@ function HypoMuxWindow() {
           persistentPage="home"
           persistentChildren={
             <HomePage
-              onNavigate={navigate}
+              onNavigate={(target, adapter) => {
+                if (target === "settings") setGeneralRequest(count => count + 1);
+                navigate(target, adapter);
+              }}
               onAdapterRuntimeChange={runtime.publish}
               subscribeHealth={runtime.subscribeHealth}
               onEnginePhaseChange={setEnginePhase}

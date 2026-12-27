@@ -65,7 +65,27 @@ type ProxySession struct {
 	SystemProxyTakeover bool `json:"system_proxy_takeover"`
 }
 
+// GatewayTraffic is scoped to an exit and an immutable interface slot.
+// Unlike the older NIC fields, up_bps and down_bps are bits per second.
+type GatewayTraffic struct {
+	ServerID string  `json:"server_id,omitempty"`
+	IfIndex  int     `json:"if_index"`
+	State    string  `json:"state"`
+	UpBPS    uint64  `json:"up_bps"`
+	DownBPS  uint64  `json:"down_bps"`
+	RTTMS    float64 `json:"rtt_ms"`
+	TCP      int     `json:"tcp"`
+	UDP      int     `json:"udp"`
+}
+
+type GatewayPath struct {
+	ExitID    string    `json:"exit_id"`
+	SampledAt time.Time `json:"sampled_at"`
+	GatewayTraffic
+}
+
 type EngineSnapshot struct {
+	GatewayPaths         []GatewayPath    `json:"gateway_paths,omitempty"`
 	GameMode             bool             `json:"game_mode,omitempty"`
 	SchedulingState      string           `json:"scheduling_state,omitempty"`
 	EffectiveTCPStrategy string           `json:"effective_tcp_strategy,omitempty"`

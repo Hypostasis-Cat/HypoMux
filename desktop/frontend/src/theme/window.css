@@ -90,6 +90,10 @@
   scrollbar-width: none;
   user-select: none;
 }
+/* Keep user wallpapers visible. Only the plain desktop gets a tinted rail. */
+:root[data-background-source="system"] .sidebar {
+  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--focus-blue) 3%, transparent) 88px);
+}
 .sidebar[data-collapsed="true"] { width: 68px; }
 
 /* Keep every glyph on the same 34px axis. Titles and group separators
@@ -98,7 +102,7 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  gap: clamp(18px, 3.4vh, 36px);
+  gap: clamp(12px, 2.55vh, 30px);
   padding: clamp(14px, 2.3vh, 24px) var(--nav-inset) 17px;
 }
 .nav-track, .nav-utilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
@@ -113,10 +117,10 @@
   transition: opacity var(--hm-transition-fast);
 }
 .nav-caption {
-  margin: 0 13px 6px;
+  margin: 0 13px 3px;
   color: var(--ink-muted);
-  font: 560 12px/18px var(--ui-font);
-  letter-spacing: .035em;
+  font: 600 12px/18px var(--ui-font);
+  letter-spacing: .055em;
   white-space: nowrap;
 }
 .nav-utilities {
@@ -138,7 +142,7 @@
   /* Clip at the rail edge so the highlight can travel between rows. */
   overflow: visible;
   scale: 1;
-  border-radius: clamp(8px, var(--hm-radius), 15px);
+  border-radius: clamp(8px, var(--hm-radius), 12px);
   color: var(--ink-secondary);
   font-size: 14px;
   font-weight: 520;
@@ -149,6 +153,7 @@
   flex-shrink: 0;
   width: 20px;
   height: 20px;
+  transform-origin: center;
   stroke-width: 1.85;
   transition: stroke-width var(--hm-transition-fast), filter var(--hm-transition-fast),
     scale var(--hm-transition-release), translate var(--hm-transition-normal);
@@ -159,13 +164,23 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: color-mix(in srgb, var(--hm-accent) 11%, transparent);
+  background: var(--hm-selection-fill);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-blue) 9%, transparent);
+}
+.nav-lens::before {
+  content: "";
+  position: absolute;
+  inset-inline-start: 0;
+  inset-block: 28%;
+  width: 3px;
+  border-radius: 3px;
+  background: var(--focus-blue);
 }
 .nav-destination[aria-current] {
-  color: color-mix(in srgb, var(--focus-blue) 60%, var(--ink));
+  color: var(--hm-selection-ink);
   font-weight: 660;
 }
-.nav-destination[aria-current] .lucide { stroke-width: 2.15; }
+.nav-destination[aria-current] .lucide { color: var(--focus-blue); stroke-width: 2.15; }
 .nav-destination:not([aria-current]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
 .nav-destination:hover .lucide { stroke-width: 2.15; filter: saturate(1.22); }
 .nav-destination:active .lucide { stroke-width: 2.35; }
@@ -243,7 +258,7 @@
   outline-offset: 1px;
   padding: 0;
   box-shadow: none;
-  color: var(--symbol-indigo);
+  color: var(--ink-muted);
 }
 .nav-theme-indicator {
   position: absolute;
@@ -255,8 +270,9 @@
   z-index: -1;
 }
 .nav-theme .lucide { transition: transform var(--hm-motion-page) var(--hm-spring-release); }
-.compact-navigation .lucide-sun { color: var(--symbol-amber); }
-.compact-navigation .lucide-moon { color: var(--symbol-violet); }
+.nav-themes .nav-theme:is([data-selected], [data-hovered]) { color: var(--hm-selection-ink); }
+.compact-navigation .nav-theme[data-selected] .lucide-sun { color: var(--symbol-amber); }
+.compact-navigation .nav-theme[data-selected] .lucide-moon { color: var(--symbol-violet); }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .nav-theme:hover .lucide { transform: scale(1.09); }
   [data-motion="standard"] .nav-theme:hover .lucide-sun { transform: rotate(18deg) scale(1.09); }
@@ -264,18 +280,26 @@
 .skip-to-content { position: absolute; z-index: 12; top: -100px; left: 10px; padding: 6px 12px; background: var(--overlay); border-radius: 8px; }
 .skip-to-content:focus { top: 6px; }
 
-@media (height < 600px) {
-  .compact-navigation { gap: 11px; padding-block: 8px; }
-  .nav-track, .nav-utilities { gap: 3px; }
-  .nav-utilities { padding-top: 7px; }
-  .nav-caption { margin-bottom: 1px; }
-  .compact-navigation .nav-destination, .nav-theme-slot { height: 37px; }
+@media (width < 1120px) {
+  /* Leave room for the longer English labels without moving the icon column. */
+  .compact-navigation:lang(en) .nav-destination { gap: 8px; padding-inline-end: 7px; }
 }
 
-@media (height < 465px) {
-  .compact-navigation { gap: 8px; }
+@media (height < 680px) {
+  .compact-navigation { gap: 10px; padding-block: 8px; }
+  .nav-track, .nav-utilities { gap: 3px; }
+  .nav-utilities { padding-top: 6px; }
+  .nav-caption { margin-bottom: 1px; }
+  .compact-navigation .nav-destination, .nav-theme-slot { height: 39px; }
+}
+
+@media (height < 575px) {
+  /* Keep all nine destinations and the theme control on screen at 640 × 480. */
+  .compact-navigation { gap: 6px; padding-block: 5px; }
+  .nav-track, .nav-utilities { gap: 2px; }
+  .nav-utilities { padding-top: 5px; }
   .nav-caption { display: none; }
-  .nav-track + .nav-track::before { display: none; }
+  .nav-track + .nav-track::before { inset-block-start: -3px; opacity: 1; }
 }
 .caption-preview { margin-left: auto; margin-right: 8px; color: var(--ink-muted); font-size: 12px; pointer-events: none; }
 .caption-preview + .titlebar-actions { margin-left: 0; }

@@ -2,7 +2,31 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { useRef } from "react";
 import { afterEach, expect, it, vi } from "vitest";
-import { VirtualRows } from "./VirtualRows";
+import { VirtualRows, visibleWindow } from "./VirtualRows";
+
+it("preserves the overscan boundaries for mixed row heights and filtered lists", () => {
+  const offsets = [0];
+  for (let i = 0; i < 500; i++) offsets.push(offsets[i] + (i % 3 === 0 ? 112 : 48.5));
+  const total = offsets.at(-1)!;
+  for (const y of [0, 300, 412, 412.5, 1073, total - 625, total + 500]) {
+    const top = Math.min(y, total - 625);
+    const included = offsets.slice(0, -1).map((_, i) => i)
+      .filter(i => offsets[i + 1] >= top - 300 && offsets[i] < top + 625 + 300);
+    expect(visibleWindow(offsets, y, 625)).toEqual({ start: included[0], end: included.at(-1)! + 1, total });
+  }
+});
+
+it("locates the last window without walking the preceding 100,000 rows", () => {
+  let reads = 0;
+  const offsets = new Proxy(Array.from({ length: 100001 }, (_, i) => i * 72), {
+    get(target, key, receiver) {
+      if (key !== "length") reads++;
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  expect(visibleWindow(offsets, 7200000, 600)).toEqual({ start: 99987, end: 100000, total: 7200000 });
+  expect(reads).toBeLessThan(40);
+});
 
 afterEach(() => {
   cleanup();

@@ -10,6 +10,7 @@ import (
 // later launch must not change the active session's probing policy.
 type tunRuntime struct {
 	clash                    clashAPIConfig
+	routes                   *tunRoutes
 	traffic                  *tunTraffic
 	endpoint                 string
 	dns                      dnsResolveResult

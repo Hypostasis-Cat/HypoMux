@@ -65,12 +65,13 @@ func (a *Agent) drain(ctx context.Context) error {
 	}
 	a.revokeApproval()
 	transferDone := a.diagnostics.Shutdown()
+	multipathDone := a.multipath.stop()
 	a.mtu.Cancel()
 	a.ruleSets.Pause()
 	if err := a.operations.Close(ctx); err != nil {
 		return err
 	}
-	for _, done := range []<-chan struct{}{idle, transferDone} {
+	for _, done := range []<-chan struct{}{idle, transferDone, multipathDone} {
 		if done == nil {
 			continue
 		}

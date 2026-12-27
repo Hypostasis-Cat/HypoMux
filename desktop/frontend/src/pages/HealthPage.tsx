@@ -1,11 +1,14 @@
+import "./diagnostics.css";
 import { designPreviewEnabled } from "../preview/enabled";
 import { LocalTransfer } from "../components/aggregation/LocalTransfer";
 import { CardLight, Panel } from "../components/ui/Surfaces";
 import { Accordion, Button, Checkbox, Chip, ProgressBar, Spinner, Tabs, Tooltip } from "@heroui/react";
-import { CircleAlert, CircleCheck, CircleMinus, CircleX, Activity, RefreshCw, Square, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { ArrowLeft, CircleAlert, CircleCheck, CircleMinus, CircleX, Activity, RefreshCw, Square, X } from "lucide-react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { PageHeader } from "../components/shell/PageHeader";
-import { usePageActive } from "../components/shell/PageActivity";
+import { PageActivity, usePageActive } from "../components/shell/PageActivity";
+import { IconAction } from "../components/ui/IconAction";
+import { useTabReveal } from "../components/ui/useTabReveal";
 import {
   appServices,
   type AdapterView,
@@ -24,6 +27,7 @@ import { currentDiagnostic, diagnosticStatus, isFamilyCheck, useDiagnosticIndex 
 import { MTUDetectionPage } from "./MTUDetectionPage";
 import { NATDetectionPage } from "./NATDetectionPage";
 import { isNATDetectionBlocked } from "./natDetectionPolicy";
+import { diagnosticLabels, diagnosticViews, type DiagnosticView } from "./diagnosticViews";
 import type { HealthNoticeIntent } from "./healthNotice";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 
@@ -93,11 +97,13 @@ export function HealthPage({
   adapterRuntime,
   enginePhase,
   navigation,
+  onBack,
   onHealthUpdate,
 }: {
   adapterRuntime?: readonly AdapterView[];
   enginePhase?: EnginePhase;
-  navigation?: { view: "link" | "nat" | "mtu" };
+  navigation?: { view: DiagnosticView };
+  onBack?: () => void;
   onHealthUpdate?: (update: HealthUpdate) => void;
 }) {
   const { locale } = useI18n();
@@ -162,8 +168,21 @@ export function HealthPage({
   const [canceling, setCanceling] = useState(false);
   const [preview, setPreview] = useState(false);
   const [engineRunning, setEngineRunning] = useState(false);
-  const [healthView, setHealthView] = useState<"link" | "nat" | "mtu">(navigation?.view ?? "link");
-  useEffect(() => { if (navigation) setHealthView(navigation.view); }, [navigation]);
+  const [healthView, setHealthView] = useState<DiagnosticView>(navigation?.view ?? "link");
+  const tabNames = diagnosticLabels(text);
+  const page = useTabReveal<HTMLElement>(diagnosticViews.indexOf(healthView), ".health-view-enter:not([hidden])");
+  const heading = useRef<HTMLHeadingElement>(null);
+  const lastRequest = useRef<typeof navigation>(undefined);
+  useLayoutEffect(() => {
+    if (!active || !navigation || lastRequest.current === navigation) return;
+    lastRequest.current = navigation;
+    setHealthView(navigation.view);
+    heading.current?.focus({ preventScroll: true });
+    if (page.current) page.current.scrollTop = 0;
+  }, [active, navigation]);
+  useLayoutEffect(() => {
+    if (page.current) page.current.scrollTop = 0;
+  }, [healthView]);
   const adaptersRef = useRef<AdapterView[]>([]);
   const adapterRuntimeRef = useRef(adapterRuntime);
   const adapterRuntimeKeyRef = useRef<string>(undefined);
@@ -278,8 +297,10 @@ export function HealthPage({
 
   // A run may have started in a previous UI process. Follow the Agent's
   // snapshot regardless of whether this page initiated the operation.
+  // Transfers also depend on this state to unlock after a running link check.
+  const followRun = active && (healthView === "link" || healthView === "transfer");
   useEffect(() => {
-    if (preview || !active || snapshot.state !== "running") return;
+    if (preview || !followRun || snapshot.state !== "running") return;
     const epoch = diagnosticEpoch.current;
     let attached = true;
     const stop = startSerialPoll(async () => {
@@ -288,7 +309,7 @@ export function HealthPage({
       setSnapshot(latest);
     }, 400);
     return () => { attached = false; stop(); };
-  }, [active, preview, snapshot.state]);
+  }, [followRun, preview, snapshot.state]);
 
   useEffect(() => {
     if (snapshot.state === "running") return;
@@ -464,30 +485,26 @@ export function HealthPage({
   );
 
   return (
-    <main className="health-page">
+    <main className="health-page" ref={page}>
+      <Tabs className="health-tabs" selectedKey={healthView} onSelectionChange={key => setHealthView(key as DiagnosticView)}>
       <PageHeader
-        copyKey={healthView}
-        copyClassName="health-heading-copy"
-        segments={<nav className="health-subnav page-tabs" aria-label={text("网络体检页面", "Network diagnostic pages")}>
-        <Tabs selectedKey={healthView} onSelectionChange={key => setHealthView(key as "link" | "nat" | "mtu")}>
+        title={text("网络诊断", "Diagnostics")} titleRef={heading} titleFocusable
+        leading={onBack && <IconAction label={text("返回工具箱", "Back to toolbox")} onPress={onBack}><ArrowLeft size={18} /></IconAction>}
+        segments={<nav className="health-subnav page-tabs" aria-label={text("诊断项目", "Diagnostic view")}>
           <Tabs.ListContainer>
             <Tabs.List aria-label={text("诊断项目", "Diagnostic view")}>
-              <Tabs.Tab id="link">{text("链路体检", "Link diagnostics")}<Tabs.Indicator /></Tabs.Tab>
-              <Tabs.Tab id="nat">{text("NAT 类型检测", "NAT type detection")}<Tabs.Indicator /></Tabs.Tab>
-              <Tabs.Tab id="mtu">{text("MTU 检测", "MTU detection")}<Tabs.Indicator /></Tabs.Tab>
+              {diagnosticViews.map(id => <Tabs.Tab key={id} id={id}>{tabNames[id]}<Tabs.Indicator /></Tabs.Tab>)}
             </Tabs.List>
           </Tabs.ListContainer>
-        </Tabs>
-      </nav>}
-        title={healthView === "link" ? text("网络体检", "Network diagnostics") : healthView === "mtu" ? text("MTU 检测", "MTU detection") : text("NAT 类型检测", "NAT type detection")}
-        description={healthView === "link" ? text(
-          "分网卡验证 TCP 与 TLS；ICMP 未回应率仅针对探测目标，不等于实际业务丢包。",
-          "Verify TCP and TLS per adapter. ICMP non-response applies only to the probe target, not application traffic.",
-        ) : healthView === "mtu" ? text("检测所选网卡到目标地址的推荐 MTU，并按需应用或恢复。", "Detect a recommended MTU for an adapter and target, then apply or restore it.") : text(
-          "使用 RFC 5780 分析所选出口的 UDP 映射与过滤行为，并给出经典 NAT 类型。",
-          "Analyze UDP mapping and filtering behavior over the selected egress using RFC 5780.",
-        )}
-        actions={<div key={`actions-${healthView}`} className="health-heading-actions health-heading-actions-enter">
+        </nav>}
+        description={healthView === "link"
+          ? text("逐张网卡验证 TCP 与 TLS。ICMP 未回应率只针对探测目标，不能用来判断实际业务丢包。", "Verify TCP and TLS per adapter. ICMP non-response applies only to the probe target, not application traffic.")
+          : healthView === "mtu"
+          ? text("检测所选网卡到目标地址的推荐 MTU，并按需应用或恢复。", "Detect a recommended MTU for an adapter and target, then apply or restore it.")
+          : healthView === "nat"
+          ? text("使用 RFC 5780 分析所选出口的 UDP 映射与过滤行为，并给出经典 NAT 类型。", "Analyze UDP mapping and filtering behavior over the selected egress using RFC 5780.")
+          : text("使用同一文件对比单卡与多卡下载速度，也可直接下载文件。", "Compare single and combined link speeds with the same file or download it directly.")}
+        actions={healthView !== "transfer" && <div className="health-heading-actions">
           {healthView === "mtu" ? <span>IPv4 · ICMP DF</span> : healthView === "nat" ? <span>RFC 5780 · UDP</span> : <span>{text("目标", "Target")} {snapshot.target_ip || "223.5.5.5"}</span>}
           {healthView === "link" && (running ? (
             <Button onPress={cancel} variant="secondary" size="sm" isDisabled={canceling}>
@@ -497,8 +514,7 @@ export function HealthPage({
         </div>}
       />
 
-
-      {healthView === "link" ? (
+      <Tabs.Panel id="link">
         <div className="health-link-page health-view-enter">
           <Panel className="health-adapter-surface">
         <div className="health-adapter-toolbar">
@@ -568,7 +584,6 @@ export function HealthPage({
         )}
           </Panel>
 
-          <LocalTransfer adapters={adapters} locked={loading || running || preparing || syncing || refreshing} engineRunning={engineRunning} preview={preview || designPreviewEnabled()} />
           <section className={`health-results${results.length === 0 ? " is-empty" : ""}`} aria-live="polite">
         <div className="health-results-heading">
           <div>
@@ -667,9 +682,11 @@ export function HealthPage({
         </div>
           </section>
         </div>
-      ) : healthView === "mtu" ? (
+      </Tabs.Panel>
+      <Tabs.Panel id="mtu">
         <MTUDetectionPage adapters={adapters} enginePhase={enginePhase} loading={loading} preview={preview} text={text} />
-      ) : (
+      </Tabs.Panel>
+      <Tabs.Panel id="nat">
         <NATDetectionPage
           adapters={adapters}
           enginePhase={enginePhase}
@@ -678,7 +695,20 @@ export function HealthPage({
           text={text}
           notify={notify}
         />
-      )}
+      </Tabs.Panel>
+      <Tabs.Panel id="transfer" shouldForceMount>
+        <PageActivity.Provider value={active && healthView === "transfer"}>
+          <div hidden={healthView !== "transfer"} className="health-view-enter">
+            <LocalTransfer adapters={adapters} locked={loading || running || preparing || syncing || refreshing}
+              loading={loading} engineRunning={engineRunning} preview={preview || designPreviewEnabled()}
+              onSelectAdapters={() => {
+                setHealthView("link");
+                heading.current?.focus({ preventScroll: true });
+              }} />
+          </div>
+        </PageActivity.Provider>
+      </Tabs.Panel>
+      </Tabs>
       {preview && (
         <Tooltip>
           <Tooltip.Trigger role="group" className="health-preview-label" aria-label={text("模拟数据", "Demo data")}>{text("模拟数据", "Demo data")}</Tooltip.Trigger>

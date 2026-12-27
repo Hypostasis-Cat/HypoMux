@@ -1,8 +1,8 @@
-import { Button, Checkbox, Chip, NumberField, Spinner, Tooltip } from "@heroui/react";
-import { useEffect, useId, useRef, useState } from "react";
+import { Button, Checkbox, Chip, Spinner, Tooltip } from "@heroui/react";
+import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
 import { contentTween, motionTiming, useMotionMode } from "../../theme/motion";
-import { ArrowDown, ArrowUp, Activity, Check, ChevronDown, ChevronRight, Copy, Link2, Minus, Plus, TriangleAlert } from "lucide-react";
+import { ArrowDown, ArrowUp, Activity, Check, ChevronDown, ChevronRight, Copy, Link2, TriangleAlert } from "lucide-react";
 import { IconAction } from "../ui/IconAction";
 import { Toggle } from "../ui/Toggle";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
@@ -40,8 +40,10 @@ export function weightShare(percentage: number) {
   return String(exact ? hundredths / 100 : Math.round(percentage * 10) / 10);
 }
 
+const WeightField = lazy(() => import("./WeightField"));
+
 function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps) {
-  const { locale, t } = useI18n();
+  const { t } = useI18n();
   const label = adapter.name + " " + t("home_bw_column");
   const locked = disabled || !adapter.selected;
   const share = weightShare(percentage);
@@ -51,20 +53,9 @@ function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps
         if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation();
       }}>
       <span>{t("home_bw_column")} · {share}%</span>
-      <NumberField aria-label={label} value={adapter.weight} minValue={1} maxValue={100} step={1}
-        isDisabled={locked} isWheelDisabled
-        incrementAriaLabel={(locale === "en" ? "Increase " : "提高 ") + label}
-        decrementAriaLabel={(locale === "en" ? "Decrease " : "降低 ") + label}
-        onChange={value => {
-          // A temporarily empty field should restore the saved weight on blur.
-          if (Number.isInteger(value) && value !== adapter.weight) onWeightChange(value);
-        }}>
-        <NumberField.Group>
-          <NumberField.DecrementButton><Minus size={14} /></NumberField.DecrementButton>
-          <NumberField.Input />
-          <NumberField.IncrementButton><Plus size={14} /></NumberField.IncrementButton>
-        </NumberField.Group>
-      </NumberField>
+      <Suspense fallback={<span className="weight-placeholder" aria-busy="true">{adapter.weight}</span>}>
+        <WeightField label={label} weight={adapter.weight} disabled={locked} onWeightChange={onWeightChange} />
+      </Suspense>
     </div>
   );
 }

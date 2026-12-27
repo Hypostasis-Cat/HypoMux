@@ -20,7 +20,7 @@ export function useApplicationRouting(enabled: boolean, revision: number) {
     });
     return () => { active = false; };
   }, [enabled, revision]);
-  const protectedDefault = context.fallback === "reject" || !!context.fallback?.startsWith("nic_");
+  const protectedDefault = context.fallback === "reject" || !!context.fallback?.startsWith("nic_") || !!context.fallback?.startsWith("remote_");
   return {...context, protectedDefault};
 }
 

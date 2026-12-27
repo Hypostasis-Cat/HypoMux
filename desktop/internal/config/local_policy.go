@@ -66,6 +66,9 @@ func policyDomain(d string) bool {
 }
 func (p LocalPolicy) Validate(defaultOutbound string) error {
 	defaultOutbound = strings.TrimSpace(defaultOutbound)
+	if p.OnlyApps && routing.Remote(defaultOutbound) {
+		return fmt.Errorf("使用全局云端出口前，请先关闭仅应用聚合")
+	}
 	if p.OnlyApps && (len(p.Apps) == 0 || defaultOutbound == routing.OutboundReject || strings.HasPrefix(defaultOutbound, "nic_")) {
 		return fmt.Errorf("仅应用聚合需要指定应用，且不能替换拒绝或指定网卡的默认规则")
 	}

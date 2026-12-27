@@ -116,6 +116,11 @@ function Invoke-GoTests {
                 if ($event.Action -eq 'skip') {
                     $note = $testNotes[$test]
                     if ($note) { Write-Host "SKIP $test ($note)" } else { Write-Host "SKIP $test" }
+                } elseif ($event.Action -eq 'fail' -and $env:GITHUB_ACTIONS -eq 'true' -and $testNotes.ContainsKey($test)) {
+                    # Surface the failing assertion without duplicating its parent test's failure.
+                    $message = "$test — $($testNotes[$test])"
+                    $message = $message.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+                    Write-Host "::error title=Go test failed::$message"
                 }
                 $testNotes.Remove($test)
             } else {

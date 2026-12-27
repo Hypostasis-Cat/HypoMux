@@ -4,6 +4,8 @@ import { useAppNotifications } from "../../components/notifications/AppNotificat
 import { appServices, type AdapterView, type CompleteAppSettings, type ConfigMigrationStatus } from "../../platform/services";
 import { SettingsSaveQueue, type SaveOutcome } from "../../platform/settingsQueue";
 import { adapterListKey } from "../../state/adapterRuntime";
+import { isRemoteExit } from "../../state/multipath";
+import { useGatewayExits } from "../../state/useGatewayExits";
 import { publishProxyPreferences } from "../../state/systemProxyTakeover";
 import { ADAPTER_VISIBILITY_EVENT } from "../../state/adapterVisibility";
 import { useAppearance } from "../../theme/appearance.store";
@@ -109,6 +111,7 @@ export function usePreferences({
     if (!saving && (!removalAvailable || !pageActive || category !== "advanced")) setPendingRemoval(undefined);
   }, [removalAvailable, pageActive, category, saving]);
   const defaultOutbound = settings.default_outbound || "aggregation";
+  const { catalog, refresh: refreshGatewayExits } = useGatewayExits(pageActive && category === "advanced");
   const exits = adapters.filter(adapter => (adapter.selected || adapter.allowed) && adapter.operational);
   const defaultOutboundOptions = [
     { value: "aggregation", label: text("多网卡聚合（默认）", "Multi-adapter aggregation (default)") },
@@ -120,8 +123,13 @@ export function usePreferences({
   ];
   if (exits.some(a => a.kind === "ethernet")) defaultOutboundOptions.push({ value: "nic_ethernet", label: text("有线网卡组", "Ethernet group") });
   if (exits.some(a => a.kind === "wifi")) defaultOutboundOptions.push({ value: "nic_wifi", label: text("无线网卡组", "Wi-Fi group") });
+  if (!settings.local_policy?.only_apps) {
+    for (const { id, label, target } of catalog?.exits ?? []) {
+      if (target === "dual") defaultOutboundOptions.push({ value: id, label: text("云端 · ", "Cloud · ") + (label || id) });
+    }
+  }
   const defaultOutboundUnavailable = !defaultOutboundOptions.some(option => option.value === defaultOutbound);
-  if (defaultOutboundUnavailable) {
+  if (defaultOutboundUnavailable && !isRemoteExit(defaultOutbound)) {
     const name = adapters.find(adapter => `nic_${adapter.id}` === defaultOutbound)?.name ?? defaultOutbound.slice(4);
     defaultOutboundOptions.push({ value: defaultOutbound, label: text(`不可用网卡 · ${name}`, `Unavailable adapter · ${name}`) });
   }
@@ -143,9 +151,6 @@ export function usePreferences({
   const adapterRuntimeKeyRef = useRef<string>(undefined);
   adapterRuntimeRef.current = adapterRuntime;
 
-  useEffect(() => {
-    settingsPageRef.current?.querySelector(".settings-category-panel")?.scrollTo?.({ top: 0 });
-  }, [category]);
   // Serialize settings persistence and track per-field ownership: concurrent
   // saves would otherwise let an earlier response overwrite a newer optimistic
   // value, and a failed operation's recovery must not overwrite a later
@@ -482,7 +487,7 @@ export function usePreferences({
     advanced: {
       settings, pendingRemoval, setPendingRemoval, loading, loadFailed, saving, wfpStatus,
       text, unavailableLinks, defaultOutbound, defaultOutboundOptions,
-      defaultOutboundUnavailable, patchAndSave, inspectWfp, forgetLink, t,
+      defaultOutboundUnavailable, gatewayCatalog: catalog, refreshGatewayExits, patchAndSave, inspectWfp, forgetLink, t,
       onOpenBlockedDomains,
     },
     configuration: {

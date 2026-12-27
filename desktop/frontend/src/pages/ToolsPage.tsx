@@ -1,20 +1,25 @@
+import "./tools.css";
 import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
 import { Button, Chip, Tooltip } from "@heroui/react";
 import { IconAction } from "../components/ui/IconAction";
+import { useTabReveal } from "../components/ui/useTabReveal";
 import { Toggle } from "../components/ui/Toggle";
-import { ArrowLeft, ArrowRight, ChevronRight, Download, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
+import { ArrowLeft, ArrowRight, ArrowUpRight, Download, Gauge, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { SteamCDNPanel } from "../components/SteamCDNPanel";
 import { HotspotPanel } from "../components/HotspotPanel";
 import { HotspotQuickControl } from "../components/HotspotQuickControl";
 import { PageHeader } from "../components/shell/PageHeader";
+import { diagnosticLabels, diagnosticViews, type DiagnosticView } from "./diagnosticViews";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { useI18n } from "../i18n/i18n";
 import { appServices, type SteamCDNStatus } from "../platform/services";
 
+type Detail = "steam" | "hotspot";
+
 function ToolTile({ id, name, openLabel, description, icon, entryRef, onOpen, children }: {
-  id: "steam" | "hotspot";
+  id: Detail;
   name: string;
   openLabel: string;
   description: string;
@@ -43,7 +48,9 @@ function ToolTile({ id, name, openLabel, description, icon, entryRef, onOpen, ch
   );
 }
 
-export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat" | "mtu") => void }) {
+export function ToolsPage({ onDiagnosis }: {
+  onDiagnosis?: (view: DiagnosticView, trigger: Element) => void;
+}) {
   const pageActive = usePageActive();
   const { locale } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -54,15 +61,15 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
   const busy = useRef(false);
-  const [detail, setDetail] = useState<false | "steam" | "hotspot">(false);
+  const [detail, setDetail] = useState<false | Detail>(false);
   const [status, setStatus] = useState<SteamCDNStatus>();
   const [statusError, setStatusError] = useState(false);
   const entryRef = useRef<HTMLButtonElement>(null);
   const hotspotEntryRef = useRef<HTMLButtonElement>(null);
-  const lastDetail = useRef<"steam" | "hotspot">("steam");
+  const lastDetail = useRef<Detail>("steam");
   const titleRef = useRef<HTMLHeadingElement>(null);
   const navigated = useRef(false);
-  const scroll = useRef<HTMLElement>(null);
+  const scroll = useTabReveal<HTMLElement>(detail ? 1 : 0, ":scope > .tool-view");
   const overviewTop = useRef(0);
   useLayoutEffect(() => {
     if (!navigated.current) return;
@@ -85,14 +92,14 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
     void poll();
     return () => { cancelled = true; clearTimeout(timer); };
   }, [detail, loading, saving, enabled, revision, pageActive]);
-  const navigate = (next: false | "steam" | "hotspot") => {
+  function navigate(next: false | Detail) {
     navigated.current = true;
     if (next) {
       lastDetail.current = next;
       overviewTop.current = scroll.current?.scrollTop ?? 0;
     }
     setDetail(next);
-  };
+  }
   useEffect(() => {
     const changed = () => setRevision(value => value + 1);
     window.addEventListener("hypomux:config-changed", changed);
@@ -124,6 +131,13 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   };
 
   const name = text("Steam 下载优选", "Steam download optimization");
+  const tabNames = diagnosticLabels(text);
+  const shortcuts = {
+    link: { icon: Activity, description: text("检查连通性、延迟和抖动", "Check latency and jitter") },
+    nat: { icon: Waypoints, description: text("查看 UDP 映射和过滤行为", "Inspect UDP mapping and filtering") },
+    mtu: { icon: MoveHorizontal, description: text("检测和调整最大传输单元", "Measure and adjust MTU") },
+    transfer: { icon: Gauge, description: text("对比网卡速度或通过直链下载", "Compare links or download a file") },
+  };
   const stateText = loading ? text("正在读取设置", "Loading settings")
     : saving ? text("正在保存", "Saving")
     : error ? text("设置读取失败", "Settings unavailable")
@@ -141,9 +155,11 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
   const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{text("重试", "Retry")}</Button></div>;
 
   return <main className="tools-page" ref={scroll}>
-    {detail ? <div key={detail} className="tool-view tool-detail page-transition-layer is-entering">
+    {detail ? <div key={detail} className="tool-view tool-detail">
       <PageHeader
-        leading={<IconAction onPress={() => navigate(false)} label={text("返回工具箱", "Back to toolbox")}><ArrowLeft size={18} /></IconAction>}
+        leading={<IconAction onPress={() => navigate(false)} label={text("返回工具箱", "Back to toolbox")}>
+          <ArrowLeft size={18} />
+        </IconAction>}
         title={detail === "hotspot" ? text("聚合热点", "Aggregation hotspot") : name}
         titleRef={titleRef}
         titleFocusable
@@ -165,12 +181,12 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
         </Panel>
         {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
       </>}
-    </div> : <div key="overview" className={`tool-view${navigated.current ? " page-transition-layer is-entering" : ""}`} data-direction="backward">
+    </div> : <div key="overview" className="tool-view">
       <PageHeader title={text("工具箱", "Toolbox")} />
-      <div className="toolbox-grid">
+      <div className="toolbox-grid" role="group" aria-label={text("快捷开关", "Quick controls")}>
         <ToolTile id="steam" name={name} entryRef={entryRef} icon={<Download size={22} />} onOpen={() => navigate("steam")}
           openLabel={text("查看 Steam 下载优选详情", "View Steam download optimization details")}
-          description={text("根据本机下载记录推荐地区，按实际速度优选节点。", "Suggest regions from local history and rank nodes by measured speed.")}>
+          description={text("根据下载记录推荐地区，优先使用速度快的节点。", "Use download history to find faster regions and servers.")}>
           <div className="toolbox-tile-switch">{control}</div>
           <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
             <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError} />
@@ -184,24 +200,23 @@ export function ToolsPage({ onDiagnosis }: { onDiagnosis?: (view: "link" | "nat"
         <ToolTile id="hotspot" name={text("聚合热点", "Aggregation hotspot")} entryRef={hotspotEntryRef}
           openLabel={text("查看聚合热点详情", "View aggregation hotspot details")}
           icon={<Radio size={22} />} onOpen={() => navigate("hotspot")}
-          description={text("手机连上 Wi-Fi，共享电脑的聚合网络。", "Share your PC’s aggregated network over Wi-Fi.")}>
+          description={text("通过 Wi-Fi 热点，将电脑的聚合网络共享给其他设备。", "Share your PC’s aggregated network over Wi-Fi.")}>
           <HotspotQuickControl onConfigure={() => navigate("hotspot")} />
         </ToolTile>
       </div>
-      {onDiagnosis && <section className="diagnostic-shortcuts">
-        <h2>{text("诊断与检测", "Diagnostics")}</h2>
-        <Panel className="diagnostic-list">
-          {([
-            { id: "link", icon: <Activity size={17} />, name: text("链路体检", "Link diagnostics"), description: text("检查各网卡的连通性、延迟与抖动", "Check connectivity, latency and jitter per link") },
-            { id: "nat", icon: <Waypoints size={17} />, name: text("NAT 类型检测", "NAT type detection"), description: text("查看 UDP 映射与过滤行为", "Inspect UDP mapping and filtering behavior") },
-            { id: "mtu", icon: <MoveHorizontal size={17} />, name: text("路径 MTU", "Path MTU"), description: text("测量并调整网卡的最大传输单元", "Measure and adjust the maximum transmission unit") },
-          ] as const).map(item => (
-            <Button variant="ghost" className="plain" key={item.id} data-diagnostic={item.id} onPress={() => onDiagnosis(item.id)}>
-              <span aria-hidden="true">{item.icon}</span>
-              <span>{item.name}<small>{item.description}</small></span>
-              <ChevronRight size={15} />
-            </Button>
-          ))}
+      {onDiagnosis && <section className="toolbox-section" aria-labelledby="diagnostic-tools-title">
+        <h2 id="diagnostic-tools-title">{text("网络诊断", "Diagnostics")}</h2>
+        <Panel className="tool-list diagnostic-list">
+          {diagnosticViews.map(id => {
+            const { icon: Icon, description } = shortcuts[id];
+            const hint = `toolbox-${id}-hint`;
+            return <Button variant="ghost" className="plain" key={id} data-diagnostic={id} data-tool={id === "transfer" ? id : undefined}
+              aria-label={tabNames[id]} aria-describedby={hint} onPress={event => onDiagnosis(id, event.target)}>
+              <span className="tool-icon" aria-hidden="true"><Icon /></span>
+              <span>{tabNames[id]}<small id={hint}>{description}</small></span>
+              <ArrowUpRight size={16} aria-hidden="true" />
+            </Button>;
+          })}
         </Panel>
       </section>}
     </div>}

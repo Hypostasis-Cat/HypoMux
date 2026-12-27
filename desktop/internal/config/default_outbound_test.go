@@ -88,3 +88,33 @@ func TestDefaultOutboundRequiresSelectedOperationalAdapter(t *testing.T) {
 		}
 	}
 }
+
+func TestCloudDefaultRequiresExplicitDualGrant(t *testing.T) {
+	const id = "remote_home"
+	for _, bad := range []string{"remote_", "remote_MixedCase", "remote_../demo", "remote_" + strings.Repeat("x", 42)} {
+		if _, err := NormalizeDefaultOutbound(bad); err == nil {
+			t.Fatal("accepted invalid exit ID", bad)
+		}
+	}
+	for _, targets := range []map[string]string{nil, {"remote_other": "dual"}, {id: "public"}, {id: "1.1.1.1:443"}} {
+		if err := ValidateDefaultOutbound(id, nil, targets); err == nil {
+			t.Fatal("accepted unavailable or narrower grant", targets)
+		}
+	}
+	if err := ValidateDefaultOutbound(id, nil, map[string]string{id: "dual"}); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	s := New()
+	if _, err := s.UpdateFields(Settings{DefaultOutbound: id}, []string{"default_outbound"}); err != nil {
+		t.Fatal(err)
+	}
+	old := s.Revisions()
+	local := LocalPolicy{OnlyApps: true, Apps: []LocalApp{{Process: "test.exe"}}}
+	if _, err := s.UpdateFields(Settings{Local: local}, []string{"local_policy"}); err == nil || s.Revisions() != old {
+		t.Fatal("only-apps silently replaced a cloud default")
+	}
+	if loaded := New(); loaded.StartupError() != nil || loaded.Cached().DefaultOutbound != id {
+		t.Fatal("lost an offline cloud default on reload", loaded.StartupError())
+	}
+}

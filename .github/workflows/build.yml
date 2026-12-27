@@ -65,6 +65,7 @@ jobs:
           }
 
       - name: Set up Go
+        id: go
         uses: actions/setup-go@v7
         with:
           go-version-file: engine/go.mod
@@ -77,7 +78,7 @@ jobs:
         with:
           node-version-file: .node-version
 
-      - name: Read pnpm version
+      - name: Read pinned build tool versions
         shell: pwsh
         run: |
           $manager = (Get-Content -Raw desktop/frontend/package.json | ConvertFrom-Json).packageManager
@@ -85,6 +86,9 @@ jobs:
             throw 'Expected an exact pnpm version in desktop/frontend/package.json.'
           }
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "PNPM_VERSION=$($Matches[1])" -Encoding utf8
+          $wailsVersion = go -C desktop list -mod=readonly -m -f '{{.Version}}' github.com/wailsapp/wails/v3
+          if ($LASTEXITCODE -ne 0 -or !$wailsVersion) { throw 'Cannot resolve the Wails module version.' }
+          Add-Content -LiteralPath $env:GITHUB_ENV -Value "WAILS_VERSION=$wailsVersion" -Encoding utf8
 
       - name: Prepare and validate release version
         shell: pwsh
@@ -134,14 +138,35 @@ jobs:
           restore-keys: |
             pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-
 
-      - name: Install Wails and NSIS
+      # Manual builds (including signing and publishing) always build the CLI from source.
+      - name: Restore Wails CLI cache
+        if: github.event_name != 'workflow_dispatch'
+        id: wails
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/hypomux-wails/wails3.exe
+          key: wails-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.WAILS_VERSION }}-v1
+
+      - name: Install and verify Wails CLI
+        shell: pwsh
+        env:
+          GOBIN: ${{ runner.temp }}/hypomux-wails
+          WAILS_CACHE_HIT: ${{ steps.wails.outputs.cache-hit }}
+        run: |
+          if ($env:WAILS_CACHE_HIT -ne 'true') {
+            go install "github.com/wailsapp/wails/v3/cmd/wails3@$env:WAILS_VERSION"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+          $metadata = go version -m (Join-Path $env:GOBIN 'wails3.exe')
+          $version = [regex]::Escape($env:WAILS_VERSION)
+          if ($LASTEXITCODE -ne 0 -or !($metadata -match "^\s*mod\s+github\.com/wailsapp/wails/v3\s+$version\s")) {
+            throw "Expected Wails CLI $env:WAILS_VERSION."
+          }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $env:GOBIN -Encoding utf8
+
+      - name: Install NSIS
         shell: pwsh
         run: |
-          $wailsVersion = go -C desktop list -mod=readonly -m -f '{{.Version}}' github.com/wailsapp/wails/v3
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          go install "github.com/wailsapp/wails/v3/cmd/wails3@$wailsVersion"
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-
           # The community feed can return transient 504s before packaging starts.
           # NSIS produces the installer that goes on to SignPath, so pin its
           # version like every other third-party build tool in this workflow.
@@ -420,6 +445,21 @@ jobs:
             desktop/bin/hypomux-cli.exe
             desktop/bin/hypomux-engine.exe
             ${{ env.INSTALLER_PATH }}
+          if-no-files-found: error
+
+      # The uninstalled lab and paired node tools are for manual tests only.
+      # Keep them out of signed builds, installer inputs and release downloads.
+      - name: Assemble isolated multipath lab
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'none'
+        shell: pwsh
+        run: ./tools/qualification/Build-MultipathLab.ps1 -OutputDirectory multipath-lab
+
+      - name: Upload isolated multipath lab
+        if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'none'
+        uses: actions/upload-artifact@v7
+        with:
+          name: HypoMux-Multipath-Lab-${{ github.sha }}-${{ github.run_attempt }}
+          path: multipath-lab/
           if-no-files-found: error
 
   release:

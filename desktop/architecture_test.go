@@ -13,7 +13,7 @@ func TestDesktopDependencyBoundaries(t *testing.T) {
 	const desktop = "github.com/Hypostasis-Cat/HypoMux/desktop"
 	const core = "github.com/Hypostasis-Cat/HypoMux/engine"
 	const wails = "github.com/wailsapp/wails"
-	clients := []string{"internal/app", "internal/config", "internal/processes", "internal/routing", "internal/rulepublish", "internal/subscription", "internal/update", "internal/controlapi", "internal/agent", "internal/services", "internal/engineclient", "internal/tray", "internal/session", "internal/systemproxy"}
+	clients := []string{"internal/app", "internal/config", "internal/processes", "internal/mpcatalog", "internal/routing", "internal/rulepublish", "internal/subscription", "internal/update", "internal/controlapi", "internal/agent", "internal/services", "internal/engineclient", "internal/tray", "internal/session", "internal/systemproxy"}
 	automation := append([]string{"internal/ui", "internal/appearance", "internal/storage", "internal/platform", "frontend"}, clients...)
 	forbidden := map[string][]string{
 		".":                    {"internal/ui", "internal/appearance", "internal/platform/wails", "frontend"},
@@ -37,11 +37,12 @@ func TestDesktopDependencyBoundaries(t *testing.T) {
 	// rule publication, update handoff and network control meet. Guard
 	// direct package edges as well as the transitive client exclusions.
 	allowed := map[string][]string{
-		"internal/app":            {"adapters", "config", "routing", "rulepublish", "subscription"},
+		"internal/app":            {"adapters", "config", "mpcatalog", "routing", "rulepublish", "subscription"},
 		"internal/jsonobject":     {},
 		"internal/config":         {"adapters", "jsonobject", "networkplan", "platform", "routing", "storage"},
 		"internal/routing":        {"adapters", "jsonobject", "networkplan"},
-		"internal/rulepublish":    {"routing", "storage"},
+		"internal/mpcatalog":      {"adapters", "jsonobject", "routing"},
+		"internal/rulepublish":    {"mpcatalog", "routing", "storage"},
 		"internal/subscription":   {"routing", "systemproxy"},
 		"internal/processes":      {},
 		"internal/update":         {"jsonobject", "maintenance", "platform", "releaseversion"},

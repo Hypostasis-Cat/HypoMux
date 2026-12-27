@@ -1,0 +1,13 @@
+phase,application,carrier,group,offered_mbps,planned_bytes,received_bytes,wired_bytes,wifi_bytes,unique_packets,loss_percent,seconds,mbps,status
+1,tcp,split,wired,,2097152,0,0,0,,,,,tcp_connect
+1,tcp,split,wifi,,2097152,2097152,0,2097152,,,2.4396475,6.876902,ok
+1,tcp,split,both,,2097152,0,0,0,,,,,path_not_ready
+1,udp,quic_datagram,wired,12,1048576,636928,636928,0,622,39.257812,0.7101007,7.175636,ok
+1,udp,quic_datagram,wifi,12,1048576,599040,0,599040,585,42.871094,0.7373097,6.499738,ok
+1,udp,quic_datagram,both,12,1048576,997376,498688,498688,974,4.882812,0.705157,11.315223,ok
+2,udp,quic_datagram,both,4,1048576,1047552,524288,523264,1023,0.097656,2.1492487,3.89923,ok
+2,udp,quic_datagram,wifi,4,1048576,1047552,0,1047552,1023,0.097656,2.097152,3.996094,ok
+2,udp,quic_datagram,wired,4,1048576,1048576,1048576,0,1024,0,2.0978525,3.998664,ok
+3,tcp,quic,wired,,1048576,1048576,1048576,0,,,1.0259721,8.176254,ok
+3,tcp,quic,wifi,,1048576,1048576,0,1048576,,,1.6295721,5.147737,ok
+3,tcp,quic,both,,1048576,1048576,933888,114688,,,0.9146344,9.171542,ok

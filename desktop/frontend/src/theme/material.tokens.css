@@ -26,7 +26,13 @@
   --inset-panel: var(--surface-secondary);
   --item: calc(52px * var(--hm-density-multiplier));
   --page-gap: calc(clamp(13px, 2.5vh, 26px) * var(--hm-density-multiplier));
-  --page-top: clamp(16px, 3vh, 34px);
+  --page-top: clamp(16px, 2.5vh, 28px);
+  --hm-heading-font: 680 24px/1.25 var(--display-font);
+  --hm-section-font: 640 15px/1.45 var(--display-font);
+  --hm-control-height: 34px;
+  --hm-selection-ink: color-mix(in srgb, var(--focus-blue) 74%, var(--ink));
+  --hm-selection-fill: color-mix(in srgb, var(--focus-blue) 10%, transparent);
+  --hm-control-radius: clamp(6px, var(--field-radius), 12px);
 }
 
 [data-density="compact"] { --hm-density-multiplier: .85; }

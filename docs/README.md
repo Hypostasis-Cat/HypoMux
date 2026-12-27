@@ -14,6 +14,7 @@
 
 ## 方案与验证
 
+- [单连接多路径传输与自托管服务端](architecture/multipath/README.md) 提供[自适应调度与桌面实验](architecture/multipath/adaptive.md)、[双端原型与复测方法](architecture/multipath/lab.md)、[家庭节点双网卡实测](architecture/multipath/home-results.md)和[受控回环记录](architecture/multipath/lab-results.md)，设计分册涵盖 Windows 与 sing-box 接入、双向调度、节点部署、单流验收和[多服务器与网卡绑定](architecture/multipath/multi-server.md)。
 - [桌面交互与验证](architecture/frontend-redesign.md) 记录窗口行为、数据来源和交互检查项。
 - [后端架构设计](architecture/backend-redesign.md) 描述独立后台 Agent、桌面界面、CLI 和 Core 的分工。[可选 MCP](../desktop/cmd/hypomux-mcp/README.md)提供只读工具。
 - [后台控制接口与故障处理](architecture/backend-control.md) 定义授权、重连和网络生命周期。[配置迁移、发布与架构验收](architecture/backend-migration.md) 列出升级、回滚和测试条件。

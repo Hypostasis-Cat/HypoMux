@@ -1,8 +1,14 @@
-.tools-page { padding: 0; }
+.tools-page {
+  --tool-inset: clamp(14px, 2.2cqw, 22px);
+  --tool-gap: clamp(12px, 1.7cqw, 18px);
+  padding: 0;
+}
 .tools-page .tool-view {
   display: flex;
   flex-direction: column;
   width: 100%;
+  max-width: calc(1060px + 2 * var(--scroll-gutter));
+  margin-inline: auto;
   min-height: 100%;
   height: auto;
   overflow: visible;
@@ -10,10 +16,10 @@
   padding: var(--page-top) var(--scroll-gutter) 24px;
 }
 .tool-view > * { flex: none; }
-.toolbox-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: clamp(12px, 1.85cqw, 24px); }
+.toolbox-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--tool-gap); }
 .toolbox-tile.card {
   --tile: var(--symbol-blue);
-  --inset: clamp(17px, 2.2cqw, 26px);
+  --inset: var(--tool-inset);
   --footer-height: 52px;
   display: grid;
   grid-template: 1fr var(--footer-height) / minmax(0, 1fr) auto;
@@ -55,11 +61,11 @@
 }
 .toolbox-tile-open[data-hovered]::after { background: color-mix(in srgb, var(--tile) 4%, transparent); }
 .toolbox-tile-open:is(:active, [data-pressed])::after { background: color-mix(in srgb, var(--tile) 9%, transparent); }
-.toolbox-tile:has(.toolbox-tile-open:focus-visible), .diagnostic-list > .button:focus-visible {
+.toolbox-tile:has(.toolbox-tile-open:focus-visible), .tool-list > .button:focus-visible {
   outline: 2px solid var(--focus-blue);
   outline-offset: -3px;
 }
-.tool-icon, .diagnostic-list button > span:first-child, .hotspot-phone-icon {
+.tool-icon, .hotspot-phone-icon {
   display: grid;
   place-items: center;
   width: 41px;
@@ -99,45 +105,59 @@
 .toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
 .toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
 .toolbox-tile-status[role=alert] { color: var(--hm-danger); }
-.diagnostic-shortcuts h2 { font: 630 17px/1.4 var(--display-font); margin: 5px 2px 12px; }
-.diagnostic-shortcuts .diagnostic-list { display: grid; gap: 0; padding: 0; overflow: hidden; }
-.diagnostic-list [data-diagnostic="link"] { --tile: var(--teal); }
-.diagnostic-list [data-diagnostic="nat"] { --tile: var(--symbol-blue); }
-.diagnostic-list [data-diagnostic="mtu"] { --tile: var(--up); }
-.diagnostic-list .button.plain {
+.toolbox-section h2 { font: var(--hm-section-font); margin: 3px 4px 10px; }
+.toolbox-section .tool-list { display: grid; gap: 0; padding: 0; overflow: hidden; }
+.tool-list [data-diagnostic="transfer"] { --tile: var(--symbol-amber); }
+.tool-list [data-diagnostic="link"] { --tile: var(--symbol-teal); }
+.tool-list [data-diagnostic="nat"] { --tile: var(--symbol-cyan); }
+.tool-list [data-diagnostic="mtu"] { --tile: var(--symbol-indigo); }
+.tool-list .button.plain {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
   gap: 14px;
   align-items: center;
-  text-align: left;
-  padding: calc(clamp(11px, 1.85vh, 18px) * var(--hm-density-multiplier)) clamp(16px, 2.1cqw, 24px);
+  justify-content: stretch;
+  text-align: start;
+  padding: calc(clamp(12px, 2vh, 18px) * var(--hm-density-multiplier)) var(--tool-inset);
   color: var(--ink);
-  font: 565 14px/1.5 var(--ui-font);
+  font: 580 14px/1.5 var(--ui-font);
+  white-space: normal;
   transition: background-color var(--hm-transition-fast);
 }
-.diagnostic-list > button + button { border-top: 1px solid var(--hairline); }
-.diagnostic-list > .button[data-hovered] { background: color-mix(in srgb, var(--tile) 4%, transparent); }
-.diagnostic-list > .button:is(:active, [data-pressed]) { background: color-mix(in srgb, var(--tile) 9%, transparent); }
-.diagnostic-list button > span:first-child { width: 36px; height: 36px; border-radius: 10px; }
-.diagnostic-list button > span:first-child svg { width: 18px; height: 18px; color: inherit; }
-.diagnostic-list button[data-pressed] > span:first-child,
+.tool-list > button + button::before {
+  content: "";
+  position: absolute;
+  inset: 0 var(--tool-inset) auto;
+  height: 1px;
+  background: var(--hairline);
+}
+.tool-list > .button[data-hovered] { background: color-mix(in srgb, var(--tile) 5%, transparent); }
+.tool-list > .button:is(:active, [data-pressed]) { background: color-mix(in srgb, var(--tile) 9%, transparent); }
+.tool-list .tool-icon { width: 38px; height: 38px; border-radius: clamp(8px, var(--field-radius), 12px); }
+.tool-list .tool-icon svg { width: 19px; height: 19px; color: inherit; }
+.tool-list button[data-pressed] .tool-icon,
 .toolbox-tile:has(.toolbox-tile-open[data-pressed]) .tool-icon { background: color-mix(in srgb, currentColor 16%, transparent); }
-.diagnostic-list button > svg { color: color-mix(in srgb, var(--tile) 72%, var(--ink-muted)); }
-.diagnostic-list button small { display: block; margin-top: 2px; font: 425 12px/1.55 var(--ui-font); color: var(--ink-muted); }
+.tool-list .button > svg { color: var(--ink-muted); }
+.tool-list button small { display: block; margin-top: 2px; font: 425 12px/1.5 var(--ui-font); color: var(--ink-muted); text-wrap: pretty; }
 .toolbox-tile-open.button .lucide { color: inherit; }
-.toolbox-tile-open svg, .diagnostic-list button > svg { transition: transform var(--hm-transition-fast); }
+.toolbox-tile-open svg, .tool-list button > svg { transition: transform var(--hm-transition-fast), color var(--hm-transition-fast); }
+.tool-list button:is([data-hovered], :focus-visible) > svg { color: var(--tile); }
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] :is(.toolbox-tile-open, .diagnostic-list button):is([data-hovered], :focus-visible) > svg { transform: translateX(2px); }
+  [data-motion="standard"] :is(.toolbox-tile-open, .tool-list button):is([data-hovered], :focus-visible) > svg { transform: translateX(2px); }
 }
-
-/* Both detail views keep their switch and content aligned with the page title. */
-.tools-page .tool-detail {
-  --tool-inset: clamp(14px, 2.2cqw, 22px);
-  --tool-gap: clamp(12px, 1.7cqw, 18px);
-  max-width: calc(1060px + 2 * var(--scroll-gutter));
-  margin-inline: auto;
-  gap: var(--tool-gap);
+@container workspace (width >= 505px) {
+  .diagnostic-list { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: 1fr; }
+  .diagnostic-list .button.plain { gap: clamp(8px, 1.4cqw, 14px); padding-inline: var(--tool-inset); }
+  .diagnostic-list > button:nth-child(2)::before { display: none; }
+  .diagnostic-list > button:nth-child(even)::after {
+    content: "";
+    position: absolute;
+    inset: 18% auto 18% 0;
+    width: 1px;
+    background: var(--hairline);
+  }
 }
+.tools-page .tool-detail { gap: var(--tool-gap); }
 .tool-detail .page-heading-copy > .button:first-child { margin-inline-start: -6px; }
 .hotspot-panel, .steam-cdn-panel, .hotspot-settings-content, .hotspot-fields, .hotspot-device-view,
 .tool-surface.card, .tool-details.card {
@@ -344,8 +364,12 @@
 .hotspot-feedback:empty { display: none; }
 .hotspot-error, .steam-feedback[role=alert] { color: var(--hm-danger); }
 .hotspot-notice, .steam-feedback[role=status] { color: var(--hm-success); }
-@container workspace (505px <= width < 855px) {
-  .toolbox-tile-body:lang(en) .tool-title { flex-direction: column; align-items: flex-start; }
+@container workspace (505px <= width < 885px) {
+  .toolbox-tile-body:lang(en) .tool-title .chip {
+    position: absolute;
+    inset-inline-start: calc(var(--inset) + 52px);
+    inset-block-start: calc(var(--inset) + 10px);
+  }
   .toolbox-tile-body:lang(en) h2 { font-size: 16px; }
 }
 @container workspace (width < 780px) {
@@ -365,8 +389,8 @@
   .steam-transfer-summary span { flex-direction: row; justify-content: space-between; align-items: center; padding: 0; }
   .steam-transfer-summary span + span { border: 0; }
 }
-@media (height < 650px) {
+@media (height < 710px) {
   .toolbox-tile.card { --inset: 14px; --footer-height: 42px; }
   .toolbox-tile-body .tool-title { margin-block: 8px 4px; }
-  .diagnostic-list .button.plain { padding-block: 9px; }
+  .tool-list .button.plain { padding-block: 10px; }
 }

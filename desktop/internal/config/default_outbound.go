@@ -14,16 +14,24 @@ func NormalizeDefaultOutbound(value string) (string, error) {
 	if value == "" {
 		return "aggregation", nil
 	}
-	if !routing.ValidOutbound(value) {
+	if !routing.ValidOutbound(value) && !routing.Remote(value) {
 		return "", fmt.Errorf("全局默认规则的出口无效：%q", value)
 	}
 	return value, nil
 }
 
-func ValidateDefaultOutbound(value string, adapters []adapters.View) error {
+// Persist named exits even when offline, but require a currently authorized
+// dual-stack pairing both when selecting one and at every TUN start.
+func ValidateDefaultOutbound(value string, adapters []adapters.View, targets ...map[string]string) error {
 	outbound, err := NormalizeDefaultOutbound(value)
 	if err != nil {
 		return err
+	}
+	if routing.Remote(outbound) {
+		if len(targets) != 1 || targets[0][outbound] != routing.DualTarget {
+			return fmt.Errorf("全局默认规则需要可用的双栈云端网关，请检查 %s 的配对、网卡授权及连接状态", outbound)
+		}
+		return nil
 	}
 	if _, ok := routing.AvailableOutbounds(adapters)[outbound]; !ok {
 		return fmt.Errorf("全局默认规则引用了未启用或不可用的网卡出口：%s；请在设置 → 高级网络中重新选择", outbound)

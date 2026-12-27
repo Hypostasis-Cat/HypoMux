@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -177,17 +178,17 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 	}
 	s.mu.Unlock()
 
-	if err := s.validateConfig(ctx, normalized); err != nil {
-		s.failStart(err)
-		return s.Status(), err
-	}
-	s.emitLog("[TUN] sing-box configuration check passed")
-	expectedAddress, err := configuredTunIPv4Address(normalized.ConfigPath)
+	staged, err := inspectStagedConfig(normalized)
 	if err != nil {
 		s.failStart(err)
 		return s.Status(), err
 	}
-	s.emitLog("[TUN] expected IPv4 address: " + expectedAddress)
+	if err := s.validateConfig(ctx, normalized, staged); err != nil {
+		s.failStart(err)
+		return s.Status(), err
+	}
+	s.emitLog("[TUN] sing-box configuration check passed")
+	s.emitLog("[TUN] expected IPv4 address: " + staged.address)
 	if err := s.cleanupWithTimeout(ctx); err != nil {
 		err = fmt.Errorf("clean stale HypoMux TUN state: %w", err)
 		s.failStart(err)
@@ -247,8 +248,8 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 		command.Process.Pid,
 	))
 
-	go s.pump(run, stdout, "stdout")
-	go s.pump(run, stderr, "stderr")
+	go s.pump(run, stdout, "stdout", staged)
+	go s.pump(run, stderr, "stderr", staged)
 	go s.waitProcess(run)
 
 	timer := time.NewTimer(normalized.StartupTimeout)
@@ -265,7 +266,7 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 			)
 			return s.failStartedRun(run, err)
 		case <-readyTicker.C:
-			if s.startupReady != nil && s.startupReady(expectedAddress) {
+			if s.startupReady != nil && s.startupReady(staged.address) {
 				if readySince.IsZero() {
 					readySince = time.Now()
 				}
@@ -330,10 +331,27 @@ func (s *Supervisor) markRunning(run *sidecarRun) (Status, error) {
 	return status, nil
 }
 
-func configuredTunIPv4Address(path string) (string, error) {
-	data, err := os.ReadFile(path)
+type stagedTun struct {
+	address string
+	secrets *strings.Replacer
+}
+
+func (staged stagedTun) redact(text string) string {
+	if staged.secrets != nil {
+		return staged.secrets.Replace(text)
+	}
+	return text
+}
+
+// Inspect the same staged bytes once, before even the check process can
+// echo an outbound. Keep the replacement table local to this generation.
+func inspectStagedConfig(cfg Config) (stagedTun, error) {
+	data, err := os.ReadFile(cfg.ConfigPath)
 	if err != nil {
-		return "", fmt.Errorf("read staged TUN address: %w", err)
+		return stagedTun{}, fmt.Errorf("read staged TUN address: %w", err)
+	}
+	if cfg.ConfigSHA256 != "" && !strings.EqualFold(fileintegrity.SHA256Bytes(data), cfg.ConfigSHA256) {
+		return stagedTun{}, errors.New("staged sing-box config SHA-256 digest mismatch")
 	}
 	var config struct {
 		Inbounds []struct {
@@ -341,9 +359,37 @@ func configuredTunIPv4Address(path string) (string, error) {
 			Name    string   `json:"interface_name"`
 			Address []string `json:"address"`
 		} `json:"inbounds"`
+		Outbounds []struct {
+			Type     string `json:"type"`
+			Tag      string `json:"tag"`
+			Username string `json:"username"`
+			Password string `json:"password"`
+		} `json:"outbounds"`
 	}
 	if err := json.Unmarshal(data, &config); err != nil {
-		return "", fmt.Errorf("parse staged TUN address: %w", err)
+		return stagedTun{}, fmt.Errorf("parse staged TUN configuration: %w", err)
+	}
+	var secrets []string
+	for _, out := range config.Outbounds {
+		if out.Type != "socks" || !strings.HasPrefix(out.Tag, "remote_") {
+			continue
+		}
+		for _, value := range []string{out.Username, out.Password} {
+			if value != "" {
+				secrets = append(secrets, value)
+			}
+		}
+	}
+	var staged stagedTun
+	if len(secrets) > 0 {
+		// A shorter username must not leave the suffix of a longer
+		// credential visible when one happens to prefix the other.
+		slices.SortFunc(secrets, func(a, b string) int { return len(b) - len(a) })
+		replacements := make([]string, 0, 2*len(secrets))
+		for _, secret := range secrets {
+			replacements = append(replacements, secret, "[redacted]")
+		}
+		staged.secrets = strings.NewReplacer(replacements...)
 	}
 	for _, inbound := range config.Inbounds {
 		if inbound.Type != "tun" || inbound.Name != tunInterfaceName {
@@ -352,11 +398,12 @@ func configuredTunIPv4Address(path string) (string, error) {
 		for _, value := range inbound.Address {
 			host, _, err := net.ParseCIDR(value)
 			if err == nil && host.To4() != nil {
-				return host.String(), nil
+				staged.address = host.String()
+				return staged, nil
 			}
 		}
 	}
-	return "", errors.New("staged configuration has no IPv4 address for HypoMux-Tun")
+	return stagedTun{}, errors.New("staged configuration has no IPv4 address for HypoMux-Tun")
 }
 
 func tunInterfaceWithExpectedAddress(expectedAddress string) (*net.Interface, bool) {
@@ -408,7 +455,7 @@ func (s *Supervisor) Stop(ctx context.Context) (Status, error) {
 	return status, err
 }
 
-func (s *Supervisor) validateConfig(ctx context.Context, config Config) error {
+func (s *Supervisor) validateConfig(ctx context.Context, config Config, staged stagedTun) error {
 	checkCtx, cancel := context.WithTimeout(ctx, configCheckTimeout)
 	defer cancel()
 	command := s.command(
@@ -428,11 +475,16 @@ func (s *Supervisor) validateConfig(ctx context.Context, config Config) error {
 	if err == nil {
 		return nil
 	}
-	detail := strings.TrimSpace(output.String())
+	detail := output.String()
+	if output.truncated && staged.secrets != nil {
+		// The retained tail may start in the middle of a credential.
+		_, detail, _ = strings.Cut(detail, "\n")
+	}
+	detail = strings.TrimSpace(detail)
 	if detail == "" {
 		detail = err.Error()
 	}
-	return fmt.Errorf("sing-box configuration check failed: %s", detail)
+	return fmt.Errorf("sing-box configuration check failed: %s", staged.redact(detail))
 }
 
 func (s *Supervisor) waitProcess(run *sidecarRun) {
@@ -577,11 +629,11 @@ func (s *Supervisor) cleanupWithTimeout(ctx context.Context) error {
 	return s.cleanup(cleanupCtx)
 }
 
-func (s *Supervisor) pump(run *sidecarRun, stream io.Reader, name string) {
+func (s *Supervisor) pump(run *sidecarRun, stream io.Reader, name string, staged stagedTun) {
 	scanner := bufio.NewScanner(stream)
 	scanner.Buffer(make([]byte, 4096), maxLogLineBytes)
 	for scanner.Scan() {
-		text := strings.TrimSpace(scanner.Text())
+		text := strings.TrimSpace(staged.redact(scanner.Text()))
 		if text == "" {
 			continue
 		}
@@ -695,8 +747,9 @@ func intPointer(value int) *int {
 }
 
 type tailBuffer struct {
-	data  []byte
-	limit int
+	data      []byte
+	limit     int
+	truncated bool
 }
 
 func (b *tailBuffer) Write(payload []byte) (int, error) {
@@ -705,6 +758,7 @@ func (b *tailBuffer) Write(payload []byte) (int, error) {
 	}
 	b.data = append(b.data, payload...)
 	if len(b.data) > b.limit {
+		b.truncated = true
 		b.data = append([]byte(nil), b.data[len(b.data)-b.limit:]...)
 	}
 	return len(payload), nil

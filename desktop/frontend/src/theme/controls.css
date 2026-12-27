@@ -1,11 +1,22 @@
 /* Desktop sizing for HeroUI components, including overlays outside the shell. */
 :root {
   --field-radius: 12px;
+  --hm-control-hover: color-mix(in srgb, var(--field-background), var(--focus-blue) 6%);
   --field-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 8%, transparent);
 }
 :is(.button, .toggle-button) { gap: 7px; font: 520 13px/1.35 var(--ui-font); }
 .button:not(.plain, .power-control, .button--icon-only) { white-space: nowrap; }
 .button--sm { min-height: 32px; }
+:where(.button--sm, .button--md):not(.plain, .button--icon-only, .nav-destination, .power-control) {
+  border-radius: var(--hm-control-radius);
+}
+.button--sm:where(:not(.plain, .button--icon-only, .nav-destination, .titlebar *)) { min-height: var(--hm-control-height); }
+.button--secondary {
+  --button-bg: var(--hm-selection-fill);
+  --button-fg: var(--hm-selection-ink);
+  --button-bg-hover: color-mix(in srgb, var(--focus-blue) 15%, transparent);
+  --button-bg-pressed: color-mix(in srgb, var(--focus-blue) 20%, transparent);
+}
 /* HeroUI supplies the pressed state for mouse, touch, pen and keyboard.
    A quick press should change colour immediately, then ease back on release. */
 .button {
@@ -20,6 +31,18 @@
 :is(.button, .toggle-button):is(:active, [data-pressed]) { transform: none; }
 @media (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .button:where(:not(.plain, .power-control, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) { transform: scale(.985); }
+  /* Text actions hint at their destination. Pressing brings the icon back
+     without moving the label, the button or its focus outline. */
+  [data-motion="standard"] .button:where(:not(.plain, .button--icon-only, .nav-destination, .titlebar *)) {
+    & > :is(.lucide-arrow-right, .lucide-arrow-left, .lucide-arrow-up-right) {
+      transition: translate var(--hm-transition-release), color var(--hm-transition-fast);
+    }
+    &:is([data-hovered], :focus-visible):not([data-disabled], [aria-disabled="true"], [data-pending], [data-pressed], :active) {
+      & > .lucide-arrow-right { translate: 2px; }
+      & > .lucide-arrow-left { translate: -2px; }
+      & > .lucide-arrow-up-right { translate: 1.5px -1.5px; }
+    }
+  }
 }
 .button--primary {
   --button-bg: var(--hm-primary, var(--accent));
@@ -54,23 +77,36 @@
 
 /* Keep HeroUI in charge of focus, placement and mount/unmount. Let the
    backdrop and container finish together so the exit never cuts off. */
-@keyframes hm-dialog-in { from { opacity: .45; transform: translateY(5px) scale(.987); } }
-@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(3px) scale(.993); } }
+@keyframes hm-dialog-in { from { opacity: .35; transform: translateY(9px) scale(.974); } }
+@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(4px) scale(.988); } }
 @media (prefers-reduced-motion: no-preference) {
   :is(.modal__container, .alert-dialog__container)[data-entering="true"]:not([data-exiting="true"]) {
-    animation: hm-dialog-in var(--hm-transition-normal);
+    animation: hm-dialog-in var(--hm-motion-page) var(--hm-spring-release);
+  }
+  :is(.modal__backdrop, .alert-dialog__backdrop)[data-entering="true"]:not([data-exiting="true"]) {
+    animation-duration: var(--hm-motion-page);
+    animation-timing-function: var(--hm-spring-smooth);
   }
   :is(.modal__container, .alert-dialog__container)[data-exiting="true"] {
-    animation: hm-dialog-out var(--hm-motion-fast) ease-in;
+    animation-name: hm-dialog-out;
   }
-  :is(.modal__backdrop, .alert-dialog__backdrop)[data-exiting="true"] { animation-duration: var(--hm-motion-fast); }
-  :is(.select__popover, .color-picker__popover, .dropdown__popover, .tooltip)[data-entering="true"]:not([data-exiting="true"]) {
+  :is(.modal__container, .alert-dialog__container, .modal__backdrop, .alert-dialog__backdrop,
+    .select__popover, .color-picker__popover, .dropdown__popover)[data-exiting="true"] {
+    animation-duration: 160ms;
+    animation-timing-function: var(--hm-ease-exit);
+  }
+  /* Preserve the direction and transform origin HeroUI sets for each placement. */
+  :is(.select__popover, .color-picker__popover, .dropdown__popover)[data-entering="true"]:not([data-exiting="true"]) {
+    animation-duration: var(--hm-motion-normal);
+    animation-timing-function: var(--hm-spring-release);
+  }
+  .tooltip[data-entering="true"]:not([data-exiting="true"]) {
     animation-duration: var(--hm-motion-fast);
     animation-timing-function: var(--hm-spring-snappy);
   }
 }
 :is(.input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
-:where(.input, .search-field__group) { height: 35px; }
+:where(.input, .search-field__group) { height: var(--hm-control-height); }
 .textarea { line-height: 1.65; resize: vertical; }
 .textfield, .hm-choice, .hm-search, .input, .textarea { min-width: 0; }
 :is(.textfield, .hm-choice) > .label { font: 550 13px/1.45 var(--ui-font); }
@@ -100,22 +136,32 @@
   --switch-control-bg-hover: color-mix(in srgb, var(--default), var(--ink-secondary) 39%);
   --switch-control-bg-pressed: color-mix(in srgb, var(--default), var(--ink-secondary) 49%);
 }
-/* HeroUI owns selection and the hit area. Translate the circular thumb so
-   a quick reversal can continue from the current position without layout. */
+/* Position and stretch share one reversible transition. The thumb is round
+   at both ends and longest halfway across, even on rapid direction changes. */
+@property --hm-thumb-position {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
 .switch__control { width: var(--hm-track-width); border-radius: 999px; }
 .switch__thumb {
   width: 1rem;
   border-radius: 50%;
   --switch-thumb-offset: 0px;
-  translate: 0;
-  transition: translate var(--hm-transition-switch), scale var(--hm-transition-release),
+  --hm-thumb-travel: calc(var(--hm-track-width) - 100% - var(--spacing));
+  translate: calc(var(--hm-thumb-travel) * var(--hm-thumb-position, 0));
+  transition: --hm-thumb-position var(--hm-transition-switch), transform var(--hm-transition-release),
     background-color var(--hm-transition-normal), box-shadow var(--hm-transition-normal);
 }
-.switch[data-selected] .switch__thumb { translate: calc(var(--hm-track-width) - 100% - var(--spacing)); }
-.switch[data-selected]:dir(rtl) .switch__thumb { translate: calc(100% + var(--spacing) - var(--hm-track-width)); }
+.switch[data-selected] .switch__thumb { --hm-thumb-position: 1; }
+.switch:dir(rtl) .switch__thumb { --hm-thumb-travel: calc(100% + var(--spacing) - var(--hm-track-width)); }
 @media (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .switch__thumb {
+    --hm-thumb-stretch: calc(4 * var(--hm-thumb-position, 0) * (1 - var(--hm-thumb-position, 0)));
+    scale: calc(1 + .14 * var(--hm-thumb-stretch)) calc(1 - .06 * var(--hm-thumb-stretch));
+  }
   [data-motion="standard"] .switch:not([data-disabled], [data-readonly]):is([data-pressed], :active) .switch__thumb {
-    scale: 1.12 .92;
+    transform: scale(1.08, .95);
     transition-duration: var(--hm-motion-switch), var(--hm-motion-instant), var(--hm-motion-normal), var(--hm-motion-normal);
   }
 }
@@ -142,7 +188,7 @@
 .hm-input-row .input { padding-inline: 4px; flex: 1; box-shadow: none; background: none; outline: 0; }
 .hm-input-row:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .hm-search .search-field__group {
-  height: 36px;
+  height: var(--hm-control-height);
   min-width: 0;
   cursor: text;
   border-radius: var(--field-radius);
@@ -166,7 +212,11 @@
 .hm-search[data-empty="true"] .search-field__clear-button { position: absolute; inset-inline-end: 0; visibility: hidden; }
 .hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
 .hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
-.hm-choice-popover .list-box-item { min-height: 34px; }
+.hm-choice-popover .list-box-item { min-height: var(--hm-control-height); }
+.hm-choice-popover .list-box-item[data-selected] { color: var(--hm-selection-ink); font-weight: 580; }
+.hm-choice-popover .list-box-item .label { min-width: 0; overflow-wrap: anywhere; }
+.hm-choice .select__trigger:where([data-hovered], [data-pressed]):not(:disabled, [data-disabled]) { background-color: var(--hm-control-hover); }
+.hm-choice .select__trigger[aria-expanded="true"] { outline: 2px solid var(--focus-blue); outline-offset: 1px; }
 .hm-choice-popover .list-box-item > div { min-width: 0; overflow-wrap: anywhere; }
 .hm-choice-popover .list-box-item .label { line-height: 1.45; }
 .hm-card .table-root .table__cell { background-color: transparent; }
@@ -185,8 +235,8 @@
   padding: 3px;
   min-width: 0;
   border: 0;
-  border-radius: 28px;
-  background: var(--surface-secondary);
+  border-radius: var(--hm-control-radius);
+  background: var(--wash);
   isolation: isolate;
 }
 .hm-segments .hm-segment {
@@ -194,7 +244,7 @@
   position: relative;
   border: none;
   box-shadow: none;
-  border-radius: inherit;
+  border-radius: max(4px, calc(var(--hm-control-radius) - 3px));
   overflow: visible;
   height: 30px;
   min-width: max-content;
@@ -206,7 +256,13 @@
   isolation: isolate;
   transition: color var(--hm-transition-fast);
 }
-.hm-segments .hm-segment:is([data-selected], :hover) { color: var(--foreground); }
+.hm-segments .hm-segment:hover { color: var(--foreground); }
+.hm-segments .hm-segment[data-selected], .tabs .tabs__tab[data-selected] {
+  color: var(--hm-selection-ink);
+  font-weight: 610;
+}
+.tabs__list-container:has(.tabs__indicator) { border-radius: var(--hm-control-radius); }
+.tabs__tab .tabs__indicator { border-radius: max(4px, calc(var(--hm-control-radius) - 3px)); }
 .hm-segment-highlight { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: var(--surface-shadow); background: var(--segment); z-index: -1; }
 
 .tabs .tabs__tab { white-space: nowrap; width: auto; flex: 1 0 auto; gap: 6px; font: 510 13px/1.3 var(--ui-font); }
@@ -242,7 +298,7 @@
 .alert {
   background: color-mix(in srgb, var(--notice-hue, var(--down)) 7%, var(--paper));
   color: var(--ink-secondary);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--notice-hue, var(--focus-blue)) 13%, transparent);
   border-radius: var(--field-radius);
   padding: 10px 14px;
   gap: 10px;

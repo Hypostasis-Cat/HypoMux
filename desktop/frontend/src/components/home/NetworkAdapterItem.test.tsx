@@ -78,9 +78,9 @@ describe("NetworkAdapterItem interactions", () => {
     expect(onSelectedChange).toHaveBeenCalledWith(false);
   });
 
-  it("commits the complete weight on Enter, without submitting an IME confirmation or toggling the link", () => {
+  it("commits the complete weight on Enter, without submitting an IME confirmation or toggling the link", async () => {
     const { onSelectedChange, onWeightChange } = renderAdapter();
-    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Ethernet home_bw_column" });
+    const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Ethernet home_bw_column" });
     act(() => field.focus());
     fireEvent.click(field);
     fireEvent.change(field, { target: { value: "2" } });
@@ -92,9 +92,9 @@ describe("NetworkAdapterItem interactions", () => {
     expect(onSelectedChange).not.toHaveBeenCalled();
   });
 
-  it("restores an empty weight on blur and respects the keyboard step limits", () => {
+  it("restores an empty weight on blur and respects the keyboard step limits", async () => {
     const { onWeightChange } = renderAdapter();
-    const field = screen.getByRole<HTMLInputElement>("textbox", { name: "Ethernet home_bw_column" });
+    const field = await screen.findByRole<HTMLInputElement>("textbox", { name: "Ethernet home_bw_column" });
     act(() => field.focus());
     fireEvent.change(field, { target: { value: "" } });
     act(() => field.blur());

@@ -6,9 +6,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +43,7 @@ type dnsResolveResult struct {
 // address-family data. It must use the exact rules and DNS behavior of the
 // primary plan, without compiling or publishing a second time.
 type tunRulePlan struct {
+	digest    string
 	publisher *rulepublish.Publisher
 	validate  func() error
 	prepared  *routing.Plan
@@ -58,7 +61,7 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 		}
 		return *p.prepared, nil
 	}
-	plan, err := p.publisher.WritePlan(rules, sets, outbounds, policy, p.validate)
+	plan, err := p.publisher.WritePinnedPlan(rules, sets, outbounds, policy, p.validate, p.digest)
 	if err != nil {
 		return routing.Plan{}, err
 	}
@@ -67,6 +70,8 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 }
 
 type tunConfigOptions struct {
+	Remote          map[string]engineclient.MultipathProxy
+	RemoteTargets   map[string]string
 	Local           config.LocalPolicy
 	Rules           *tunRulePlan
 	DefaultOutbound string
@@ -75,6 +80,7 @@ type tunConfigOptions struct {
 	Stack           string
 	DNSPolicy       string
 	IPv6Available   bool
+	GuardRemoteIPv6 bool // Capture IPv6 even without an authorized IPv6 uplink.
 	IPv4Unavailable bool
 	ConfigName      string
 	ClashAPI        *clashAPIConfig
@@ -190,6 +196,13 @@ func writeSingBoxConfigWithOptions(
 	}
 	sort.Strings(nicTargets)
 	ruleSetOutbounds = append(ruleSetOutbounds, nicTargets...)
+	remoteOutbounds, err := remoteSOCKS(rules, options.RemoteTargets, options.Remote, defaultOutbound)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	if routing.Remote(defaultOutbound) && (!options.GuardRemoteIPv6 || options.Local.OnlyApps) {
+		return "", "", clashAPIConfig{}, fmt.Errorf("全局云端出口需要同时接管 IPv4 和 IPv6，且不能启用仅应用聚合")
+	}
 	ruleSetPlan, err := options.Rules.prepare(rules, options.RuleSets, ruleSetOutbounds, dnsPolicy)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -229,7 +242,11 @@ func writeSingBoxConfigWithOptions(
 	// carve-outs that let an explicit rule win back its destinations live inside
 	// the recomposed rule-set files, which hot reload applies.
 	routeRules = append(routeRules, ruleSetPlan.ExternalRouteRules...)
-	routeRules = append(routeRules, ruleSetPlan.UserRouteRules...)
+	userRoutes, err := guardRemoteRules(ruleSetPlan, options.RemoteTargets, defaultOutbound)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
+	routeRules = append(routeRules, userRoutes...)
 	appRules, appOutbounds, err := localApplicationRoutes(options.Local, defaultOutbound, aggregationPort)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
@@ -238,6 +255,22 @@ func writeSingBoxConfigWithOptions(
 	routeRules = applyApplicationRoutes(routeRules, appRules, defaultOutbound, options.Local.OnlyApps)
 	if options.Local.OnlyApps {
 		defaultOutbound = "direct"
+	}
+	if routing.Remote(defaultOutbound) {
+		if dnsPolicy == "system" {
+			// No DNS hijacking in system mode. Preserve only recognized
+			// unmatched DNS requests. Gateways do not accept port 53.
+			routeRules = append(routeRules, map[string]any{
+				"protocol": "dns", "port": 53, "outbound": "system-direct",
+			})
+		}
+		// Unlike route.final alone, a terminal rule can pin each UDP
+		// association to one resolved peer. Never fall back to a local
+		// outbound for a non-IP destination or unsupported transport.
+		routeRules = append(routeRules, map[string]any{
+			"action": "route", "outbound": defaultOutbound, "udp_connect": true,
+			"ip_cidr": []string{"0.0.0.0/0", "::/0"}, "network": []string{"tcp", "udp"},
+		}, map[string]any{"action": "reject"})
 	}
 	// Reject is a terminal action, not an outbound tag. Keep it after every
 	// explicit rule so only unmatched traffic is blocked.
@@ -259,6 +292,7 @@ func writeSingBoxConfigWithOptions(
 		boundSystemDirectOutbound(systemDirectAdapter),
 	}
 	outbounds = append(outbounds, appOutbounds...)
+	outbounds = append(outbounds, remoteOutbounds...)
 	for _, name := range nicTargets {
 		port, portErr := loopbackPort(endpoints, name)
 		if portErr != nil {
@@ -287,7 +321,7 @@ func writeSingBoxConfigWithOptions(
 		}
 	}
 	address := []string{ipv4Address}
-	if options.IPv6Available {
+	if options.IPv6Available || options.GuardRemoteIPv6 {
 		ipv6Address, addressErr := availableTunIPv6Address(options.ForceStart)
 		if addressErr != nil {
 			return "", "", clashAPIConfig{}, addressErr
@@ -302,14 +336,11 @@ func writeSingBoxConfigWithOptions(
 	if dnsMode != "" {
 		tunInbound["dns_mode"] = dnsMode
 	}
-	tunInbound["route_exclude_address"] = tunRouteExclusions(dnsResult, dnsPolicy, options.IPv6Available)
-	if len(options.DNSUpstreams) > 0 {
-		exclusions := tunInbound["route_exclude_address"].([]string)
-		for _, result := range options.DNSUpstreams {
-			exclusions = append(exclusions, dnsBootstrapRouteExclusions(result)...)
-		}
-		tunInbound["route_exclude_address"] = config.UniqueNonEmpty(exclusions)
+	exclusions := options.routeExclusions(dnsResult)
+	if err := checkRemoteExclusions(options.RemoteTargets, exclusions); err != nil {
+		return "", "", clashAPIConfig{}, err
 	}
+	tunInbound["route_exclude_address"] = exclusions
 	// Keep the database outside runtime: config staging, IPv4 fallback and
 	// sidecar restarts must all reuse the same persistent FakeIP/rule-set store.
 	cacheDirectory := filepath.Join(settingsDirectory(), "cache")
@@ -361,13 +392,8 @@ func writeSingBoxConfigWithOptions(
 	if configName := strings.TrimSpace(options.ConfigName); configName != "" {
 		path = filepath.Join(directory, filepath.Base(configName))
 	}
-	temporary := path + ".tmp"
-	if err := os.WriteFile(temporary, data, 0o600); err != nil {
+	if err := atomicWriteFile(path, data, 0o600); err != nil {
 		return "", "", clashAPIConfig{}, fmt.Errorf("写入 TUN 配置失败：%w", err)
-	}
-	if err := os.Rename(temporary, path); err != nil {
-		_ = os.Remove(temporary)
-		return "", "", clashAPIConfig{}, fmt.Errorf("提交 TUN 配置失败：%w", err)
 	}
 	return singBox, path, clashAPI, nil
 }
@@ -433,6 +459,15 @@ func singBoxCompatibilityRouteRules(compatibility compatibilityPlan, plan routin
 	guard := []any{map[string]any{"type": "logical", "mode": "or", "rules": processes}}
 	if len(plan.PriorityRuleSets) > 0 {
 		guard = append(guard, map[string]any{"rule_set": plan.PriorityRuleSets, "invert": true})
+	}
+	// A file watcher can briefly miss a scope while resolving new priorities.
+	// Keep the compatibility bypass behind the same immutable scope guard.
+	if len(plan.RemoteScopes) > 0 {
+		var scopes []any
+		for _, tag := range slices.Sorted(maps.Keys(plan.RemoteScopes)) {
+			scopes = append(scopes, plan.RemoteScopes[tag])
+		}
+		guard = append(guard, map[string]any{"type": "logical", "mode": "or", "rules": scopes, "invert": true})
 	}
 	result := []any{}
 	for _, raw := range plan.EarlyRouteRules {

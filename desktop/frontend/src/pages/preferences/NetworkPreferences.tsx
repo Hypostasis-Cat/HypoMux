@@ -39,6 +39,25 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
             onChange={(value) => setNetworkDraft((current) => ({ ...current, dns_policy: value }))}
           />
         </SettingRow>
+        <SettingRow title={t("settings_dns_egress")} description={t("settings_dns_egress_hint")}>
+          <SettingDropdown
+            value={networkSettings.dns_egress_mode === "adapter" ? `adapter:${networkSettings.dns_adapter_id ?? ""}` : networkSettings.dns_egress_mode}
+            disabled={loading || loadFailed || saving}
+            options={[
+              { value: "auto", label: t("settings_dns_egress_auto") },
+              { value: "system", label: t("settings_dns_egress_system") },
+              ...exits.map((adapter) => ({
+                value: `adapter:${adapter.id}`,
+                label: `${t("settings_dns_egress_adapter_prefix")} · ${adapter.name}`,
+              })),
+            ]}
+            onChange={(value) => setNetworkDraft((current) => value.startsWith("adapter:")
+              ? { ...current, dns_egress_mode: "adapter", dns_adapter_id: value.slice("adapter:".length) }
+              : { ...current, dns_egress_mode: value, dns_adapter_id: "" })}
+          />
+        </SettingRow>
+      </SettingGroup>
+      <SettingGroup title={text("DNS 服务器", "DNS servers")}>
         <div className="settings-resolver-grid">
           <section className="settings-resolver-card" aria-labelledby="settings-dns-list-title">
             <div className="settings-resolver-heading">
@@ -94,23 +113,6 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
             </div>
           </section>
         </div>
-        <SettingRow title={t("settings_dns_egress")} description={t("settings_dns_egress_hint")}>
-          <SettingDropdown
-            value={networkSettings.dns_egress_mode === "adapter" ? `adapter:${networkSettings.dns_adapter_id ?? ""}` : networkSettings.dns_egress_mode}
-            disabled={loading || loadFailed || saving}
-            options={[
-              { value: "auto", label: t("settings_dns_egress_auto") },
-              { value: "system", label: t("settings_dns_egress_system") },
-              ...exits.map((adapter) => ({
-                  value: `adapter:${adapter.id}`,
-                  label: `${t("settings_dns_egress_adapter_prefix")} · ${adapter.name}`,
-                })),
-            ]}
-            onChange={(value) => setNetworkDraft((current) => value.startsWith("adapter:")
-              ? { ...current, dns_egress_mode: "adapter", dns_adapter_id: value.slice("adapter:".length) }
-              : { ...current, dns_egress_mode: value, dns_adapter_id: "" })}
-          />
-        </SettingRow>
       </SettingGroup>
       <SettingGroup title={text("本地代理", "Local proxy")}>
         <SettingRow title={t("settings_proxy_port")} description={text(

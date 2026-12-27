@@ -3,11 +3,15 @@ package agent
 import (
 	"bytes"
 	"encoding/json"
+	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/jsonobject"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/mpcatalog"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 // Check field presence before decoding a patch. Missing or null booleans must
@@ -77,6 +81,21 @@ func (a *Agent) updateSettings(values config.Settings, fields []string) (config.
 			return config.Settings{}, control.Failure("invalid", "本地策略需要单独保存")
 		}
 		return a.Engine.SaveLocalPolicy(values.Local)
+	}
+	if slices.Contains(fields, "default_outbound") {
+		// Serialize the grant check and the write with deleting an exit.
+		a.gatewayRulesMu.Lock()
+		defer a.gatewayRulesMu.Unlock()
+		if routing.Remote(strings.TrimSpace(values.DefaultOutbound)) {
+			inventory, err := a.approvalInventory()
+			if err != nil {
+				return config.Settings{}, err
+			}
+			targets := mpcatalog.Targets(filepath.Dir(a.Settings.ConfigPath()), inventory)
+			if err := config.ValidateDefaultOutbound(values.DefaultOutbound, inventory, targets); err != nil {
+				return config.Settings{}, control.Failure("invalid", err.Error())
+			}
+		}
 	}
 	current, err := a.Settings.UpdateFields(values, fields)
 	if err == nil && (slices.Contains(fields, "proxy_rate_source") || slices.Contains(fields, "tun_rate_source")) {

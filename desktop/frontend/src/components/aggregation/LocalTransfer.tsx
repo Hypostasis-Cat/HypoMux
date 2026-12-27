@@ -1,18 +1,20 @@
-import { Button, Checkbox, Chip, Description, Disclosure, Input, Label, Meter, ProgressBar, TextField } from "@heroui/react";
-import { Check, Download, Gauge, Info, Pause, Play, X } from "lucide-react";
+import { Button, Checkbox, Chip, Description, Input, Label, Meter, ProgressBar, Spinner, TextField } from "@heroui/react";
+import { Check, ChevronRight, Download, Gauge, Info, Pause, Play, Unplug, X } from "lucide-react";
 import { usePageActive } from "../shell/PageActivity";
 import { Panel } from "../ui/Surfaces";
 import { Notice } from "../ui/Notice";
 import { useEffect, useState } from "react";
 import { useI18n } from "../../i18n/i18n";
 import { appServices, type AdapterView, type TransferStatus } from "../../platform/services";
+import { startSerialPoll } from "../../platform/serialPoll";
 import "./localTransfer.css";
 
 const size = (n: number) => (n / 1048576).toFixed(2) + " MiB";
 const inFlight = (state?: string) => !!state && ["running", "paused", "cancelling"].includes(state);
 
-export function LocalTransfer({adapters, locked, engineRunning, preview}: {
+export function LocalTransfer({adapters, locked, engineRunning, preview, loading, onSelectAdapters}: {
   adapters: AdapterView[]; locked: boolean; engineRunning: boolean; preview: boolean;
+  loading?: boolean; onSelectAdapters?: () => void;
 }) {
   const active = usePageActive();
   const en = useI18n().locale === "en";
@@ -26,7 +28,6 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
   const [actionError, setActionError] = useState("");
   const [pollError, setPollError] = useState("");
   const [saving, setSaving] = useState(false);
-  const [expanded, setExpanded] = useState(false);
   const busy = inFlight(job?.state);
   const available = adapters.filter(a => a.operational && a.selected && a.allowed !== false);
   const included = available.filter(a => ids.includes(a.id)).map(a => a.id);
@@ -46,29 +47,30 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
     ? available.find(a => a.id === job.fastest_id && included.includes(a.id)) : undefined;
   const blocked = locked || preview || saving || busy || included.length < 1 || included.length > 4 || !url.trim();
   useEffect(() => {
-    if (!active || !expanded || preview || saving) return;
+    if (!active || preview || saving) return;
     let stopped = false;
-    let timer: ReturnType<typeof setTimeout>;
-    async function poll() {
+    let retry = false;
+    const stop = startSerialPoll(async () => {
       try {
         const data = await appServices.transfers.status();
         if (stopped) return;
+        retry = false;
         setJob(data);
         setPollError("");
-        if (inFlight(data.state)) {
-          setStartError("");
-          timer = setTimeout(poll, 800);
-        } else setActionError("");
+        if (inFlight(data.state)) setStartError("");
+        else {
+          setActionError("");
+          stop();
+        }
       } catch (e) {
         if (stopped) return;
         setPollError(String(e));
         // The Agent owns the job. Retry only the read, never a transfer command.
-        timer = setTimeout(poll, 2000);
+        retry = true;
       }
-    }
-    void poll();
-    return () => { stopped = true; clearTimeout(timer); };
-  }, [active, expanded, preview, saving]);
+    }, () => retry ? 2000 : 800, {immediate: true});
+    return () => { stopped = true; stop(); };
+  }, [active, preview, saving]);
 
   async function submit(action: "download" | "compare" | "pause" | "resume" | "cancel", only?: string) {
     setStartError(""); setActionError(""); setPollError(""); setSaving(true);
@@ -96,15 +98,14 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
   }
   const linksLabel = tr("本次使用的网卡", "Links for this task");
   return <Panel className="local-transfer">
-    <Disclosure isExpanded={expanded} onExpandedChange={setExpanded}>
-      <Disclosure.Heading>
-        <Button className="plain transfer-trigger" slot="trigger" variant="ghost">
-          <span className="transfer-icon"><Download size={18} aria-hidden="true" /></span>
-          {tr("聚合对照与直链下载", "Compare links and download a file")}
-          <Disclosure.Indicator />
-        </Button>
-      </Disclosure.Heading>
-      <Disclosure.Content><Disclosure.Body className="transfer-body">
+      <div className="transfer-body">
+        <div className="transfer-intro">
+          <span className="transfer-icon"><Gauge size={19} aria-hidden="true" /></span>
+          <div>
+            <h2>{tr("单卡与多卡测速", "Compare link speeds")}</h2>
+            <p>{tr("使用同一个文件对比下载速度，也可以直接下载。", "Compare speeds using the same file or download it directly.")}</p>
+          </div>
+        </div>
         <TextField type="url" value={url} isDisabled={busy || saving} onChange={value => {
           setURL(value);
           setComparison(undefined);
@@ -112,15 +113,19 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
         }}>
           <Label>{tr("文件直链", "File URL")}</Label>
           <Input autoComplete="off" spellCheck={false} placeholder="https://example.com/file.zip" />
-          <Description>{tr("支持 HTTP(S)，文件保存在系统下载文件夹，不覆盖同名文件。", "HTTP(S) downloads go to Downloads without overwriting existing files.")}</Description>
+          <Description>{tr("支持 HTTP 和 HTTPS。文件保存在系统下载文件夹，不覆盖同名文件。", "HTTP and HTTPS links only. Files are saved to Downloads without replacing existing files.")}</Description>
         </TextField>
         <div className="transfer-selection" role="group" aria-label={linksLabel}>
           <div className="transfer-heading">
             <strong>{linksLabel}</strong>
             <Chip size="sm" variant="soft">{included.length} / 4</Chip>
-            <span>{tr("下载至少选 1 张，对照至少选 2 张", "Select at least one to download or two to compare")}</span>
+            <span>{tr("下载至少选 1 张，测速至少选 2 张", "Select at least one to download or two to compare")}</span>
+            {onSelectAdapters && <Button size="sm" variant="ghost" onPress={onSelectAdapters} isDisabled={saving || busy || loading}>
+              {tr("选择网卡", "Select adapters")}<ChevronRight size={15} aria-hidden="true" />
+            </Button>}
           </div>
-          {available.length ? <div className="health-adapter-list transfer-links">
+          {loading ? <div className="hm-loading" role="status"><Spinner size="sm" />{tr("正在读取活动网卡", "Loading active adapters")}</div>
+            : available.length ? <div className="health-adapter-list transfer-links">
             {available.map(a => {
               const selected = ids.includes(a.id);
               return <Checkbox key={a.id} aria-label={a.name} isSelected={selected}
@@ -135,7 +140,10 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
                 </Checkbox.Content>
               </Checkbox>;
             })}
-          </div> : <p>{tr("请在上方选择可用网卡。", "Select available links above.")}</p>}
+          </div> : <div className="transfer-empty" role="status">
+            <Unplug size={18} aria-hidden="true" />
+            <p>{tr("暂无可用网卡。请在「链路体检」中选择已连接的网卡。", "No adapters available. Choose connected adapters in Link check.")}</p>
+          </div>}
         </div>
         {!busy && included.length >= 2 && <Checkbox className="transfer-probe" isSelected={probeAlternate} isDisabled={saving}
           onChange={setProbeAlternate}>
@@ -151,7 +159,7 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
         <div className="transfer-notes">
           <Info size={15} aria-hidden="true" />
           <div>
-            <p>{tr("对照会按正反顺序各测一轮，每次读取前 8 MiB。需要源站支持分段和强 ETag。", "Compares the first 8 MiB twice in opposite orders. Requires ranges and a strong ETag.")}
+            <p>{tr("测速会按正反顺序各测一轮，每次读取前 8 MiB。需要源站支持分段和强 ETag。", "Compares the first 8 MiB twice in opposite orders. Requires ranges and a strong ETag.")}
               {included.length >= 2 && <strong>{tr(` 预计最多 ${16 * (1 + included.length)} MiB，另有协议开销。`, ` Up to ${16 * (1 + included.length)} MiB plus overhead.`)}</strong>}
             </p>
             <p>{tr("分段下载中断后，重新粘贴同一链接可校验并续传。主动取消会清除断点。", "Paste the same link after interruption to verify and resume ranges. Cancelling removes this task’s checkpoint.")}</p>
@@ -162,9 +170,10 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
             <div className="transfer-availability">
               {preview && <span>{tr("预览模式不发起下载。", "Downloads are off in preview.")}</span>}
               {engineRunning && <span>{tr("请停止聚合后再测速。", "Stop aggregation before comparing.")}</span>}
+              {!preview && locked && !loading && <span>{tr("请等待链路体检或网卡同步完成。", "Wait for the link check or adapter sync to finish.")}</span>}
             </div>
             <Button size="sm" variant="secondary" isDisabled={blocked || engineRunning || included.length < 2} onPress={() => submit("compare")}>
-              <Gauge size={16}/>{tr("单卡与多卡对照", "Compare links")}
+              <Gauge size={16}/>{tr("对比测速", "Compare links")}
             </Button>
             <Button size="sm" isDisabled={blocked} onPress={() => submit("download")}>
               <Download size={16}/>{tr("下载文件", "Download file")}
@@ -188,8 +197,7 @@ export function LocalTransfer({adapters, locked, engineRunning, preview}: {
             {tr(`仅用 ${faster.name} 下载`, `Download via ${faster.name} only`)}
           </Button>
         </div>}
-      </Disclosure.Body></Disclosure.Content>
-    </Disclosure>
+      </div>
   </Panel>;
 }
 

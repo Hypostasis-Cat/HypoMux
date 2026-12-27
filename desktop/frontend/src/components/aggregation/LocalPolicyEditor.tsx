@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Chip, Description, FieldError, Input, Label, Spinner, Tabs, TextArea, TextField } from "@heroui/react";
-import { AppWindow, Globe2, Info, LockKeyhole, Plus, RefreshCw, RotateCcw, Save, Trash2, Unplug } from "lucide-react";
+import { AppWindow, Globe2, Info, List, LockKeyhole, Network, Plus, RefreshCw, RotateCcw, Save, Trash2, Unplug } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import { appServices, type AdapterView, type EngineSnapshot, type LocalPolicy, type LocalLink, type LinkUsage } from "../../platform/services";
 import { LinkIdentity, NumericSetting, SchedulingPreferences, UsageSummary } from "./PolicyFields";
@@ -22,15 +22,21 @@ type Props = { adapters: AdapterView[]; live: boolean; liveTun: boolean; preview
 
 // Go omits zero values. App positions identify running limit classes, while
 // link rules are keyed by adapter and may be reinserted in a different order.
-function policyKey(policy: LocalPolicy, activeLimits?: LocalPolicy["apps"]) {
+function appKey(policy: LocalPolicy, activeLimits?: LocalPolicy["apps"]) {
   return JSON.stringify([
-    !!policy.game_mode, !!policy.disable_startup, !!policy.reuse_recent, !!policy.only_apps,
+    !!policy.only_apps,
     (policy.apps ?? []).map((a, i) => {
       // Only rates on an already limited class may change during a TUN session.
       const active = activeLimits?.[i];
       const rates = active?.download_kib || active?.upload_kib ? active : a;
       return [a.process, a.domain ?? "", a.port ?? 0, rates.download_kib ?? 0, rates.upload_kib ?? 0];
     }),
+  ]);
+}
+
+function linkKey(policy: LocalPolicy) {
+  return JSON.stringify([
+    !!policy.game_mode, !!policy.disable_startup, !!policy.reuse_recent,
     (policy.links ?? []).map(l => [l.id, l.role, l.daily_mib ?? 0, l.monthly_mib ?? 0, l.reference_mbps ?? 0])
       .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0),
   ]);
@@ -54,12 +60,15 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   const [revision, setRevision] = useState(0);
   const routing = useApplicationRouting(active && !preview && section === "apps", revision);
   const error = settingsError || (section === "links" ? usageError : "");
-  const savedKey = useMemo(() => original && policyKey(original), [original]);
-  const editedKey = useMemo(() => data && policyKey(data), [data]);
+  const savedApps = useMemo(() => original && appKey(original), [original]);
+  const savedLinks = useMemo(() => original && linkKey(original), [original]);
+  const appsChanged = useMemo(() => (data && appKey(data)) !== savedApps, [data, savedApps]);
+  const linksChanged = useMemo(() => (data && linkKey(data)) !== savedLinks, [data, savedLinks]);
   const sitesChanged = hosts !== (original?.sticky ?? []).join("\n");
-  const dirty = sitesChanged || editedKey !== savedKey;
+  const dirty = sitesChanged || linksChanged || appsChanged;
   const blockedDraft = useMemo(() => live && liveTun && dirty && !!data &&
-    (sitesChanged || policyKey(data, original?.apps) !== savedKey), [live, liveTun, dirty, data, sitesChanged, original, savedKey]);
+    (sitesChanged || linksChanged || appKey(data, original?.apps) !== savedApps),
+    [live, liveTun, dirty, data, sitesChanged, linksChanged, original, savedApps]);
   const tuning = live && liveTun && section === "apps" && !blockedDraft;
   const locked = busy || (live && !tuning);
   const draft = useRef(false);
@@ -139,7 +148,11 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
     } else if (index >= 0) rows.splice(index, 1);
     setData({...data, links: rows});
   }
-  const tabs = [["links", tr("线路与用量", "Link usage")], ["apps", tr("应用与限速", "App limits")], ["sites", tr("站点出口", "Sites")]];
+  const tabs = [
+    ["links", tr("线路与用量", "Link usage"), linksChanged],
+    ["apps", tr("应用与限速", "App limits"), appsChanged],
+    ["sites", tr("站点出口", "Sites"), sitesChanged],
+  ] as const;
   const content = useTabReveal(tabs.findIndex(([id]) => id === section));
   const roles = [
     {id: "always", label: tr("始终参与", "Always")},
@@ -149,6 +162,15 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
   const title = tr("聚合策略", "Policies");
   const only = tr("仅聚合以下应用", "Only aggregate these apps");
   const role = tr("参与方式", "Role");
+  const daily = tr("日上限", "Daily");
+  const monthly = tr("月上限", "Monthly");
+  const downlink = tr("参考下行 (Mbps)", "Downlink (Mbps)");
+  const executable = tr("进程名", "Executable");
+  const host = tr("域名", "Host");
+  const port = tr("端口", "Port");
+  const down = tr("下载", "Down");
+  const up = tr("上传", "Up");
+  const unsavedId = useId();
   const hostLimitMessage = tr("站点出口最多可设置 128 个域名", "Enter up to 128 hostnames on the Sites tab");
   const status = tooManyHosts ? hostLimitMessage
     : error ? tr("请检查上方提示", "Review the message above")
@@ -161,8 +183,13 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
       <PageHeader title={title} description={tr("设置每条线路的参与条件、应用限速和站点出口。", "Choose which links, apps and sites use aggregation.")}
         segments={<nav className="page-tabs" aria-label={title}>
           <Tabs.ListContainer><Tabs.List aria-label={title}>
-            {tabs.map(([id, label]) => <Tabs.Tab id={id} key={id}>{label}<Tabs.Indicator /></Tabs.Tab>)}
+            {tabs.map(([id, label, edited]) => <Tabs.Tab key={id} id={id} aria-describedby={edited ? unsavedId : undefined}>
+              {label}
+              {edited && <span className="tab-draft-dot" aria-hidden="true" />}
+              <Tabs.Indicator />
+            </Tabs.Tab>)}
           </Tabs.List></Tabs.ListContainer>
+          {dirty && <span id={unsavedId} hidden>{tr("此页签有未保存的更改", "Unsaved changes in this tab")}</span>}
         </nav>}
         actions={<IconAction className="policy-refresh" label={tr("重新读取", "Reload")} isDisabled={busy || dirty}
           onPress={() => setRevision(n => n + 1)}><RefreshCw size={17}/></IconAction>} />
@@ -178,13 +205,18 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
           {data && section === "links" && <>
             <Panel className="policy-panel">
               <div className="policy-heading">
-                <h2>{tr("线路参与方式", "Link participation")}<Chip size="sm" variant="soft">{visible.length}</Chip></h2>
-                <span>{tr("用量上限填 0 表示不限", "Use 0 for unlimited data")}</span>
+                <h2><Network size={18} aria-hidden="true" />{tr("线路参与方式", "Link participation")}<Chip size="sm" variant="soft">{visible.length}</Chip></h2>
+                {!!visible.length && <span>{tr("用量上限填 0 表示不限", "Use 0 for unlimited data")}</span>}
               </div>
               {!visible.length && <div className="policy-empty">
                 <Unplug aria-hidden="true" />
                 <strong>{tr("暂无可配置的线路", "No links to configure")}</strong>
                 <p>{tr("请先在「网络聚合」选择网卡。", "Select links on Aggregate first.")}</p>
+              </div>}
+              {!!visible.length && <div className="policy-columns policy-link-columns" aria-hidden="true">
+                <span>{tr("网卡", "Adapter")}</span><span>{role}</span>
+                <span>{daily} <small>MiB</small></span><span>{monthly} <small>MiB</small></span>
+                <span>{downlink}</span>
               </div>}
               {visible.map(id => {
                 const adapter = adapters.find(a => a.id === id);
@@ -195,9 +227,9 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
                   <Choice caption={role} label={role} items={roles} value={v?.role ?? "always"} disabled={locked}
                     onChange={value => changeLink(id, {role: value as LocalLink["role"]})} />
                   {(["daily_mib", "monthly_mib"] as const).map(k => <NumericSetting key={k} unit="MiB"
-                    label={k === "daily_mib" ? tr("日上限", "Daily") : tr("月上限", "Monthly")}
+                    label={k === "daily_mib" ? daily : monthly}
                     max={1 << 30} value={v?.[k]} disabled={locked} onChange={n => changeLink(id, {[k]: n})} />)}
-                  <NumericSetting label={tr("参考下行 (Mbps)", "Downlink (Mbps)")} value={v?.reference_mbps} max={1000000}
+                  <NumericSetting label={downlink} value={v?.reference_mbps} max={1000000}
                     placeholder={tr("自动", "Auto")} disabled={locked || (!!data.disable_startup && !estimatesDemand)}
                     onChange={n => changeLink(id, {reference_mbps: n})} />
                   {usage[id] ? <UsageSummary usage={usage[id]} link={v} />
@@ -231,7 +263,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
             <Panel className="policy-panel">
               <ApplicationRouting context={routing} apps={apps} only={!!data.only_apps} en={en} />
               <div className="policy-heading">
-                <h2>{tr("应用列表", "Applications")}<Chip size="sm" variant="soft">{apps.length} / 32</Chip></h2>
+                <h2><List size={18} aria-hidden="true" />{tr("应用列表", "Applications")}<Chip size="sm" variant="soft">{apps.length} / 32</Chip></h2>
                 <Button size="sm" variant="secondary" isDisabled={busy || live || apps.length >= 32}
                   onPress={() => {
                     focusNewApp.current = true;
@@ -246,25 +278,29 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
                 <strong>{tr("还没有添加应用", "No apps added")}</strong>
                 <p>{tr("输入进程文件名，例如 steam.exe。需要时再指定域名或端口。", "Add an executable such as steam.exe, optionally with a host or port.")}</p>
               </div>}
+              {!!apps.length && <div className="policy-columns policy-app-columns" aria-hidden="true">
+                <span>{executable}<sup>*</sup></span><span>{host}</span><span>{port}</span>
+                <span>{down} <small>KiB/s</small></span><span>{up} <small>KiB/s</small></span>
+              </div>}
               {apps.map((app, i) => {
                 const saved = original?.apps?.[i];
                 const canTune = !live || !!(saved?.download_kib || saved?.upload_kib);
                 const change = (key: string, value: number | string) => setData({...data, apps: apps.map((a,j) => j !== i ? a : {...a, [key]: value})});
                 return <div className="policy-app" key={i} role="group" aria-label={app.process || tr(`应用 ${i + 1}`, `Application ${i + 1}`)}>
                   <TextField value={app.process} onChange={v => change("process", v)} isDisabled={busy || live} isRequired>
-                    <Label>{tr("进程名", "Executable")}</Label>
+                    <Label>{executable}</Label>
                     <Input ref={i === apps.length - 1 ? onLastProcessInput : undefined}
                       placeholder="steam.exe" spellCheck={false} autoComplete="off" />
                   </TextField>
                   <TextField value={app.domain ?? ""} onChange={v => change("domain", v)} isDisabled={busy || live}>
-                    <Label>{tr("域名", "Host")}</Label>
+                    <Label>{host}</Label>
                     <Input placeholder={tr("可选", "Optional")} spellCheck={false} autoComplete="off" />
                   </TextField>
-                  <NumericSetting label={tr("端口","Port")} value={app.port} max={65535} placeholder={tr("可选","Any")}
+                  <NumericSetting label={port} value={app.port} max={65535} placeholder={tr("可选","Any")}
                     disabled={busy || live} onChange={v => change("port", v)}/>
-                  <NumericSetting label={tr("下载","Down")} unit="KiB/s" value={app.download_kib} max={1048576}
+                  <NumericSetting label={down} unit="KiB/s" value={app.download_kib} max={1048576}
                     disabled={locked || !canTune} onChange={v => change("download_kib", v)}/>
-                  <NumericSetting label={tr("上传","Up")} unit="KiB/s" value={app.upload_kib} max={1048576}
+                  <NumericSetting label={up} unit="KiB/s" value={app.upload_kib} max={1048576}
                     disabled={locked || !canTune} onChange={v => change("upload_kib", v)}/>
                   <IconAction isDisabled={busy || live} label={tr("移除应用", "Remove application")}
                     onPress={() => setData({...data, apps: apps.filter((_, j) => j !== i)})}><Trash2 size={16}/></IconAction>

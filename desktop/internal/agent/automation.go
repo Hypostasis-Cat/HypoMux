@@ -130,7 +130,7 @@ func (a *Agent) localCommand(ctx context.Context, submit submission) (control.Op
 	return submit()
 }
 
-func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string, expected config.Revisions, mode string, usesAdapters bool, submit func(services.ApprovedPlan) (control.Operation, error)) (control.Operation, error) {
+func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string, expected config.Revisions, mode, method string, submit func(services.ApprovedPlan) (control.Operation, error)) (control.Operation, error) {
 	if a.host.Approve == nil {
 		return control.Operation{}, control.Failure("approval_required", "没有可用的确认界面")
 	}
@@ -155,13 +155,19 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 
 	// A stop must remain possible if enumeration fails or a link disappears.
 	// Never hold approvalMu during either OS scan: local stop can supersede us.
-	var consent services.AdapterConsent
+	plan := services.ApprovedPlan{Revisions: expected}
+	if method == "network.start" && mode == "tun" {
+		if err := plan.PinRemotePlan(a.Settings); err != nil {
+			return control.Operation{}, operationFailure(err)
+		}
+	}
+	usesAdapters := method != "network.stop"
 	if usesAdapters {
 		inventory, err := a.approvalInventory()
 		if err != nil {
 			return control.Operation{}, control.Failure("stale", "无法核对网卡，请刷新后重新申请")
 		}
-		consent = services.PinAdapterConsent(inventory)
+		plan.Adapters = services.PinAdapterConsent(inventory)
 		var pool, exits []string
 		for _, link := range inventory {
 			if link.Selected {
@@ -186,7 +192,7 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 	unchanged := true
 	if usesAdapters && approved && wait.Err() == nil {
 		inventory, err := a.approvalInventory()
-		unchanged = err == nil && consent.Matches(inventory)
+		unchanged = err == nil && plan.Adapters.Matches(inventory) && plan.RemotePlanCurrent(a.Settings)
 	}
 
 	a.approvalMu.Lock()
@@ -196,12 +202,12 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 	}
 	current := a.Settings.Revisions()
 	if !unchanged {
-		return control.Operation{}, control.Failure("stale", "确认期间网卡已改变或不可用，请重新申请")
+		return control.Operation{}, control.Failure("stale", "确认期间网卡或配对计划已改变或不可用，请重新申请")
 	}
 	if current.Automation != expected.Automation || !current.SamePlan(expected, mode) {
 		return control.Operation{}, control.Failure("stale", "确认期间设置已改变，请重新查询后再试")
 	}
-	return submit(services.ApprovedPlan{Revisions: expected, Adapters: consent})
+	return submit(plan)
 }
 
 func (a *Agent) registerAutomation() {
@@ -241,7 +247,7 @@ func (a *Agent) registerAutomation() {
 		if prior, ok, err := a.operations.Lookup(p.Role, r); ok {
 			return projectOperation(p.Role, prior), err
 		}
-		op, err := a.withApproval(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode, true, func(plan services.ApprovedPlan) (control.Operation, error) {
+		op, err := a.withApproval(ctx, p, "将新聚合连接的调度策略改为 "+strategy, revision, settings.Mode, r.Method, func(plan services.ApprovedPlan) (control.Operation, error) {
 			return a.operations.Submit(p.Role, r, func(ctx context.Context) (any, error) {
 				if err := a.Engine.ApplyStrategy(ctx, strategy, plan); err != nil {
 					return nil, operationFailure(err)

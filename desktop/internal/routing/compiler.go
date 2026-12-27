@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -28,6 +29,8 @@ type Manifest struct {
 	Outbounds      []string `json:"outbounds"`
 	UsesFakeIP     bool     `json:"uses_fakeip"`
 	CustomPriority bool     `json:"custom_priority"`
+	RemoteRules    []Rule   `json:"remote_rules,omitempty"`
+	PlanDigest     string   `json:"remote_plan_sha256,omitempty"`
 	// ExternalSets lists the external rule-sets the pinned main configuration
 	// declares route rules for. A refresh may only recompose these, because the
 	// main configuration is not rewritten while the engine runs.
@@ -54,6 +57,9 @@ type Plan struct {
 	UserRouteRules     []any
 	ExternalRouteRules []any
 	PriorityRuleSets   []string
+	// Indexed by the watched set tag. Remains fixed until the next start,
+	// independently of any edits to priorities in the watched files.
+	RemoteScopes map[string]map[string]any
 }
 
 // composeExternalRuleSetFile merges the ingested subscription entries with the
@@ -168,6 +174,9 @@ func buildSingBoxRuleSetBindings(directory string, outbounds []string) []singBox
 	bindings := make([]singBoxRuleSetBinding, 0, len(outbounds)*4)
 	for _, scope := range []string{ScopeProcess, ScopeDomain, ScopeIP, ruleSetScopeCustomIP} {
 		for _, outbound := range outbounds {
+			if Remote(outbound) && scope == ruleSetScopeCustomIP {
+				continue
+			}
 			bindings = append(bindings, newSingBoxRuleSetBinding(directory, scope, outbound))
 		}
 	}
@@ -196,6 +205,10 @@ func newSingBoxRuleSetBinding(directory, scope, outbound string) singBoxRuleSetB
 // solely from the supplied facts. A non-nil manifest denotes a refresh of an
 // existing instance. New references must wait for the next full plan.
 func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest) (Plan, []File, error) {
+	return CompileWithRemotePlan(directory, rules, live, payloads, outbounds, usesFakeIP, pinned, "")
+}
+
+func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string) (Plan, []File, error) {
 	outbounds = Outbounds(outbounds, rules, live)
 	bindings := buildSingBoxRuleSetBindings(directory, outbounds)
 	candidates := manualRoutingCandidates(rules)
@@ -210,7 +223,36 @@ func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, o
 		ExternalRouteRules: make([]any, 0, len(live)),
 	}
 	files := make([]File, 0, len(bindings)+len(live)+1)
+	// A single authenticated listener can serve several types of rule.
+	// Only materialize scopes that are bound to this pinned session.
+	type group struct{ exit, scope string }
+	var groups map[group][]Rule
+	for _, r := range rules {
+		if r.Disabled || !Remote(r.Outbound) {
+			continue
+		}
+		if normalized, err := normalizeRule(r); err != nil || normalized != r {
+			return Plan{}, nil, fmt.Errorf("多路径分流规则未规范化或缺少目标")
+		}
+		if groups == nil {
+			groups = make(map[group][]Rule)
+			plan.RemoteScopes = make(map[string]map[string]any)
+		}
+		key := group{r.Outbound, r.MatchType}
+		groups[key] = append(groups[key], r)
+	}
 	for _, binding := range bindings {
+		if Remote(binding.Outbound) {
+			groupRules := groups[group{binding.Outbound, binding.Scope}]
+			if len(groupRules) == 0 {
+				continue
+			}
+			matches := headlessMatches(groupRules)
+			if len(matches) != 1 {
+				return Plan{}, nil, fmt.Errorf("同一多路径出口不能绑定多个服务地址")
+			}
+			plan.RemoteScopes[binding.Tag] = matches[0].(map[string]any)
+		}
 		sourceRules := buildSingBoxSourceRules(candidates, overlaps, binding)
 		payload, err := json.MarshalIndent(map[string]any{
 			"version": RuleSetVersion,
@@ -238,7 +280,7 @@ func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, o
 			plan.PriorityRuleSets = append(plan.PriorityRuleSets, binding.Tag)
 		} else {
 			plan.UserRouteRules = append(plan.UserRouteRules, reference)
-			if binding.Scope == ScopeProcess || binding.Scope == ScopeDomain {
+			if binding.Scope == ScopeProcess || binding.Scope == ScopeDomain || Remote(binding.Outbound) {
 				plan.PriorityRuleSets = append(plan.PriorityRuleSets, binding.Tag)
 			}
 		}
@@ -273,8 +315,9 @@ func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, o
 	}
 	if pinned == nil {
 		manifest, err := json.MarshalIndent(Manifest{
-			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP,
+			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP, PlanDigest: digest,
 			CustomPriority: true, ExternalSets: Declarations(external),
+			RemoteRules: remoteRules(rules),
 		}, "", "  ")
 		if err != nil {
 			return Plan{}, nil, fmt.Errorf("编码 sing-box 规则集清单失败：%w", err)
@@ -323,9 +366,28 @@ func NeedsFakeIP(policy string, rules []Rule, live []RuleSet) bool {
 	return false
 }
 
+func remoteRules(rules []Rule) []Rule {
+	var result []Rule
+	for _, r := range rules {
+		if !r.Disabled && Remote(r.Outbound) {
+			result = append(result, r)
+		}
+	}
+	return result
+}
+
+// Remote listeners, destinations and credentials are immutable for the
+// lifetime of the running TUN. Do not publish half of a route transition.
+func RemoteChanged(rules []Rule, manifest Manifest) bool {
+	return !slices.Equal(remoteRules(rules), manifest.RemoteRules)
+}
+
 // RestartRequirement reports whether the currently declared references can
 // express this policy. It is independent of the file publisher and OS.
 func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest) (bool, string) {
+	if RemoteChanged(rules, manifest) {
+		return true, "remote_exit"
+	}
 	// An older manifest carries no declaration list, so any enabled list is a
 	// change we cannot prove is already in the running configuration. Priority
 	// edits alone stay hot — they only reorder content-level carve-outs — while

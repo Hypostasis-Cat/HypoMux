@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/diagnostic"
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/gatewaysetup"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/server"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
 )
@@ -39,6 +40,17 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	command := "serve"
 	if len(args) > 0 {
 		command, args = args[0], args[1:]
+	}
+
+	// Internal subprocess commands own their input and error formats.
+	switch command {
+	case "gateway-setup":
+		if len(args) != 0 {
+			return 2
+		}
+		return gatewaysetup.Run(context.Background(), stdin, stdout)
+	case "multipath":
+		return runMultipath(args, stdin, stdout)
 	}
 
 	flags := flag.NewFlagSet(command, flag.ContinueOnError)

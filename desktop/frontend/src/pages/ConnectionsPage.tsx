@@ -1,3 +1,4 @@
+import "./connections.css";
 import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
 import { Button, Chip, Dropdown, Modal, SearchField, Spinner, Tooltip } from "@heroui/react";
 import { Toggle } from "../components/ui/Toggle";
@@ -5,7 +6,7 @@ import { IconAction } from "../components/ui/IconAction";
 import { Notice } from "../components/ui/Notice";
 import { Choice } from "../components/ui/Choice";
 import { AppWindow, ArrowDown, ArrowUp, ArrowUpDown, ChevronRight, Cloud, Ellipsis, Gamepad2, Globe, ListFilter, ListTree, MessagesSquare, Plug, Plus, RefreshCw, Terminal, X } from "lucide-react";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { VirtualRows, type VirtualRow } from "../components/VirtualRows";
 import { EgressIcon } from "../components/EgressIcon";
 import { useListShortcuts } from "../components/shell/useListShortcuts";
@@ -26,7 +27,8 @@ import {
 import { startSerialPoll } from "../platform/serialPoll";
 import { isDesktopRuntime } from "../platform/runtime";
 import type { createAdapterRuntime } from "../state/adapterRuntime";
-import { groupConnectionsByAdapter, groupConnectionsByProcess } from "./connectionGroups";
+import { localOutbounds } from "../state/multipath";
+import { groupConnectionsByProcess, summarizeProcessRoutes } from "./connectionGroups";
 import { ConnectionDuration, createDurationClock } from "./ConnectionDuration";
 import {
   selectConnections,
@@ -69,7 +71,7 @@ export const preferredConnectionRuleOutbound = (
   connection: ConnectionView,
   outbounds: RoutingDraft["outbounds"],
 ) => {
-  const available = outbounds ?? [];
+  const available = localOutbounds(outbounds);
   if (available.some((outbound) => outbound.id === connection.outbound)) return connection.outbound;
   if (connection.outbound === "adapter") {
     const adapterNames = [connection.outbound_detail, connection.adapter]
@@ -114,6 +116,27 @@ function ProcessMark({ name }: { name?: string }) {
 
 const pauseSubscription = () => () => {};
 const noAdapters = () => undefined;
+type AdapterRuntime = Pick<ReturnType<typeof createAdapterRuntime>, "subscribe" | "getSnapshot">;
+type Translate = (zh: string, en: string) => string;
+const OpenMenuId = createContext<ConnectionView["id"] | undefined>(undefined);
+
+// Only the visible adapter heading needs Home telemetry. Keep its subscription
+// out of the rest of the list, which has its own snapshot cadence.
+function AdapterSpeed({ name, runtime, text }: { name: string; runtime?: AdapterRuntime; text: Translate }) {
+  const rates = usePageActive() ? runtime : undefined;
+  const adapters = useSyncExternalStore(rates?.subscribe ?? pauseSubscription, rates?.getSnapshot ?? noAdapters);
+  // Match the previous name-indexed map's last entry for duplicate names.
+  let speed;
+  for (const adapter of adapters ?? []) {
+    if (adapter.name === name) speed = adapter;
+  }
+  return (
+    <span className="connection-adapter-speed">
+      <span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(Math.round(speed?.downloadBPS ?? 0))}/s</span>
+      <span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(Math.round(speed?.uploadBPS ?? 0))}/s</span>
+    </span>
+  );
+}
 
 export function ConnectionsPage({
   onShowHome,
@@ -124,7 +147,7 @@ export function ConnectionsPage({
   onShowHome?: () => void;
   initialAdapter?: string;
   adapterRevision?: number;
-  adapterRuntime?: Pick<ReturnType<typeof createAdapterRuntime>, "subscribe" | "getSnapshot">;
+  adapterRuntime?: AdapterRuntime;
 }) {
   const pageActive = usePageActive();
   const durationClock = useMemo(createDurationClock, []);
@@ -260,29 +283,18 @@ export function ConnectionsPage({
     }
   }, [hasSingleAdapterRouting, loading, outboundFilter]);
 
-  // Only the adapter heading consumes live rates. The normal connection list
-  // has its own refresh cadence and needs no work on a Home telemetry tick.
-  const rates = pageActive && groupedByAdapter ? adapterRuntime : undefined;
-  const adapters = useSyncExternalStore(rates?.subscribe ?? pauseSubscription, rates?.getSnapshot ?? noAdapters);
-  const groups = useMemo(
-    () => groupedByAdapter ? groupConnectionsByAdapter(filtered, adapters ?? []) : [],
-    [adapters, filtered, groupedByAdapter],
-  );
-
-  // An exact adapter filter already limits the list to one adapter. Reuse
-  // these groups when only the adapter's live throughput changes.
   const processGroups = useMemo(
     () => groupProcesses ? groupConnectionsByProcess(filtered, sort) : [],
     [filtered, groupProcesses, sort],
   );
-  const toggleProcess = (key: string) => setExpandedProcesses((previous) => {
+  const toggleProcess = useCallback((key: string) => setExpandedProcesses((previous) => {
     const next = new Set(previous);
     if (next.has(key)) next.delete(key);
     else next.add(key);
     return next;
-  });
+  }), []);
 
-  const policyName = (connection: ConnectionView) => {
+  const policyName = useCallback((connection: ConnectionView) => {
     if (connection.outbound === "direct") {
       return text("直连", "Direct");
     }
@@ -290,7 +302,7 @@ export function ConnectionsPage({
       return text(`单网卡分流 · ${connection.outbound_detail || connection.adapter || "—"}`, `Single-NIC route · ${connection.outbound_detail || connection.adapter || "—"}`);
     }
     return text("多网卡聚合", "Aggregated");
-  };
+  }, [text]);
 
   const matchTypeLabel = useCallback((matchType: QuickRuleMatchType) => ({
     process: text("进程", "Process"),
@@ -348,7 +360,7 @@ export function ConnectionsPage({
       const normalizedSnapshot = {
         ...routingSnapshot,
         rules: routingSnapshot.rules ?? [],
-        outbounds: routingSnapshot.outbounds ?? [],
+        outbounds: localOutbounds(routingSnapshot.outbounds),
       };
       const outbound = preferredConnectionRuleOutbound(connection, normalizedSnapshot.outbounds);
       setQuickRuleSnapshot(normalizedSnapshot);
@@ -488,11 +500,11 @@ export function ConnectionsPage({
     `${activeSortColumn.label} · ${sort.direction === "ascending" ? "Ascending" : "Descending"}`,
   );
 
-  const renderConnection = (connection: ConnectionView) => {
+  const renderConnection = useCallback((connection: ConnectionView, openId?: number) => {
     const outbound = policyName(connection);
     const identity = connection.process || connection.domain || connection.remote_ip || connection.target;
     const canCreateRule = connectionRuleCandidates(connection).length > 0;
-    const menuOpen = contextMenu?.connection.id === connection.id;
+    const menuOpen = openId === connection.id;
     const openMenu = (origin: HTMLElement, x?: number, y?: number) => {
       if (!canCreateRule) return;
       contextMenuOriginRef.current = origin;
@@ -563,69 +575,84 @@ export function ConnectionsPage({
         </div>
       </article>
     );
-  };
+  }, [durationClock, formatClock, policyName, text]);
 
-  const connectionRows = (items: readonly ConnectionView[], scope = "", child = false): VirtualRow[] => items.map(connection => ({
-    key: `connection:${scope}/${connection.id}`,
-    estimate: child ? 62 : 72,
-    render: () => child ? <div className="connection-group-children">{renderConnection(connection)}</div> : renderConnection(connection),
-  }));
-  const processRows = (items: ReturnType<typeof groupConnectionsByProcess>, scope = ""): VirtualRow[] => items.flatMap((group) => {
-    if (group.connections.length === 1) return connectionRows(group.connections, scope);
-    const key = `${scope}/${group.key}`;
-    const expanded = expandedProcesses.has(key);
-    const targets = new Set(group.connections.map((connection) => connection.domain || connection.remote_ip || connection.target));
-    const policies = new Set(group.connections.map(policyName));
-    const adapters = [...new Set(group.connections.map((connection) => connection.adapter).filter(Boolean))];
-    const outbound = policyName(group.summary);
-    return [{ key: `process:${key}`, estimate: 73, render: () => (
-      <section className={`connection-process-group${expanded ? " is-expanded" : ""}`} key={group.key}>
-        <Button variant="ghost" className="plain connection-row connection-group-toggle"
-          aria-expanded={expanded}
-          aria-label={text(`${expanded ? "收起" : "展开"} ${group.summary.process} 的 ${group.connections.length} 条连接`, `${expanded ? "Collapse" : "Expand"} ${group.summary.process}, ${group.connections.length} connections`)}
-          onPress={() => toggleProcess(key)}>
-          <span className="connection-process">
-            <ChevronRight size={15} className="connection-group-chevron" />
-            <ProcessMark name={group.summary.process} />
-            <span>
-              <strong title={group.summary.process}>{group.summary.process}</strong>
-              <small>
-                <span className="connection-long">{text(`${group.connections.length} 条连接`, `${group.connections.length} connections`)}</span>
-                <span className="connection-short">{text(`${group.connections.length} 条连接`, `${group.connections.length} active`)}</span>
-                <span className="connection-expand-hint"> · {expanded ? text("点击收起", "Collapse") : text("点击展开", "Expand")}</span>
-              </small>
-            </span>
-          </span>
-          <span className="connection-destination">
-            <strong>{text(`${targets.size} 个目标`, `${targets.size} ${targets.size === 1 ? "target" : "targets"}`)}</strong>
-            <small>{[...new Set(group.connections.map((connection) => connection.protocol.toUpperCase()))].join(" / ")}</small>
-          </span>
-          <span className="connection-policy">
-            <span className="connection-egress">
-              <EgressIcon outbound={policies.size === 1 ? group.summary.outbound : "mixed"} />
-              <strong>{policies.size === 1 ? outbound : text(`${policies.size} 种出口策略`, `${policies.size} egress policies`)}</strong>
-            </span>
-            <small title={adapters.join(" / ")}>{adapters.join(" / ") || text("出口待建立", "Egress pending")}</small>
-          </span>
-          <span className="connection-traffic"><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
-          <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} clock={durationClock} /><small>{text("最长连接", "Longest")}</small></span>
-        </Button>
-      </section>
-    ) }, ...expanded ? connectionRows(group.connections, key, true) : []];
-  });
+  // Menu highlights are read inside mounted rows. Opening a menu or editing
+  // a rule must not rebuild every virtual row or reset scroll measurements.
+  const connectionList = useMemo(() => {
+    const connectionRows = (items: readonly ConnectionView[], scope: string, child = false): VirtualRow[] => items.map(connection => ({
+      key: `connection:${scope}/${connection.id}`,
+      estimate: child ? 62 : 72,
+      render: () => {
+        const item = <OpenMenuId.Consumer>{id => renderConnection(connection, id)}</OpenMenuId.Consumer>;
+        return child ? <div className="connection-group-children">{item}</div> : item;
+      },
+    }));
 
-  const rows: VirtualRow[] = groupedByAdapter ? groups.flatMap(group => [{
-    key: `adapter:${group.adapter}`, estimate: 38,
-    render: () => <div className="connection-adapter-heading">
-      <span className="connection-adapter-name">
-        <Plug size={17} aria-hidden="true" />
-        <strong title={group.adapter}>{group.adapter || text("出口待分配", "Egress pending")}</strong>
-        <small>{text(`${group.connections.length} 条连接`, group.connections.length === 1 ? "1 connection" : `${group.connections.length} connections`)}</small>
-      </span>
-      <span className="connection-adapter-speed"><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(Math.round(group.downloadBPS))}/s</span><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(Math.round(group.uploadBPS))}/s</span></span>
-    </div>,
-  }, ...groupProcesses ? processRows(processGroups, group.adapter) : connectionRows(group.connections, group.adapter)])
-    : groupProcesses ? processRows(processGroups) : connectionRows(filtered);
+    const processRows = (group: typeof processGroups[number]): VirtualRow[] => {
+      if (group.connections.length === 1) return connectionRows(group.connections, adapterFilter);
+      const key = `${adapterFilter}/${group.key}`;
+      const expanded = expandedProcesses.has(key);
+      const render = () => {
+        // Build display-only summaries lazily for groups in the visible window.
+        const { targets, protocols, policies, adapters } = summarizeProcessRoutes(group.connections, policyName);
+        const outbound = policyName(group.summary);
+        return (
+          <section className={`connection-process-group${expanded ? " is-expanded" : ""}`} key={group.key}>
+            <Button variant="ghost" className="plain connection-row connection-group-toggle"
+              aria-expanded={expanded}
+              aria-label={text(`${expanded ? "收起" : "展开"} ${group.summary.process} 的 ${group.connections.length} 条连接`, `${expanded ? "Collapse" : "Expand"} ${group.summary.process}, ${group.connections.length} connections`)}
+              onPress={() => toggleProcess(key)}>
+              <span className="connection-process">
+                <ChevronRight size={15} className="connection-group-chevron" />
+                <ProcessMark name={group.summary.process} />
+                <span>
+                  <strong title={group.summary.process}>{group.summary.process}</strong>
+                  <small>
+                    <span className="connection-long">{text(`${group.connections.length} 条连接`, `${group.connections.length} connections`)}</span>
+                    <span className="connection-short">{text(`${group.connections.length} 条连接`, `${group.connections.length} active`)}</span>
+                    <span className="connection-expand-hint"> · {expanded ? text("点击收起", "Collapse") : text("点击展开", "Expand")}</span>
+                  </small>
+                </span>
+              </span>
+              <span className="connection-destination">
+                <strong>{text(`${targets} 个目标`, `${targets} ${targets === 1 ? "target" : "targets"}`)}</strong>
+                <small>{protocols}</small>
+              </span>
+              <span className="connection-policy">
+                <span className="connection-egress">
+                  <EgressIcon outbound={policies === 1 ? group.summary.outbound : "mixed"} />
+                  <strong>{policies === 1 ? outbound : text(`${policies} 种出口策略`, `${policies} egress policies`)}</strong>
+                </span>
+                <small title={adapters}>{adapters || text("出口待建立", "Egress pending")}</small>
+              </span>
+              <span className="connection-traffic"><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
+              <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} clock={durationClock} /><small>{text("最长连接", "Longest")}</small></span>
+            </Button>
+          </section>
+        );
+      };
+      const header = { key: `process:${key}`, estimate: 73, render };
+      return expanded ? [header, ...connectionRows(group.connections, key, true)] : [header];
+    };
+
+    // selectConnections uses an exact adapter match. A filtered list has
+    // just one heading and never needs to regroup its rows on a rate tick.
+    const rows = groupProcesses ? processGroups.flatMap(processRows) : connectionRows(filtered, adapterFilter);
+    if (adapterFilter && filtered.length) rows.unshift({
+      key: `adapter:${adapterFilter}`, estimate: 38,
+      render: () => <div className="connection-adapter-heading">
+        <span className="connection-adapter-name">
+          <Plug size={17} aria-hidden="true" />
+          <strong title={adapterFilter}>{adapterFilter}</strong>
+          <small>{text(`${filtered.length} 条连接`, filtered.length === 1 ? "1 connection" : `${filtered.length} connections`)}</small>
+        </span>
+        <AdapterSpeed name={adapterFilter} runtime={adapterRuntime} text={text} />
+      </div>,
+    });
+    return <VirtualRows rows={rows} scrollRef={connectionListRef} />;
+  }, [adapterFilter, adapterRuntime, durationClock, expandedProcesses, filtered, groupProcesses,
+    policyName, processGroups, renderConnection, text, toggleProcess]);
 
   return (
     <main className="connections-page">
@@ -786,7 +813,7 @@ export function ConnectionsPage({
                 <X size={15} />{text("清除全部筛选", "Clear all filters")}
               </Button>}
             </div>
-          ) : <VirtualRows rows={rows} scrollRef={connectionListRef} />}
+          ) : <OpenMenuId.Provider value={contextMenu?.connection.id}>{connectionList}</OpenMenuId.Provider>}
         </div>
       </Panel>
 

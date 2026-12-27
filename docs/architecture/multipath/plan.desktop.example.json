@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "nodes": [
+    { "id": "lab", "endpoint": "192.0.2.10:7443", "identity": "device", "peer": "node/identity.pem" }
+  ],
+  "adapters": [
+    { "id": "ethernet", "if_index": 12, "source_ipv4": "192.168.10.20", "allow_nodes": ["lab"] },
+    { "id": "wifi", "if_index": 18, "source_ipv4": "192.168.20.20", "allow_nodes": ["lab"] }
+  ],
+  "remote_exits": [
+    { "id": "remote_ab", "node_id": "lab", "adapter_ids": ["ethernet", "wifi"] }
+  ]
+}

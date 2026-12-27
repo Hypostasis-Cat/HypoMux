@@ -293,6 +293,23 @@ describe("ConnectionsPage interactions", () => {
     expect(screen.getAllByRole("article")).toHaveLength(2);
   });
 
+  it("defers display-only group details outside the virtual window", async () => {
+    const readTarget = vi.fn(() => "last.example");
+    const many = Array.from({ length: 100 }, (_, i) => {
+      const process = `browser-${i}.exe`;
+      return [connection({ id: 2 * i, process }), connection({ id: 2 * i + 1, process, domain: "second.example" })];
+    }).flat();
+    // Grouping copies only the first flow as its summary. Reading the second
+    // destination is required for the target count, only once the row is drawn.
+    Object.defineProperty(many[many.length - 1], "domain", { get: readTarget });
+    mocks.connections.mockResolvedValue({ ...snapshot, connections: many });
+    renderPage(<ConnectionsPage />);
+    const first = await screen.findByRole("button", { name: "Expand browser-0.exe, 2 connections" });
+    expect(within(first).getByText("2 targets")).toBeTruthy();
+    expect(screen.queryByText("browser-99.exe")).toBeNull();
+    expect(readTarget).not.toHaveBeenCalled();
+  });
+
   it("shows only the selected adapter with its shared live throughput", async () => {
     renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={adapterRuntime} />);
 
@@ -306,6 +323,10 @@ describe("ConnectionsPage interactions", () => {
   }, 15000);
 
   it("subscribes to throughput only while an adapter filter is displayed", async () => {
+    const ethernet = connection({});
+    const readTarget = vi.fn(() => "ethernet.example");
+    Object.defineProperty(ethernet, "domain", { get: readTarget });
+    mocks.connections.mockResolvedValue({ ...snapshot, connections: [ethernet] });
     const runtime = createAdapterRuntime();
     const stop = vi.fn();
     const subscribe = vi.fn((listener: () => void) => {
@@ -315,8 +336,10 @@ describe("ConnectionsPage interactions", () => {
     renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={{ ...runtime, subscribe }} />);
     await screen.findByText("ethernet.example");
     expect(subscribe).toHaveBeenCalledOnce();
+    readTarget.mockClear();
     act(() => runtime.publish([runtimeAdapter("Ethernet", 7, 895, 100)]));
     expect(screen.getByText("895 B/s")).toBeTruthy();
+    expect(readTarget).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole("button", { name: "Clear adapter filter Ethernet" }));
     expect(stop).toHaveBeenCalledOnce();
     expect(screen.queryByText("895 B/s")).toBeNull();
@@ -623,6 +646,10 @@ describe("ConnectionsPage interactions", () => {
         { id: "nic_Ethernet", label: "Ethernet" },
       ],
     )).toBe("nic_Ethernet");
+    expect(preferredConnectionRuleOutbound(connection({ outbound: "remote_ab" }), [
+      { id: "remote_ab", label: "Paired", target: "1.1.1.1:443" },
+      { id: "aggregation", label: "Aggregated" },
+    ])).toBe("aggregation");
   });
 
   it("keeps quick-rule dialogs accessible after repeated context-menu transitions", async () => {

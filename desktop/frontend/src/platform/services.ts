@@ -33,6 +33,14 @@ export async function withServiceTimeout<T>(
 }
 
 export const appServices = {
+  gateway: {
+    setup: (request: T.GatewayRequest) => invoke<T.GatewayReply>("gateway.setup", request),
+  },
+  multipath: {
+    status: () => invoke<T.MultipathStatus>("multipath.status"),
+    start: (request: T.MultipathRequest) => invoke<T.MultipathStatus>("multipath.start", request),
+    stop: () => invoke<T.MultipathStatus>("multipath.stop"),
+  },
   transfers: {
     usage: () => invoke<Record<string, T.LinkUsage>>("local.usage"),
     start: (url: string, adapters: string[], compare: boolean, probeAlternate = false) =>

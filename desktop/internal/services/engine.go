@@ -36,7 +36,8 @@ func withTUNFallbackNotice(reason string, ipv4Only bool) string {
 }
 
 type engineStatusResult struct {
-	CleanupPending bool `json:"cleanup_pending,omitempty"`
+	CleanupPending bool       `json:"cleanup_pending,omitempty"`
+	Tun            *tunStatus `json:"tun,omitempty"`
 	Proxy          *struct {
 		Telemetry *telemetryResult `json:"telemetry"`
 	} `json:"proxy"`
@@ -411,7 +412,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	s.throughput.Reset()
 	s.lastCDNLog = time.Time{}
 	s.lastPerformanceLog = time.Time{}
-	s.clearTUNResourcesLocked()
+	routes := s.clearTUNResourcesLocked()
 	s.runtimeProxy = nil
 	s.runtimePool = nil
 	s.runtimeDomainIsolation = false
@@ -427,6 +428,7 @@ func (s *EngineService) stopLocked(ctx context.Context) (EngineSnapshot, error) 
 	}
 	s.resetCompatibilityLocked()
 	s.mu.Unlock()
+	routes.close()
 
 	cfg := s.settings.Observation()
 	snapshot := EngineSnapshot{

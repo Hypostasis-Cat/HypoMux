@@ -10,6 +10,7 @@ type Props = {
   className?: string;
   icon?: ReactNode;
   disabled?: boolean;
+  invalid?: boolean;
   placeholder?: string;
   descriptionId?: string;
   caption?: string;
@@ -18,11 +19,11 @@ type Props = {
 };
 
 /** A single-selection list. Keep stable IDs separate from localized display text. */
-export function Choice({ label, items, value, onChange, className = "", disabled, icon, placeholder, descriptionId, caption, hint, selectedText }: Props) {
+export function Choice({ label, items, value, onChange, className = "", disabled, invalid, icon, placeholder, descriptionId, caption, hint, selectedText }: Props) {
   const current = items.find(item => item.id === value);
   return (
     <Select className={"hm-choice " + className} aria-label={caption === label ? undefined : label} aria-describedby={descriptionId}
-      value={current?.id ?? null} isDisabled={disabled} placeholder={placeholder}
+      value={current?.id ?? null} isDisabled={disabled} isInvalid={invalid} placeholder={placeholder}
       onChange={key => { if (key != null) onChange(String(key)); }}>
       {caption && <Label>{caption}</Label>}
       <Select.Trigger>
