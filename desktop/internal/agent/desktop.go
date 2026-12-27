@@ -16,6 +16,13 @@ import (
 // boundary for imports, logs, exports or downloaded installers.
 func (a *Agent) registerDesktop(dependencies desktopServices) {
 	on := a.router.register
+	withRuleReferences := func(save call) call {
+		return func(ctx context.Context, peer control.Peer, req control.Request) (any, error) {
+			a.gatewayRulesMu.Lock()
+			defer a.gatewayRulesMu.Unlock()
+			return save(ctx, peer, req)
+		}
+	}
 	settings, engine, adapters := a.Settings, a.Engine, a.Adapters
 	d := dependencies.diagnostics
 	routes, sets := dependencies.routing, dependencies.ruleSets
@@ -56,7 +63,7 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 		return routes.Validate(rule, rules), nil
 	}))
 	on("routing.preview", four(routes.PreviewBatch))
-	on("routing.save", three(routes.SaveOrderedChecked))
+	on("routing.save", withRuleReferences(three(routes.SaveOrderedChecked)))
 	on("routing.processes", zero(processes.List))
 	on("routing.choices", zero(processes.Choices))
 	on("routing.import", one(routes.ImportContent))
@@ -122,14 +129,14 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 			return cfg.Settings, err
 		})
 	}
-	on("config.import", replaceProfile(false))
-	on("config.rollback", replaceProfile(true))
+	on("config.import", withRuleReferences(replaceProfile(false)))
+	on("config.rollback", withRuleReferences(replaceProfile(true)))
 	on("domains.list", zero(blocked.List))
 	on("domains.remove", two(func(adapter, domain string) (any, error) { return nil, blocked.Remove(adapter, domain) }))
 	on("domains.clear", zero(func() (any, error) { return nil, blocked.Clear() }))
 	on("rulesets.entries", four(sets.Entries))
 	on("rulesets.snapshot", get(sets.Snapshot))
-	on("rulesets.save", two(sets.SaveChecked))
+	on("rulesets.save", withRuleReferences(two(sets.SaveChecked)))
 	on("rulesets.refresh", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		var id, revision string
 		if err := params(r, &id, &revision); err != nil {
@@ -138,6 +145,7 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 		return sets.Refresh(ctx, id, revision)
 	})
 	a.registerMultipath()
+	a.registerGateway()
 	a.registerUpdates()
 }
 

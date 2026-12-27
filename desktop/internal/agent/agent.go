@@ -40,6 +40,7 @@ type Agent struct {
 	mtu               *services.MTUService
 	state             *observe.Store
 	schedulingMu      sync.Mutex
+	gatewayRulesMu    sync.Mutex // serialize deleting an exit with changes to its rule references
 	operations        *session.Manager
 	exitMu            sync.Mutex
 	updater           *update.Service

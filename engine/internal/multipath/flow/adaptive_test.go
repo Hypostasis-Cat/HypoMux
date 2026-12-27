@@ -239,3 +239,75 @@ func TestAdaptiveRepairsBypassSoloWindow(t *testing.T) {
 		t.Fatal("old service biased the joint window")
 	}
 }
+
+func TestAdaptiveLongFlowKeepsConfirmedGain(t *testing.T) {
+	// 32 + 24 Mbit/s for five simulated minutes. Repeating the two
+	// solo rounds every 18 s used to spend over 30 s on just one link.
+	x := newTrace(3)
+	speed := [4]int{40000, 30000}
+	for range 800 {
+		x.advance(0, speed)
+	}
+	if x.a.result.State != "independent" || x.a.result.Rounds != 2 {
+		t.Fatal("missing initial comparison", x.a.result)
+	}
+	before := x.s.acked
+	for i := range 30000 {
+		x.advance(0, speed)
+		if x.a.mask != 0 {
+			t.Fatalf("stable traffic entered a solo window at tick %d", i)
+		}
+	}
+	if x.a.result.Rounds != 2 || x.s.acked-before != 30000*(40000+30000) {
+		t.Fatal("lost sustained joint delivery", x.a.result)
+	}
+	// A transient bad second must not force another comparison.
+	for range 100 {
+		x.advance(40000, speed)
+	}
+	for range 500 {
+		x.advance(0, speed)
+	}
+	if x.a.result.Rounds != 2 || x.a.result.State != "independent" || x.a.mask != 0 {
+		t.Fatal("short dip interrupted working paths", x.a.result)
+	}
+	// A sustained, previously unknown shared cap must still be detected.
+	for range 900 {
+		x.advance(30000, speed)
+	}
+	if x.a.result.State != "shared" || x.a.result.Strategy != "primary" || x.a.result.Rounds != 4 {
+		t.Fatal("ignored a new shared bottleneck", x.a.result)
+	}
+}
+
+func TestAdaptiveSevereSkewAndRecovery(t *testing.T) {
+	for _, speed := range [][4]int{{100000, 2500}, {2500, 100000}} {
+		x := newTrace(3)
+		for range 4000 {
+			x.advance(0, speed)
+			if x.a.mask != 0 {
+				t.Fatal("forced an asymmetric flow through a solo trial", speed, x.a.result)
+			}
+		}
+		if x.a.result.State != "unknown" || x.a.result.Rounds != 0 {
+			t.Fatal("inferred single-path capacity without measuring it", x.a.result)
+		}
+		for range 900 {
+			x.advance(0, [4]int{100000, 100000})
+		}
+		if x.a.result.State != "independent" || x.a.result.Rounds != 2 || x.a.mask != 0 {
+			t.Fatal("recovered path not compared", x.a.result)
+		}
+		// Collapse after a positive comparison. A historical joint gain
+		// must not authorize a solo trial on the now severely degraded link.
+		for range 3000 {
+			x.advance(0, speed)
+			if x.a.mask != 0 {
+				t.Fatal("forced traffic onto a degraded path", x.a.result)
+			}
+		}
+		if x.a.result.State != "unknown" || x.a.result.Strategy != "multi" {
+			t.Fatal("kept old joint evidence after collapse", x.a.result)
+		}
+	}
+}

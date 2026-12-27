@@ -1,4 +1,4 @@
-// Package carrier binds one QUIC connection to one authorized source.
+// Package carrier binds one QUIC or TCP/TLS connection to one authorized source.
 // It never resolves a hostname, looks up an alternative NIC or falls back
 // to an unbound socket if the selected source is no longer usable.
 package carrier
@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/netip"
 	"sync"
@@ -35,22 +36,22 @@ func validSource(s Source) bool {
 	return s.Index > 0 && s.IP.IsGlobalUnicast() && !syntheticRange.Contains(s.IP)
 }
 
-func (s Source) listen(ctx context.Context) (net.PacketConn, error) {
-	var cfg net.ListenConfig
+// Both socket types must verify the same interface immediately before use.
+func (s Source) bind(cfg *net.ListenConfig) error {
 	if !validSource(s) {
-		return nil, errors.New("invalid IPv4 source")
+		return errors.New("invalid IPv4 source")
 	}
 	if s.Index != 0 {
 		nic, err := net.InterfaceByIndex(s.Index)
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if nic.Flags&net.FlagUp == 0 || nic.Flags&net.FlagLoopback != 0 {
-			return nil, errors.New("selected interface is unavailable")
+			return errors.New("selected interface is unavailable")
 		}
 		addrs, err := nic.Addrs()
 		if err != nil {
-			return nil, err
+			return err
 		}
 		found := false
 		for _, a := range addrs {
@@ -60,11 +61,17 @@ func (s Source) listen(ctx context.Context) (net.PacketConn, error) {
 			}
 		}
 		if !found {
-			return nil, errors.New("source no longer belongs to the selected interface")
+			return errors.New("source no longer belongs to the selected interface")
 		}
-		if err = bindInterface(&cfg, nic); err != nil {
-			return nil, err
-		}
+		return bindInterface(cfg, nic)
+	}
+	return nil
+}
+
+func (s Source) listen(ctx context.Context) (net.PacketConn, error) {
+	var cfg net.ListenConfig
+	if err := s.bind(&cfg); err != nil {
+		return nil, err
 	}
 	return cfg.ListenPacket(ctx, "udp4", netip.AddrPortFrom(s.IP, 0).String())
 }
@@ -90,6 +97,7 @@ func Validate(sources []Source, node netip.AddrPort) error {
 func settings() *quic.Config {
 	return &quic.Config{
 		Versions:             []quic.Version{quic.Version1},
+		EnableDatagrams:      true,
 		HandshakeIdleTimeout: 4 * time.Second, MaxIdleTimeout: 15 * time.Second,
 		MaxIncomingStreams: 2, MaxIncomingUniStreams: -1,
 		InitialStreamReceiveWindow: 512 << 10, MaxStreamReceiveWindow: wire.Window,
@@ -137,11 +145,20 @@ func ListenWithBudget(addr netip.AddrPort, identity *tls.Config, budget *SendBud
 	return &Listener{Listener: listener, transport: transport, socket: socket}, nil
 }
 
+type Stream interface {
+	io.ReadWriter
+	SetDeadline(time.Time) error
+	SetReadDeadline(time.Time) error
+}
+
 type Path struct {
 	Index         int
 	Generation    uint32
 	Conn          *quic.Conn
-	Control, Data *quic.Stream
+	Control, Data Stream
+	tcp           *tls.Conn
+	done          chan struct{}
+	rtt           time.Duration
 	socket        net.PacketConn
 	transport     *quic.Transport
 	once          sync.Once
@@ -151,6 +168,18 @@ type Path struct {
 type WrapSocket func(net.PacketConn) net.PacketConn
 
 func Dial(ctx context.Context, src Source, node netip.AddrPort, identity *tls.Config, wrap WrapSocket) (*Path, error) {
+	return dialQUIC(ctx, src, node, identity, wrap, settings())
+}
+
+// An application UDP mapping can be quiet for longer than the transport
+// timeout. The gateway caps its lifetime using actual application activity.
+func DialDatagrams(ctx context.Context, src Source, node netip.AddrPort, identity *tls.Config, wrap WrapSocket) (*Path, error) {
+	cfg := settings()
+	cfg.KeepAlivePeriod = 5 * time.Second
+	return dialQUIC(ctx, src, node, identity, wrap, cfg)
+}
+
+func dialQUIC(ctx context.Context, src Source, node netip.AddrPort, identity *tls.Config, wrap WrapSocket, cfg *quic.Config) (*Path, error) {
 	if err := Validate([]Source{src}, node); err != nil {
 		return nil, err
 	}
@@ -165,7 +194,7 @@ func Dial(ctx context.Context, src Source, node netip.AddrPort, identity *tls.Co
 		socket = wrap(socket)
 	}
 	transport := &quic.Transport{Conn: socket}
-	q, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(node), identity, settings())
+	q, err := transport.Dial(ctx, net.UDPAddrFromAddrPort(node), identity, cfg)
 	if err != nil {
 		_ = socket.Close()
 		_ = transport.Close()
@@ -193,12 +222,36 @@ func IsReset(err error) bool {
 
 func (p *Path) close(code quic.ApplicationErrorCode) {
 	p.once.Do(func() {
+		if p.tcp != nil {
+			close(p.done)
+			// Avoid blocking on TLS close_notify behind a stalled writer.
+			_ = p.tcp.NetConn().Close()
+			return
+		}
 		_ = p.Conn.CloseWithError(code, "")
 		if p.socket != nil {
 			_ = p.socket.Close()
 			_ = p.transport.Close()
 		}
 	})
+}
+
+func (p *Path) Done() <-chan struct{} {
+	if p.tcp != nil {
+		return p.done
+	}
+	return p.Conn.Context().Done()
+}
+
+func (p *Path) TCP() bool { return p.tcp != nil }
+
+func (p *Path) Stats() quic.ConnectionStats {
+	if p.tcp != nil {
+		// The TCP handshake gives a conservative initial RTT. Never
+		// count TCP bytes as QUIC payload or invent packet loss stats.
+		return quic.ConnectionStats{MinRTT: p.rtt, SmoothedRTT: p.rtt}
+	}
+	return p.Conn.ConnectionStats()
 }
 
 func (p *Path) Deadline(t time.Time) error {

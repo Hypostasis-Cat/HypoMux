@@ -1,6 +1,4 @@
-// Package policy restricts the optional single TCP origin. DNS, destination
-// lists, client-selected targets and arbitrary outbound forwarding are not
-// part of this profile.
+// Package policy restricts gateway egress to external IPv4 services.
 package policy
 
 import (
@@ -33,7 +31,8 @@ var special = []netip.Prefix{
 	netip.MustParsePrefix("224.0.0.0/3"),
 }
 
-func public(a netip.Addr) bool {
+// PublicNode checks the advertised address, which may be behind cloud NAT.
+func PublicNode(a netip.Addr) bool {
 	if !a.Is4() || !a.IsGlobalUnicast() {
 		return false
 	}
@@ -45,13 +44,60 @@ func public(a netip.Addr) bool {
 	return true
 }
 
-var ErrTarget = errors.New("fixed target is not an allowed external IPv4 service")
+var ErrTarget = errors.New("target is not an allowed external service")
+
+// PublicAddress is a fast address-only filter. The gateway must additionally
+// check PublicTarget before opening a socket to a new destination.
+func PublicAddress(target netip.AddrPort) bool {
+	return PublicNode(target.Addr()) && (target.Port() >= 1024 || target.Port() == 443 || target.Port() == 80)
+}
 
 // PublicTarget must be rechecked before each dial. The operator supplies
 // the public node address explicitly because it may be behind cloud NAT.
 func PublicTarget(node netip.Addr, target netip.AddrPort) error {
-	if !public(node) || !public(target.Addr()) || target.Addr() == node ||
-		(target.Port() < 1024 && target.Port() != 443 && target.Port() != 80) {
+	if !PublicAddress(target) {
+		return ErrTarget
+	}
+	return external(node, target)
+}
+
+// Keep v1/v2 restricted to IPv4. Only an explicit dual grant admits
+// native public unicast in 2000::/3. Conservatively omit the special
+// IPv6 ranges in the IANA registry, including their anycast exceptions.
+var global6 = netip.MustParsePrefix("2000::/3")
+var special6 = []netip.Prefix{
+	netip.MustParsePrefix("2001::/23"),
+	netip.MustParsePrefix("2001:db8::/32"),
+	netip.MustParsePrefix("2002::/16"),
+	netip.MustParsePrefix("2620:4f:8000::/48"),
+	netip.MustParsePrefix("3fff::/20"),
+}
+
+func DualAddress(target netip.AddrPort) bool {
+	ip := target.Addr()
+	if ip.Is4() {
+		return PublicAddress(target)
+	}
+	if ip.Zone() != "" || !global6.Contains(ip) || (target.Port() < 1024 && target.Port() != 443 && target.Port() != 80) {
+		return false
+	}
+	for _, p := range special6 {
+		if p.Contains(ip) {
+			return false
+		}
+	}
+	return true
+}
+
+func DualTarget(node netip.Addr, target netip.AddrPort) error {
+	if !DualAddress(target) {
+		return ErrTarget
+	}
+	return external(node, target)
+}
+
+func external(node netip.Addr, target netip.AddrPort) error {
+	if !PublicNode(node) || target.Addr() == node {
 		return ErrTarget
 	}
 	local, err := net.InterfaceAddrs()
@@ -59,7 +105,16 @@ func PublicTarget(node netip.Addr, target netip.AddrPort) error {
 		return ErrTarget
 	}
 	for _, addr := range local {
-		if a, ok := addr.(*net.IPNet); ok && a.IP.Equal(net.IP(target.Addr().AsSlice())) {
+		var ip net.IP
+		switch a := addr.(type) {
+		case *net.IPNet:
+			ip = a.IP
+		case *net.IPAddr:
+			ip = a.IP
+		default:
+			return ErrTarget
+		}
+		if ip.Equal(net.IP(target.Addr().AsSlice())) {
 			return ErrTarget
 		}
 	}

@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/jsonobject"
@@ -26,17 +27,25 @@ type MultipathRequest struct {
 	Target    string `json:"target,omitempty"`
 	PlanPath  string `json:"plan_path,omitempty"`
 	// Also embedded in the desktop status. The digest is private to Core.
-	PlanSHA256 string `json:"-"`
+	PlanSHA256    string        `json:"-"`
+	ApprovedSlots string        `json:"-"`
+	Live          *RouteMonitor `json:"-"`
 }
 
 type multipathInput struct {
 	MultipathRequest
-	Digest string `json:"plan_sha256,omitempty"`
+	Digest  string `json:"plan_sha256,omitempty"`
+	Slots   string `json:"approved_slots,omitempty"`
+	Monitor string `json:"monitor,omitempty"`
 }
 
 func (q MultipathRequest) ValidPlanDigest() bool {
 	if q.Mode != "route" {
-		return q.PlanSHA256 == ""
+		return q.PlanSHA256 == "" && q.ApprovedSlots == ""
+	}
+	if slots := q.ApprovedSlots; slots != "" && (q.Target != "dual" || len(slots) > 4 ||
+		strings.Trim(slots, "0123456789abcdef") != "" || strings.Trim(slots, "0") == "") {
+		return false
 	}
 	if len(q.PlanSHA256) != 2*sha256.Size {
 		return false
@@ -146,17 +155,24 @@ func (r MultipathReply) valid(req MultipathRequest) bool {
 }
 
 func RunMultipath(ctx context.Context, req MultipathRequest, listening func(*MultipathProxy)) MultipathReply {
+	if path := siblingCore(); path != "" {
+		return runMultipath(ctx, path, req, listening)
+	}
+	return MultipathReply{State: "error", Error: "unavailable"}
+}
+
+func siblingCore() string {
 	// No working-directory search or environment override for this tool.
 	exe, err := os.Executable()
 	if err == nil {
 		for _, subdir := range []string{"bin", ""} {
 			path := filepath.Join(filepath.Dir(exe), subdir, "hypomux-engine.exe")
 			if info, e := os.Lstat(path); e == nil && info.Mode().IsRegular() {
-				return runMultipath(ctx, path, req, listening)
+				return path
 			}
 		}
 	}
-	return MultipathReply{State: "error", Error: "unavailable"}
+	return ""
 }
 
 func runMultipath(ctx context.Context, path string, req MultipathRequest, listening func(*MultipathProxy)) MultipathReply {
@@ -191,7 +207,11 @@ func runMultipath(ctx context.Context, path string, req MultipathRequest, listen
 			_ = cmd.Wait()
 		}
 	}()
-	if json.NewEncoder(in).Encode(multipathInput{MultipathRequest: req, Digest: req.PlanSHA256}) != nil {
+	input := multipathInput{MultipathRequest: req, Digest: req.PlanSHA256, Slots: req.ApprovedSlots}
+	if req.Mode == "route" && req.Live != nil {
+		input.Monitor = "paths_v1"
+	}
+	if json.NewEncoder(in).Encode(input) != nil {
 		return failed
 	}
 	reader := bufio.NewReaderSize(out, 16<<10)
@@ -211,10 +231,23 @@ func runMultipath(ctx context.Context, path string, req MultipathRequest, listen
 	if r.Proxy != nil {
 		if req.Mode == "route" {
 			r.Proxy.WorkerPID = uint32(cmd.Process.Pid)
+			if req.Live != nil && req.Live.read(reader) != nil {
+				return failed
+			}
 		}
 		listening(r.Proxy)
 	}
-	if _, err = reader.ReadByte(); err != io.EOF {
+	if input.Monitor != "" && r.Proxy != nil {
+		for {
+			err = req.Live.read(reader)
+			if err == io.EOF {
+				break
+			}
+			if err != nil {
+				return failed
+			}
+		}
+	} else if _, err = reader.ReadByte(); err != io.EOF {
 		return failed
 	}
 	if err = cmd.Wait(); err != nil && r.State != "error" {

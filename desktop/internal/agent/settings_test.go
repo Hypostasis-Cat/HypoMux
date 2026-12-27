@@ -2,6 +2,8 @@ package agent
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -10,7 +12,50 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 )
+
+func TestCloudDefaultPatchChecksLiveGrant(t *testing.T) {
+	a := testAgent(t, nil)
+	dir := filepath.Join(filepath.Dir(a.Settings.ConfigPath()), "multipath")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := services.AdapterView{ID: "a", Kind: "ethernet", IfIndex: 3, Address: "10.0.0.2", Operational: true, Allowed: true}
+	a.approvalInventory = func() ([]services.AdapterView, error) {
+		if a.gatewayRulesMu.TryLock() {
+			a.gatewayRulesMu.Unlock()
+			t.Fatal("deletion could race the grant check")
+		}
+		return []services.AdapterView{link}, nil
+	}
+	const data = `{"version":1,"nodes":[{"id":"lab","endpoint":"8.8.8.8:7443","identity":"device","peer":"peer.pem"}],
+		"adapters":[{"id":"a","source_ipv4":"10.0.0.2","if_index":3,"allow_nodes":["lab"]}],
+		"remote_exits":[{"id":"remote_test","node_id":"lab","adapter_ids":["a"],"target":"dual"}]}`
+	path := filepath.Join(dir, "plan.json")
+	patch := func(outbound string, allowed bool) {
+		t.Helper()
+		before := a.Settings.Revisions()
+		resp := ask(a, control.Desktop, reqFor(a, "config.patch", map[string]string{"default_outbound": outbound}, []string{"default_outbound"}))
+		if allowed {
+			if resp.Error != nil || a.Settings.Cached().DefaultOutbound != strings.TrimSpace(outbound) {
+				t.Fatal("default not saved", resp.Error)
+			}
+		} else if resp.Error == nil || before != a.Settings.Revisions() {
+			t.Fatal("accepted invalid cloud default", outbound)
+		}
+	}
+	patch("remote_test", false)
+	for _, grant := range []string{"public", "1.1.1.1:443", "dual"} {
+		if err := os.WriteFile(path, []byte(strings.Replace(data, "dual", grant, 1)), 0600); err != nil {
+			t.Fatal(err)
+		}
+		patch(" remote_test ", grant == "dual")
+	}
+	link.Allowed = false
+	patch("remote_test", false)
+	patch("direct", true)
+}
 
 func TestDesktopPreferencesAreScopedAndPatchPresenceIsChecked(t *testing.T) {
 	a := testAgent(t, nil)

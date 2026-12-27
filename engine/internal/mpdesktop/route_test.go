@@ -39,8 +39,25 @@ func TestPlanDigestOnlyForManagedRoutes(t *testing.T) {
 	}
 	req["plan_sha256"] = digest
 	check(true)
+	req["monitor"] = "paths_v2"
+	check(false)
+	req["monitor"] = "paths_v1"
+	check(true)
+	req["approved_slots"] = "01"
+	check(false)
+	req["target"] = "dual"
+	check(true)
+	for _, bad := range []string{"", "01A", "01111", " 1", "@a"} {
+		req["approved_slots"] = bad
+		check(false)
+	}
+	delete(req, "approved_slots")
 	req["mode"] = "proxy"
 	check(false)
+	delete(req, "plan_sha256")
+	check(false)
+	delete(req, "monitor")
+	req["plan_sha256"] = digest
 	delete(req, "target")
 	req["mode"] = "paired"
 	check(false)
@@ -97,6 +114,10 @@ func TestRouteRequiresExactGrant(t *testing.T) {
 	req := map[string]string{"mode": "route", "scheduler": "adaptive", "exit_id": "remote_a"}
 	for _, tc := range []struct{ grant, target, scheduler, code string }{
 		{"", addr, "adaptive", "target"},
+		{"", "public", "adaptive", "target"},
+		{addr, "public", "adaptive", "target"},
+		{"public", addr, "adaptive", "target"},
+		{"public", "PUBLIC", "adaptive", "target"},
 		{addr, addr, "eta", "invalid_request"},
 		{addr, "1.1.1.1:8443", "adaptive", "target"},
 		{addr, "1.1.1.1:00443", "adaptive", "target"},
@@ -129,6 +150,12 @@ func TestRouteRequiresExactGrant(t *testing.T) {
 	s.wait(t, false)
 	req["plan_sha256"] = planDigest(t, req["plan_path"])
 	verifyLiveListener(t, launch(t, req))
+	p.Exits[0].Target = "public"
+	p.Adapters[0].Transport = remoteclient.Split
+	p.Exits = p.Exits[:1]
+	req["plan_path"], req["target"] = savePlan(t, dir, p), "public"
+	req["plan_sha256"] = planDigest(t, req["plan_path"])
+	verifyLiveListener(t, launch(t, req))
 }
 
 // The synthetic service is wired only in this test. The shipping command
@@ -149,14 +176,17 @@ func TestRouteListenerEncryptedLoopback(t *testing.T) {
 		t.Fatal(err)
 	}
 	exit.Options.Selection = flow.Adaptive
+	exit.Options.Live = new(flow.Monitor)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
 	out, write := io.Pipe()
 	defer out.Close()
+	stopReader := context.AfterFunc(ctx, func() { out.Close() })
+	defer stopReader()
 	done := make(chan int, 1)
 	verified := make(chan flow.Stats, 1)
 	go func() {
-		code := listen(ctx, json.NewEncoder(write), func(ctx context.Context, c *net.TCPConn, auth remoteclient.Credentials) {
+		code := listen(ctx, json.NewEncoder(write), exit, func(ctx context.Context, c *net.TCPConn, auth remoteclient.Credentials) {
 			stats, err := exit.ServeSOCKS(ctx, c, auth)
 			if err == nil {
 				verified <- stats
@@ -166,8 +196,16 @@ func TestRouteListenerEncryptedLoopback(t *testing.T) {
 		done <- code
 	}()
 	var ready response
-	if json.NewDecoder(out).Decode(&ready) != nil || ready.State != "listening" || ready.Proxy == nil {
+	decoder := json.NewDecoder(out)
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&ready) != nil || ready.State != "listening" || ready.Proxy == nil {
 		t.Fatal("missing listener")
+	}
+	var live struct {
+		Paths []flow.PathSample `json:"paths"`
+	}
+	if err := decoder.Decode(&live); err != nil || len(live.Paths) != 2 || live.Paths[0].State != "idle" || live.Paths[1].State != "idle" {
+		t.Fatal("missing initial path sample", err, live.Paths)
 	}
 	addr := netip.MustParseAddrPort(ready.Proxy.Address)
 	auth := remoteclient.Credentials{User: ready.Proxy.User, Password: ready.Proxy.Password}
@@ -198,6 +236,18 @@ func TestRouteListenerEncryptedLoopback(t *testing.T) {
 		}
 	case <-ctx.Done():
 		t.Fatal("missing transport result")
+	}
+	// The flow may have finished within a single sample. Both directions
+	// must be visible over the private pipe even after all tracks retired.
+	var upload, download uint64
+	for upload == 0 || download == 0 {
+		if err := decoder.Decode(&live); err != nil || len(live.Paths) != 2 {
+			t.Fatal("missing path activity", err)
+		}
+		for _, p := range live.Paths {
+			upload += p.UpBPS
+			download += p.DownBPS
+		}
 	}
 	cancel()
 	select {

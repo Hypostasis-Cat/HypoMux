@@ -46,6 +46,12 @@ func TestRemoteExitCatalogToSavedRule(t *testing.T) {
 			t.Fatal("accepted invalid binding")
 		}
 	}
+	for _, transport := range []string{"auto", "quic", "tcp", "split", "unknown"} {
+		write(strings.Replace(valid, `"allow_nodes"`, `"transport":"`+transport+`","allow_nodes"`, 1))
+		if offered() != (transport != "unknown" && transport != "split") {
+			t.Fatal("wrong transport eligibility", transport)
+		}
+	}
 	write(valid)
 	link.Allowed = false
 	if offered() {
@@ -62,8 +68,8 @@ func TestRemoteExitCatalogToSavedRule(t *testing.T) {
 			t.Fatal("out of scope IP", value)
 		}
 	}
-	if _, err := config.NormalizeDefaultOutbound("remote_demo"); err == nil {
-		t.Fatal("remote fallback")
+	if err := config.ValidateDefaultOutbound("remote_demo", []adapters.View{link}, map[string]string{"remote_demo": "1.1.1.1:443"}); err == nil {
+		t.Fatal("fixed grant used as a global fallback")
 	}
 	if _, err := svc.PreviewBatch("ip", []string{r.Value}, r.Outbound, nil); err == nil {
 		t.Fatal("remote batch")
@@ -118,6 +124,40 @@ func TestRemoteExitCatalogToSavedRule(t *testing.T) {
 	}
 	if saved := config.New().Routing().Rules; len(saved) != 1 || saved[0].Value != "1.1.1.1/32" || saved[0].Outbound != "remote_demo" {
 		t.Fatal(saved)
+	}
+	// A public profile must never silently broaden an existing fixed rule,
+	// even for an old /32 saved without a remote_target field.
+	gateway := strings.Replace(valid, original, "public", 1)
+	gateway = strings.Replace(gateway, `"allow_nodes"`, `"transport":"split","allow_nodes"`, 1)
+	public := []routing.Rule{
+		{MatchType: "process", Value: "demo.exe", Outbound: r.Outbound, RemoteTarget: "public"},
+		{MatchType: "domain", Value: "*.example.org", Outbound: r.Outbound, RemoteTarget: "public"},
+		{MatchType: "ip", Value: "1.1.1.33/24", Outbound: r.Outbound, RemoteTarget: "public"},
+	}
+	for _, invalid := range []string{strings.Replace(gateway, "8.8.8.8", "127.0.0.1", 1), strings.Replace(gateway, ":7443", ":443", 1)} {
+		write(invalid)
+		if svc.Validate(public[0], nil).Valid {
+			t.Fatal("invalid public relay endpoint")
+		}
+	}
+	write(gateway)
+	if svc.Validate(r, nil).Valid || svc.Validate(bound[0], nil).Valid {
+		t.Fatal("fixed rule widened after plan replacement")
+	}
+	link.Allowed = false
+	if svc.Validate(public[0], nil).Valid {
+		t.Fatal("public exit bypassed revocation")
+	}
+	link.Allowed = true
+	if _, err = svc.Save(public); err != nil {
+		t.Fatal(err)
+	}
+	if saved := config.New().Routing().Rules; len(saved) != 3 || saved[2].Value != "1.1.1.0/24" || saved[2].RemoteTarget != "public" {
+		t.Fatal("public binding lost", saved)
+	}
+	write(valid)
+	if _, err = svc.Save(public); err == nil {
+		t.Fatal("accepted public rules on a fixed node")
 	}
 	write("{}")
 	if _, err := svc.Save([]routing.Rule{r}); err == nil {

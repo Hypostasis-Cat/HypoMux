@@ -117,7 +117,7 @@ func headlessMatches(rules []Rule) []any {
 			// Keep the IP constraint in every copy of this match, including
 			// priority exclusions in local rules and subscriptions. Otherwise
 			// an application would lose its ordinary routes to unrelated IPs.
-			if Remote(r.Outbound) {
+			if Remote(r.Outbound) && !DynamicTarget(r.RemoteTarget) {
 				ip, _, _ := strings.Cut(r.RemoteTarget, ":")
 				if byAddress == nil {
 					byAddress = make(map[string][]string)

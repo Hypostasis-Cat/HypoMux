@@ -41,6 +41,40 @@ func TestMultipathPrivateRouteDigest(t *testing.T) {
 	}
 }
 
+func TestPrivateRouteSlots(t *testing.T) {
+	q := MultipathRequest{Mode: "route", Target: "dual", PlanSHA256: strings.Repeat("a", 64), ApprovedSlots: "0f1"}
+	if !q.ValidPlanDigest() {
+		t.Fatal("valid approval rejected")
+	}
+	b, err := json.Marshal(q)
+	if err != nil || strings.Contains(string(b), "0f1") {
+		t.Fatal("unexpected public approval", err)
+	}
+	private, err := json.Marshal(multipathInput{MultipathRequest: q, Digest: q.PlanSHA256, Slots: q.ApprovedSlots})
+	var received map[string]string
+	if err != nil || json.Unmarshal(private, &received) != nil || received["approved_slots"] != q.ApprovedSlots {
+		t.Fatal("child lost granted slots")
+	}
+	var public MultipathRequest
+	if json.Unmarshal(private, &public) != nil || public.ApprovedSlots != "" {
+		t.Fatal("public JSON supplied slot permissions")
+	}
+	for _, invalid := range []string{"0", "0000", "0F", "g", "fffff", " 1"} {
+		q.ApprovedSlots = invalid
+		if q.ValidPlanDigest() {
+			t.Fatal("accepted malformed mask", invalid)
+		}
+	}
+	q.ApprovedSlots, q.Target = "1", "public"
+	if q.ValidPlanDigest() {
+		t.Fatal("single-stack route accepted a mask")
+	}
+	q.Mode, q.PlanSHA256, q.Target = "proxy", "", "dual"
+	if q.ValidPlanDigest() {
+		t.Fatal("manual proxy accepted a mask")
+	}
+}
+
 func TestMultipathReplyValidation(t *testing.T) {
 	for _, c := range []struct {
 		mode, raw string

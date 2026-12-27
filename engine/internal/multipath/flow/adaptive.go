@@ -47,13 +47,19 @@ type adaptation struct {
 	first                                              string
 	monitorStart                                       time.Time
 	monitorBytes                                       uint64
+	warmUntil                                          time.Time
+	rampStart                                          time.Time
+	rampBytes                                          uint64
+	rampRate                                           float64
 }
 
-func (a *adaptation) reset(live uint8, now time.Time, ack uint64) {
-	*a = adaptation{live: live, acked: ack, lastAck: now, lastTick: now, monitorStart: now, monitorBytes: ack,
+func (a *adaptation) reset(now time.Time, s deliverySample) {
+	*a = adaptation{live: s.live, acked: s.acked, lastAck: now, lastTick: now,
+		monitorStart: now, monitorBytes: s.acked, baseline: s.committed,
+		rampStart: now, rampBytes: s.acked,
 		result: AdaptiveStats{State: "unknown", Strategy: "multi"}}
-	if bits.OnesCount8(live) == 1 {
-		a.result = AdaptiveStats{State: "single", Strategy: "single", Primary: bits.TrailingZeros8(live) + 1}
+	if bits.OnesCount8(s.live) == 1 {
+		a.result = AdaptiveStats{State: "single", Strategy: "single", Primary: bits.TrailingZeros8(s.live) + 1}
 	}
 }
 
@@ -73,16 +79,63 @@ func (a *adaptation) ready(now time.Time, dt time.Duration, s deliverySample) bo
 	}
 	elapsed := now.Sub(a.monitorStart)
 	primary := a.result.Strategy == "primary"
-	if elapsed < 250*time.Millisecond || primary && elapsed < time.Second {
+	if elapsed < 250*time.Millisecond || !a.review.IsZero() && elapsed < time.Second {
+		return false
+	}
+	// An early solo calibration can occupy almost the whole of a short
+	// transfer. Let a busy sender learn per-path rates with both queues
+	// open first. This deferral is bounded and resets with the path set.
+	if a.result.Rounds == 0 && a.warmUntil.IsZero() && s.pace == 0 &&
+		(s.assigned > s.acked+64<<10 || s.acked-a.monitorBytes >= 256<<10 ||
+			s.nodeRate == 0 && s.acked-a.monitorBytes >= uint64(bits.OnesCount8(s.live))*(64<<10) && a.pressure >= elapsed/3) {
+		a.warmUntil = a.monitorStart.Add(2 * time.Second)
+	}
+	// A socket still in slow start is an invalid single-path baseline.
+	// Compare adjacent one-second windows of ordered delivery before taking
+	// the other socket out of service. A growth pulse buys two more
+	// seconds of joint scheduling, with a hard cap on passive observation.
+	// Allow a slightly short window at the boundary if a prior tick was late.
+	if span := now.Sub(a.rampStart); (span >= time.Second || span >= 800*time.Millisecond && !now.Before(a.warmUntil)) && a.result.Rounds == 0 &&
+		s.pace == 0 && s.nodeRate == 0 && !a.warmUntil.IsZero() && elapsed < 10*time.Second {
+		rate := float64(s.acked-a.rampBytes) / span.Seconds()
+		if a.rampRate > 0 && rate >= 1.20*a.rampRate && rate >= 256<<10 &&
+			(a.pressure >= elapsed/3 || s.assigned > s.acked+64<<10) {
+			a.warmUntil = a.monitorStart.Add(min(elapsed+2*time.Second, 10*time.Second))
+		}
+		a.rampStart, a.rampBytes, a.rampRate = now, s.acked, rate
+	}
+	if now.Before(a.warmUntil) {
 		return false
 	}
 	bytes := s.acked - a.monitorBytes
 	rate := float64(bytes) / elapsed.Seconds()
 	queued := a.pressure >= elapsed/3
+	// Apply the joint comparison's contribution threshold to normal ETA
+	// delivery. A cumulative ACK can release an entire out-of-order burst,
+	// so collect at least a second before trusting a skewed distribution.
+	contributors := 0
+	for i, n := range s.committed {
+		if s.live&(1<<i) != 0 && n > a.baseline[i] && n-a.baseline[i] >= bytes/12 {
+			contributors++
+		}
+	}
+	skewed := !primary && queued && !s.nearCap(rate) && contributors < bits.OnesCount8(s.live)
+	if skewed && (elapsed < time.Second || bytes < 64<<10) {
+		return false
+	}
 	a.monitorStart, a.monitorBytes, a.pressure = now, s.acked, 0
+	a.baseline = s.committed
 	if primary && queued && rate*8/1e6 < .55*a.result.SingleMbps {
-		a.reset(s.live, now, s.acked)
+		a.reset(now, s)
 		a.review = now.Add(5 * time.Second)
+		return false
+	}
+	// A busy long-lived flow can confirm its earlier joint gain without
+	// taking every link out of service in turn. Require sustained loss of
+	// that gain before paying for a new comparison.
+	if a.result.State == "independent" && contributors >= 2 &&
+		rate*8/1e6 >= max(1.12*a.result.SingleMbps, .80*a.result.JointMbps) {
+		a.review = now.Add(3 * time.Second)
 		return false
 	}
 	if now.Before(a.review) || s.acked < 64<<10 || bytes == 0 {
@@ -93,13 +146,20 @@ func (a *adaptation) ready(now time.Time, dt time.Duration, s deliverySample) bo
 		a.mask = 0
 		return false
 	}
+	if skewed {
+		// Forcing the whole stream onto a very weak link is expensive.
+		// Leave every queue open and recheck actual contributions instead.
+		a.result.State = "unknown"
+		a.review = now.Add(2 * time.Second)
+		return false
+	}
 	return true
 }
 
 func (b *bridge) observePaths(now time.Time) {
 	var s deliverySample
 	for i, l := range b.paths {
-		if l == nil {
+		if l == nil || l.suspect {
 			continue
 		}
 		s.live |= 1 << i
@@ -148,7 +208,7 @@ func (a *adaptation) next(now time.Time, s deliverySample) {
 
 func (a *adaptation) observe(now time.Time, s deliverySample) {
 	if a.live != s.live || a.lastTick.IsZero() {
-		a.reset(s.live, now, s.acked)
+		a.reset(now, s)
 		return
 	}
 	dt := now.Sub(a.lastTick)
@@ -161,7 +221,7 @@ func (a *adaptation) observe(now time.Time, s deliverySample) {
 		rtt = max(rtt, d)
 	}
 	if s.acked < a.acked {
-		a.reset(s.live, now, s.acked)
+		a.reset(now, s)
 		return
 	}
 	if s.acked != a.acked {
@@ -172,7 +232,7 @@ func (a *adaptation) observe(now time.Time, s deliverySample) {
 	// application pause or suspended process also invalidates old evidence.
 	if dt > time.Second || now.Sub(a.lastAck) > max(400*time.Millisecond, 3*rtt+2*s.pace) {
 		if a.mask != 0 || a.result.Rounds > 0 || !a.phaseStart.IsZero() || a.pressure > 0 || a.result.State == "limited" {
-			a.reset(s.live, now, s.acked)
+			a.reset(now, s)
 			a.review = now.Add(5 * time.Second)
 		}
 		return
@@ -196,7 +256,7 @@ func (a *adaptation) observe(now time.Time, s deliverySample) {
 	if a.sampleStart.IsZero() {
 		if now.Sub(a.phaseStart) < settle || s.acked < a.boundary {
 			if now.Sub(a.phaseStart) > max(2*time.Second, 4*settle) {
-				a.reset(s.live, now, s.acked)
+				a.reset(now, s)
 				a.review = now.Add(6 * time.Second)
 			}
 			return
@@ -217,7 +277,7 @@ func (a *adaptation) observe(now time.Time, s deliverySample) {
 	var delta [wire.MaxPaths]uint64
 	for i, n := range s.committed {
 		if n < a.baseline[i] {
-			a.reset(s.live, now, s.acked)
+			a.reset(now, s)
 			return
 		}
 		if a.mask&(1<<i) != 0 {
@@ -229,7 +289,7 @@ func (a *adaptation) observe(now time.Time, s deliverySample) {
 		if elapsed < 2*window {
 			return
 		}
-		a.reset(s.live, now, s.acked)
+		a.reset(now, s)
 		a.review = now.Add(6 * time.Second)
 		return
 	}
@@ -302,6 +362,7 @@ func (a *adaptation) decide(now time.Time, s deliverySample, joint float64, toge
 	a.mask = 0
 	a.phaseStart = time.Time{}
 	a.monitorStart, a.monitorBytes, a.pressure = now, s.acked, 0
+	a.baseline = s.committed
 	if a.first == "" && state != "limited" {
 		a.first = state
 		a.result.State, a.result.Strategy, a.result.Primary = "unknown", "multi", 0
@@ -314,6 +375,9 @@ func (a *adaptation) decide(now time.Time, s deliverySample, joint float64, toge
 	a.first = ""
 	a.result.State, a.result.Strategy, a.result.Primary = state, "multi", 0
 	a.review = now.Add(18 * time.Second)
+	if state == "independent" {
+		a.review = now.Add(3 * time.Second)
+	}
 	if state == "shared" {
 		a.result.Strategy, a.result.Primary = "primary", primary+1
 		a.mask = 1 << primary

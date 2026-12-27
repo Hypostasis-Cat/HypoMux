@@ -2,6 +2,7 @@ package flow
 
 import (
 	"math"
+	"math/bits"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/multipath/wire"
@@ -20,6 +21,7 @@ type segment struct {
 	transmission
 	attempts int
 	extra    bool
+	mirrors  uint8 // live slots holding a redundant copy besides path
 }
 
 type send struct {
@@ -84,8 +86,15 @@ func (s *send) ack(p wire.State) error {
 // offset and never consume additional logical credit.
 func (s *send) lost(index int) {
 	for _, h := range s.queue {
+		h.mirrors &^= 1 << index
 		if h.path == index {
 			h.path = -1
+			if h.mirrors != 0 {
+				// One outstanding copy already covers the retained range.
+				// Do not replay it simply because its first path retired.
+				h.path = bits.TrailingZeros8(h.mirrors)
+				h.mirrors &^= 1 << h.path
+			}
 		}
 	}
 }

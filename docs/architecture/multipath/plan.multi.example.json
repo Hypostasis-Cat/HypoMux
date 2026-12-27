@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "nodes": [
+    { "id": "east", "endpoint": "192.0.2.10:7443", "identity": "device-east", "peer": "east/identity.pem" },
+    { "id": "west", "endpoint": "192.0.2.11:7443", "identity": "device-west", "peer": "west/identity.pem" }
+  ],
+  "adapters": [
+    { "id": "ethernet", "if_index": 7, "source_ipv4": "192.168.10.20", "allow_nodes": ["east", "west"], "transport": "split" },
+    { "id": "wifi", "if_index": 10, "source_ipv4": "192.168.20.20", "allow_nodes": ["east", "west"], "transport": "split" }
+  ],
+  "remote_exits": [
+    { "id": "remote_east", "node_id": "east", "adapter_ids": ["ethernet", "wifi"], "target": "dual" },
+    { "id": "remote_west", "node_id": "west", "adapter_ids": ["ethernet", "wifi"], "target": "dual" }
+  ]
+}

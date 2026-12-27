@@ -21,6 +21,13 @@ func TestControlVectors(t *testing.T) {
 		hex   string
 	}{
 		{Frame{Kind: Hello, Flow: id, Body: []byte{2}}, "0100000000000001" + flowID + "02"},
+		{Frame{Kind: HelloAt, Flow: id, Body: []byte{2, 1}}, "0500000000000002" + flowID + "0201"},
+		{Frame{Kind: HelloMode, Flow: id, Body: []byte{2, 0, 3}}, "0e00000000000003" + flowID + "020003"},
+		{Frame{Kind: UDPBondMode, Flow: id, Body: []byte{2, 1, 4}}, "0f00000000000003" + flowID + "020104"},
+		{Frame{Kind: Probe, Flow: id, Body: Target(netip.MustParseAddrPort("192.0.2.1:7443"))}, "0600000000000006" + flowID + "c00002011d13"},
+		{Frame{Kind: ProbeOK, Flow: id}, "0700000000000000" + flowID},
+		{Frame{Kind: Associate, Flow: id}, "0900000000000000" + flowID},
+		{Frame{Kind: Sample, Flow: id, Body: make([]byte, ProbeSize)}, "0800000000004000" + flowID + strings.Repeat("00", ProbeSize)},
 		{Frame{Kind: Join, Flow: id, Body: ticket.JoinBody(1, 2)}, "0300000000000025" + flowID +
 			"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f0100000002"},
 		{Frame{Kind: Open, Flow: id, Body: Target(netip.MustParseAddrPort("192.0.2.1:7443"))}, "1000000000000006" + flowID + "c00002011d13"},

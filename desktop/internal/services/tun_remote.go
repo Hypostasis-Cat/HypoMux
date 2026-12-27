@@ -21,10 +21,17 @@ import (
 // The start attempt owns these workers until the TUN session commits.
 // Worker exit does not revoke any other exit or change sing-box routing.
 type tunRoutes struct {
-	cancel  context.CancelFunc
-	workers sync.WaitGroup
-	failed  chan struct{}
-	once    sync.Once
+	cancel   context.CancelFunc
+	workers  sync.WaitGroup
+	failed   chan struct{}
+	once     sync.Once
+	monitors []routeMonitor
+}
+
+type routeMonitor struct {
+	exit   string
+	worker context.Context
+	live   *engineclient.RouteMonitor
 }
 
 var errTUNRemote = errors.New("多路径出口不可用，请检查配对文件和本机监听后重新启动 TUN")
@@ -58,6 +65,12 @@ func (r *tunRoutes) observe(snapshot *EngineSnapshot, status engineStatusResult,
 	if sample && ended {
 		r.cancel()
 	}
+	snapshot.GatewayPaths = nil
+	if !ended && !status.CleanupPending && (snapshot.Phase == "running" || snapshot.Phase == "degraded") {
+		for _, m := range r.monitors {
+			snapshot.GatewayPaths = append(snapshot.GatewayPaths, m.live.Paths(m.exit, m.worker.Err() != nil)...)
+		}
+	}
 	if !status.CleanupPending && (snapshot.Phase == "running" || snapshot.Phase == "degraded") && (ended || r.check() != nil) {
 		snapshot.Phase = "degraded"
 		snapshot.Reason = strings.TrimSpace(errTUNRemote.Error() + " " + snapshot.Reason)
@@ -67,11 +80,12 @@ func (r *tunRoutes) observe(snapshot *EngineSnapshot, status engineStatusResult,
 type runRoute func(context.Context, engineclient.MultipathRequest, func(*engineclient.MultipathProxy)) engineclient.MultipathReply
 type routeOwner func(*net.TCPConn, uint32) bool
 
-func startTUNRoutes(parent context.Context, path, digest string, targets map[string]string, run runRoute) (*tunRoutes, map[string]engineclient.MultipathProxy, error) {
-	return startVerifiedRoutes(parent, path, digest, targets, run, ownsRouteConnection)
+func startTUNRoutes(parent context.Context, path string, plan networkPlan, run runRoute) (*tunRoutes, map[string]engineclient.MultipathProxy, error) {
+	return startVerifiedRoutes(parent, path, plan, run, ownsRouteConnection)
 }
 
-func startVerifiedRoutes(parent context.Context, path, digest string, targets map[string]string, run runRoute, owns routeOwner) (*tunRoutes, map[string]engineclient.MultipathProxy, error) {
+func startVerifiedRoutes(parent context.Context, path string, plan networkPlan, run runRoute, owns routeOwner) (*tunRoutes, map[string]engineclient.MultipathProxy, error) {
+	targets, digest := plan.remote, plan.remoteDigest
 	if len(targets) == 0 {
 		return nil, nil, nil
 	}
@@ -95,8 +109,15 @@ func startVerifiedRoutes(parent context.Context, path, digest string, targets ma
 		}
 		req := base
 		req.ExitID, req.Target = id, targets[id]
+		req.ApprovedSlots = plan.approvedSlots[id]
+		if !req.ValidPlanDigest() {
+			r.close()
+			return nil, nil, errTUNRemote
+		}
 		ready := make(chan engineclient.MultipathProxy, 1)
 		worker, retired := context.WithCancel(ctx)
+		req.Live = new(engineclient.RouteMonitor)
+		r.monitors = append(r.monitors, routeMonitor{exit: id, worker: worker, live: req.Live})
 		r.workers.Go(func() {
 			run(ctx, req, func(p *engineclient.MultipathProxy) { ready <- *p })
 			retired()
@@ -142,7 +163,9 @@ func (r *tunRoutes) guardListener(session, worker context.Context, p engineclien
 		stop := context.AfterFunc(session, func() { _ = ln.Close() })
 		defer stop()
 		defer ln.Close()
-		slots := make(chan struct{}, 2)
+		// Reserve one control stream per SOCKS CONNECT or UDP association.
+		// The per-exit worker and the node enforce their own flow limits.
+		slots := make(chan struct{}, 512)
 		for {
 			conn, err := ln.Accept()
 			if err != nil {

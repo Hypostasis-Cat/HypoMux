@@ -11,15 +11,25 @@ var ErrQuota = errors.New("node byte budget exhausted")
 // the node. It counts bytes once, not once per retry. A failed TCP write
 // keeps its reservation so concurrent users cannot overspend.
 type Budget struct {
-	limit uint64
-	used  atomic.Uint64
+	limit     uint64
+	meterOnly bool
+	used      atomic.Uint64
 }
 
 func NewBudget(limit uint64) *Budget { return &Budget{limit: limit} }
-func (b *Budget) Used() uint64       { return b.used.Load() }
-func (b *Budget) Exhausted() bool    { return b != nil && b.used.Load() >= b.limit }
-func (b *Budget) take(n uint64) bool {
+
+// NewMeter records usage without imposing a cumulative quota.
+func NewMeter() *Budget           { return &Budget{meterOnly: true} }
+func (b *Budget) Used() uint64    { return b.used.Load() }
+func (b *Budget) Exhausted() bool { return b != nil && !b.meterOnly && b.used.Load() >= b.limit }
+
+// Take reserves n bytes of application payload from the shared allowance.
+func (b *Budget) Take(n uint64) bool {
 	if b == nil {
+		return true
+	}
+	if b.meterOnly {
+		b.used.Add(n)
 		return true
 	}
 	for {

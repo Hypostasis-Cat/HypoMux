@@ -72,7 +72,7 @@ func expandRoutingRule(data []byte) ([]Rule, error) {
 	}
 	var matchType, outbound, remoteTarget string
 	if payload := raw["remote_target"]; payload != nil && (json.Unmarshal(payload, &remoteTarget) != nil || remoteTarget == "") {
-		return nil, fmt.Errorf("多路径目标必须是非空的 IPv4 地址和端口")
+		return nil, fmt.Errorf("多路径目标必须是固定 IPv4 地址和端口或已授权的公网出口")
 	}
 	if payload := raw["match_type"]; payload != nil && (json.Unmarshal(payload, &matchType) != nil || string(payload) == "null") {
 		return nil, fmt.Errorf("规则 match_type 必须是字符串")
@@ -188,6 +188,13 @@ type Outbound struct {
 }
 
 var remoteID = regexp.MustCompile(`^remote_[a-z0-9_]{1,41}$`)
+
+// Dynamic grants are explicit. A rule can never migrate between the
+// IPv4-only and dual-stack grants without a new user selection.
+const PublicTarget = "public"
+const DualTarget = "dual"
+
+func DynamicTarget(target string) bool { return target == PublicTarget || target == DualTarget }
 
 func Remote(id string) bool { return remoteID.MatchString(id) }
 
@@ -354,6 +361,19 @@ func NormalizeStrict(rules []Rule) ([]Rule, error) {
 }
 
 func (rule Rule) matchesService(target string) bool {
+	if DynamicTarget(target) {
+		if rule.RemoteTarget != target {
+			return false
+		}
+		switch rule.MatchType {
+		case MatchIP:
+			prefix, err := netip.ParsePrefix(rule.Value)
+			return err == nil && (prefix.Addr().Is4() || target == DualTarget && !prefix.Addr().Is4In6()) && prefix.Masked().String() == rule.Value
+		case MatchProcess, MatchDomain:
+			return rule.Value != ""
+		}
+		return false
+	}
 	dst, err := netip.ParseAddrPort(target)
 	if err != nil || !dst.Addr().Is4() || dst.String() != target ||
 		(dst.Port() != 80 && dst.Port() != 443 && dst.Port() < 1024) {

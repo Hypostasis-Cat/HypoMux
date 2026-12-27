@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -387,6 +388,7 @@ type tunStartInspection struct {
 	selected        AdapterConsent
 	dnsID, bypassID string
 	remoteDigest    string
+	approvedSlots   map[string]string
 }
 
 func (p tunStartInspection) valid(now time.Time, plan networkPlan) bool {
@@ -398,13 +400,14 @@ func inspectionForPlan(plan networkPlan) tunStartInspection {
 	return tunStartInspection{
 		selected: PinAdapterConsent(plan.bindings),
 		dnsID:    plan.dns.Adapter.ID, bypassID: plan.bypass.Adapter.ID,
-		remoteDigest: plan.remoteDigest,
+		remoteDigest:  plan.remoteDigest,
+		approvedSlots: maps.Clone(plan.approvedSlots),
 	}
 }
 
 func (p tunStartInspection) matches(plan networkPlan) bool {
 	return p.dnsID == plan.dns.Adapter.ID && p.bypassID == plan.bypass.Adapter.ID &&
-		p.remoteDigest == plan.remoteDigest && p.selected.Matches(plan.bindings)
+		p.remoteDigest == plan.remoteDigest && maps.Equal(p.approvedSlots, plan.approvedSlots) && p.selected.Matches(plan.bindings)
 }
 
 func (p tunStartInspection) confirms(plan networkPlan, current TunPreflightSnapshot) bool {
@@ -443,7 +446,7 @@ func (a *startAttempt) inspectTUN(parent context.Context) (tunStartInspection, e
 		return tunStartInspection{}, err
 	}
 	check := inspectionForPlan(plan)
-	check.snapshot, check.reused = s.tun.consumeRecentPreflight(plan.bindings)
+	check.snapshot, check.reused = s.tun.consumeRecentPreflight(plan.bindings, plan.approvedSlots)
 	if !check.reused {
 		check.snapshot, err = s.tun.evaluateSelected(ctx, a.settings, plan.bindings, nil, nil)
 		if err != nil {

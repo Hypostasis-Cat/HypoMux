@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"sort"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 type TunPreflightIssue struct {
@@ -182,8 +184,12 @@ func (s *TunService) evaluateSelected(ctx context.Context, settings config.Profi
 			"no_adapter", "未选择活动网卡", "请至少选择一张具有有效 IPv4 或 IPv6 地址的活动网卡。",
 		))
 	}
-	if err := config.ValidateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
-		snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
+	// planForStart already validated a cloud default against the pinned
+	// pairing and full inventory. The local binding subset cannot do that.
+	if !routing.Remote(settings.DefaultOutbound) {
+		if err := config.ValidateDefaultOutbound(settings.DefaultOutbound, selected); err != nil {
+			snapshot.Issues = append(snapshot.Issues, tunBlocker("default_outbound_unavailable", "全局默认规则的出口不可用", err.Error()))
+		}
 	}
 	if planErr != nil && len(snapshot.Issues) == 0 {
 		snapshot.Issues = append(snapshot.Issues, tunBlocker("network_plan_invalid", "检查分流与 DNS 出口", planErr.Error()))
@@ -334,7 +340,7 @@ func preflightKey(settings config.Profile, selected []AdapterView, failed bool, 
 // once, when the selected network identity and strict-route inputs are still
 // identical. The short window removes duplicate PowerShell inspection without
 // turning a diagnostic snapshot into long-lived authorization for takeover.
-func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPreflightSnapshot, bool) {
+func (s *TunService) consumeRecentPreflight(selected []AdapterView, approvedSlots map[string]string) (TunPreflightSnapshot, bool) {
 	settings := s.settings.Cached()
 	rememberedWFPFailure, rememberedWFPDetail := s.settings.RememberedWFPCompatibilityFailure()
 	key := preflightKey(settings, selected, rememberedWFPFailure, rememberedWFPDetail)
@@ -347,7 +353,7 @@ func (s *TunService) consumeRecentPreflight(selected []AdapterView) (TunPrefligh
 	if cached.key == "" || cached.key != key || age < 0 || age > startupPreflightReuseWindow {
 		return TunPreflightSnapshot{}, false
 	}
-	if !cached.revision.SamePlan(s.settings.Revisions(), "tun") ||
+	if !cached.revision.SamePlan(s.settings.Revisions(), "tun") || !maps.Equal(cached.approvedSlots, approvedSlots) ||
 		(cached.remoteDigest != "" && cached.remoteDigest != currentRemoteDigest(s.settings)) {
 		return TunPreflightSnapshot{}, false
 	}

@@ -79,7 +79,7 @@ func TestForcedPreflightDoesNotVetoEnvironmentAndInvalidatesCache(t *testing.T) 
 		t.Fatal(err)
 	}
 	adapters, _ := s.listAdapters()
-	if _, reused := s.consumeRecentPreflight(adapters[:1]); reused {
+	if _, reused := s.consumeRecentPreflight(adapters[:1], nil); reused {
 		t.Fatal("force setting change reused normal preflight")
 	}
 	snapshot, _ = s.Preflight([]string{"ethernet"})

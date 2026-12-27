@@ -1,0 +1,17 @@
+[Unit]
+Description=HypoMux paired gateway
+
+[Service]
+Type=exec
+WorkingDirectory=%h/hypomux-gateway
+Environment=GATEWAY_TRANSPORT=auto GATEWAY_BUDGET=0 GATEWAY_KBPS=0 GATEWAY_SESSIONS=64 GATEWAY_IDLE=5m
+EnvironmentFile=-%h/hypomux-gateway/gateway.env
+ExecStart=%h/hypomux-gateway/hypomux-server gateway -transport ${GATEWAY_TRANSPORT} -budget ${GATEWAY_BUDGET} -kbps ${GATEWAY_KBPS} -sessions ${GATEWAY_SESSIONS} -idle ${GATEWAY_IDLE}
+# The byte budget applies to one process. Never reset it on failure.
+Restart=no
+UMask=0077
+NoNewPrivileges=yes
+TimeoutStopSec=20
+
+[Install]
+WantedBy=default.target

@@ -179,14 +179,14 @@ func TestTunPreflightIsReusedOnceForImmediateStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	selected := []AdapterView{available[0]}
-	cached, reused := service.consumeRecentPreflight(selected)
+	cached, reused := service.consumeRecentPreflight(selected, nil)
 	if !reused || !cached.Ready {
 		t.Fatalf("immediate startup did not reuse ready preflight: reused=%t snapshot=%+v", reused, cached)
 	}
 	if inspectionCalls != 1 {
 		t.Fatalf("platform inspections = %d, want 1", inspectionCalls)
 	}
-	if _, reused = service.consumeRecentPreflight(selected); reused {
+	if _, reused = service.consumeRecentPreflight(selected, nil); reused {
 		t.Fatal("startup preflight cache was reused more than once")
 	}
 }
@@ -208,14 +208,14 @@ func TestTunPreflightReuseRejectsChangedOrExpiredNetwork(t *testing.T) {
 	}
 	changed := append([]AdapterView(nil), selected...)
 	changed[0].Address = "192.168.10.99"
-	if _, reused := service.consumeRecentPreflight(changed); reused {
+	if _, reused := service.consumeRecentPreflight(changed, nil); reused {
 		t.Fatal("preflight was reused after the adapter address changed")
 	}
 	if _, err := service.Preflight([]string{"ethernet"}); err != nil {
 		t.Fatal(err)
 	}
 	now = now.Add(startupPreflightReuseWindow + time.Millisecond)
-	if _, reused := service.consumeRecentPreflight(selected); reused {
+	if _, reused := service.consumeRecentPreflight(selected, nil); reused {
 		t.Fatal("expired preflight was reused for startup")
 	}
 }

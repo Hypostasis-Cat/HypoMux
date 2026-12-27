@@ -8,6 +8,7 @@ import (
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/mpcatalog"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 // ApprovedPlan is passed only by the Agent. Version and device checks must
@@ -31,7 +32,8 @@ func currentRemoteDigest(settings *config.Store) string {
 // PinRemotePlan is used before prompting for an external TUN start.
 // Desktop starts retain the snapshot from their completed preflight.
 func (p *ApprovedPlan) PinRemotePlan(settings *config.Store) error {
-	if !mpcatalog.Referenced(settings.Routing().Rules) {
+	current := settings.Cached()
+	if !routing.Remote(current.DefaultOutbound) && !mpcatalog.Referenced(current.RoutingRules) {
 		return nil
 	}
 	p.remoteDigest = currentRemoteDigest(settings)

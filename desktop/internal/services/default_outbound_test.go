@@ -19,7 +19,7 @@ func TestDefaultOutboundPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	adapters, _ := s.listAdapters()
-	if _, reused := s.consumeRecentPreflight(adapters[:1]); reused {
+	if _, reused := s.consumeRecentPreflight(adapters[:1], nil); reused {
 		t.Fatal("preflight with an old default exit was reused")
 	}
 	if snapshot, err := s.Preflight([]string{"ethernet"}); err != nil || !snapshot.Ready {

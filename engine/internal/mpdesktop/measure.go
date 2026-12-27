@@ -39,6 +39,7 @@ func measure(ctx context.Context, q request, exit remoteclient.Exit) (*result, e
 	direction := "download"
 	if q.mode == "paired" {
 		direction = "upload"
+		options.BondingMode = exit.Options.BondingMode
 		exit.Options = options
 		r, err := mpbench.Run(ctx, exit, mpbench.Request{Up: 1 << 20}, nil)
 		if err != nil {

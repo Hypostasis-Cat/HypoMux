@@ -6,9 +6,33 @@ import (
 	"errors"
 	"io"
 	"math"
+	"net/netip"
 	"testing"
 	"testing/iotest"
 )
+
+func TestDualWireTarget(t *testing.T) {
+	for _, tc := range []struct{ addr, encoded string }{
+		{"1.1.1.1:443", "0101010101bb"},
+		{"[2400:3200::1]:443", "2400320000000000000000000000000101bb"},
+	} {
+		a := netip.MustParseAddrPort(tc.addr)
+		b := Target(a)
+		if got, ok := ParseTarget(b); !ok || got != a || hex.EncodeToString(b) != tc.encoded {
+			t.Fatal(tc, got)
+		}
+	}
+	for _, addr := range []string{"[::ffff:8.8.8.8]:443", "[2400:3200::1%4]:443", "[2400:3200::1]:0"} {
+		if Target(netip.MustParseAddrPort(addr)) != nil {
+			t.Fatal(addr)
+		}
+	}
+	for _, n := range []int{0, 5, 6, 7, 17, 18, 19} {
+		if _, ok := ParseTarget(make([]byte, n)); ok {
+			t.Fatal("malformed address", n)
+		}
+	}
+}
 
 func TestGoldenData(t *testing.T) {
 	const vector = "150000000000000b01020304050607080000000000000003616263"
@@ -71,15 +95,34 @@ func TestSyncAndJoin(t *testing.T) {
 	}
 }
 
+func TestSharedStreamDataAndProbeBounds(t *testing.T) {
+	for _, f := range []Frame{
+		{Kind: Data, Body: make([]byte, 8)},
+		{Kind: Data, Body: make([]byte, MaxData+9)},
+		{Kind: Data, Body: bytes.Repeat([]byte{255}, 9)},
+		{Kind: Data, Flags: 1, Body: make([]byte, 9)},
+		{Kind: Sync, Body: make([]byte, syncSize)},
+	} {
+		if _, _, err := DecodeData(f); !errors.Is(err, ErrProtocol) {
+			t.Fatal("accepted invalid TCP frame", f.Kind)
+		}
+	}
+	for _, size := range []int{0, ProbeSize - 1, ProbeSize + 1} {
+		if err := (Frame{Flow: 1, Kind: Sample, Body: make([]byte, size)}).Write(io.Discard); !errors.Is(err, ErrProtocol) {
+			t.Fatal("wrong sample size", size)
+		}
+	}
+}
+
 type shortWriter struct{}
 
 func (shortWriter) Write(p []byte) (int, error) { return len(p) - 1, nil }
 
 func FuzzRead(f *testing.F) {
 	f.Add([]byte{})
-	for _, k := range []Kind{Open, Hello, Join, Sync, Data} {
+	for _, k := range []Kind{Open, Hello, HelloAt, Probe, ProbeOK, Sample, Join, Sync, Data} {
 		var b bytes.Buffer
-		size := map[Kind]int{Open: 6, Hello: 1, Join: KeySize + 5, Sync: syncSize, Data: 11}[k]
+		size := map[Kind]int{Open: 6, Hello: 1, HelloAt: 2, Probe: 6, Sample: ProbeSize, Join: KeySize + 5, Sync: syncSize, Data: 11}[k]
 		_ = (Frame{Kind: k, Flow: 1, Body: make([]byte, size)}).Write(&b)
 		f.Add(b.Bytes())
 	}
@@ -100,6 +143,7 @@ func FuzzRead(f *testing.F) {
 		}
 		if p.Kind == Data {
 			_, _, _ = ReadData(bytes.NewReader(b), p.Flow)
+			_, _, _ = DecodeData(p)
 		}
 	})
 }

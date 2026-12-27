@@ -24,10 +24,19 @@ const (
 type estimator struct {
 	assigned, arrived, baseBytes uint64
 	since                        time.Time
+	burstStart                   time.Time
+	burstBase                    uint64
 	backlogged                   bool    // enough work throughout the sample
 	rate                         float64 // bytes/s
 	rtt, deviation               time.Duration
 	cap                          int64
+}
+
+func (e *estimator) assign(size uint64, at time.Time, adaptive bool) {
+	if adaptive && e.cap == 0 && e.assigned == e.arrived {
+		e.burstStart, e.burstBase = at, e.assigned
+	}
+	e.assigned += size
 }
 
 func (e *estimator) start(rtt time.Duration, cap int64) {
@@ -60,6 +69,17 @@ func (e *estimator) feedback(now time.Time, offset uint64, rtt, dev time.Duratio
 	}
 	e.deviation = dev
 	e.arrived = offset
+	if offset == e.assigned && !e.burstStart.IsZero() {
+		// A recovered link may drain every assignment before the usual
+		// feedback window opens. Time from the first write through the
+		// final receipt includes the RTT, so this is a lower bound only.
+		n := offset - e.burstBase
+		if n >= minSampleBytes && (e.since.IsZero() || now.Sub(e.since) < max(100*time.Millisecond, e.rtt)) {
+			span := max(now.Sub(e.burstStart), e.rtt, 10*time.Millisecond)
+			e.rate = max(e.rate, min(2*e.rate, float64(n)/span.Seconds()))
+		}
+		e.burstStart = time.Time{}
+	}
 	if e.since.IsZero() {
 		e.beginSample(now)
 		return nil
@@ -87,7 +107,13 @@ func (e *estimator) feedback(now time.Time, offset uint64, rtt, dev time.Duratio
 		if observed >= e.rate {
 			e.rate = 0.3*e.rate + 0.7*observed
 		} else if e.backlogged && pending >= n/4 {
-			e.rate = 0.7*e.rate + 0.3*observed
+			// When capacity falls sharply, leaving the old rate in place
+			// for several RTTs creates long gaps in the ordered stream.
+			gain := 0.3
+			if observed < e.rate/2 && pending >= n {
+				gain = 0.65
+			}
+			e.rate += gain * (observed - e.rate)
 		}
 		e.rate = math.Max(8192, e.rate)
 		if e.cap > 0 {
@@ -108,4 +134,29 @@ func (e *estimator) cost(size int) (delay time.Duration, full bool) {
 	queued := max(0, outstanding-bdp)
 	dt := time.Duration(float64(time.Second) * (queued + float64(size)) / e.rate)
 	return e.rtt/2 + e.deviation + dt, outstanding >= limit
+}
+
+// The normal ETA model treats the first bandwidth-delay product as free.
+// On a fresh path this can put a whole burst on the first low-RTT socket.
+// Charge a fractional cost inside that window so a second usable path can
+// start carrying data before the first queue is saturated.
+func (e *estimator) adaptiveCost(size int) (time.Duration, bool) {
+	delay, full := e.cost(size)
+	outstanding := float64(e.assigned - e.arrived)
+	// The normal 128 KiB startup floor is over a second of work at
+	// 1 Mbit/s. Once a path slows, leave room for one bandwidth-delay
+	// product and a short queue, with enough payload to keep sampling.
+	limit := max(float64(minSampleBytes+size), e.rate*(e.rtt+100*time.Millisecond).Seconds())
+	full = full || outstanding >= limit
+	flight := time.Duration(outstanding / e.rate * float64(time.Second))
+	return delay + min(flight, e.rtt+10*time.Millisecond)/2, full
+}
+
+// Interactive traffic favors RTT over a long pipeline. Keep the queue
+// near one bandwidth-delay product and allow a small dispatch burst.
+func (e *estimator) latencyCost(size int) (time.Duration, bool) {
+	delay, full := e.cost(size)
+	outstanding := float64(e.assigned - e.arrived)
+	limit := max(float64(4*size), e.rate*(e.rtt+15*time.Millisecond).Seconds())
+	return delay + e.rtt + 2*e.deviation, full || outstanding >= limit
 }

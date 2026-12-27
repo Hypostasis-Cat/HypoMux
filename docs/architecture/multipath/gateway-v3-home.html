@@ -1,0 +1,220 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'">
+    <title>HypoMux · 家庭网络双线实测</title><style>
+:root{color-scheme:light;--ink:#132640;--muted:#516678;--stroke:#dce4ed;--teal:#00796c;--blue:#214bb9}
+*{box-sizing:border-box}
+body{margin:0;background:#f5f8fc;color:var(--ink);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{width:min(1120px,95%);margin:0 auto;padding:1.6rem 0 2.5rem}
+header{border-top:3px solid var(--blue);padding:1.2rem 0 .5rem}
+.line,.brand,.labels,.tabs,.outcome{display:flex;align-items:center;justify-content:space-between;gap:.55rem}
+.brand{color:var(--blue);font-weight:750;letter-spacing:.04em;flex-wrap:wrap}
+.brand small{font-weight:450;letter-spacing:0}
+h1,h2,h3,p,dl{margin:0}h1{font-size:clamp(1.85rem,4vw,2.7rem);line-height:1.24;letter-spacing:-.04em;margin:.75rem 0 .5rem}
+h2{font-size:1.34rem;margin:1.3rem 0 .25rem}h3{font-size:1.17rem}
+small,footer,.muted,.empty,dt,.summary,p,li{color:var(--muted)}
+small{font-size:.82rem}p{font-size:.94rem}ul{padding-left:1.2rem}li+li{margin-top:.25rem}
+nav{display:flex;align-items:center;gap:.45rem;flex-wrap:wrap;margin:1rem 0 0}
+a{color:var(--blue);text-decoration:none}a:hover{text-decoration:underline}
+nav a{padding:.25rem .6rem;border:1px solid var(--stroke);border-radius:7px;background:white;font-size:.86rem}
+.labels{margin:1rem 0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:0;background:#e6effc;border-radius:12px}
+.labels div{padding:.9rem 1.1rem}.labels div+div{border-left:1px solid #c9d9ef}
+.labels b{display:block;font-size:1.05rem}
+aside{background:#fff2de;border-left:4px solid #ac4a1d;padding:1rem}aside ul{margin:.35rem 0 0}
+.tabs{background:white;border:1px solid var(--stroke);padding:.23rem;border-radius:11px;width:fit-content;gap:.25rem}
+button{font:inherit;font-weight:650;font-size:.92rem;background:none;color:var(--muted);border:none;padding:.42rem 1rem;cursor:pointer;border-radius:8px}
+button[aria-pressed=true]{background:var(--blue);color:#fff}
+.heading{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:.5rem;margin:1rem 0 .4rem}
+.heading h2{margin:0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;margin:.85rem 0 1.55rem}
+article,details{background:#fff;padding:1.18rem 1.25rem;border-radius:15px;border:1px solid var(--stroke);box-shadow:0 2px 4px #2a446705}
+article .line{align-items:flex-start}
+.gain{text-align:right;white-space:nowrap}.gain strong,.gain span{font-size:1.18rem;font-weight:740;display:block}
+.plus{color:var(--teal)}.minus{color:#af4419}
+.chart{margin:.65rem 0 .8rem}
+.measure{display:grid;grid-template-columns:3.3rem minmax(0,1fr) 4rem 4.5rem;gap:.4rem;align-items:center;text-align:right;min-height:2.1rem;font-size:.91rem}
+.measure>:first-child,.measure>:nth-child(2){text-align:left}
+.measure small{font-size:.77rem}
+.wired{--tint:#dfeafc;--fg:#2654bd}.wifi{--tint:#ebe5fb;--fg:#7044bd}.both{--tint:#c5f1e9;--fg:#006c5e}
+.measure b:first-child,.quarters tbody th{color:var(--fg)}.bar{position:relative}
+.bar i{display:block;background:var(--tint);border-left:3px solid var(--fg);position:absolute;inset:0 auto 0 0;border-radius:0 5px 5px 0}
+.bar b{display:block;position:relative;padding:.2rem .55rem}
+.summary{font-size:.84rem;line-height:1.8;border-top:1px solid var(--stroke);padding-top:.65rem}.summary b{color:var(--ink);font-weight:630}
+.quarters{margin-top:.8rem;padding-top:.75rem;border-top:1px solid var(--stroke);font-size:.88rem}
+table{width:100%;table-layout:fixed;border-spacing:3px 4px;font-size:.87rem}
+th{font-weight:600}th:first-child{text-align:left;width:3rem}thead th{font-size:.77rem;color:var(--muted);font-weight:460}
+td{text-align:center;padding:.25rem 0;border-radius:5px;background:linear-gradient(90deg,var(--tint) var(--pct),#f4f7fb var(--pct))}
+.empty{padding:.5rem 0;font-size:.86rem}
+.notice{color:#974419;font-size:.84rem;margin-top:.4rem}
+.outcome{margin:.8rem 0;padding:.65rem;background:#eef4fa;border-radius:9px;flex-wrap:wrap}
+.outcome b{display:block;font-size:1.05rem}dl{display:grid;grid-template-columns:1fr auto;gap:.24rem;font-size:.89rem}dd{text-align:right;margin:0}
+summary{font-weight:650;cursor:pointer}details{margin-top:1rem}details ul{margin-bottom:0}footer{margin:1.1rem 0;font-size:.87rem}
+@media(max-width:900px){.grid{grid-template-columns:1fr}.labels b{font-size:.98rem}main{width:min(92%,660px)}}
+@media(max-width:560px){
+  body{font-size:14px}main{padding-top:.7rem;width:93%}.grid{gap:.7rem}
+  .labels{grid-template-columns:1fr}.labels div{display:flex;align-items:center;justify-content:space-between;padding:.55rem .8rem}.labels div+div{border:0;border-top:1px solid #c9d9ef}
+  .measure{grid-template-columns:2.6rem minmax(0,1fr) 3.4rem 3.6rem;gap:.2rem;font-size:.81rem}
+  .measure small{font-size:.7rem}article,details{padding:.88rem}small{font-size:.76rem}
+  .gain strong,.gain span,h3{font-size:1rem}.summary,.quarters{font-size:.8rem}
+  table,thead th{font-size:clamp(.64rem,3vw,.79rem)}th:first-child{width:2.4rem}.tabs button{padding:.36rem .75rem}h2{font-size:1.14rem}
+  .outcome{padding:.6rem}.outcome b{font-size:.96rem}.bar b{padding-left:.35rem}
+}
+@media print{body{background:white}nav,.tabs{display:none}section[hidden]{display:block!important}.grid{display:block}article{break-inside:avoid;margin:1rem 0}details>*{display:block}}
+</style></head>
+    <body><main><header><div class="brand">HypoMux / 网络实测<small>报告快照 · 2026-12-27 17:52 +0800</small></div>
+    <h1>有线和 Wi-Fi 能叠加多少带宽？</h1>
+    <p>家庭服务器与本机之间的独立测试连接。下载从家里发往本机，上传从本机发往家里。两种方向分别测量。</p>
+    <div class="labels"><div><small>下载 · 每路外层上限</small><b>30 Mbps</b></div>
+    <div><small>上传 · 通道上限</small><b>未设置</b></div>
+    <div><small>加密传输外层</small><b>QUIC、TLS / TCP</b></div></div>
+    <nav aria-label="页面导航"><a href="#compare">带宽对照</a><a href="#fault">线路中断</a>
+    <a href="#burst">UDP 突发</a><a href="#method">读数说明</a></nav></header><p class="notice">TLS / TCP 默认分段的两次单线预试都在建连时超时。下方 TLS 数据来自单独复测，仅在测试监听设置 MSS 为 1200 字节。分段变化和时段变化均可能影响结果。请对照每组的实际时长。</p><div class="heading" id="compare"><h2>应用有效速率</h2>
+    <div class="tabs" role="group" aria-label="选择对照轮次">
+    <button type="button" data-phase="long">长流</button><button type="button" data-phase="control">短对照</button></div></div>
+    <p>百分比按双线相对较快单线的速率变化计算。每张图单独缩放。UDP 按指定速率发送，需同时看交付情况。</p><section data-phase="long" aria-label="长流"><h2>QUIC 外层 · 长流</h2><p>已核验 12 / 12 个样本。四段按数据量划分，TCP 看分段速率，UDP 看各段应发包中实际收到的比例。</p><div class="grid"><article>
+    <div class="line"><div><h3>TCP 下载</h3><small>16 MiB · 单连接</small></div>
+    <div class="gain"><strong class="minus">-5.72%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>1.90</b></div><span>70.6s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:99.839%"></i>
+        <b>1.90</b></div><span>70.7s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:94.278%"></i>
+        <b>1.79</b></div><span>74.9s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 54.2%</b> · <b>Wi-Fi 45.8%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>69 / 75 秒</b></div></div><div class="quarters"><b>四段接收速率 · Mbps</b><table><thead><tr><th>线路</th><th>第一段</th><th>第二段</th><th>第三段</th><th>第四段</th><th title="全程最大相邻接收间隔，单位毫秒">间隔¹</th></tr></thead><tbody><tr class="wired"><th scope="row">有线</th><td style="--pct:100.000%">1.93</td><td style="--pct:97.856%">1.89</td><td style="--pct:98.357%">1.90</td><td style="--pct:98.473%">1.90</td><td>243.2</td></tr><tr class="wifi"><th scope="row">Wi-Fi</th><td style="--pct:99.776%">1.92</td><td style="--pct:97.921%">1.89</td><td style="--pct:98.212%">1.89</td><td style="--pct:98.136%">1.89</td><td>325.8</td></tr><tr class="both"><th scope="row">双线</th><td style="--pct:96.590%">1.86</td><td style="--pct:90.506%">1.74</td><td style="--pct:93.165%">1.80</td><td style="--pct:92.029%">1.77</td><td>509.8</td></tr></tbody></table><small>¹ 全程最大相邻接收间隔，单位为毫秒。</small></div><div class="notice">双线测试中，Wi-Fi通道发生过重连。</div></article><article>
+    <div class="line"><div><h3>TCP 上传</h3><small>384 MiB · 单连接</small></div>
+    <div class="gain"><strong class="plus">+99.22%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:50.195%"></i>
+        <b>48.34</b></div><span>66.6s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:49.670%"></i>
+        <b>47.83</b></div><span>67.3s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>96.30</b></div><span>33.4s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 50.2%</b> · <b>Wi-Fi 49.8%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>34 / 34 秒</b></div></div><div class="quarters"><b>四段接收速率 · Mbps</b><table><thead><tr><th>线路</th><th>第一段</th><th>第二段</th><th>第三段</th><th>第四段</th><th title="全程最大相邻接收间隔，单位毫秒">间隔¹</th></tr></thead><tbody><tr class="wired"><th scope="row">有线</th><td style="--pct:51.860%">51.89</td><td style="--pct:47.301%">47.33</td><td style="--pct:47.177%">47.21</td><td style="--pct:47.217%">47.25</td><td>70.5</td></tr><tr class="wifi"><th scope="row">Wi-Fi</th><td style="--pct:49.252%">49.28</td><td style="--pct:47.302%">47.33</td><td style="--pct:47.406%">47.44</td><td style="--pct:47.314%">47.34</td><td>65.9</td></tr><tr class="both"><th scope="row">双线</th><td style="--pct:100.000%">100.06</td><td style="--pct:97.741%">97.80</td><td style="--pct:93.465%">93.52</td><td style="--pct:94.067%">94.12</td><td>136.0</td></tr></tbody></table><small>¹ 全程最大相邻接收间隔，单位为毫秒。</small></div></article><article>
+    <div class="line"><div><h3>UDP 下载</h3><small>64 MiB · 按 12 Mbps 发送</small></div>
+    <div class="gain"><strong class="minus">-1.05%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>丢包率</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>1.91</b></div><span>44.9s</span><span>84.00%</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:99.999%"></i>
+        <b>1.91</b></div><span>44.9s</span><span>84.00%</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:98.948%"></i>
+        <b>1.89</b></div><span>45.0s</span><span>84.14%</span></div></div><div class="summary"><div>双线流量占比 <b>有线 49.7%</b> · <b>Wi-Fi 50.3%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>43 / 45 秒</b></div></div><div class="quarters"><b>四段交付率 · %</b><table><thead><tr><th>线路</th><th>第一段</th><th>第二段</th><th>第三段</th><th>第四段</th><th title="全程最大相邻接收间隔，单位毫秒">间隔¹</th></tr></thead><tbody><tr class="wired"><th scope="row">有线</th><td style="--pct:17.047%">17.05</td><td style="--pct:15.619%">15.62</td><td style="--pct:15.662%">15.66</td><td style="--pct:15.668%">15.67</td><td>77.3</td></tr><tr class="wifi"><th scope="row">Wi-Fi</th><td style="--pct:17.053%">17.05</td><td style="--pct:15.643%">15.64</td><td style="--pct:15.643%">15.64</td><td style="--pct:15.668%">15.67</td><td>59.9</td></tr><tr class="both"><th scope="row">双线</th><td style="--pct:16.486%">16.49</td><td style="--pct:15.674%">15.67</td><td style="--pct:15.637%">15.64</td><td style="--pct:15.643%">15.64</td><td>45.2</td></tr></tbody></table><small>¹ 全程最大相邻接收间隔，单位为毫秒。</small></div></article><article>
+    <div class="line"><div><h3>UDP 上传</h3><small>448 MiB · 按 128 Mbps 发送</small></div>
+    <div class="gain"><strong class="plus">+95.41%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>丢包率</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:51.173%"></i>
+        <b>48.37</b></div><span>29.4s</span><span>62.10%</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:50.553%"></i>
+        <b>47.79</b></div><span>29.4s</span><span>62.58%</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>94.53</b></div><span>29.4s</span><span>25.93%</span></div></div><div class="summary"><div>双线流量占比 <b>有线 49.5%</b> · <b>Wi-Fi 50.5%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>30 / 30 秒</b></div></div><div class="quarters"><b>四段交付率 · %</b><table><thead><tr><th>线路</th><th>第一段</th><th>第二段</th><th>第三段</th><th>第四段</th><th title="全程最大相邻接收间隔，单位毫秒">间隔¹</th></tr></thead><tbody><tr class="wired"><th scope="row">有线</th><td style="--pct:43.634%">43.63</td><td style="--pct:35.924%">35.92</td><td style="--pct:35.966%">35.97</td><td style="--pct:36.094%">36.09</td><td>71.4</td></tr><tr class="wifi"><th scope="row">Wi-Fi</th><td style="--pct:41.454%">41.45</td><td style="--pct:36.104%">36.10</td><td style="--pct:36.237%">36.24</td><td style="--pct:35.903%">35.90</td><td>56.4</td></tr><tr class="both"><th scope="row">双线</th><td style="--pct:78.964%">78.96</td><td style="--pct:72.212%">72.21</td><td style="--pct:72.756%">72.76</td><td style="--pct:72.330%">72.33</td><td>27.2</td></tr></tbody></table><small>¹ 全程最大相邻接收间隔，单位为毫秒。</small></div></article></div><h2>TLS / TCP 外层 · 长流</h2><p>已核验 6 / 6 个样本。四段为接收端按数据量等分的速率。</p><div class="grid"><article>
+    <div class="line"><div><h3>TCP 下载</h3><small>3 MiB · 单连接</small></div>
+    <div class="gain"><strong class="minus">-24.60%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:99.994%"></i>
+        <b>1.96</b></div><span>12.8s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:100.000%"></i>
+        <b>1.96</b></div><span>12.8s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:75.400%"></i>
+        <b>1.48</b></div><span>17.0s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 58.0%</b> · <b>Wi-Fi 42.0%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>18 / 18 秒</b></div></div><p class="empty">该组未记录分段速率。最长接收间隔（毫秒）<br>有线 186.7 · Wi-Fi 223.9 · 双线 1240.7</p><div class="notice">双线测试中，Wi-Fi通道发生过重连。</div></article><article>
+    <div class="line"><div><h3>TCP 上传</h3><small>192 MiB · 单连接</small></div>
+    <div class="gain"><strong class="plus">+93.84%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:51.590%"></i>
+        <b>49.87</b></div><span>32.3s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:49.737%"></i>
+        <b>48.08</b></div><span>33.5s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>96.67</b></div><span>16.7s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 49.9%</b> · <b>Wi-Fi 50.1%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>18 / 18 秒</b></div></div><div class="quarters"><b>四段接收速率 · Mbps</b><table><thead><tr><th>线路</th><th>第一段</th><th>第二段</th><th>第三段</th><th>第四段</th><th title="全程最大相邻接收间隔，单位毫秒">间隔¹</th></tr></thead><tbody><tr class="wired"><th scope="row">有线</th><td style="--pct:58.662%">59.55</td><td style="--pct:46.814%">47.52</td><td style="--pct:46.228%">46.93</td><td style="--pct:46.780%">47.49</td><td>86.9</td></tr><tr class="wifi"><th scope="row">Wi-Fi</th><td style="--pct:48.735%">49.47</td><td style="--pct:47.144%">47.86</td><td style="--pct:46.468%">47.17</td><td style="--pct:47.173%">47.89</td><td>385.3</td></tr><tr class="both"><th scope="row">双线</th><td style="--pct:100.000%">101.51</td><td style="--pct:93.896%">95.31</td><td style="--pct:94.287%">95.71</td><td style="--pct:93.051%">94.46</td><td>196.8</td></tr></tbody></table><small>¹ 全程最大相邻接收间隔，单位为毫秒。</small></div></article></div></section><section data-phase="control" aria-label="短对照"><h2>QUIC 外层 · 短对照</h2><p>已核验 12 / 12 个样本。</p><div class="grid"><article>
+    <div class="line"><div><h3>TCP 下载</h3><small>6 MiB · 单连接</small></div>
+    <div class="gain"><strong class="minus">-9.09%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>1.95</b></div><span>25.8s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:98.426%"></i>
+        <b>1.92</b></div><span>26.2s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:90.906%"></i>
+        <b>1.77</b></div><span>28.4s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 47.3%</b> · <b>Wi-Fi 52.7%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>26 / 28 秒</b></div></div></article><article>
+    <div class="line"><div><h3>TCP 上传</h3><small>96 MiB · 单连接</small></div>
+    <div class="gain"><strong class="plus">+95.75%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:51.086%"></i>
+        <b>51.75</b></div><span>15.6s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:49.624%"></i>
+        <b>50.27</b></div><span>16.0s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>101.30</b></div><span>7.9s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 55.0%</b> · <b>Wi-Fi 45.0%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>9 / 9 秒</b></div></div></article><article>
+    <div class="line"><div><h3>UDP 下载</h3><small>24 MiB · 按 12 Mbps 发送</small></div>
+    <div class="gain"><strong class="minus">-0.14%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>丢包率</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:97.338%"></i>
+        <b>1.91</b></div><span>17.0s</span><span>83.89%</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:100.000%"></i>
+        <b>1.97</b></div><span>17.0s</span><span>83.44%</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:99.859%"></i>
+        <b>1.96</b></div><span>17.1s</span><span>83.33%</span></div></div><div class="summary"><div>双线流量占比 <b>有线 49.1%</b> · <b>Wi-Fi 50.9%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>17 / 17 秒</b></div></div></article><article>
+    <div class="line"><div><h3>UDP 上传</h3><small>96 MiB · 按 128 Mbps 发送</small></div>
+    <div class="gain"><strong class="plus">+92.14%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>丢包率</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:48.970%"></i>
+        <b>50.04</b></div><span>6.4s</span><span>60.44%</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:52.044%"></i>
+        <b>53.18</b></div><span>6.4s</span><span>57.90%</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>102.18</b></div><span>6.4s</span><span>19.21%</span></div></div><div class="summary"><div>双线流量占比 <b>有线 51.8%</b> · <b>Wi-Fi 48.2%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>8 / 8 秒</b></div></div></article></div><h2>TLS / TCP 外层 · 短对照</h2><p>已核验 6 / 6 个样本。</p><div class="grid"><article>
+    <div class="line"><div><h3>TCP 下载</h3><small>1 MiB · 单连接</small></div>
+    <div class="gain"><strong class="minus">-19.75%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:99.779%"></i>
+        <b>2.06</b></div><span>4.1s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:100.000%"></i>
+        <b>2.06</b></div><span>4.1s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:80.247%"></i>
+        <b>1.66</b></div><span>5.1s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 7.8%</b> · <b>Wi-Fi 92.2%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>6 / 6 秒</b></div></div><div class="notice">双线测试中，有线通道发生过重连。</div></article><article>
+    <div class="line"><div><h3>TCP 上传</h3><small>24 MiB · 单连接</small></div>
+    <div class="gain"><strong class="plus">+103.24%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>接收</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:49.203%"></i>
+        <b>68.49</b></div><span>2.9s</span><span>完整</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:39.080%"></i>
+        <b>54.40</b></div><span>3.7s</span><span>完整</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:100.000%"></i>
+        <b>139.21</b></div><span>1.4s</span><span>完整</span></div></div><div class="summary"><div>双线流量占比 <b>有线 56.7%</b> · <b>Wi-Fi 43.3%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>3 / 3 秒</b></div></div></article></div></section><section id="fault"><h2>单路中断 · QUIC 外层</h2>
+    <p>两路就绪后第 1 至第 3 秒，仅在测试进程中拦截一路收发。下方包数均按发送 / 接收排列。最大相邻接收间隔取自整次样本，无法据此测出切换耗时。UDP 丢包率也覆盖整个样本。</p>
+    <div class="grid"><article><h3>TCP 下载</h3><small>故障转移模式 · 暂停有线 · 3 MiB · 单连接</small>
+    <div class="outcome"><div><small>全程接收结果</small><b>完整接收</b></div>
+    <div><small>最大相邻接收间隔</small><b>382.5 ms</b></div></div>
+    <dl><dt>有线拦截包数</dt><dd>24 / 11</dd>
+    <dt>中断时Wi-Fi包数</dt><dd>204 / 399</dd>
+    <dt>恢复后有线包数</dt><dd>1,105 / 1,983</dd></dl></article><article><h3>TCP 上传</h3><small>速度模式 · 暂停Wi-Fi · 96 MiB · 单连接</small>
+    <div class="outcome"><div><small>全程接收结果</small><b>完整接收</b></div>
+    <div><small>最大相邻接收间隔</small><b>242.7 ms</b></div></div>
+    <dl><dt>Wi-Fi拦截包数</dt><dd>16 / 62</dd>
+    <dt>中断时有线包数</dt><dd>10,343 / 4,790</dd>
+    <dt>恢复后Wi-Fi包数</dt><dd>32,776 / 11,671</dd></dl></article><article><h3>UDP 下载</h3><small>故障转移模式 · 暂停有线 · 16 MiB · 按 12 Mbps 发送</small>
+    <div class="outcome"><div><small>全程接收结果</small><b>丢包 83.67%</b></div>
+    <div><small>最大相邻接收间隔</small><b>712.9 ms</b></div></div>
+    <dl><dt>有线拦截包数</dt><dd>15 / 15</dd>
+    <dt>中断时Wi-Fi包数</dt><dd>196 / 449</dd>
+    <dt>恢复后有线包数</dt><dd>835 / 1,884</dd></dl></article><article><h3>UDP 上传</h3><small>速度模式 · 暂停Wi-Fi · 32 MiB · 按 24 Mbps 发送</small>
+    <div class="outcome"><div><small>全程接收结果</small><b>丢包 0.26%</b></div>
+    <div><small>最大相邻接收间隔</small><b>47.4 ms</b></div></div>
+    <dl><dt>Wi-Fi拦截包数</dt><dd>97 / 7</dd>
+    <dt>中断时有线包数</dt><dd>5,850 / 2,818</dd>
+    <dt>恢复后Wi-Fi包数</dt><dd>9,524 / 4,564</dd></dl></article></div></section><section id="burst"><h2>UDP 突发上传 · QUIC 外层</h2>
+    <p>应用尽快发送全部数据，按发送和接收两者中较长的时间计速。突发可能耗尽本地缓冲区，不能用来推算可持续带宽或定位丢包原因。</p><div class="grid"><article>
+    <div class="line"><div><h3>UDP 上传</h3><small>64 MiB · 应用不限速</small></div>
+    <div class="gain"><strong class="minus">-62.30%</strong><small>双线比最快单线</small></div></div>
+    <div class="chart"><div class="measure"><small>线路</small><small>有效速率 · Mbps</small><small>用时</small>
+    <small>丢包率</small></div><div class="measure wired"><b>有线</b><div class="bar"><i style="width:92.109%"></i>
+        <b>230.40</b></div><span>0.4s</span><span>83.17%</span></div><div class="measure wifi"><b>Wi-Fi</b><div class="bar"><i style="width:100.000%"></i>
+        <b>250.14</b></div><span>0.3s</span><span>84.18%</span></div><div class="measure both"><b>双线</b><div class="bar"><i style="width:37.696%"></i>
+        <b>94.29</b></div><span>0.4s</span><span>93.07%</span></div></div><div class="summary"><div>双线流量占比 <b>有线 56.2%</b> · <b>Wi-Fi 43.8%</b></div>
+        <div>两路同时活跃 / 至少一路活跃 <b>1 / 1 秒</b></div></div></article></div></section><details id="method" open><summary>读数说明</summary><ul>
+    <li>短对照按有线、Wi-Fi、双线依次测量，长流顺序相反。每组样本只代表各自测量时段。预试样本不计入对照。缺失或失败的样本不按零速处理。</li>
+    <li>30 Mbps 上限由家用测试网关按两个已核实的来源分别执行。QUIC 按 UDP 负载计量，TLS 按送入 TCP 的密文字节计量。UDP 未交付率涵盖应用排队、隧道和网络等环节，不能直接作为物理链路丢包率。</li>
+    <li>有效速率为实际接收的应用数据量除以计量时长。TCP 上传包含接收确认的等待时间，四段速率单独在接收端测量。UDP 去重后计量，受控负载的计时至少覆盖计划发送时长。</li>
+    <li>双线流量占比按两路应用字节数计算，含 UDP 重复包。网卡按当前方向逐秒统计，同时活跃只说明两张网卡都在传输，带宽增益需看对照。</li>
+    <li>QUIC 每张网卡每秒至少 64 KiB UDP 流量算活跃。TLS / TCP 每张网卡每秒至少 12 个 TCP 包算活跃。两种外层分开测试，先后时段的网络状况可能不同。</li><li>相邻接收间隔按 TCP 数据块或 UDP 唯一包计算，不覆盖首包前和尾包后的等待。故障记录仅反映同一应用连接内的模拟断路，未测试整机接管或跨服务器迁移。</li>
+    </ul></details><footer>本页为离线快照，仅展示生成时已写入的记录。</footer>
+    </main><script>
+const buttons = document.querySelectorAll('button[data-phase]');
+function showPhase(name) {
+  for (const section of document.querySelectorAll('section[data-phase]')) {
+    section.hidden = section.dataset.phase !== name;
+  }
+  for (const b of buttons) {
+    b.setAttribute('aria-pressed', String(b.dataset.phase === name));
+  }
+}
+for (const b of buttons) b.addEventListener('click', () => showPhase(b.dataset.phase));
+showPhase('long');
+</script></body></html>

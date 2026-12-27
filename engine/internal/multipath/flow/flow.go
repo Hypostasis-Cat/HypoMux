@@ -13,6 +13,13 @@ import (
 )
 
 type Options struct {
+	// Independent of per-slot carrier choice. Empty preserves Selection.
+	BondingMode string `json:"bonding_mode,omitempty"`
+	// Live is present only for monitored, desktop-managed exits.
+	Live   *Monitor `json:"-"`
+	tracks [wire.MaxPaths]*Track
+	// Only an automatic client slot may request a comparison of carriers.
+	Degraded [wire.MaxPaths]chan Degradation `json:"-"`
 	// Independent sender settings, indexed by the immutable path slot.
 	// Zero rate is unlimited. Zero weight is equivalent to 1.
 	Rate      [wire.MaxPaths]int64
@@ -24,11 +31,17 @@ type Options struct {
 	Chunk                 int
 	Grace                 time.Duration
 	PathTimeout           time.Duration
+	// IdleTimeout counts time without delivered payload in either direction.
+	// Zero retains the lab's external lifetime limit.
+	IdleTimeout time.Duration
 }
 
 func (o Options) Validate() error { return o.defaults() }
 
 func (o *Options) defaults() error {
+	if _, ok := wire.BondingCode(o.BondingMode); !ok {
+		return errors.New("invalid bonding mode")
+	}
 	if o.Selection == "" {
 		o.Selection = Balanced
 	}
@@ -44,8 +57,16 @@ func (o *Options) defaults() error {
 	if o.PathTimeout == 0 {
 		o.PathTimeout = 900 * time.Millisecond
 	}
-	if o.Chunk < 1 || o.Chunk > wire.MaxData || o.Grace < 0 || o.PathTimeout < 3*heartbeat {
+	if o.Chunk < 1 || o.Chunk > wire.MaxData || o.Grace < 0 || o.PathTimeout < 3*heartbeat || o.IdleTimeout < 0 {
 		return errors.New("invalid flow limits")
+	}
+	switch o.BondingMode {
+	case wire.ModeSpeed, wire.ModeFailover, wire.ModeRedundant, wire.ModeLatency:
+		// User policy is explicit. Never let a solo calibration override it.
+		o.Selection = Earliest
+		if o.BondingMode == wire.ModeLatency {
+			o.Chunk = min(o.Chunk, 4096)
+		}
 	}
 	for i := range o.Weight {
 		if o.Rate[i] < 0 {
@@ -131,6 +152,12 @@ func Run(parent context.Context, socket *net.TCPConn, id uint64, server bool, co
 	for _, l := range b.paths {
 		if l != nil {
 			if err != nil {
+				if l.TCP() {
+					// TLS has no QUIC application error. Send RESET before
+					// closing so quota/protocol failures do not cause retries.
+					_ = l.Deadline(time.Now().Add(75 * time.Millisecond))
+					_ = (wire.Frame{Kind: wire.Reset, Flow: id}).Write(l.Control)
+				}
 				l.Abort()
 			}
 			b.detach(l, false)
@@ -148,9 +175,13 @@ func Run(parent context.Context, socket *net.TCPConn, id uint64, server bool, co
 
 func (b *bridge) done() bool { return b.tx.closed && b.rx.closed }
 
+var ErrIdle = errors.New("no payload delivery before idle timeout")
+
 func (b *bridge) run(incoming <-chan *carrier.Path) error {
 	tick := time.NewTicker(10 * time.Millisecond)
 	defer tick.Stop()
+	lastDelivery := time.Now()
+	var sent, received uint64
 	for {
 		select {
 		case <-b.ctx.Done():
@@ -169,11 +200,20 @@ func (b *bridge) run(incoming <-chan *carrier.Path) error {
 				return err
 			}
 		case now := <-tick.C:
+			// Neither heartbeat frames nor retransmissions keep a session alive.
+			if b.opts.IdleTimeout > 0 {
+				if sent != b.tx.acked || received != b.rx.committed {
+					sent, received, lastDelivery = b.tx.acked, b.rx.committed, now
+				} else if now.Sub(lastDelivery) >= b.opts.IdleTimeout {
+					return ErrIdle
+				}
+			}
 			for _, l := range b.paths {
 				if l != nil && now.Sub(l.lastEcho) > b.opts.PathTimeout {
 					b.detach(l, true)
 				}
 			}
+			b.reviewLiveness(now)
 			if b.dirty || now.Sub(b.lastSync) >= heartbeat {
 				b.sync()
 			}
@@ -233,13 +273,17 @@ func (b *bridge) attach(p *carrier.Path) error {
 		b.detach(old, true)
 	}
 	l := b.path(p, b.id, b.opts.Rate[p.Index])
-	l.estimate.start(p.Conn.ConnectionStats().MinRTT, b.opts.Rate[p.Index])
+	l.estimate.start(p.Stats().MinRTT, b.opts.Rate[p.Index])
 	for _, other := range b.paths {
 		if other != nil {
 			l.service = max(l.service, other.service)
 		}
 	}
 	b.paths[p.Index] = l
+	if track := b.opts.tracks[p.Index]; track != nil {
+		track.Up()
+		track.RTT(p.Stats().SmoothedRTT)
+	}
 	s.Generation = p.Generation
 	if b.opts.Selection == Adaptive {
 		b.observePaths(time.Now())
@@ -250,13 +294,14 @@ func (b *bridge) attach(p *carrier.Path) error {
 
 func (b *bridge) detach(l *link, failed bool) {
 	s := &b.stats.Paths[l.Index]
-	q := l.Conn.ConnectionStats()
+	q := l.Stats()
 	s.RTTMicros = q.SmoothedRTT.Microseconds()
 	s.QUICSent += q.BytesSent
 	s.QUICReceived += q.BytesReceived
 	s.LostPackets += q.PacketsLost
 	if failed && !b.done() {
 		s.Drops++
+		b.opts.tracks[l.Index].Down()
 	}
 	b.paths[l.Index] = nil
 	b.tx.lost(l.Index)
@@ -284,6 +329,9 @@ func (b *bridge) sync() {
 	for _, l := range b.paths {
 		if l != nil {
 			l.update(s)
+			if (b.opts.Degraded[l.Index] != nil || l.TCP() && b.opts.Live != nil) && l.probeSeq == 0 && time.Since(l.probeAt) >= heartbeat {
+				l.probeAt, l.probeSeq = time.Now(), l.sequence
+			}
 		}
 	}
 	b.lastSync, b.lastCommit, b.dirty = time.Now(), s.Committed, false
@@ -298,7 +346,7 @@ func (b *bridge) handle(e event) error {
 	case tcpRead:
 		b.reading = false
 		if len(e.part.data) > 0 {
-			if !b.opts.Budget.take(uint64(len(e.part.data))) {
+			if !b.opts.Budget.Take(uint64(len(e.part.data))) {
 				return ErrQuota
 			}
 			if err := b.tx.append(e.part.data); err != nil {
@@ -314,8 +362,14 @@ func (b *bridge) handle(e event) error {
 	case tcpWrite:
 		b.writing = false
 		if e.n > 0 {
+			before := b.rx.delivered
 			if err := b.rx.commit(e.n); err != nil {
 				return err
+			}
+			if b.opts.Live != nil {
+				for i, v := range b.rx.delivered {
+					b.opts.tracks[i].Add(0, v-before[i])
+				}
 			}
 			b.dirty = true
 			if b.rx.committed-b.lastCommit >= 64<<10 {
@@ -336,6 +390,12 @@ func (b *bridge) handle(e event) error {
 			return err
 		}
 		l.arrived += uint64(len(e.part.data))
+		// TLS serializes DATA and SYNC. A slow but advancing TCP queue
+		// can delay a heartbeat past the timeout. Count actual progress
+		// on this path, never a stale ACK or another path's delivery.
+		if l.TCP() {
+			l.lastEcho = time.Now()
+		}
 		b.dirty = true
 	case sent:
 		l.busy = false
@@ -350,11 +410,32 @@ func (b *bridge) handle(e event) error {
 			return wire.ErrProtocol
 		}
 		l.latest = s.Sequence
-		q := l.Conn.ConnectionStats()
+		q := l.Stats()
+		track := b.opts.tracks[l.Index]
+		if !l.TCP() {
+			track.RTT(q.SmoothedRTT)
+		}
+		if l.probeSeq != 0 && s.Echo >= l.probeSeq {
+			// A real SYNC echo includes queueing and one peer heartbeat.
+			now := time.Now()
+			elapsed := now.Sub(l.probeAt)
+			l.probeSeq = 0
+			if l.TCP() {
+				track.RTT(elapsed)
+			}
+			if ch := b.opts.Degraded[l.Index]; ch != nil && !b.done() &&
+				l.health.sustained(now, elapsed, q.MinRTT, l.arrived+s.Arrived) {
+				select {
+				case ch <- Degradation{Generation: l.Generation, Delay: elapsed}:
+				default:
+				}
+			}
+		}
+		tcpProgress := l.TCP() && s.Arrived > l.estimate.arrived
 		if err := l.estimate.feedback(time.Now(), s.Arrived, q.MinRTT, q.MeanDeviation); err != nil {
 			return err
 		}
-		if s.Echo > l.echo {
+		if s.Echo > l.echo || tcpProgress {
 			l.echo = s.Echo
 			l.lastEcho = time.Now()
 		}
@@ -376,8 +457,14 @@ func (b *bridge) handle(e event) error {
 			}
 		}
 		before := b.tx.closed
+		delivered := b.tx.peer
 		if err := b.tx.ack(s); err != nil {
 			return err
+		}
+		if b.opts.Live != nil {
+			for i, v := range b.tx.peer {
+				b.opts.tracks[i].Add(v-delivered[i], 0)
+			}
 		}
 		if s.Flags&wire.Complete != 0 {
 			b.peerDone = true
@@ -400,11 +487,30 @@ func (b *bridge) choose(except int, repair bool) *link {
 		mask = b.adapt.mask
 	}
 	for _, l := range b.paths {
-		if l == nil || l.busy || l.Index == except || mask != 0 && mask&(1<<l.Index) == 0 {
+		if l == nil || l.suspect || l.Index == except || mask != 0 && mask&(1<<l.Index) == 0 {
+			continue
+		}
+		// A busy primary is not a failure. Pace behind it until it loses
+		// health, keeping standby paths ready for repairs and failover.
+		if b.opts.BondingMode == wire.ModeFailover && !repair {
+			if _, full := l.estimate.cost(b.opts.Chunk); l.busy || full {
+				return nil
+			}
+			return l
+		}
+		if l.busy {
 			continue
 		}
 		if b.opts.Selection != Balanced {
-			delay, full := l.estimate.cost(b.opts.Chunk)
+			var delay time.Duration
+			var full bool
+			if b.opts.BondingMode == wire.ModeLatency && !repair {
+				delay, full = l.estimate.latencyCost(b.opts.Chunk)
+			} else if (b.opts.Selection == Adaptive || b.opts.BondingMode == wire.ModeSpeed) && !repair {
+				delay, full = l.estimate.adaptiveCost(b.opts.Chunk)
+			} else {
+				delay, full = l.estimate.cost(b.opts.Chunk)
+			}
 			if full && except < 0 {
 				continue
 			}
@@ -428,20 +534,41 @@ func (b *bridge) choose(except int, repair bool) *link {
 
 func (b *bridge) dispatch(h *segment, l *link) {
 	size := uint64(len(h.data))
-	p := &b.stats.Paths[l.Index]
 	if h.attempts > 0 {
-		p.Repaired += size
+		b.stats.Paths[l.Index].Repaired += size
 	}
-	p.Assigned += size
-	l.estimate.assigned += size
+	h.path, h.writeAt = l.Index, b.submit(h.piece, l, h.attempts == 0)
 	h.attempts++
+	b.tx.dispatched = max(b.tx.dispatched, h.end())
+	if b.opts.BondingMode != wire.ModeRedundant || h.attempts != 1 {
+		return
+	}
+	// Share the immutable payload. A slow copy may never hold up the first
+	// writer or consume extra logical window credit or application quota.
+	for _, other := range b.paths {
+		if other == nil || other == l || other.busy || other.suspect {
+			continue
+		}
+		if _, full := other.estimate.cost(len(h.data)); full {
+			continue
+		}
+		b.submit(h.piece, other, true)
+		h.mirrors |= 1 << other.Index
+	}
+}
+
+func (b *bridge) submit(part piece, l *link, fresh bool) time.Time {
+	size := uint64(len(part.data))
+	b.stats.Paths[l.Index].Assigned += size
 	// A paced block cannot yet have been lost. Start its gap timer when
 	// eligible to write, even if the QUIC write itself subsequently stalls.
-	h.path, h.writeAt = l.Index, l.pace.reserve(len(h.data))
+	at := l.pace.reserve(len(part.data))
+	part.path = l.Index
+	l.estimate.assign(size, at, fresh && (b.opts.Selection == Adaptive || b.opts.BondingMode == wire.ModeSpeed))
 	l.service += float64(size) / float64(b.opts.Weight[l.Index])
-	b.tx.dispatched = max(b.tx.dispatched, h.end())
 	l.busy = true
-	l.data <- h.transmission
+	l.data <- transmission{piece: part, writeAt: at}
+	return at
 }
 
 func (b *bridge) schedule() {
@@ -450,11 +577,14 @@ func (b *bridge) schedule() {
 	if b.tx.hole && len(b.tx.queue) > 0 {
 		h := b.tx.queue[0]
 		wait := 300 * time.Millisecond
+		if b.opts.BondingMode == wire.ModeLatency {
+			wait = 90 * time.Millisecond
+		}
 		if h.path >= 0 && b.opts.Selection != Balanced {
 			e := b.paths[h.path].estimate
 			wait = max(wait, 2*e.rtt+4*e.deviation+50*time.Millisecond)
 		}
-		if h.path >= 0 && !h.extra && time.Since(h.writeAt) > wait {
+		if h.path >= 0 && h.mirrors == 0 && !h.extra && time.Since(h.writeAt) > wait {
 			if l := b.choose(h.path, true); l != nil {
 				h.extra = true
 				b.dispatch(h, l)

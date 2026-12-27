@@ -62,23 +62,28 @@ func loadDesktopExit(path, id string, service netip.AddrPort, routeDigest *[sha2
 	if err != nil || !localPairPath(root, n.Identity, true) || !localPairPath(root, n.Peer, false) {
 		return Exit{}, errDesktopPlan
 	}
+	grant := p.grant(id)
+	public := DynamicGrant(grant)
 	if routeDigest != nil {
-		var grant string
-		for _, binding := range p.Exits {
-			if binding.ID == id {
-				grant = binding.Target
-				break
-			}
-		}
-		if grant == "" || grant != service.String() || policy.PublicTarget(n.Endpoint.Addr(), service) != nil {
+		// A zero service denotes a managed, per-request destination only.
+		// Never promote a fixed or missing grant on a parse error.
+		if public && service != (netip.AddrPort{}) || !public && (grant == "" || grant != service.String() || policy.PublicTarget(n.Endpoint.Addr(), service) != nil) {
 			return Exit{}, policy.ErrTarget
 		}
+	} else if !service.IsValid() {
+		return Exit{}, policy.ErrTarget
 	}
 	paired, err := identity.LoadRoot(root, n.Identity, n.Peer, false)
 	if err != nil {
 		return Exit{}, errDesktopPlan
 	}
-	exit := Exit{Node: n.Endpoint, Identity: paired, Service: service, Sources: sources}
+	exit := Exit{Node: n.Endpoint, Identity: paired, Public: public, DualStack: grant == DualGrant, Service: service, Sources: sources, Transports: p.transports(id), choices: new(pathChoices)}
+	exit.Options.BondingMode = p.bondingMode(id)
+	if routeDigest != nil {
+		if err := p.attachGroup(root, id, &exit); err != nil {
+			return Exit{}, err
+		}
+	}
 	return exit, exit.Validate()
 }
 

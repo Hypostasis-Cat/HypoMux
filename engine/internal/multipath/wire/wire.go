@@ -19,23 +19,35 @@ const (
 	MaxSegments = 512
 	HeaderSize  = 16
 	KeySize     = 32
+	ProbeSize   = 16 << 10
 )
 
 type Kind byte
 
 const (
-	Hello   Kind = 0x01
-	Welcome Kind = 0x02
-	Join    Kind = 0x03
-	JoinOK  Kind = 0x04
-	Open    Kind = 0x10
-	OpenOK  Kind = 0x11
-	OpenErr Kind = 0x12
-	Ready   Kind = 0x13
-	Bind    Kind = 0x14
-	Data    Kind = 0x15
-	Reset   Kind = 0x1a
-	Sync    Kind = 0x25
+	Hello       Kind = 0x01
+	Welcome     Kind = 0x02
+	Join        Kind = 0x03
+	JoinOK      Kind = 0x04
+	HelloAt     Kind = 0x05 // nonzero first slot if an automatic path is down
+	Probe       Kind = 0x06
+	ProbeOK     Kind = 0x07
+	Sample      Kind = 0x08
+	Associate   Kind = 0x09 // one dedicated QUIC DATAGRAM association
+	UDPBond     Kind = 0x0a // one shared datagram mapping, count and first index
+	UDPJoin     Kind = 0x0b // ticket + index + generation
+	UDPPing     Kind = 0x0c // bidirectional health check, no payload
+	UDPClose    Kind = 0x0d // release all paths of the association
+	HelloMode   Kind = 0x0e // count, initial slot and explicit bonding mode
+	UDPBondMode Kind = 0x0f // same fields for a shared UDP mapping
+	Open        Kind = 0x10
+	OpenOK      Kind = 0x11
+	OpenErr     Kind = 0x12
+	Ready       Kind = 0x13
+	Bind        Kind = 0x14
+	Data        Kind = 0x15
+	Reset       Kind = 0x1a
+	Sync        Kind = 0x25
 )
 
 const (
@@ -61,14 +73,20 @@ func valid(k Kind, flags byte, n uint32) bool {
 	switch k {
 	case Hello, Bind, OpenErr:
 		return n == 1
+	case HelloAt, UDPBond:
+		return n == 2
+	case HelloMode, UDPBondMode:
+		return n == 3
+	case Sample:
+		return n == ProbeSize
 	case Welcome:
 		return n == KeySize
-	case Join:
+	case Join, UDPJoin:
 		return n == KeySize+5
-	case JoinOK, OpenOK, Ready, Reset:
+	case JoinOK, OpenOK, Ready, Reset, ProbeOK, Associate, UDPPing, UDPClose:
 		return n == 0
-	case Open:
-		return n == 6
+	case Open, Probe:
+		return n == 6 || n == 18
 	case Data:
 		return n > 8 && n <= MaxData+8
 	case Sync:
@@ -173,12 +191,37 @@ func ReadData(r io.Reader, id uint64) (uint64, []byte, error) {
 	return offset, data, err
 }
 
+// DecodeData dispatches a bounded frame read from a shared TCP stream.
+func DecodeData(f Frame) (uint64, []byte, error) {
+	if f.Kind != Data || len(f.Body) <= 8 || len(f.Body) > MaxData+8 || f.Flags != 0 {
+		return 0, nil, ErrProtocol
+	}
+	offset := be.Uint64(f.Body)
+	if offset > math.MaxUint64-uint64(len(f.Body)-8) {
+		return 0, nil, ErrProtocol
+	}
+	return offset, f.Body[8:], nil
+}
+
 func Target(a netip.AddrPort) []byte {
-	if !a.Addr().Is4() || a.Port() == 0 {
+	if !a.IsValid() || a.Addr().Zone() != "" || a.Addr().Is4In6() || a.Port() == 0 {
 		return nil
 	}
-	v := a.Addr().As4()
-	return be.AppendUint16(v[:], a.Port())
+	return be.AppendUint16(a.Addr().AsSlice(), a.Port())
+}
+
+// Frame length selects the address family. Reject mapped IPv4 so each
+// destination has one canonical encoding and one applicable policy.
+func ParseTarget(b []byte) (netip.AddrPort, bool) {
+	if len(b) != 6 && len(b) != 18 {
+		return netip.AddrPort{}, false
+	}
+	ip, ok := netip.AddrFromSlice(b[:len(b)-2])
+	port := be.Uint16(b[len(b)-2:])
+	if !ok || ip.Is4In6() || port == 0 {
+		return netip.AddrPort{}, false
+	}
+	return netip.AddrPortFrom(ip, port), true
 }
 
 type Ticket [KeySize]byte

@@ -61,7 +61,7 @@ func (w *workers) tcp(socket *net.TCPConn, readLimit, writeLimit *Limit, budget 
 				return
 			case size := <-w.reads:
 				n, err := socket.Read(buf[:size])
-				if n > 0 && !readLimit.wait(w.ctx, n) {
+				if n > 0 && !readLimit.Wait(w.ctx, n) {
 					return
 				}
 				if n == 0 && err == nil {
@@ -86,11 +86,11 @@ func (w *workers) tcp(socket *net.TCPConn, readLimit, writeLimit *Limit, budget 
 					w.post(event{kind: tcpFin, err: socket.CloseWrite()})
 					return
 				}
-				if !budget.take(uint64(len(b))) {
+				if !budget.Take(uint64(len(b))) {
 					w.post(event{kind: tcpWrite, err: ErrQuota})
 					return
 				}
-				if !writeLimit.wait(w.ctx, len(b)) {
+				if !writeLimit.Wait(w.ctx, len(b)) {
 					return
 				}
 				n, err := socket.Write(b)
@@ -105,12 +105,16 @@ func (w *workers) tcp(socket *net.TCPConn, readLimit, writeLimit *Limit, budget 
 type link struct {
 	*carrier.Path
 	estimate estimator
+	health   pathHealth
 	arrived  uint64
 	// Only the coordinator changes these fields.
 	busy                   bool
+	suspect                bool // withheld from scheduling while a live peer can take over
 	service                float64
 	latest, echo, sequence uint64
 	lastEcho               time.Time
+	probeAt                time.Time
+	probeSeq               uint64
 	pace                   Limit
 	data                   chan transmission
 	control                chan wire.State
@@ -153,6 +157,16 @@ func (w *workers) path(p *carrier.Path, id uint64, rate int64) *link {
 			if f.Flow != id || f.Kind == wire.Reset {
 				return wire.ErrProtocol
 			}
+			if l.TCP() && f.Kind == wire.Data {
+				off, data, err := wire.DecodeData(f)
+				if err != nil {
+					return err
+				}
+				if !w.post(event{kind: arrived, from: l, part: piece{at: off, data: data, path: l.Index}}) {
+					return nil
+				}
+				continue
+			}
 			s, err := wire.DecodeState(f)
 			if err != nil {
 				return err
@@ -175,6 +189,9 @@ func (w *workers) path(p *carrier.Path, id uint64, rate int64) *link {
 		}
 	})
 	spawn(func() error {
+		if l.TCP() {
+			return nil // the shared TLS stream has a single reader above
+		}
 		for {
 			off, b, err := wire.ReadData(l.Data, id)
 			if err != nil {
@@ -225,7 +242,8 @@ func NewLimit(kbps int64) *Limit {
 	return &Limit{rate: kbps * 125}
 }
 
-func (l *Limit) wait(ctx context.Context, n int) bool {
+// Wait paces n payload bytes and returns false on cancellation.
+func (l *Limit) Wait(ctx context.Context, n int) bool {
 	if l == nil {
 		return true
 	}

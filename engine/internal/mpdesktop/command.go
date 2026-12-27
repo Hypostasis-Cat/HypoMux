@@ -24,9 +24,11 @@ import (
 )
 
 type request struct {
+	approvedSlots            string
 	mode, plan, exit, target string
 	planSHA256               [sha256.Size]byte
 	scheduler                flow.Selection
+	monitor                  bool
 }
 
 var remoteID = regexp.MustCompile("^remote_[a-z0-9_]{1,41}$")
@@ -52,7 +54,7 @@ func parse(line []byte) (request, bool) {
 			return request{}, false
 		}
 		switch key {
-		case "mode", "scheduler", "plan_path", "plan_sha256", "exit_id", "target":
+		case "mode", "scheduler", "plan_path", "plan_sha256", "exit_id", "target", "monitor", "approved_slots":
 		default:
 			return request{}, false
 		}
@@ -72,6 +74,23 @@ func parse(line []byte) (request, bool) {
 	q := request{
 		mode: fields["mode"], scheduler: flow.Selection(fields["scheduler"]),
 		plan: fields["plan_path"], exit: fields["exit_id"], target: fields["target"],
+	}
+	if value, ok := fields["monitor"]; ok {
+		if value != "paths_v1" || q.mode != "route" {
+			return request{}, false
+		}
+		q.monitor = true
+	}
+	if slots, ok := fields["approved_slots"]; ok {
+		if q.mode != "route" || q.target != remoteclient.DualGrant || len(slots) < 1 || len(slots) > 4 {
+			return request{}, false
+		}
+		for _, b := range slots {
+			if !(b >= '0' && b <= '9' || b >= 'a' && b <= 'f') {
+				return request{}, false
+			}
+		}
+		q.approvedSlots = slots
 	}
 	switch q.scheduler {
 	case flow.Adaptive, flow.Earliest, flow.Balanced:
@@ -177,15 +196,22 @@ func Run(parent context.Context, args []string, input io.Reader, output io.Write
 		if !pipe(input) || !pipe(output) {
 			return fail(enc, "unavailable")
 		}
-		service, err := netip.ParseAddrPort(q.target)
-		if err != nil || !service.Addr().Is4() || service.Port() == 0 {
-			return fail(enc, "target")
+		var service netip.AddrPort
+		dynamic := q.mode == "route" && remoteclient.DynamicGrant(q.target)
+		if !dynamic {
+			service, err = netip.ParseAddrPort(q.target)
+			if err != nil || !service.Addr().Is4() || service.Port() == 0 {
+				return fail(enc, "target")
+			}
 		}
 		if q.mode == "route" {
-			if q.target != service.String() {
+			if !dynamic && q.target != service.String() {
 				return fail(enc, "target")
 			}
 			exit, err = remoteclient.LoadDesktopRoute(q.plan, q.exit, service, q.planSHA256)
+			if err == nil {
+				err = exit.ApplyRouteApproval(q.approvedSlots)
+			}
 		} else {
 			exit, err = remoteclient.LoadDesktopExit(q.plan, q.exit, service)
 		}
@@ -195,10 +221,16 @@ func Run(parent context.Context, args []string, input io.Reader, output io.Write
 		if err != nil {
 			return fail(enc, "plan")
 		}
-		if policy.PublicTarget(exit.Node.Addr(), service) != nil {
+		if dynamic && (exit.DualStack != (q.target == remoteclient.DualGrant) || !exit.Public) {
+			return fail(enc, "target")
+		}
+		if !dynamic && policy.PublicTarget(exit.Node.Addr(), service) != nil {
 			return fail(enc, "target")
 		}
 		exit.Options.Selection = q.scheduler
+		if q.monitor {
+			exit.EnableMonitoring()
+		}
 		return serve(ctx, enc, exit)
 	case "paired":
 		exit, err = remoteclient.LoadDesktopExit(q.plan, q.exit, mpbench.Service)

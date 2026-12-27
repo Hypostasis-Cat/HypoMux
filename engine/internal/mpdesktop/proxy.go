@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net"
 	"sync"
+	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/multipath/policy"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/remoteclient"
@@ -17,8 +18,8 @@ type proxyInfo struct {
 }
 
 func serve(parent context.Context, enc *json.Encoder, exit remoteclient.Exit) int {
-	return listen(parent, enc, func(ctx context.Context, c *net.TCPConn, auth remoteclient.Credentials) {
-		if policy.PublicTarget(exit.Node.Addr(), exit.Service) != nil {
+	return listen(parent, enc, exit, func(ctx context.Context, c *net.TCPConn, auth remoteclient.Credentials) {
+		if !exit.Public && policy.PublicTarget(exit.Node.Addr(), exit.Service) != nil {
 			_ = c.Close()
 			return
 		}
@@ -26,9 +27,29 @@ func serve(parent context.Context, enc *json.Encoder, exit remoteclient.Exit) in
 	})
 }
 
-// One process owns one loopback listener and one credential pair. The
-// two-client limit matches the paired relay's concurrent session limit.
-func listen(parent context.Context, enc *json.Encoder, handle func(context.Context, *net.TCPConn, remoteclient.Credentials)) int {
+// Report a bounded snapshot of the pinned slots. Only this goroutine writes
+// stdout after the single credential response. It never blocks a data path.
+func reportPaths(ctx context.Context, enc *json.Encoder, exit remoteclient.Exit) error {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	sample := struct {
+		Paths []remoteclient.RouteSample `json:"paths"`
+	}{}
+	for {
+		sample.Paths = exit.Samples(time.Now())
+		if err := enc.Encode(sample); err != nil {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+		}
+	}
+}
+
+// One process owns one loopback listener and one credential pair.
+func listen(parent context.Context, enc *json.Encoder, exit remoteclient.Exit, handle func(context.Context, *net.TCPConn, remoteclient.Credentials)) int {
 	if parent.Err() != nil {
 		return fail(enc, "failed")
 	}
@@ -50,9 +71,16 @@ func listen(parent context.Context, enc *json.Encoder, handle func(context.Conte
 	if enc.Encode(response{State: "listening", Proxy: info}) != nil {
 		return 1
 	}
-	// Listening only means local readiness. The authenticated fixed-target
-	// CONNECT performs the actual QUIC handshake and remote OPEN.
-	slots := make(chan struct{}, 2)
+	if exit.Options.Live != nil {
+		workers.Go(func() {
+			if reportPaths(ctx, enc, exit) != nil {
+				cancel()
+			}
+		})
+	}
+	// Listening indicates local readiness. The gateway enforces its own
+	// concurrency limit after authentication on each remote connection.
+	slots := make(chan struct{}, 512)
 	for {
 		c, err := listener.AcceptTCP()
 		if err != nil {

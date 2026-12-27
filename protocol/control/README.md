@@ -56,6 +56,7 @@
 | `routing.import`、`routing.export` | `[content]`、`[rules, order]` | 导入返回草稿，另行调用保存。导出使用传入的草稿 |
 | `rulesets.snapshot`、`rulesets.save` | `[]`、`[sets, revision]` | 订阅有独立的编辑版本。更换来源需重新下载 |
 | `rulesets.refresh`、`rulesets.entries` | `[id, revision]`、`[id, query, offset, limit]` | 刷新校验来源和版本，条目按条件分页 |
+| `gateway.setup` | `[request]` | [管理云端网关](#云端网关配对)、验证线路或保存已授权的网卡和传输方式 |
 | `multipath.start` | `[request]` | 手动启动[多路径实验](#多路径实验)。返回启动状态，同一时刻只接受一个任务 |
 | `multipath.status`、`multipath.stop` | `[]` | 读取实验状态，或取消并等待子进程退出。停止后清除结果与临时口令 |
 | `update.check`、`update.progress` | `[]` | 查询当前渠道的发布信息和后台任务进度 |
@@ -66,11 +67,52 @@
 
 `state.view` 的 `snapshot.binding_refresh` 是可选的恢复原因。自动换绑时 `phase` 为 `starting`，原因包括 `ipv4`、`ipv6`、`dns`、`adapter`、`selection`、`waiting` 和 `retry`。此时允许停止并取消恢复。若有未清理的资源，优先显示 `cleanup_pending`，不提示用户再次启动。
 
+## 云端网关配对
+
+`gateway.setup` 仅对已核验 PID、绑定本次 `agent_id` 的桌面窗口开放。沿用 `Bridge.Invoke` 与桌面管道，修复模式、启动器、CLI 和 MCP 均无此能力。[Agent](../../desktop/internal/agent/gateway.go) 固定当前配置目录的 `multipath/plan.json`，以 20 秒为限调用同目录或 `bin` 中的 [Core 子命令](../../desktop/internal/engineclient/gateway.go)。客户端不能指定文件路径、命令、私钥或出口 ID。界面仅传下表所列字段。重复、空值、未声明字段均无效。
+
+| `action` | 另需字段 | 操作及成功结果 |
+| --- | --- | --- |
+| `inspect` | 无 | 只读，返回当前可用网卡 `inventory`、整个计划的版本 `revision` 和已保存的 `servers`。无计划时版本为 `empty`，列表为 `[]`。手工计划不由向导覆盖 |
+| `identity` | `profile` | 本地创建或复用设备身份。返回 `device`，即设备公开 PEM 证书的标准 Base64 编码，供节点管理员批准 |
+| `verify` | `profile`、`adapters` | 逐卡向节点认证并探测。至少一条线路可用即可成功。只验证到网关的线路和目标授权，不连接最终应用目标 |
+| `save` | `profile`、`adapters`、`revision`、可选的 `name`、`server_id`、`bonding_mode`、`server_selection` 和 `fallback_ids` | 新增省略 `server_id`，编辑时传入原节点 ID 并保持原 `profile`。核对整个计划的版本，再验证该节点的全部所选网卡。所有线路通过后写入，返回新 `revision` 和该节点的 `exit_id` |
+| `rename` | `server_id`、`name`、`revision` | 仅修改显示名称，不发起网络探测。返回更新后的 `revision` |
+| `clear_fallbacks` | `server_id`、`revision` | 仅清空该出口的候选，切回 `fixed`。离线或配对已过期时也可操作。保留原有授权、网卡、身份、聚合模式和其他出口的设置。成功返回新 `revision`，需要重新读取列表。版本陈旧、服务器不存在或没有候选时返回 `conflict` |
+| `delete` | `server_id`、`revision` | 仅移除指定网关及其线路许可，返回更新后的 `revision`。删除最后一个节点返回 `empty`。保留设备配对证书和密钥以便重新导入 |
+
+- `servers` 最多 16 项。每项有 `id`、`name`、`profile`、`adapters` 和 `exit_id`，过期项附带 `error="profile"`。仅有一台有效服务器时，顶层也返回旧版单台字段。旧版单节点请求同时省略 `name` 和 `server_id` 时，允许以相同 `profile` 更新线路。新增时建议始终传入 `name`，空字符串使用节点地址，非空名称去除首尾空白后最多 40 个可打印字符。
+- `server_id` 取自该项的 `id`（`gw_` 加 20 位小写十六进制），对应的 `exit_id` 为 `remote_` 加 `id`。编辑线路或名称不改变规则指向。节点可共享实体网卡，各自独立选择协议。已有规则引用该出口时须先移除引用，包括已停用的规则。修改不会自动启动 TUN 或改写规则。
+- 管理器生成的多节点或带名称的计划采用 `managed_by="gateway-v1"`，每个网卡授权条目只指向一个节点。单台、未命名的旧计划继续使用原编码。只有计划内容符合向导生成的完整格式时才可写入。保存、改名或删除后须重新读取列表。
+- `profile` 含 `version`、`endpoint`（公网节点 IPv4 和端口）、`target`、`certificate`（单个节点公开 PEM 证书）。版本 1 只接受一个公网 IPv4 和 TCP 端口。版本 2 只接受 `target="public"`，版本 3 只接受 `target="dual"`。两者节点端口 1024–65535，使用各自独立的身份和出口 ID。保存的 plan.json 文件格式仍为版本 1。私钥各自留在本机。
+- `inventory` 中每项含 `if_index`、`source_ipv4` 和 `name`。提交的 `adapters` 为一至四条不同线路，每项只含 `if_index`、`source_ipv4` 和 `transport`（`auto`、`tcp`、`quic`，版本 2、3 还可用 `split`）。每次验证或保存前都须重新匹配在线、已选中或已授权的实体网卡。不会自动授予权限。旧计划未指定协议时仍使用 QUIC。
+- `verify` 和 `save` 返回的 `paths` 按网卡列出 `if_index`、`transport`、`rtt_ms` 和 `kbps`。协议是本次用于 TCP 的探测结果，不可用时为空字符串。`split` 使用 TLS/TCP，独立验证 QUIC。可选的 `quic_ready=true` 表示版本 2、3 的 QUIC 探测成功且对端支持数据报，不表示 UDP 目标已响应。成功状态为 `ok`，失败状态为 `error`。`error` 可为 `invalid_request`、`profile`、`identity`、`plan`、`conflict`、`unreachable`、`unavailable`、`adapters`、`busy`、`timeout`、`duplicate`（已存在）、`limit`（达到上限）或 `in_use`（规则仍在引用）。
+- 同一时刻只执行一次设置请求。对 `inspect` 外最近 64 个请求 ID 进行去重。回执中断或版本冲突时重新读取计划，禁止自动重放。已有 TUN 和临时代理需重启后采用新计划。
+
+双栈网关的 `save` 及 `inspect.servers[]` 使用同一组可选策略字段。编辑时省略未改动的策略，重置时显式提交默认值。原有方法名、角色和控制协议版本不变，旧版 Core 遇到未知字段拒绝请求。
+
+- `bonding_mode` 取 `auto`（默认）、`speed`、`latency`、`redundant` 或 `failover`。自适应以外的模式需要支持模式帧的网关。
+- `server_selection` 取 `fixed`（默认）、`smart` 或 `failover`。后两项同时提交 `fallback_ids`，按优先顺序包含一至三个互不相同的其他双栈服务器 ID，不带 `remote_` 前缀。固定时清空候选。没有递归引用，候选的网卡和身份仅供本候选使用。未配对、越权、重复及自引用拒绝保存。错误码 `candidates` 表示策略或候选无效，`in_use` 也包括全局默认和其他候选列表中的引用。
+
+## 网关实时线路
+
+TUN 运行时，`state.get` 及 `state.view`、`state.wait` 的网络快照可附带 `gateway_paths`。每行由授权的 `exit_id`、可选的实际服务器 `server_id` 和网卡 `if_index` 唯一标识。服务器组每个成员独立计量。无网关出口、会话尚未提交或 TUN 停止时省略该数组。监控本身无需额外探测，不开启临时代理。
+
+| 字段 | 定义 |
+| --- | --- |
+| `sampled_at` | Agent 收到工作进程样本的 UTC 时间，RFC 3339 |
+| `up_bps`、`down_bps` | 本采样周期的业务比特数除以实际秒数。TCP 只统计对端确认或本地写入的首次交付量。UDP 统计完整提交或接收的载荷，发出不等于对端已收。短连接结束后的首个空闲样本仍可能有速率 |
+| `tcp`、`udp` | 此刻挂接该网卡的应用 TCP 连接数和 UDP 关联数。一条多路连接可同时计入多行 |
+| `rtt_ms` | 有测量值的活跃路径的平均响应时间。QUIC 取平滑 RTT。TCP 初始使用 TLS 握手时间，随后使用 SYNC 回声时间，包含排队和对端心跳等待。零表示暂无样本 |
+| `state` | `idle` 空闲，`connecting` 建连中，`active` 有连接，`degraded` 部分连接故障，`offline` 暂无可用连接且检测到失败，`stale` 样本超过 4 秒未更新 |
+
+连接关闭后保留短暂的失败指示，4 秒后无新活动则恢复空闲。网关工作进程退出时标记对应出口离线。离线的进程和过期样本都清除速率、延迟和连接数。上游没有新快照时，界面也需检查样本年龄。此状态描述用户实际使用的通道，空闲时不保证网关可达。
+
 ## 多路径实验
 
-手动分流使用原有 `routing.*` 方法。可选的多路径出口提供 `id` 和 `target`。新规则保存 `outbound` 以及对应的 `remote_target`（完整 IPv4 地址和 TCP 端口）。进程和域名规则必须提供该绑定，旧版单地址 IP 规则可省略。选择本地出口时删除此字段。导入、导出与重新编辑都保留原目标。启用的规则在校验、保存和 TUN 启动时都须与当前计划一致。多条规则可共用一个出口。批量预览、全局默认和订阅不接受多路径出口。
+手动分流使用原有 `routing.*` 方法。可选的多路径出口提供 `id` 和 `target`。新规则保存 `outbound` 以及对应的 `remote_target`（完整 IPv4 地址和 TCP 端口，或明确的 `public`、`dual`）。只有旧版固定单地址 IP 规则可省略该绑定。选择本地出口时删除此字段。导入、导出与重新编辑都保留原目标。启用的规则在校验、保存和 TUN 启动时都须与当前计划一致。多条规则可共用一个出口。批量预览和订阅不接受多路径出口。全局默认通过 `config.patch` 的 `default_outbound` 设置，允许已授权的 `dual` 出口，与 `local_policy.only_apps` 互斥。即使没有显式规则，启动和预检也必须校验网卡授权及计划摘要。
 
-进程规则匹配进程名与固定 IP 的交集。域名规则含子域名，识别成功后若目标不含授权 IP 则拒绝连接。IP 规则只允许对应单地址。每条命中规则均仅放行已授权的 TCP 端口。变更已启用的远端规则或配对文件需要重新启动 TUN，`restart_reason` 为 `remote_exit`。配对文件摘要和工作进程身份仅在本机内部核对。
+固定授权时，进程规则匹配进程名与固定 IP 的交集。域名规则含子域名，识别成功后若目标不含授权 IP 则拒绝连接。IP 规则只允许对应单地址。每条命中规则均仅放行已授权的 TCP 端口。公网授权时，进程、域名及 IPv4 CIDR 规则保留原目标，双栈版还可使用 IPv6 单地址或 CIDR，允许经网关访问符合策略的公网 TCP/UDP 端口。仅 `mode=route` 且配对文件摘要和所选出口授权都匹配时，内部代理才接受 `target=public` 或 `target=dual`。变更已启用的远端规则或配对文件需要重新启动 TUN，`restart_reason` 为 `remote_exit`。配对文件摘要和工作进程身份仅在本机内部核对。
 
 三个方法都要求桌面角色、经传输层核验的进程和本次握手的 `agent_id`。通过 [Agent](../../desktop/internal/agent/multipath.go) 独立运行，使用安装目录中的 [Core 子命令](../../desktop/internal/engineclient/multipath.go)。不启动 Core 服务、不写入现有配置、不接管路由、系统代理或 TUN。修复模式、启动器、CLI 和 MCP 均无此能力。
 

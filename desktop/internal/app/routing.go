@@ -89,14 +89,18 @@ func (s *Routing) targets(inventory []adapters.View) map[string]string {
 
 func (s *Routing) choices(inventory []adapters.View) []routing.Outbound {
 	out := outboundChoices(inventory)
-	targets := s.targets(inventory)
+	targets, labels := mpcatalog.Choices(filepath.Dir(s.settings.ConfigPath()), inventory)
 	ids := make([]string, 0, len(targets))
 	for id := range targets {
 		ids = append(ids, id)
 	}
 	slices.Sort(ids)
 	for _, id := range ids {
-		out = append(out, routing.Outbound{ID: id, Label: id + " · " + targets[id], Target: targets[id]})
+		label := labels[id]
+		if label == "" {
+			label = id + " · " + targets[id]
+		}
+		out = append(out, routing.Outbound{ID: id, Label: label, Target: targets[id]})
 	}
 	return out
 }

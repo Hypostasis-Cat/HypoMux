@@ -105,7 +105,7 @@ func TestTUNRoutesOwnershipAndIsolation(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	f := tunRouteProcessFixture{plan: "test", targets: map[string]string{"remote_a": "1.1.1.1:443", "remote_b": "9.9.9.9:8443"}, crash: make(chan struct{})}
-	r, proxies, err := startVerifiedRoutes(ctx, f.plan, fixtureRouteDigest, f.targets, f.runner(t), fixtureOwner)
+	r, proxies, err := startVerifiedRoutes(ctx, f.plan, networkPlan{remoteDigest: fixtureRouteDigest, remote: f.targets}, f.runner(t), fixtureOwner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,15 +158,17 @@ func TestTUNRoutesOwnershipAndIsolation(t *testing.T) {
 
 func TestTUNRoutesRollback(t *testing.T) {
 	f := tunRouteProcessFixture{targets: map[string]string{"remote_a": "1.1.1.1:443", "remote_b": "9.9.9.9:8443"}, reject: "remote_b"}
-	if _, _, err := startVerifiedRoutes(t.Context(), f.plan, "", f.targets, f.runner(t), fixtureOwner); !errors.Is(err, errTUNRemote) || f.seen.Load() != 0 {
+	plan := networkPlan{remote: f.targets}
+	if _, _, err := startVerifiedRoutes(t.Context(), f.plan, plan, f.runner(t), fixtureOwner); !errors.Is(err, errTUNRemote) || f.seen.Load() != 0 {
 		t.Fatal("started a route without the reviewed plan digest")
 	}
-	r, p, err := startVerifiedRoutes(t.Context(), f.plan, fixtureRouteDigest, f.targets, f.runner(t), fixtureOwner)
+	plan.remoteDigest = fixtureRouteDigest
+	r, p, err := startVerifiedRoutes(t.Context(), f.plan, plan, f.runner(t), fixtureOwner)
 	if !errors.Is(err, errTUNRemote) || r != nil || p != nil || f.live.Load() != 0 || f.seen.Load() != 1 {
 		t.Fatal("partial listener set accepted or leaked", err)
 	}
 	f.reject = ""
-	r, _, err = startVerifiedRoutes(t.Context(), f.plan, fixtureRouteDigest, f.targets, f.runner(t), fixtureOwner)
+	r, _, err = startVerifiedRoutes(t.Context(), f.plan, plan, f.runner(t), fixtureOwner)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,7 +219,7 @@ func TestTUNRouteStartupDeadline(t *testing.T) {
 			return engineclient.MultipathReply{}
 		}
 		start := time.Now()
-		_, _, err := startTUNRoutes(t.Context(), "", fixtureRouteDigest, map[string]string{"remote_a": "1.1.1.1:443"}, stall)
+		_, _, err := startTUNRoutes(t.Context(), "", networkPlan{remoteDigest: fixtureRouteDigest, remote: map[string]string{"remote_a": "1.1.1.1:443"}}, stall)
 		if !errors.Is(err, context.DeadlineExceeded) || !exited || time.Since(start) != 10*time.Second {
 			t.Fatal("unbounded route startup", err)
 		}

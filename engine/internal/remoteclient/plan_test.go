@@ -11,12 +11,12 @@ func testPlan() Plan {
 	return Plan{
 		Version: 1,
 		Nodes: []Node{
-			{"n_a", netip.MustParseAddrPort("192.0.2.10:7443"), "a", "a.pem"},
-			{"n_b", netip.MustParseAddrPort("192.0.2.11:7443"), "b", "b.pem"},
+			{ID: "n_a", Endpoint: netip.MustParseAddrPort("192.0.2.10:7443"), Identity: "a", Peer: "a.pem"},
+			{ID: "n_b", Endpoint: netip.MustParseAddrPort("192.0.2.11:7443"), Identity: "b", Peer: "b.pem"},
 		},
 		Adapters: []Adapter{
-			{"ethernet", 7, netip.MustParseAddr("10.0.0.1"), []string{"n_a"}},
-			{"wifi", 10, netip.MustParseAddr("10.0.1.1"), []string{"n_b", "n_a"}},
+			{"ethernet", 7, netip.MustParseAddr("10.0.0.1"), []string{"n_a"}, "auto"},
+			{"wifi", 10, netip.MustParseAddr("10.0.1.1"), []string{"n_b", "n_a"}, "tcp"},
 		},
 		Exits: []Binding{
 			{ID: "remote_ethernet", Node: "n_a", Adapters: []string{"ethernet"}},
@@ -51,6 +51,7 @@ func TestResolveFixedExits(t *testing.T) {
 		func(p *Plan) { p.Exits[0].ID = "remote_bond" },
 		func(p *Plan) { p.Nodes[1].ID = "n_a" },
 		func(p *Plan) { p.Adapters[1].Nodes = nil },
+		func(p *Plan) { p.Adapters[1].Transport = "plain" },
 		func(p *Plan) { p.Version = 2 },
 	} {
 		altered := testPlan()

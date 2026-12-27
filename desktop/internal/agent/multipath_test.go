@@ -16,7 +16,7 @@ import (
 
 func TestMultipathDesktopOnly(t *testing.T) {
 	a := testAgent(t, nil)
-	for _, method := range []string{"multipath.start", "multipath.stop", "multipath.status"} {
+	for _, method := range []string{"multipath.start", "multipath.stop", "multipath.status", "gateway.setup"} {
 		r := reqFor(a, method)
 		for _, role := range []control.Role{"", control.CLI, control.MCP, control.Launcher} {
 			if out := ask(a, role, r); out.Error == nil || out.Error.Code != "forbidden" {
@@ -50,6 +50,8 @@ func TestMultipathStrictRequest(t *testing.T) {
 		`{"mode":"proxy","scheduler":"eta","exit_id":"remote_b","target":"localhost:443"}`,
 		`{"mode":"proxy","scheduler":"eta","exit_id":"remote_b","target":"192.168.0.2:443"}`,
 		`{"mode":"proxy","scheduler":"eta","exit_id":"remote_b","target":"1.1.1.1:22"}`,
+		`{"mode":"proxy","scheduler":"eta","exit_id":"remote_b","target":"public"}`,
+		`{"mode":"route","scheduler":"eta","exit_id":"remote_b","target":"public"}`,
 	} {
 		if _, ok := parseMultipath([]byte(invalid)); ok {
 			t.Error("accepted invalid request", invalid)

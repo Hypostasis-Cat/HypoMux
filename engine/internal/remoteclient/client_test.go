@@ -75,12 +75,20 @@ func newFixture(t *testing.T, count int, opts flow.Options) *fixture {
 }
 
 func newFixtureFor(t *testing.T, count int, opts flow.Options, service netip.AddrPort) *fixture {
+	return newTransportFixture(t, count, opts, service, "")
+}
+
+func newTransportFixture(t *testing.T, count int, opts flow.Options, service netip.AddrPort, transport string, configure ...func(*tls.Config)) *fixture {
 	t.Helper()
 	f := &fixture{endpoint: listen(t), app: listen(t), auth: remoteclient.NewCredentials(), server: make(chan result, 12), client: make(chan result, 12)}
 	f.ctx, f.cancel = context.WithTimeout(t.Context(), 20*time.Second)
 	client, server := credentials(t)
+	for _, change := range configure {
+		change(server)
+	}
 	n, err := relay.Listen(relay.Config{
-		Listen: netip.AddrPortFrom(loop, 0), Identity: server, Service: service, Target: f.endpoint.Addr().(*net.TCPAddr).AddrPort(), Options: opts,
+		Transport: transport,
+		Listen:    netip.AddrPortFrom(loop, 0), Identity: server, Service: service, Target: f.endpoint.Addr().(*net.TCPAddr).AddrPort(), Options: opts,
 		Result: func(s flow.Stats, e error) { f.server <- result{s, e} },
 	})
 	if err != nil {

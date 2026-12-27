@@ -15,11 +15,13 @@ import (
 // Only the OS supplies interface names, addresses and family-specific indexes.
 type networkPlan struct {
 	networkplan.Plan
-	bindings     []AdapterView
-	rules        []routing.Rule
-	remote       map[string]string
-	remoteDigest string
-	dns, bypass  tunDNSEgressDecision
+	bindings      []AdapterView
+	rules         []routing.Rule
+	remote        map[string]string
+	approvedSlots map[string]string
+	cloudDefault  bool
+	remoteDigest  string
+	dns, bypass   tunDNSEgressDecision
 }
 
 func poolMembers(adapters []AdapterView) []AdapterView {
@@ -37,13 +39,19 @@ func planForStart(settings config.Profile, adapters []AdapterView, tun bool) (ne
 		return compileNetwork(settings, adapters, false, "", nil)
 	}
 	alias, routeErr := systemDefaultDNSAdapterID()
-	var targets map[string]string
+	var targets, slots map[string]string
 	var digest string
-	if mpcatalog.Referenced(settings.RoutingRules) {
-		targets, digest = mpcatalog.Snapshot(settingsDirectory(), adapters)
+	if routing.Remote(settings.DefaultOutbound) || mpcatalog.Referenced(settings.RoutingRules) {
+		targets, slots, digest = mpcatalog.SnapshotWithSlots(settingsDirectory(), adapters)
 	}
 	p, err := compileWithTargets(settings, adapters, true, alias, routeErr, targets)
 	p.remoteDigest = digest
+	for exit := range slots {
+		if _, used := p.remote[exit]; !used {
+			delete(slots, exit)
+		}
+	}
+	p.approvedSlots = slots
 	return p, err
 }
 
@@ -92,8 +100,15 @@ func compileWithTargets(settings config.Profile, inventory []AdapterView, tun bo
 	if result.rules, err = routing.NormalizeStrict(rules); err != nil {
 		return networkPlan{}, err
 	}
-	if err = config.ValidateDefaultOutbound(settings.DefaultOutbound, result.bindings); err != nil {
+	if err = config.ValidateDefaultOutbound(settings.DefaultOutbound, result.bindings, targets); err != nil {
 		return networkPlan{}, err
+	}
+	if routing.Remote(settings.DefaultOutbound) {
+		if err := settings.Local.Validate(settings.DefaultOutbound); err != nil {
+			return networkPlan{}, err
+		}
+		result.cloudDefault = true
+		result.remote = map[string]string{settings.DefaultOutbound: routing.DualTarget}
 	}
 	if err = routing.ValidateOutbounds(result.rules, result.bindings, targets); err != nil {
 		return networkPlan{}, err

@@ -1,4 +1,4 @@
-// Package identity pairs a lab device and node by exchanging their exact
+// Package identity pairs a device and node by exchanging their exact
 // public certificates out of band. Neither process holds a CA signing key.
 package identity
 
@@ -24,9 +24,11 @@ import (
 )
 
 const (
-	serverName  = "node.hypomux.invalid"
-	Certificate = "identity.pem"
-	keyFile     = "identity.key"
+	serverName      = "node.hypomux.invalid"
+	Certificate     = "identity.pem"
+	keyFile         = "identity.key"
+	gatewayValidity = 90 * 24 * time.Hour
+	clockSkew       = 5 * time.Minute
 )
 
 func role(node bool) (string, x509.ExtKeyUsage) {
@@ -38,6 +40,16 @@ func role(node bool) (string, x509.ExtKeyUsage) {
 
 // Generate refuses to reuse an existing directory, including partial runs.
 func Generate(dir string, node bool) (string, error) {
+	return generate(dir, node, 24*time.Hour)
+}
+
+// GenerateGateway explicitly opts into a longer lifetime for a paired
+// gateway. Lab identities created with Generate still expire in 24 hours.
+func GenerateGateway(dir string, node bool) (string, error) {
+	return generate(dir, node, gatewayValidity)
+}
+
+func generate(dir string, node bool, validity time.Duration) (string, error) {
 	if dir == "" {
 		return "", errors.New("an empty new identity directory is required")
 	}
@@ -52,7 +64,7 @@ func Generate(dir string, node bool) (string, error) {
 	rand.Read(serial[:])
 	tmpl := x509.Certificate{
 		SerialNumber: new(big.Int).SetBytes(serial[:]), Subject: pkix.Name{CommonName: name},
-		DNSNames: []string{name}, NotBefore: now.Add(-5 * time.Minute), NotAfter: now.Add(24 * time.Hour),
+		DNSNames: []string{name}, NotBefore: now.Add(-clockSkew), NotAfter: now.Add(validity),
 		KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{usage},
 		BasicConstraintsValid: true,
 	}
@@ -85,11 +97,42 @@ func validate(c *x509.Certificate, node bool) error {
 	if c.IsCA || len(c.ExtKeyUsage) != 1 || c.ExtKeyUsage[0] != usage || len(c.DNSNames) != 1 || c.DNSNames[0] != name ||
 		c.KeyUsage != x509.KeyUsageDigitalSignature || c.PublicKeyAlgorithm != x509.Ed25519 ||
 		c.CheckSignature(c.SignatureAlgorithm, c.RawTBSCertificate, c.Signature) != nil ||
-		c.NotAfter.Sub(c.NotBefore) > 24*time.Hour+5*time.Minute ||
+		c.NotAfter.Sub(c.NotBefore) > gatewayValidity+clockSkew ||
 		time.Now().Before(c.NotBefore) || !time.Now().Before(c.NotAfter) {
 		return fmt.Errorf("invalid or expired %s identity", name)
 	}
 	return nil
+}
+
+// ValidatePeer validates exactly one public PEM certificate before import.
+// node describes the certificate in data, not the party importing it.
+func ValidatePeer(data []byte, node bool) error {
+	_, err := parsePeer(data, node)
+	return err
+}
+
+func parsePeer(data []byte, node bool) (*x509.Certificate, error) {
+	invalid := errors.New("expected exactly one peer certificate")
+	if len(data) > 64<<10 {
+		return nil, invalid
+	}
+	data = bytes.TrimSpace(data)
+	// pem.Decode skips garbage before the first valid PEM block.
+	if !bytes.HasPrefix(data, []byte("-----BEGIN CERTIFICATE-----")) || bytes.Count(data, []byte("-----BEGIN")) != 1 {
+		return nil, invalid
+	}
+	block, rest := pem.Decode(data)
+	if block == nil || block.Type != "CERTIFICATE" || len(block.Headers) != 0 || len(rest) != 0 {
+		return nil, invalid
+	}
+	c, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return nil, err
+	}
+	if err := validate(c, node); err != nil {
+		return nil, err
+	}
+	return c, nil
 }
 
 // A profile should not turn a key read into an unbounded read from a
@@ -169,15 +212,8 @@ func load(root *os.Root, dir, peerFile string, node bool) (*tls.Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	block, rest := pem.Decode(p)
-	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 || !bytes.HasPrefix(bytes.TrimSpace(p), []byte("-----BEGIN CERTIFICATE-----")) {
-		return nil, errors.New("expected exactly one peer certificate")
-	}
-	peer, err := x509.ParseCertificate(block.Bytes)
+	peer, err := parsePeer(p, !node)
 	if err != nil {
-		return nil, err
-	}
-	if err = validate(peer, !node); err != nil {
 		return nil, err
 	}
 	pool := x509.NewCertPool()

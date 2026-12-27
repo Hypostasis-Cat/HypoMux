@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"path/filepath"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
@@ -41,7 +42,7 @@ func (tun *tunLaunch) startSidecar(ctx context.Context) (err error) {
 	a := tun.startAttempt
 	if len(a.network.remote) > 0 {
 		path := filepath.Join(filepath.Dir(a.service.settings.ConfigPath()), "multipath", "plan.json")
-		a.routes, tun.remote, err = startTUNRoutes(ctx, path, a.network.remoteDigest, a.network.remote, engineclient.RunMultipath)
+		a.routes, tun.remote, err = startTUNRoutes(ctx, path, a.network, engineclient.RunMultipath)
 		if err != nil {
 			return err
 		}
@@ -101,6 +102,14 @@ func (t *tunLaunch) prepareDNS(ctx context.Context) error {
 }
 
 func (t *tunLaunch) writeConfig(ctx context.Context) error {
+	return t.writeConfigWithAddresses(ctx, net.InterfaceAddrs)
+}
+
+func (t *tunLaunch) writeConfigWithAddresses(ctx context.Context, addresses func() ([]net.Addr, error)) error {
+	guardIPv6, err := t.network.remoteIPv6Guard(addresses)
+	if err != nil {
+		return err
+	}
 	s, settings, selected := t.service, t.settings, t.network.bindings
 	dnsEgress, systemDirectEgress := t.network.dns, t.network.bypass
 	started, routingRules, compatibility := t.started, t.network.rules, t.compatibility
@@ -124,6 +133,7 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 		Stack:               settings.TUNStack,
 		DNSPolicy:           effectiveDNSPolicy,
 		IPv6Available:       selectedAdaptersHaveIPv6(selected),
+		GuardRemoteIPv6:     guardIPv6,
 		IPv4Unavailable:     !selectedAdaptersHaveIPv4(selected),
 		ConfigName:          "sing-box.json",
 		RuleSets:            settings.RuleSets,
@@ -149,7 +159,8 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 	ipv4FallbackDigest := ""
 	dualStack := configOptions.IPv6Available && !configOptions.IPv4Unavailable
 	fallbackDNS, hasIPv4DNS := t.prepared.ipv4Fallback(dnsEgress.Adapter, effectiveDNSPolicy)
-	if dualStack && hasIPv4DNS {
+	// A failed IPv6 takeover must not silently drop a remote guard.
+	if dualStack && hasIPv4DNS && !guardIPv6 {
 		fallbackOptions := configOptions
 		fallbackOptions.IPv6Available = false
 		fallbackOptions.DNSUpstreams = fallbackDNS.Pool
@@ -190,8 +201,9 @@ func (t *tunLaunch) writeConfig(ctx context.Context) error {
 			"adapter":            dnsEgress.Adapter.Name,
 			"transport":          dnsResult.Transport,
 			"server":             dnsResult.Server,
-			"route_exclusions":   tunRouteExclusions(dnsResult, effectiveDNSPolicy, configOptions.IPv6Available),
+			"route_exclusions":   configOptions.routeExclusions(dnsResult),
 			"ipv6_available":     configOptions.IPv6Available,
+			"remote_ipv6_guard":  guardIPv6,
 			"tun_stack":          configOptions.Stack,
 			"ipv4_fallback_file": ipv4FallbackPath,
 		})

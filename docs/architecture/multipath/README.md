@@ -1,16 +1,24 @@
 # HypoMux 单连接多路径传输与自托管服务端
 
-设计草案 02 · 2026-12-26 · 对照版本 [3.0.0-beta.5](../../../desktop/VERSION) · 代码基线 `79d52ee`
+## 当前开发版
 
-**建议立项。让 sing-box 继续接管 Windows 应用流量和匹配规则，HypoMux Core 负责把一条 TCP 字节流分到多条物理线路，自建的 Linux 服务端负责重排、转发和反向调度。** 用户在一台电脑上选择网卡，部署一个公网节点就能使用。原来的本地聚合仍然可独立工作。
+**3.0.0-beta.6** 支持全局默认云端出口、五种聚合模式、线路故障接手、按连接选择网关和离线清空候选列表。查看[配置步骤](deploy.md#连接策略)、[双线公网长流与进程故障实测](gateway-v3-beta6.md)和[回环故障验收记录](gateway-v3-r5.md)。在同一网关内可保留连接切换网卡。网关失效时，新连接和应用重连可使用已选候选。
 
-**实施进度 · 2026-12-26**　独立的 Windows / Linux 实验程序已经可以运行。先看[双网卡直连实测](home-results.md)、[受控回环实测](lab-results.md)、[原型操作与复测](lab.md)和[实际帧格式](../../../protocol/multipath/v1/README.md)。首个测试节点的 5 轮实网对照中，双路上传中位数 71.05 Mbps，5 轮都快于当轮较快单路。双路下载中位数 1.835 Mbps，5 轮都慢于当轮较快单路。回环另测了重排、补发、限额、节点隔离与恢复。任意公网目标的净收益、TUN 接管、规则编辑器和一键配对仍待验证或开发。
+**同一条 TCP 连接可以使用多张网卡。** Windows 上由 sing-box 匹配分流规则，HypoMux Core 把一条连接的数据分到多条线路，自建 Linux 网关按顺序重组并转发。下载方向由服务器选择路径。原有本地聚合仍可独立工作。
+
+在「网络运行 → 云端网关」按[部署指南](deploy.md)初始化服务器、导入连接资料并批准本机。验证连接后配置网卡及传输协议，再为[手动进程、域名或 IP 规则](tun-acceptance.md)选择这个出口。向导最多管理 16 台服务器。每台单独设置一至四张网卡。不同规则可使用不同服务器，一条连接始终使用同一服务器。桌面向导默认选择双栈网关，物理网卡仅需 IPv4 即可连接节点。节点具有 IPv6 出口时，应用可以访问公网 IPv6 目标。旧版授权保持原范围。没有服务器时可到「高级工具 → 性能测试 → 本机对照」验证[自适应调度](adaptive.md)。
+
+**逐卡选择传输。** 新线路默认「自动选择」。应用 TCP 可在 TCP + TLS 1.3 与 QUIC 之间切换，应用 UDP 走独立的 QUIC 数据报关联，版本 3 的上下行均可在同一关联内分配到多条线路。版本 2 只用一条线路。实时线路面板显示最近 30 秒的逐卡速率、延迟和连接状态。也可保留「按应用协议」，或逐卡指定仅 TCP、仅 QUIC。仅 TCP 的网卡不参与 UDP 转发。实际收益需在自己的线路和目标上测量。参见 [r4 大流量双向实测与限制](gateway-v3-r4.md)和 [r3 短样本对照](gateway-v3-r3.md)。
+
+## 早期 QUIC 原型的实测
+
+2026-12-26 · 代码基线 `79d52ee` · [双网卡直连实测](home-results.md)、[受控回环实测](lab-results.md)、[原型操作与复测](lab.md)和[帧格式](../../../protocol/multipath/v1/README.md)
+
+首个测试节点的 5 轮实网对照中，双路上传中位数 71.05 Mbps，5 轮都快于当轮较快单路。双路下载中位数 1.835 Mbps，5 轮都慢于当轮较快单路。回环另测了重排、补发、限额、节点隔离与恢复。上述数据只覆盖当时的实验程序，没有测量新版 TCP + TLS 传输。
 
 [加密跨网短测](direct-results.md)补充了逐路配速和共享限额两组对照。给两张网卡独立的 1.024 Mbps 预算时，双路下载是当轮较快单路的 1.98 倍（3 轮中位数）。改为共享 5.12 Mbps 后，单路和双路都达到约 5.15 Mbps（1 轮）。另一次中断有线测试路径 1.9 秒，原 TCP 连接完成双向传输。
 
-**当前开发版**　在「网络运行 → 云端网关」中打开「性能测试」，即可验证[共享瓶颈识别与自适应调度](adaptive.md)。[TUN 分流与双网卡验收](tun-acceptance.md)说明怎样给手动进程、域名和 IP 规则选择已授权的固定目标，区分了本机隔离验证和此前双网卡加密短测的结果。普通网络聚合、默认规则与没有远端目标的旧计划仍按原路径运行。
-
-下文保留产品设计提案。命令、参数、菜单和协议细节以对应实施阶段为准。
+下文保留设计草案 02 中的产品提案。多服务器和全局分流的实际能力请以[部署指南](deploy.md)为准。
 
 ## 01　用户看到什么
 
@@ -42,8 +50,8 @@ Windows                                                  Linux
                                       │
                                 HypoMux Core                hypomux-server
                                 同一个 flow                 同一个 flow
-                                  ├── 有线 QUIC A ◄══════► ┐
-                                  └── Wi-Fi QUIC B ◄════► ┴── 顺序读写 ◄──► 目标 TCP
+                                  ├── 有线 TCP + TLS ◄══► ┐
+                                  └── Wi-Fi QUIC ◄══════► ┴── 顺序读写 ◄──► 目标 TCP
                                                                一次拨号
 ~~~
 
@@ -67,7 +75,7 @@ Windows                                                  Linux
 - **sing-box 的价值在入口。** 现有 [TUN 配置生成器](../../../desktop/internal/services/tun_config.go)已能把规则指向不同的回环 SOCKS5 端口。继续使用它的 [TUN](https://sing-box.sagernet.org/en/docs/configuration/inbound/tun/)、[规则](https://sing-box.sagernet.org/en/docs/configuration/route/rule/)和 [SOCKS 出站](https://sing-box.sagernet.org/en/docs/configuration/outbound/socks/)。[multiplex](https://sing-box.sagernet.org/en/docs/configuration/shared/multiplex/)解决连接复用，单开这个开关无法把一条应用流条带化到多张网卡。
 - **Windows 上的协议选择。** [sing-box v1.14.10 的拨号器](https://github.com/SagerNet/sing-box/blob/v1.14.10/common/dialer/default.go#L173-L175)把 `tcp_multi_path` 交给 Go。[当前 Go 非 Linux 实现](https://github.com/golang/go/blob/go1.26.12/src/net/mptcpsock_stub.go#L5-L22)仍走普通 TCP。仅在 VPS 打开 [内核 MPTCP](https://www.mptcp.dev/) 不能让这台 Windows 客户端自动获得两个子流。
 - **首选每条物理路径一条标准 QUIC 连接。** 两端均用 Go，先用 [quic-go Transport](https://quic-go.net/docs/quic/transport/) 验证接口绑定和性能。每条路径有独立拥塞控制，HypoMux 在上层决定有序字节属于哪条路径。代价是跨连接重排、双层缓冲和共享瓶颈公平性都由我们处理。把 [RFC 10069 多路径 QUIC](https://datatracker.ietf.org/doc/rfc10069/)列为同一测试台上的备选实现，选择前实测 Windows 绑卡、双向调度控制、断线恢复及维护成本。
-- **首版传输 TCP 字节流。** 避开第二块虚拟网卡、整包隧道的内层 TCP 重传和服务端内核转发。外层需要可用的 UDP。若某条线路不通，先明确显示失败。后续可给单卡出口增加 TLS/TCP 兼容传输，须单独测量队头阻塞。
+- **转发 TCP 字节流。** 避开第二块虚拟网卡、整包隧道的内层 TCP 重传和服务端内核转发。新版可以在同一出口混用 QUIC 和 TCP + TLS。后者不依赖 UDP，丢包时仍要考虑 TCP 队头阻塞。两种传输都使用双向证书认证。
 
 ## 05　产品边界与立项判断
 

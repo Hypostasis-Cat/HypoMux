@@ -1,5 +1,5 @@
-// hypomux-server is a limited, paired lab service. It has no public SOCKS,
-// shell, DNS, general-purpose proxy or administrative network endpoint.
+// hypomux-server is a paired gateway. It has no public SOCKS, shell, DNS
+// or administrative network endpoint.
 package main
 
 import (
@@ -38,8 +38,20 @@ func main() {
 }
 
 func run(parent context.Context, args []string, out io.Writer) error {
-	if len(args) == 0 {
-		return errors.New("usage: hypomux-server init | serve | forward (add -h for flags)")
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
+		fmt.Fprintln(out, "Gateway: hypomux-server setup | profile | approve | gateway (add -h for flags)")
+		fmt.Fprintln(out, "Lab:     hypomux-server init | serve | forward")
+		if len(args) == 0 {
+			return errors.New("command required")
+		}
+		return nil
+	}
+	switch args[0] {
+	case "setup", "profile", "approve", "gateway":
+		return gatewayCommand(parent, args, out)
+	case "init", "serve", "forward":
+	default:
+		return errors.New("unknown command, see hypomux-server -h")
 	}
 	fs := flag.NewFlagSet("hypomux-server "+args[0], flag.ContinueOnError)
 	dir := fs.String("identity", "", "node identity directory")
@@ -57,9 +69,6 @@ func run(parent context.Context, args []string, out io.Writer) error {
 		return json.NewEncoder(out).Encode(map[string]string{"public": identity.Certificate, "sha256": fp})
 	}
 	forward := args[0] == "forward"
-	if args[0] != "serve" && !forward {
-		return errors.New("expected init, serve or forward")
-	}
 	var nodeIP, origin string
 	var udpSendBudget uint64
 	if forward {

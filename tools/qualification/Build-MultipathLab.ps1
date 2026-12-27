@@ -23,7 +23,7 @@ foreach ($name in 'sing-box.exe', 'wintun.dll') {
 Copy-Item -LiteralPath "$repo/LICENSE" -Destination $dest
 Copy-Item -LiteralPath "$repo/bin/README.md" -Destination "$dest/bundled-runtime.md"
 Copy-Item -LiteralPath "$docs/desktop-lab.md" -Destination "$dest/README.md"
-foreach ($name in 'plan.desktop.example.json', 'plan.tun.example.json', 'adaptive.md', 'tun-acceptance.md') {
+foreach ($name in 'deploy.md', 'plan.desktop.example.json', 'plan.tun.example.json', 'plan.multi.example.json', 'adaptive.md', 'tun-acceptance.md') {
     Copy-Item -LiteralPath (Join-Path $docs $name) -Destination $dest
 }
 Copy-Item -LiteralPath "$PSScriptRoot/start-multipath-lab.ps1" -Destination $dest
@@ -50,6 +50,11 @@ try {
     foreach ($arch in 'amd64', 'arm64') {
         $env:GOARCH = $arch
         Build-LabTool 'hypomux-server' "linux-$arch/hypomux-server"
+        foreach ($name in 'hypomux-gateway.service', 'install-user-service.sh') {
+            # A Windows checkout may use CRLF for systemd units.
+            $content = [IO.File]::ReadAllText((Join-Path $repo "tools/gateway/$name"))
+            [IO.File]::WriteAllText((Join-Path $dest "linux-$arch/$name"), $content.Replace("`r`n", "`n"))
+        }
     }
 } finally {
     $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $saved
