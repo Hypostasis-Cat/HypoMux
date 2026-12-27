@@ -11,13 +11,15 @@ $utf8 = [Text.UTF8Encoding]::new($true)
 $powershellExe = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
 
 function Protect-Text([string]$Text) {
+    # Match whole JSON strings before rewriting URLs. An incomplete value is
+    # masked through the end of its line, including a final unpaired escape.
+    $Text = [regex]::Replace($Text, '(?i)("(?:secret|password|token|api_key|apikey|authorization)"\s*:\s*")(?:\\[^\r\n]|[^"\\\r\n])*(?:(")|\\?(?=[\r\n]|\z))', '$1<REDACTED>$2')
     if ($env:USERPROFILE) {
         $Text = $Text.Replace($env:USERPROFILE.Replace('\', '\\'), '<USERPROFILE>')
         $Text = $Text.Replace($env:USERPROFILE, '<USERPROFILE>')
     }
-    $Text = [regex]::Replace($Text, '(?i)(https?://[^\s"<>?]+)\?[^\s"<>]+', '$1?<REDACTED>')
+    $Text = [regex]::Replace($Text, '(?i)(https?://[^\s"<>?]+)\?(?:\\[^\r\n]|[^\s"<>\\])+', '$1?<REDACTED>')
     $Text = [regex]::Replace($Text, '(?i)(https?://)[^/\s"<>@]+@', '$1<REDACTED>@')
-    $Text = [regex]::Replace($Text, '(?i)("(?:secret|password|token|api_key|apikey|authorization)"\s*:\s*")(?:\\.|[^"\\])*(")', '$1<REDACTED>$2')
     $Text = [regex]::Replace($Text, '(?im)((?:authorization|proxy-authorization):\s*)[^\r\n]+', '$1<REDACTED>')
     return $Text
 }

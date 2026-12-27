@@ -32,6 +32,14 @@ $escaped = @{ password = 'synthetic"suffix\value'; mode = 'tun' } | ConvertTo-Js
 $redacted = Protect-Text $escaped
 $parsed = $redacted | ConvertFrom-Json
 Assert ($parsed.password -ceq '<REDACTED>' -and $parsed.mode -ceq 'tun' -and $redacted -notmatch 'synthetic|suffix') 'Escaped credential was not fully redacted'
+foreach ($partial in @('{"token":"SYNTHETIC_UNFINISHED', '{"password":"SYNTHETIC_TRAILING\')) {
+    Assert ((Protect-Text $partial) -notmatch 'SYNTHETIC') 'Truncated JSON credential leaked at EOF'
+    $redacted = Protect-Text ($partial + "`r`n" + '{"mode":"tun"}')
+    Assert ($redacted -notmatch 'SYNTHETIC' -and $redacted.EndsWith("`r`n" + '{"mode":"tun"}')) 'Truncated JSON redaction leaked or consumed the next line'
+}
+$redacted = Protect-Text '{"token":"https://fixture.invalid/?q=\"SYNTHETIC\"","mode":"tun"}'
+$parsed = $redacted | ConvertFrom-Json
+Assert ($parsed.token -ceq '<REDACTED>' -and $parsed.mode -ceq 'tun' -and $redacted -notmatch 'SYNTHETIC') 'Escaped quotes in a URL credential broke JSON redaction'
 if ($env:USERPROFILE) {
     $redactedPath = Protect-Text ($env:USERPROFILE | ConvertTo-Json)
     Assert ($redactedPath -match '<USERPROFILE>') 'JSON-escaped profile path was not redacted'
