@@ -17,6 +17,8 @@
 
 验证脚本会优先使用 `PATH` 上的固定版本 pnpm。找不到该版本时，通过 npm 将它安装到仓库的 `.tools/verify/`，并仅为本次运行加入 `PATH`。直接运行 `pnpm` 命令或原生开发时，可在仓库根目录按清单手动准备工具。
 
+`Installer` 和 `All` 同样会核对 Wails CLI 与 `desktop/go.mod` 中的版本。缺少对应版本时，会通过 Go 安装到 `.tools/verify/` 并用于本次打包。
+
 ```powershell
 $manager = (Get-Content -Raw desktop/frontend/package.json | ConvertFrom-Json).packageManager
 npm install --global $manager

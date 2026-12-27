@@ -114,7 +114,8 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		payload, err = json.Marshal(path)
+		encoded, err := json.Marshal(path)
+		return string(encoded), err
 	case "diagnostics.directory":
 		var path string
 		if err = json.Unmarshal(payload, &path); err != nil {
@@ -123,9 +124,9 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 		if err = b.desktop.OpenDirectory(path); err != nil {
 			return "", err
 		}
-		payload = json.RawMessage("null")
+		return "null", nil
 	}
-	return string(payload), err
+	return string(payload), nil
 }
 
 func (b *Bridge) save(method, content string) (string, error) {

@@ -79,7 +79,7 @@ tasks:
         sh: git rev-parse HEAD
     preconditions:
       - sh: 'test -f "{{.ROOT_DIR}}/../bin/sing-box.exe"'
-        msg: "Missing official runtime asset: bin/sing-box.exe"
+        msg: "Missing runtime asset: bin/sing-box.exe (see bin/README.md)"
       - sh: 'test -f "{{.ROOT_DIR}}/../bin/wintun.dll"'
         msg: "Missing official runtime asset: bin/wintun.dll"
     cmds:

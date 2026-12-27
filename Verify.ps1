@@ -44,6 +44,40 @@ function Initialize-Pnpm {
     $env:Path = "$binDir$([IO.Path]::PathSeparator)$env:Path"
 }
 
+function Test-WailsVersion {
+    param([string]$Compiler, [string]$Module, [string]$Version)
+
+    if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { return $false }
+    $metadata = & go version -m -json $Compiler
+    if ($LASTEXITCODE -ne 0 -or -not $metadata) { return $false }
+    $build = $metadata | ConvertFrom-Json
+    return $build.Main.Path -ceq $Module -and $build.Main.Version -ceq $Version
+}
+
+function Initialize-Wails {
+    $module = 'github.com/wailsapp/wails/v3'
+    $version = & go -C desktop list -mod=readonly -m -f '{{.Version}}' $module
+    if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'Could not read the Wails version from desktop/go.mod.' }
+    $existing = Get-Command wails3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($existing -and (Test-WailsVersion $existing.Source $module $version)) { return $existing.Source }
+
+    $binDir = Join-Path $PSScriptRoot ".tools/verify/wails-$version"
+    $commandName = if ($IsWindows) { 'wails3.exe' } else { 'wails3' }
+    $compiler = Join-Path $binDir $commandName
+    if (-not (Test-WailsVersion $compiler $module $version)) {
+        $savedGoBin = $env:GOBIN
+        try {
+            $env:GOBIN = $binDir
+            Invoke-Checked go @('install', "$module/cmd/wails3@$version") | Out-Host
+        } finally {
+            $env:GOBIN = $savedGoBin
+        }
+        if (-not (Test-WailsVersion $compiler $module $version)) { throw "Expected Wails CLI $version at $compiler." }
+    }
+    $env:Path = "$binDir$([IO.Path]::PathSeparator)$env:Path"
+    return $compiler
+}
+
 function Invoke-GoTests {
     param([string]$Module, [string[]]$TestArguments, [string]$RequiredPassingTest)
 
@@ -176,10 +210,14 @@ try {
         Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'test:browser')
     }
     if ($checkInstaller) {
+        $wails = Initialize-Wails
+        $savedWails = $env:WAILS3
         Push-Location desktop
         try {
-            Invoke-Checked wails3 @('task', 'windows:package')
+            $env:WAILS3 = $wails
+            Invoke-Checked $wails @('task', 'windows:package')
         } finally {
+            $env:WAILS3 = $savedWails
             Pop-Location
         }
         $savedHelper = $env:HYPOMUX_DESKTOP_HELPER_TEST
