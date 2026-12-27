@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GatewayPage } from "../pages/GatewayPage";
+import { useGatewaySession } from "../state/useGatewaySession";
 import { PageActivity } from "./shell/PageActivity";
 
 const api = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), stop: vi.fn() }));
 vi.mock("../platform/services", () => ({ appServices: {
-  multipath: api, routing: { snapshot: async () => ({ outbounds: [], rules: [] }) },
+  engine: { snapshot: async () => ({ phase: "stopped", mode: "tun" }) },
+  gateway: { setup: async () => ({ state: "ok", revision: "empty" }) }, multipath: api, routing: { snapshot: async () => ({ outbounds: [], rules: [] }) },
 } }));
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("../preview/enabled", () => ({ designPreviewEnabled: () => false }));
@@ -35,12 +37,14 @@ it("runs only on demand and displays delivered shares separately from adaptive e
     adaptive: { state: "independent", strategy: "multi", single_mbps: 1.28, joint_mbps: 2.54, rounds: 2, primary: 0 },
   } });
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   await screen.findByText(idle.plan_path);
   expect(api.start).not.toHaveBeenCalled();
   expect(button("Node pairing and TUN routing").getAttribute("aria-expanded")).toBe("false");
   fireEvent.click(button("Node pairing and TUN routing"));
   expect(await screen.findByText(/remote_exits.*if_index and source_ipv4/)).toBeTruthy();
-  expect(screen.getByText(/In Routing.*restarting TUN/)).toBeTruthy();
+  expect(screen.getByText(/start or restart TUN.*Dual-stack gateways bond TCP and UDP to public IPv4 and IPv6 destinations/)).toBeTruthy();
+  expect(screen.getByText(/Temporary proxies still require one IPv4 TCP destination/)).toBeTruthy();
   open("Performance");
   await ready();
   expect(screen.getByRole("region", { name: "Multipath test" })).toBeTruthy();
@@ -66,6 +70,7 @@ it("reports a verified short upload without inferring a bottleneck from one samp
     adaptive: { state: "unknown", strategy: "multi", single_mbps: 1.27, joint_mbps: 1.3, rounds: 1, primary: 0 },
   } });
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   open("Performance");
   await screen.findByText("Insufficient samples");
   expect(screen.getByText("Content verified")).toBeTruthy();
@@ -75,6 +80,7 @@ it("reports a verified short upload without inferring a bottleneck from one samp
 it("resumes a shared test and cancels without restarting", async () => {
   api.status.mockResolvedValue({ ...running, mode: "shared" });
   const view = render(visible(false));
+  fireEvent.click(button("Advanced tools"));
   expect(api.status).not.toHaveBeenCalled();
   view.rerender(visible(true));
   open("Performance");
@@ -91,6 +97,7 @@ it("resumes a shared test and cancels without restarting", async () => {
 it("keeps a failed trial scoped to its settings while switching modes", async () => {
   api.status.mockResolvedValue({ ...running, state: "error", mode: "paired", exit_id: "remote_lab", error: "plan" });
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   open("Performance");
   await screen.findByText(/Check the pairing plan/);
   fireEvent.click(screen.getByRole("radio", { name: "Local" }));
@@ -105,6 +112,7 @@ it("keeps a failed trial scoped to its settings while switching modes", async ()
 it("validates paired IDs and never sends the local plan or a stale target", async () => {
   api.start.mockResolvedValue({ state: "error", error: "plan" });
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   await screen.findByText(idle.plan_path);
   open("Temporary proxy");
   expect(screen.getByText(/Up to 10 minutes/)).toBeTruthy();
@@ -133,9 +141,39 @@ it("validates paired IDs and never sends the local plan or a stale target", asyn
   expect(api.start.mock.calls).toEqual([[{ mode: "paired", scheduler: "adaptive", exit_id: "remote_node" }]]);
 });
 
+it("reuses unchanged proxy replies, accepts credential rotation and stops polling off-page", async () => {
+  vi.useFakeTimers();
+  try {
+    let password = listening.proxy.password;
+    api.status.mockImplementation(async () => ({ ...listening, proxy: { ...listening.proxy, password } }));
+    const { result, rerender } = renderHook(active => useGatewaySession(active), { initialProps: true });
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    await advance(0);
+    const original = result.current;
+    expect(api.status).toHaveBeenCalledTimes(1);
+    expect(original.status?.proxy?.password).toBe(password);
+    await advance(2000);
+    expect(api.status).toHaveBeenCalledTimes(3);
+    expect(result.current.status).toBe(original.status);
+    expect(result.current.drafts).toBe(original.drafts);
+    password = "rotated-test-secret";
+    await advance(1000);
+    expect(result.current.status?.proxy?.password).toBe(password);
+    rerender(false);
+    expect(result.current.status).toBeUndefined();
+    api.status.mockClear();
+    await advance(3000);
+    expect(api.status).not.toHaveBeenCalled();
+    rerender(true);
+    await advance(0);
+    expect(result.current.status?.proxy?.password).toBe(password);
+  } finally { vi.useRealTimers(); }
+});
+
 it("keeps the live proxy password hidden until requested and drops it on navigation or stop", async () => {
   api.status.mockResolvedValue(listening);
   const view = render(visible(true));
+  fireEvent.click(button("Advanced tools"));
   open("Temporary proxy");
   await screen.findByText(listening.proxy.address);
   expect(screen.queryByText(listening.proxy.password)).toBeNull();
@@ -156,6 +194,7 @@ it("keeps the live proxy password hidden until requested and drops it on navigat
 it("hides the proxy password across tabs and only offers stop controls for the active task", async () => {
   api.status.mockResolvedValue(listening);
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   open("Temporary proxy");
   fireEvent.click(await screen.findByRole("button", { name: "Show password" }));
   expect(screen.getByText(listening.proxy.password)).toBeTruthy();
@@ -193,6 +232,7 @@ it("starts only a fixed public target and rechecks the Agent after an uncertain 
   api.start.mockResolvedValue(listening);
   api.stop.mockRejectedValue(new Error("transport failure"));
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   await screen.findByText(idle.plan_path);
   open("Temporary proxy");
   fireEvent.change(screen.getByLabelText("Paired exit ID"), { target: { value: "remote_lab" } });
@@ -217,6 +257,7 @@ it("can recover after a failed read and never retries an uncertain start", async
   api.status.mockRejectedValueOnce(new Error("raw status failure"));
   api.start.mockRejectedValue(new Error("raw start failure"));
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
   open("Performance");
   await ready();
@@ -232,6 +273,7 @@ it("does not restore stale credentials after the page was hidden", async () => {
   let resolve!: (value: typeof listening) => void;
   api.status.mockReturnValueOnce(new Promise(done => { resolve = done; }));
   const view = render(visible(true));
+  fireEvent.click(button("Advanced tools"));
   open("Temporary proxy");
   view.rerender(visible(false));
   view.rerender(visible(true));

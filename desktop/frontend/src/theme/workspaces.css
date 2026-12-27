@@ -21,10 +21,17 @@
 }
 .page-heading { flex-wrap: wrap; gap: 10px 20px; min-height: 36px; }
 .page-heading-copy { gap: 6px; }
-.page-heading h1 { font: 680 24px/1.25 var(--display-font); letter-spacing: -.035em; outline: none; white-space: nowrap; }
+.page-heading h1, .session-identity h1 {
+  font: var(--hm-heading-font);
+  letter-spacing: -.03em;
+  margin: 0;
+  outline: none;
+  white-space: nowrap;
+}
 .page-heading-copy > .button:first-child { margin-left: -9px; }
 .page-heading .workspace-hint { width: 28px; height: 28px; margin-inline: -3px; }
-.page-heading .workspace-hint .lucide { width: 15px; height: 15px; color: var(--symbol-blue); }
+.page-heading .workspace-hint .lucide { width: 15px; height: 15px; color: var(--ink-muted); }
+.workspace-hint:is([data-hovered], [data-focus-visible]) .lucide { color: var(--focus-blue); }
 .page-heading .page-tabs { min-width: 0; max-width: 100%; }
 .page-tabs .tabs__tab { height: 29px; padding-inline: clamp(10px, 1.45cqw, 18px); }
 .page-tabs .tabs__list-container { background: var(--wash); }
@@ -107,7 +114,7 @@
   .page-heading { column-gap: 12px; }
 }
 @container workspace (width < 700px) {
-  .page-heading h1 { font-size: 21px; }
+  .page-heading h1, .session-identity h1 { font-size: 21px; }
   .page-tabs .tabs__tab { font-size: 12px; }
   .page-heading .page-tabs { order: 2; }
 }

@@ -40,7 +40,9 @@
 
 .hotspot-section-heading .lucide-smartphone { color: var(--symbol-indigo); }
 .session-bar .lucide-info { color: var(--symbol-cyan); }
-.hm-choice .select__indicator, .hm-search .search-field__search-icon { color: var(--symbol-indigo); }
+.hm-choice .select__indicator, .hm-search .search-field__search-icon { color: var(--ink-muted); }
+.hm-choice .select__trigger[aria-expanded="true"] .select__indicator { color: var(--focus-blue); }
+.button--secondary > .lucide:where(:not(.lucide-trash-2, .lucide-circle-alert)) { color: currentColor; }
 .app-shell .connection-process-icon {
   color: var(--symbol-blue);
   background: color-mix(in srgb, currentColor 10%, transparent);

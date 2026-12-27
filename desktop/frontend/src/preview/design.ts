@@ -1,6 +1,6 @@
 import { appServices } from "../platform/services";
 import { desktopPlatform } from "../platform/desktop";
-import type { CompleteAppSettings, NATDetectionResult, RoutingSnapshot } from "../platform/contracts";
+import type { CompleteAppSettings, GatewayReply, NATDetectionResult, RoutingSnapshot } from "../platform/contracts";
 import { emptySettings } from "../pages/preferences/usePreferences";
 import { isRemoteExit, matchesTarget, remoteTargets } from "../state/multipath";
 import { createTraffic, diagnostics, newAdapters } from "./traffic";
@@ -26,7 +26,28 @@ export function installDesignPreview() {
     mode: tunPreview ? "tun" : "proxy", strategy: tunPreview ? "round-robin" : "adaptive-throughput",
     selected_adapter_ids: links.filter(link => link.selected).map(link => link.id),
   };
-  const read = () => traffic.read(links, settings);
+  const liveGateway = query.get("gateway") === "live";
+  const livePool = liveGateway && query.get("pool") === "1";
+  const read = () => {
+    const view = traffic.read(links, settings);
+    const { snapshot } = view;
+    const active = gateway.servers?.find(item => item.id === "gw_00000000000000000001");
+    if (liveGateway && active && snapshot.phase === "running" && snapshot.mode === "tun") {
+      const pool = gateway.servers?.filter(item => active.fallback_ids?.includes(item.id)) ?? [];
+      snapshot.gateway_paths = [active, ...pool].flatMap(server => server.adapters.map(({ if_index }, index) => {
+        const adapter = snapshot.adapters?.find(a => a.id === links.find(l => l.if_index === if_index)?.id);
+        const idle = server !== active;
+        return {
+          exit_id: active.exit_id, server_id: pool.length ? server.id : undefined, if_index, state: idle ? "idle" : index ? "degraded" : "active",
+          down_bps: idle ? 0 : Math.round((adapter?.download_bps ?? 0) * 8),
+          up_bps: idle ? 0 : Math.round((adapter?.upload_bps ?? 0) * 8),
+          rtt_ms: idle ? 0 : (index ? 48 : 16) + Math.round(5 * Math.cos(Date.now() / 900 + index)),
+          tcp: idle ? 0 : index ? 2 : 3, udp: idle ? 0 : 1, sampled_at: snapshot.sampled_at,
+        };
+      }));
+    }
+    return view;
+  };
   let report = diagnostics(links);
   let diagnosticRun = 0;
   let nat: NATDetectionResult = { state: "idle" };
@@ -46,14 +67,31 @@ export function installDesignPreview() {
     if (operation === request) traffic.setRunning(start);
     return read().snapshot;
   };
+  let gateway: GatewayReply = multipathPreview ? { state: "error", error: "plan" } : { state: "ok", revision: "empty", servers: [] };
+  let nextServer = 0;
+  const newServerID = () => "gw_" + (++nextServer).toString(16).padStart(20, "0");
+  if (liveGateway) gateway = { state: "ok", revision: "preview-live",
+    servers: [en ? "Singapore" : "新加坡", en ? "Tokyo" : "东京", en ? "Frankfurt" : "法兰克福"].map((name, i) => {
+      const id = newServerID();
+      return { id, exit_id: "remote_" + id, name,
+        ...(livePool && i === 0 ? { bonding_mode: "latency" as const, server_selection: "smart" as const, fallback_ids: ["gw_00000000000000000003"] } : {}),
+        profile: { version: 3, target: "dual", endpoint: ["8.8.8.8", "9.9.9.9", "1.1.1.1"][i] + ":7443", certificate: "preview" },
+        adapters: links.filter(a => a.selected).slice(0, i === 1 ? 1 : 2)
+          .map(a => ({ if_index: a.if_index, source_ipv4: a.address, transport: i === 1 ? "tcp" : "auto" })),
+      };
+    }),
+  };
   const outbounds = () => [
     { id: "aggregation", label: en ? "Aggregation" : "多网卡聚合" },
     { id: "direct", label: en ? "Direct" : "直连" },
     { id: "reject", label: en ? "Reject" : "拒绝连接" },
     ...links.filter(link => link.allowed || link.selected).map(link => ({ id: "nic_" + link.id, label: link.name })),
     ...(multipathPreview ? [{ id: "remote_ab", label: "remote_ab", target: "1.1.1.1:443" }] : []),
+    ...(gateway.servers ?? []).map(({ exit_id, name, profile }) => ({
+      id: exit_id, label: name ? name + " · " + profile.endpoint : profile.endpoint, target: profile.target,
+    })),
   ];
-  const pairedTargets = remoteTargets(outbounds());
+  let pairedTargets = remoteTargets(outbounds());
   let routingVersion = 0;
   let routes: RoutingSnapshot = {
     revision: "preview-0",
@@ -62,6 +100,7 @@ export function installDesignPreview() {
       { match_type: "domain", value: "example.com", outbound: "direct" },
       { match_type: "ip", value: "192.168.0.0/16", outbound: "direct" },
       { match_type: "process", value: "Discord.exe", outbound: "aggregation" },
+      ...(liveGateway ? [{ match_type: "process", value: "steam.exe", outbound: "remote_gw_00000000000000000001", remote_target: "dual" }] : []),
       ...(changedPairing ? [
         { match_type: "process", value: "sample.exe", outbound: "remote_ab", remote_target: "1.1.1.1:8443" },
         { match_type: "domain", value: "lab.example", outbound: "remote_ab", remote_target: "1.1.1.1:443" },
@@ -75,6 +114,51 @@ export function installDesignPreview() {
   const services: { [K in keyof typeof appServices]?: Partial<typeof appServices[K]> } = {
     updater: previewUpdater(en),
     multipath: previewMultipath(),
+    gateway: {
+      setup: async request => {
+        if (request.action === "inspect") return { ...gateway, inventory: links.filter(a => a.selected || a.allowed)
+          .map(a => ({ name: a.name, if_index: a.if_index, source_ipv4: a.address })) };
+        await delay(280);
+        const servers = gateway.servers ?? [];
+        if (request.action === "identity") {
+          if (servers.some(s => s.profile.endpoint === request.profile.endpoint && s.profile.target === request.profile.target
+            && s.profile.certificate === request.profile.certificate)) return { state: "error", error: "duplicate" };
+          return { state: "ok", device: "ZGVtby1vbmx5" };
+        }
+        if ("revision" in request && request.revision !== gateway.revision) return { state: "error", error: "conflict" };
+        const write = (next: typeof servers) => {
+          gateway = { state: "ok", revision: "preview-" + (++routingVersion), servers: next };
+          pairedTargets = remoteTargets(outbounds());
+          return { state: "ok" as const, revision: gateway.revision };
+        };
+        if (request.action === "delete" || request.action === "rename" || request.action === "clear_fallbacks") {
+          const selected = servers.find(s => s.id === request.server_id);
+          if (!selected) return { state: "error", error: "conflict" };
+          if (request.action === "rename") return write(servers.map(s => s === selected ? { ...s, name: request.name } : s));
+          if (request.action === "clear_fallbacks") {
+            if (!selected.fallback_ids?.length) return { state: "error", error: "conflict" };
+            return write(servers.map(s => s === selected ? { ...s, server_selection: "fixed" as const, fallback_ids: [] } : s));
+          }
+          if (routes.rules?.some(r => r.outbound === selected.exit_id) || settings.default_outbound === selected.exit_id ||
+            servers.some(s => s.fallback_ids?.includes(selected.id))) return { state: "error", error: "in_use" };
+          return write(servers.filter(s => s !== selected));
+        }
+        const paths = request.adapters.map(({ if_index, transport }, i) => ({
+          if_index, transport: transport === "split" ? "tcp" as const : transport === "auto" ? i ? "tcp" as const : "quic" as const : transport,
+          quic_ready: request.profile.version !== 1 && transport !== "tcp",
+          rtt_ms: i ? 24 : 16, kbps: i ? 9380 : 12030,
+        }));
+        if (request.action === "verify") return { state: "ok", paths };
+        const id = request.server_id ?? newServerID();
+        const previous = servers.find(s => s.id === id);
+        const updated = { id, exit_id: "remote_" + id, name: request.name, profile: request.profile, adapters: request.adapters,
+          bonding_mode: request.bonding_mode ?? previous?.bonding_mode,
+          server_selection: request.server_selection ?? previous?.server_selection,
+          fallback_ids: request.server_selection ? request.fallback_ids : previous?.fallback_ids };
+        const next = request.server_id ? servers.map(s => s.id === id ? updated : s) : [...servers, updated];
+        return { ...write(next), exit_id: updated.exit_id, paths };
+      },
+    },
     adapters: {
       list: async () => links,
       refresh: async () => { await delay(480); return links; },
@@ -174,8 +258,11 @@ export function installDesignPreview() {
           if (!rule.disabled && !matchesTarget(rule, target)) return {
             rule, valid: false, duplicate: false, message: en ? "Reselect the paired exit." : "请重选配对出口。",
           };
+          if (!rule.disabled && rule.match_type === "ip" && target?.address === "public" && rule.value.includes(":")) {
+            return { rule, valid: false, duplicate: false, message: en ? "Choose a dual-stack gateway for IPv6." : "IPv6 规则需要双栈网关。" };
+          }
           const normalized = (value: string) => rule.match_type === "ip"
-            ? value.replace(/\/32$/, "") + "/32" : value.trim().toLowerCase();
+            ? value.includes("/") ? value : value + (value.includes(":") ? "/128" : "/32") : value.trim().toLowerCase();
           const value = normalized(rule.value);
           const duplicate = rules.some(item => item.match_type === rule.match_type && normalized(item.value) === value);
           return { rule: { ...rule, value }, duplicate, valid: !!value && !duplicate,

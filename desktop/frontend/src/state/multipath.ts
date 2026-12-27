@@ -21,15 +21,22 @@ export function validTarget(target: string) {
     && !(a === 198 && (b === 18 || b === 19))
     && !["192.0.0", "192.0.2", "192.31.196", "192.52.193", "192.88.99",
       "192.175.48", "198.51.100", "203.0.113"].includes([a, b, c].join("."))
-    && (port === 80 || port === 443 || (port >= 1024 && port <= 65535));
+    && String(port) === match[2] && (port === 80 || port === 443 || (port >= 1024 && port <= 65535));
 }
 
-export type RemoteTarget = { address: string; ip: string; port: string };
+export type RemoteTarget = { address: string; ip?: string; port?: string };
+export type GatewayExit = { id: string; target: string };
+export const dynamicTarget = (address?: string) => address === "public" || address === "dual";
 
 export function remoteTargets(outbounds: Outbound[] | null) {
   const targets = new Map<string, RemoteTarget>();
   for (const { id, target } of outbounds ?? []) {
-    if (!validExitID(id) || !target || !validTarget(target)) continue;
+    if (!validExitID(id) || !target) continue;
+    if (dynamicTarget(target)) {
+      targets.set(id, { address: target });
+      continue;
+    }
+    if (!validTarget(target)) continue;
     const [ip, port] = target.split(":");
     if (String(Number(port)) === port) targets.set(id, { address: target, ip, port });
   }
@@ -44,6 +51,9 @@ export function matchesIP(value: string, ip?: string) {
 // endpoint for a process or domain, or silently replace a saved binding.
 export function matchesTarget(rule: RoutingRule, target?: RemoteTarget) {
   if (!target) return false;
+  if (dynamicTarget(target.address)) {
+    return rule.remote_target === target.address && ["process", "domain", "ip"].includes(rule.match_type);
+  }
   if (rule.match_type === "ip") {
     return matchesIP(rule.value, target.ip) && (rule.remote_target == null || rule.remote_target === target.address);
   }

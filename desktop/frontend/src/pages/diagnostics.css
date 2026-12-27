@@ -16,7 +16,7 @@
 .health-adapter-toolbar > div { margin-right: auto; display: grid; gap: 3px; }
 .health-adapter-toolbar > div > span, .health-results-heading > div > span, .health-result-identity div > span,
 .health-result-summary span, .health-check span, .health-probe-note, .health-preview-label { font-size: 12px; line-height: 1.55; color: var(--ink-muted); }
-.health-adapter-toolbar strong, .health-results-heading strong { font-size: 15px; font-weight: 620; }
+.health-adapter-toolbar strong, .health-results-heading strong { font: var(--hm-section-font); }
 .health-adapter-toolbar .button { padding-inline: 8px; }
 .health-adapter-list {
   display: grid;

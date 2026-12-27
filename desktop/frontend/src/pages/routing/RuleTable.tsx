@@ -6,7 +6,7 @@ import { Choice, type ChoiceItem } from "../../components/ui/Choice";
 import { Toggle } from "../../components/ui/Toggle";
 import { useI18n } from "../../i18n/i18n";
 import type { RoutingRule } from "../../platform/services";
-import { isRemoteExit, matchesIP, matchesTarget, type RemoteTarget } from "../../state/multipath";
+import { dynamicTarget, isRemoteExit, matchesIP, matchesTarget, type RemoteTarget } from "../../state/multipath";
 
 export type DraftRule = RoutingRule & {
   id: string;
@@ -62,7 +62,7 @@ export const RuleTable = memo(function RuleTable({
               // Preserve ordinary IP rules. Only an explicit rebind of a stale
               // exit can replace the old address with its new paired address.
               const items = item.match_type === "ip" && targets.size
-                ? options.filter(option => !isRemoteExit(option.id) || matchesIP(item.value, targets.get(option.id)?.ip)
+                ? options.filter(option => !isRemoteExit(option.id) || dynamicTarget(targets.get(option.id)?.address) || matchesIP(item.value, targets.get(option.id)?.ip)
                     || (stale && option.id === item.outbound))
                 : options;
               const endpoint = item.remote_target ?? (!stale ? target?.address : undefined);
@@ -98,14 +98,15 @@ export const RuleTable = memo(function RuleTable({
                   </div>
                 </Table.Cell>
                 <Table.Cell>
-                  <Input className="routing-cell-input" value={item.value} autoComplete="off" spellCheck={false} readOnly={remote && item.match_type === "ip"}
+                  <Input className="routing-cell-input" value={item.value} autoComplete="off" spellCheck={false} readOnly={remote && !dynamicTarget(endpoint) && item.match_type === "ip"}
                     aria-label={text(`匹配值：${item.value}`, `Match value: ${item.value}`)} aria-invalid={Boolean(error && !stale)}
                     aria-describedby={error && !stale ? detailId : undefined}
                     onChange={event => updateRule(item.id, { value: event.target.value })} />
                   {detailId && <div id={detailId} className="routing-rule-detail" data-copyable="">
                     {showTarget && <span className="routing-endpoint">
-                      {endpoint ? `TCP ${endpoint}` : text("未绑定目标", "Unbound target")}
-                      {stale && target && ` → ${target.address}`}
+                      {endpoint === "dual" ? "IPv4 + IPv6 · TCP / UDP" :
+                        endpoint === "public" ? text("公网 IPv4 · TCP / UDP", "Public IPv4 · TCP / UDP") : endpoint ? `TCP ${endpoint}` : text("未绑定目标", "Unbound target")}
+                      {stale && target && ` → ${target.address === "dual" ? "IPv4 + IPv6" : target.address === "public" ? text("公网 IPv4", "Public IPv4") : target.address}`}
                     </span>}
                     {help && <span className="routing-rule-help">{help}</span>}
                   </div>}
@@ -115,13 +116,13 @@ export const RuleTable = memo(function RuleTable({
                     invalid={stale && Boolean(error)}
                     value={stale ? "" : item.outbound} icon={<EgressIcon outbound={item.outbound} />}
                     descriptionId={remote ? detailId : undefined}
-                    selectedText={remote ? item.outbound : undefined}
+                    selectedText={remote && !item.outbound.startsWith("remote_gw_") ? item.outbound : undefined}
                     placeholder={remote ? item.outbound : undefined}
                     items={remote || items.some(option => option.id === item.outbound)
                       ? items : [...items, { id: item.outbound, label: outboundLabel(item.outbound) }]}
                     onChange={outbound => {
                       const next = targets.get(outbound);
-                      const rebind = next && item.match_type === "ip" && !matchesIP(item.value, next.ip);
+                      const rebind = next?.ip && item.match_type === "ip" && !matchesIP(item.value, next.ip);
                       updateRule(item.id, { outbound, remote_target: next?.address, ...(rebind ? { value: next.ip } : {}) });
                     }} />
                 </Table.Cell>
@@ -134,7 +135,7 @@ export const RuleTable = memo(function RuleTable({
                       </span>
                     : item.disabled ? <span className="routing-rule-status">{text("已禁用", "Disabled")}</span>
                     : <span className="routing-rule-status is-valid"><CircleCheck size={15} />{target && item.match_type === "ip"
-                      ? `TCP ${target.port}` : text("有效", "Valid")}</span>}
+                      ? dynamicTarget(target.address) ? "TCP / UDP" : `TCP ${target.port}` : text("有效", "Valid")}</span>}
                 </Table.Cell>
               </Table.Row>;
             })}

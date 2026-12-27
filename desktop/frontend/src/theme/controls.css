@@ -1,11 +1,22 @@
 /* Desktop sizing for HeroUI components, including overlays outside the shell. */
 :root {
   --field-radius: 12px;
+  --hm-control-hover: color-mix(in srgb, var(--field-background), var(--focus-blue) 6%);
   --field-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 8%, transparent);
 }
 :is(.button, .toggle-button) { gap: 7px; font: 520 13px/1.35 var(--ui-font); }
 .button:not(.plain, .power-control, .button--icon-only) { white-space: nowrap; }
 .button--sm { min-height: 32px; }
+:where(.button--sm, .button--md):not(.plain, .button--icon-only, .nav-destination, .power-control) {
+  border-radius: var(--hm-control-radius);
+}
+.button--sm:where(:not(.plain, .button--icon-only, .nav-destination, .titlebar *)) { min-height: var(--hm-control-height); }
+.button--secondary {
+  --button-bg: var(--hm-selection-fill);
+  --button-fg: var(--hm-selection-ink);
+  --button-bg-hover: color-mix(in srgb, var(--focus-blue) 15%, transparent);
+  --button-bg-pressed: color-mix(in srgb, var(--focus-blue) 20%, transparent);
+}
 /* HeroUI supplies the pressed state for mouse, touch, pen and keyboard.
    A quick press should change colour immediately, then ease back on release. */
 .button {
@@ -95,7 +106,7 @@
   }
 }
 :is(.input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
-:where(.input, .search-field__group) { height: 35px; }
+:where(.input, .search-field__group) { height: var(--hm-control-height); }
 .textarea { line-height: 1.65; resize: vertical; }
 .textfield, .hm-choice, .hm-search, .input, .textarea { min-width: 0; }
 :is(.textfield, .hm-choice) > .label { font: 550 13px/1.45 var(--ui-font); }
@@ -177,7 +188,7 @@
 .hm-input-row .input { padding-inline: 4px; flex: 1; box-shadow: none; background: none; outline: 0; }
 .hm-input-row:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .hm-search .search-field__group {
-  height: 36px;
+  height: var(--hm-control-height);
   min-width: 0;
   cursor: text;
   border-radius: var(--field-radius);
@@ -201,7 +212,11 @@
 .hm-search[data-empty="true"] .search-field__clear-button { position: absolute; inset-inline-end: 0; visibility: hidden; }
 .hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
 .hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
-.hm-choice-popover .list-box-item { min-height: 34px; }
+.hm-choice-popover .list-box-item { min-height: var(--hm-control-height); }
+.hm-choice-popover .list-box-item[data-selected] { color: var(--hm-selection-ink); font-weight: 580; }
+.hm-choice-popover .list-box-item .label { min-width: 0; overflow-wrap: anywhere; }
+.hm-choice .select__trigger:where([data-hovered], [data-pressed]):not(:disabled, [data-disabled]) { background-color: var(--hm-control-hover); }
+.hm-choice .select__trigger[aria-expanded="true"] { outline: 2px solid var(--focus-blue); outline-offset: 1px; }
 .hm-choice-popover .list-box-item > div { min-width: 0; overflow-wrap: anywhere; }
 .hm-choice-popover .list-box-item .label { line-height: 1.45; }
 .hm-card .table-root .table__cell { background-color: transparent; }
@@ -220,8 +235,8 @@
   padding: 3px;
   min-width: 0;
   border: 0;
-  border-radius: 28px;
-  background: var(--surface-secondary);
+  border-radius: var(--hm-control-radius);
+  background: var(--wash);
   isolation: isolate;
 }
 .hm-segments .hm-segment {
@@ -229,7 +244,7 @@
   position: relative;
   border: none;
   box-shadow: none;
-  border-radius: inherit;
+  border-radius: max(4px, calc(var(--hm-control-radius) - 3px));
   overflow: visible;
   height: 30px;
   min-width: max-content;
@@ -241,7 +256,13 @@
   isolation: isolate;
   transition: color var(--hm-transition-fast);
 }
-.hm-segments .hm-segment:is([data-selected], :hover) { color: var(--foreground); }
+.hm-segments .hm-segment:hover { color: var(--foreground); }
+.hm-segments .hm-segment[data-selected], .tabs .tabs__tab[data-selected] {
+  color: var(--hm-selection-ink);
+  font-weight: 610;
+}
+.tabs__list-container:has(.tabs__indicator) { border-radius: var(--hm-control-radius); }
+.tabs__tab .tabs__indicator { border-radius: max(4px, calc(var(--hm-control-radius) - 3px)); }
 .hm-segment-highlight { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: var(--surface-shadow); background: var(--segment); z-index: -1; }
 
 .tabs .tabs__tab { white-space: nowrap; width: auto; flex: 1 0 auto; gap: 6px; font: 510 13px/1.3 var(--ui-font); }
@@ -277,7 +298,7 @@
 .alert {
   background: color-mix(in srgb, var(--notice-hue, var(--down)) 7%, var(--paper));
   color: var(--ink-secondary);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--notice-hue, var(--focus-blue)) 13%, transparent);
   border-radius: var(--field-radius);
   padding: 10px 14px;
   gap: 10px;

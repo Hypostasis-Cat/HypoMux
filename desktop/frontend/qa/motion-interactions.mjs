@@ -97,7 +97,9 @@ export async function checkMotion(browser, preview) {
     await check(".settings-tabs", 0, -1);
     // Use a retained page to measure actual frames without including the cost
     // of loading chunks. The panels should not flash at rest before the stagger.
-    await visit("gateway&multipath=1", ".gateway-list");
+    await visit("gateway&multipath=1", ".gw-setup");
+    await first(".gateway-page .page-heading .button--secondary").click();
+    await first(".gateway-list").waitFor();
     await page.keyboard.press("Control+1");
     await first(".traffic-card").waitFor();
     const enterGateway = () => page.evaluate(async () => {
@@ -113,8 +115,10 @@ export async function checkMotion(browser, preview) {
           return new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
         };
         frames.push({
-          top: matrix(".gateway-exits").m42,
-          bottom: matrix(".mp-plan").m42,
+          // The live panel now leads the four-card reveal. The pairing
+          // guide is fifth and intentionally outside usePageReveal's cap.
+          top: matrix(".gw-live").m42,
+          bottom: matrix(".gateway-test").m42,
           rail: matrix(".nav-lens").m42,
           icon: matrix(".nav-destination[aria-current] svg").a,
         });

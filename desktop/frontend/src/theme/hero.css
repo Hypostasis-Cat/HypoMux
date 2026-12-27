@@ -1,5 +1,69 @@
 @import "tailwindcss" source(none);
-@import "@heroui/styles";
+/* Keep HeroUI's layer and primitive order. Include the nested controls used by
+   composite widgets without shipping the calendar, date picker and other unused families. */
+@import "@heroui/styles/base" layer(base);
+@import "@heroui/styles/base/scrollbar.css" layer(base);
+@import "@heroui/styles/components/close-button.css" layer(components);
+@import "@heroui/styles/components/description.css" layer(components);
+@import "@heroui/styles/components/error-message.css" layer(components);
+@import "@heroui/styles/components/field-error.css" layer(components);
+@import "@heroui/styles/components/label.css" layer(components);
+@import "@heroui/styles/components/accordion.css" layer(components);
+@import "@heroui/styles/components/disclosure-group.css" layer(components);
+@import "@heroui/styles/components/disclosure.css" layer(components);
+@import "@heroui/styles/components/link.css" layer(components);
+@import "@heroui/styles/components/tabs.css" layer(components);
+@import "@heroui/styles/components/button.css" layer(components);
+@import "@heroui/styles/components/button-group.css" layer(components);
+@import "@heroui/styles/components/toggle-button.css" layer(components);
+@import "@heroui/styles/components/toggle-button-group.css" layer(components);
+@import "@heroui/styles/components/dropdown.css" layer(components);
+@import "@heroui/styles/components/list-box-item.css" layer(components);
+@import "@heroui/styles/components/list-box-section.css" layer(components);
+@import "@heroui/styles/components/list-box.css" layer(components);
+@import "@heroui/styles/components/menu-item.css" layer(components);
+@import "@heroui/styles/components/menu-section.css" layer(components);
+@import "@heroui/styles/components/menu.css" layer(components);
+@import "@heroui/styles/components/color-area.css" layer(components);
+@import "@heroui/styles/components/color-picker.css" layer(components);
+@import "@heroui/styles/components/color-slider.css" layer(components);
+@import "@heroui/styles/components/color-swatch.css" layer(components);
+@import "@heroui/styles/components/color-swatch-picker.css" layer(components);
+@import "@heroui/styles/components/color-input-group.css" layer(components);
+@import "@heroui/styles/components/color-field.css" layer(components);
+@import "@heroui/styles/components/slider.css" layer(components);
+@import "@heroui/styles/components/switch.css" layer(components);
+@import "@heroui/styles/components/chip.css" layer(components);
+@import "@heroui/styles/components/table.css" layer(components);
+@import "@heroui/styles/components/alert.css" layer(components);
+@import "@heroui/styles/components/empty-state.css" layer(components);
+@import "@heroui/styles/components/meter.css" layer(components);
+@import "@heroui/styles/components/progress-bar.css" layer(components);
+@import "@heroui/styles/components/spinner.css" layer(components);
+@import "@heroui/styles/components/toast.css" layer(components);
+@import "@heroui/styles/components/checkbox.css" layer(components);
+@import "@heroui/styles/components/input.css" layer(components);
+@import "@heroui/styles/components/input-group.css" layer(components);
+@import "@heroui/styles/components/number-field.css" layer(components);
+@import "@heroui/styles/components/radio-group.css" layer(components);
+@import "@heroui/styles/components/radio.css" layer(components);
+@import "@heroui/styles/components/textfield.css" layer(components);
+@import "@heroui/styles/components/search-field.css" layer(components);
+@import "@heroui/styles/components/textarea.css" layer(components);
+@import "@heroui/styles/components/card.css" layer(components);
+@import "@heroui/styles/components/header.css" layer(components);
+@import "@heroui/styles/components/separator.css" layer(components);
+@import "@heroui/styles/components/surface.css" layer(components);
+@import "@heroui/styles/components/alert-dialog.css" layer(components);
+@import "@heroui/styles/components/modal.css" layer(components);
+@import "@heroui/styles/components/popover.css" layer(components);
+@import "@heroui/styles/components/tooltip.css" layer(components);
+@import "@heroui/styles/components/select.css" layer(components);
+@import "@heroui/styles/components/kbd.css" layer(components);
+@import "@heroui/styles/components/scroll-shadow.css" layer(components);
+@import "@heroui/styles/themes/default" layer(theme);
+@import "@heroui/styles/utilities";
+@import "@heroui/styles/variants";
 
 @font-face {
   font-family: Inter;
@@ -123,13 +187,13 @@ button svg { flex-shrink: 0; }
 }
 
 /* Room for an indicator even when a selection has a long localized name. */
-.hm-choice [data-slot="select-trigger"] { cursor: pointer; min-height: 34px; height: 34px; font-size: 13px; }
+.hm-choice [data-slot="select-trigger"] { cursor: pointer; min-height: var(--hm-control-height); height: var(--hm-control-height); font-size: 13px; }
 .hm-choice [data-slot="select-trigger"]:disabled { cursor: default; }
 .hm-choice [data-slot="select-indicator"] { width: 14px; height: 14px; min-width: 14px; opacity: .8; }
 .hm-choice [data-slot="select-value"] { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
-.hm-choice-popover { width: max-content; min-width: max(160px, var(--trigger-width)); max-width: min(420px, 90vw); }
+.hm-choice-popover { width: max-content; min-width: min(90vw, max(160px, var(--trigger-width))); max-width: min(max(420px, var(--trigger-width)), 90vw); }
 .hm-choice-popover [data-slot="list-box-item"] { font-size: 13px; gap: 12px; justify-content: space-between; }
-.hm-choice-popover [data-slot="list-box-item"] .description { display: block; max-width: 35ch; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
+.hm-choice-popover [data-slot="list-box-item"] .description { display: block; max-width: 42ch; overflow-wrap: anywhere; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
 
 :where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) .lucide { stroke-width: 1.8; }
 

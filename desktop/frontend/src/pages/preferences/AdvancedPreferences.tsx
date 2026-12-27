@@ -1,30 +1,73 @@
-import { Button } from "@heroui/react";
+import { Button, Spinner } from "@heroui/react";
+import { useId } from "react";
 import { RefreshCw } from "lucide-react";
+import { EgressIcon } from "../../components/EgressIcon";
+import { Choice } from "../../components/ui/Choice";
 import { ConfirmAction } from "../../components/ui/ConfirmAction";
+import { IconAction } from "../../components/ui/IconAction";
+import { Notice } from "../../components/ui/Notice";
+import { isRemoteExit } from "../../state/multipath";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow, SettingDropdown, SettingSwitch } from "./Fields";
+
+function GlobalDefaultRule({ advanced }: Pick<Preferences, "advanced">) {
+  const {
+    settings, loading, loadFailed, saving, text, defaultOutbound, defaultOutboundOptions,
+    defaultOutboundUnavailable, gatewayCatalog, refreshGatewayExits, patchAndSave,
+  } = advanced;
+  const descriptionId = useId();
+  const noteId = useId();
+  const title = text("全局默认规则", "Global default rule");
+  const remote = isRemoteExit(defaultOutbound);
+  const cloud = gatewayCatalog?.exits.some(item => item.target === "dual");
+  const reading = gatewayCatalog === undefined;
+  const failed = gatewayCatalog === null;
+  const restricted = settings.local_policy?.only_apps && (cloud || remote);
+  const unavailable = defaultOutboundUnavailable && (!remote || !!gatewayCatalog);
+  const placeholder = reading ? text("正在读取出口…", "Reading exits…")
+    : failed ? text("无法读取云端出口", "Cloud exits not loaded")
+    : text("云端出口不可用", "Cloud exit unavailable");
+  const note = !remote && unavailable
+    ? text("已保存的网卡未启用或不可用，请重新选择，否则 TUN 无法启动。", "The saved adapter is disabled or unavailable. Choose another exit before starting TUN.")
+    : failed ? text("无法读取云端出口。请刷新出口列表重试。", "Could not load cloud exits. Refresh the exit list to try again.")
+    : restricted ? text("使用云端出口前请关闭本地聚合的应用名单限制。", "Disable app-list-only routing to use a cloud exit.")
+    : unavailable ? text("已保存的云端出口不可用。请检查网关，或重新选择出口后再启动 TUN。",
+      "The saved cloud exit is unavailable. Check the gateway or choose another exit before starting TUN.")
+    : cloud ? text("云端出口保留本地 DNS 和系统例外，仅允许公网 TCP / UDP 端口 80、443 和 1024–65535。连接失败时不会直连。",
+      "Cloud exits keep local DNS and system exceptions. Only public TCP and UDP ports 80, 443 and 1024–65535 are allowed, with no direct fallback.")
+    : undefined;
+  return (
+    <SettingGroup title={text("全局规则", "Global routing")}>
+      <SettingRow title={title} description={<span id={descriptionId}>{text(
+        "未命中手动分流规则或规则集的流量使用此出口。自动保存，下次启动 TUN 生效。",
+        "Traffic that matches no manual rule or rule set uses this exit. Saves automatically and applies the next time TUN starts.",
+      )}</span>}>
+        <Choice className="settings-dropdown global-exit-picker" label={title}
+          descriptionId={note ? `${descriptionId} ${noteId}` : descriptionId}
+          items={defaultOutboundOptions.map(({ value: id, label }) => ({ id, label }))}
+          value={defaultOutbound} placeholder={placeholder} icon={<EgressIcon outbound={defaultOutbound} />}
+          invalid={unavailable} disabled={loading || loadFailed || saving}
+          onChange={value => void patchAndSave({ default_outbound: value }, text("全局默认规则已保存，下次启动 TUN 生效", "Global default rule saved. Applies the next time TUN starts."))} />
+        <IconAction label={text("刷新出口列表", "Refresh exit list")} onPress={refreshGatewayExits}
+          isDisabled={loading || loadFailed || saving} isPending={reading}>
+          {reading ? <Spinner aria-hidden="true" size="sm" /> : <RefreshCw size={16} />}
+        </IconAction>
+      </SettingRow>
+      {note && <Notice className="global-exit-note" intent={failed || unavailable || restricted ? "warning" : "info"}>
+        <span id={noteId}>{note}</span>
+      </Notice>}
+    </SettingGroup>
+  );
+}
 
 export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">) {
   const {
     settings, pendingRemoval, setPendingRemoval, loading, loadFailed, saving, wfpStatus, text,
-    unavailableLinks, defaultOutbound, defaultOutboundOptions, defaultOutboundUnavailable,
-    patchAndSave, inspectWfp, forgetLink, t, onOpenBlockedDomains,
+    unavailableLinks, patchAndSave, inspectWfp, forgetLink, t, onOpenBlockedDomains,
   } = advanced;
-
   return (
     <>
-      <SettingGroup title={text("全局规则", "Global routing")}>
-        <SettingRow
-          title={text("全局默认规则", "Global default rule")}
-          description={defaultOutboundUnavailable
-            ? text("已保存的网卡未启用或不可用，请重新选择，否则 TUN 无法启动。", "The saved adapter is disabled or unavailable. Choose another exit before starting TUN.")
-            : text("未命中手动分流规则或规则集的流量使用此出口。仅对 TUN 模式生效，自动保存后下次启动 TUN 应用。", "Traffic that matches no manual rule or rule set uses this exit. Applies in TUN mode the next time TUN starts; saves automatically.")}
-        >
-          <SettingDropdown value={defaultOutbound} options={defaultOutboundOptions}
-            disabled={loading || loadFailed || saving}
-            onChange={value => void patchAndSave({ default_outbound: value }, text("全局默认规则已保存，下次启动 TUN 生效", "Global default rule saved; applies the next time TUN starts"))} />
-        </SettingRow>
-      </SettingGroup>
+      <GlobalDefaultRule advanced={advanced} />
       {unavailableLinks.length > 0 && <SettingGroup title={text("暂时离线的出口", "Offline exits")}>
         {unavailableLinks.map(id => (
           <SettingRow key={id} title={id}

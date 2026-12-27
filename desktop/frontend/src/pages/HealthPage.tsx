@@ -1,3 +1,4 @@
+import "./diagnostics.css";
 import { designPreviewEnabled } from "../preview/enabled";
 import { LocalTransfer } from "../components/aggregation/LocalTransfer";
 import { CardLight, Panel } from "../components/ui/Surfaces";

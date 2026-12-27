@@ -30,16 +30,29 @@ export function rateLabel(bytes: number) {
   return (bytes / 1024 ** 3).toFixed(2) + " GB/s";
 }
 
+// readHistory retains the existing point objects when it slides the window.
+// Share the parse across the main graph and NIC rows without pinning old samples.
+const timestamps = new WeakMap<TrafficPoint, { source: string; value: number }>();
+function sampleTime(point: TrafficPoint) {
+  if (typeof point?.at !== "string") return NaN;
+  const cached = timestamps.get(point);
+  if (cached && cached.source === point.at) return cached.value;
+  const value = Date.parse(point.at);
+  timestamps.set(point, { source: point.at, value });
+  return value;
+}
+
 /** Use time, not the sample index. Missing intervals must remain gaps, not
  * fabricated zeroes or a smooth line through a disconnected Agent. */
-export function timeline(samples: TrafficPoint[], seconds: number) {
+export function timeline(samples: TrafficPoint[], seconds: number, linkId?: string) {
   const data: Reading[] = [];
   const breaks = new Set<number>();
   let missing = false;
   let end = -Infinity;
   for (const sample of samples) {
-    const at = Date.parse(sample.at);
-    const { download_bps: down, upload_bps: up } = sample;
+    const at = sampleTime(sample);
+    const down = linkId === undefined ? sample.download_bps : sample.links?.[linkId] ?? NaN;
+    const up = linkId === undefined ? sample.upload_bps : 0;
     if (!Number.isFinite(at) || at <= end) continue;
     end = at;
     if (!Number.isFinite(down) || !Number.isFinite(up) || down < 0 || up < 0) {

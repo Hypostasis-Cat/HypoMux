@@ -1,6 +1,25 @@
 import type { ConnectionView } from "../platform/services";
 import { sortByConnection, type ConnectionSort } from "./connectionSort";
 
+// Called only for rendered process headings. Keep insertion order from the
+// current sort and use the same localized policy key as individual rows.
+export function summarizeProcessRoutes(connections: readonly ConnectionView[], policyName: (row: ConnectionView) => string) {
+  const targets = new Set<string | undefined>();
+  const protocols = new Set<string>();
+  const policies = new Set<string>();
+  const adapters = new Set<string>();
+  for (const row of connections) {
+    targets.add(row.domain || row.remote_ip || row.target);
+    protocols.add(row.protocol.toUpperCase());
+    policies.add(policyName(row));
+    if (row.adapter) adapters.add(row.adapter);
+  }
+  return {
+    targets: targets.size, policies: policies.size,
+    protocols: [...protocols].join(" / "), adapters: [...adapters].join(" / "),
+  };
+}
+
 export const groupConnectionsByProcess = (connections: readonly ConnectionView[], sort: ConnectionSort) => {
   const groups = new Map<string, { key: string; summary: ConnectionView; connections: ConnectionView[] }>();
   for (const connection of connections) {

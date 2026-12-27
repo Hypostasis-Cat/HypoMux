@@ -1,6 +1,6 @@
 import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { Button, Spinner } from "@heroui/react";
-import { useEffect, useEffectEvent } from "react";
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from "react";
 import { usePageActive } from "../components/shell/PageActivity";
 import { overlayOwnsKeyboard } from "../components/shell/useListShortcuts";
 import { RefreshCw, Save } from "lucide-react";
@@ -30,6 +30,15 @@ export function SettingsPage({ generalRequest, ...props }: Parameters<typeof use
   const Panel = panels[category];
   const active = usePageActive();
   const canSave = !loading && !loadFailed && !saving && networkDirty;
+  const reviewing = useRef(false);
+  useLayoutEffect(() => {
+    // The review button goes away on navigation. Keep the next Tab inside the edited settings.
+    if (!reviewing.current) return;
+    reviewing.current = false;
+    if (active && category === "network") {
+      settingsPageRef.current?.querySelector<HTMLElement>('.settings-tabs [role="tab"][aria-selected="true"]')?.focus();
+    }
+  }, [active, category, settingsPageRef]);
   const saveShortcut = useEffectEvent((event: KeyboardEvent) => {
     if (!event.ctrlKey || event.altKey || event.shiftKey || event.metaKey || event.key.toLowerCase() !== "s" ||
       event.defaultPrevented || event.isComposing || event.keyCode === 229 || overlayOwnsKeyboard()) return;
@@ -61,11 +70,14 @@ export function SettingsPage({ generalRequest, ...props }: Parameters<typeof use
       </SettingsNavigation>
       <footer className="preference-status" data-dirty={networkDirty} data-error={loadFailed || styleError}
         data-busy={loading || saving || styleState === "saving" || styleState === "loading"}>
-        <span role="status" key={status} className="motion-inline-swap">{status}</span>
+        <span role="status"><span key={status} className="motion-inline-swap">{status}</span></span>
         {styleError && <Button size="sm" variant="ghost" onPress={state.appearance.retryPersistence}>
           <RefreshCw size={16} />{text("重试外观", "Retry appearance")}</Button>}
         {networkDirty && category !== "network" && (
-          <Button size="sm" variant="ghost" onPress={() => selectCategory("network")}>{text("去保存", "Review changes")}</Button>
+          <Button size="sm" variant="ghost" onPress={() => {
+            reviewing.current = true;
+            selectCategory("network");
+          }}>{text("去保存", "Review changes")}</Button>
         )}
         {category === "network" && <Button className="save-network" size="sm" isDisabled={!canSave && !saving} isPending={saving}
           aria-keyshortcuts="Control+s" onPress={() => void saveNetwork()}>

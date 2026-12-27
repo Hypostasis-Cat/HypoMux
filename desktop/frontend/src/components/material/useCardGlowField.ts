@@ -54,19 +54,32 @@ export function useCardGlowField(page?: string) {
         reset();
         return;
       }
-      const cards = document.querySelectorAll<HTMLElement>(".hm-card:not([inert] *, [hidden] *)");
+      // Visited workspaces remain mounted. A pointer over the middle of a
+      // large, flat card cannot light its neighbours, even in a long list.
+      const source = sourceCard;
+      const bounds = source.getBoundingClientRect();
+      const measurements = [{ card: source, rect: bounds }];
+      const toEdge = Math.min(pointerX - bounds.left, bounds.right - pointerX,
+        pointerY - bounds.top, bounds.bottom - pointerY);
+      if (toEdge < cardLightRadius || source.querySelector(".hm-card")) {
+        const scope = source.closest('.page-transition-layer, [role="dialog"], [role="alertdialog"]') ?? document;
+        for (const card of scope.querySelectorAll<HTMLElement>(".hm-card:not([inert] *, [hidden] *)")) {
+          if (card === source || card.contains(source)) continue;
+          const rect = card.getBoundingClientRect();
+          if (rect.right < pointerX - cardLightRadius || rect.left > pointerX + cardLightRadius ||
+              rect.bottom < pointerY - cardLightRadius || rect.top > pointerY + cardLightRadius) continue;
+          measurements.push({ card, rect });
+        }
+      }
       const lit = new Set<HTMLElement>();
-      // Read every rectangle before drawing or moving any light.
-      const measurements = Array.from(cards, card => ({ card, rect: card.getBoundingClientRect() }));
       for (const { card, rect } of measurements) {
-        if (card !== sourceCard && card.contains(sourceCard)) continue;
         if (!rect.width || !rect.height || rect.bottom < 0 || rect.top > window.innerHeight) continue;
 
         const dx = Math.max(rect.left - pointerX, 0, pointerX - rect.right);
         const dy = Math.max(rect.top - pointerY, 0, pointerY - rect.bottom);
         const distance = Math.hypot(dx, dy);
         if (distance >= cardLightRadius) continue;
-        const strength = card === sourceCard ? 1 : .46 * (1 - distance / cardLightRadius) ** 2;
+        const strength = card === source ? 1 : .46 * (1 - distance / cardLightRadius) ** 2;
         let light = lights.get(card);
         if (!light) {
           light = createCardLight(card, shared);

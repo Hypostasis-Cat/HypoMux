@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   migrateLegacy: vi.fn(),
   rollbackLegacy: vi.fn(),
   update: vi.fn(),
+  routing: vi.fn(),
   notify: vi.fn(),
   locale: "en",
   translate: (key: string) => key,
@@ -28,6 +29,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../platform/services", () => ({
   appServices: {
     adapters: { allow: mocks.allow },
+    routing: { snapshot: mocks.routing },
     engine: { hotspotAdapters: mocks.hotspotAdapters, hotspotPreferences: mocks.hotspotPreferences, setSteamCDNEnabled: mocks.setSteamCDNEnabled, steamCDNStatus: mocks.steamCDNStatus, hotspotStatus: mocks.hotspotStatus },
     settings: {
       get: mocks.get,
@@ -61,6 +63,7 @@ beforeEach(() => {
   mocks.locale = "en";
   window.history.replaceState(null, "", "/");
   mocks.get.mockResolvedValue(initial);
+  mocks.routing.mockResolvedValue({ outbounds: [], rules: [] });
   mocks.migrationStatus.mockResolvedValue({ legacy_found: false, applied: false, message: "" });
   mocks.setSteamCDNEnabled.mockImplementation(async (enabled) => {
     const saved = { ...initial, steam_cdn_enabled: enabled };
@@ -120,6 +123,7 @@ it("keeps unsaved port edits out of migration and rollback", async () => {
     expect(screen.getByRole("button", { name }).hasAttribute("disabled")).toBe(true);
   }
   fireEvent.click(screen.getByRole("button", { name: "Review changes" }));
+  expect(document.activeElement).toBe(screen.getByRole("tab", { name: "Network & DNS" }));
   expect((await screen.findByRole("spinbutton", { name: "SOCKS5" }) as HTMLInputElement).value).toBe("12346");
 });
 
@@ -275,14 +279,65 @@ describe("TUN settings", () => {
     }
   });
 
-  it("never promotes a paired exit to a global default, even as an unavailable adapter", async () => {
+  it("keeps unavailable cloud exits out of the default options", async () => {
     mocks.get.mockResolvedValue({ ...initial, default_outbound: "remote_ab" });
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
-    fireEvent.click(screen.getByRole("button", { name: /Global default rule$/ }));
+    const control = screen.getByRole("button", { name: /Global default rule$/ });
+    expect(control.textContent).toContain("Cloud exit unavailable");
+    expect(control.textContent).not.toContain("remote_ab");
+    fireEvent.click(control);
     expect(screen.getAllByRole("option")).toHaveLength(3);
+    expect(screen.getByText(/saved cloud exit is unavailable/)).toBeTruthy();
     expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("can refresh failed cloud exits without changing the saved default or losing focus", async () => {
+    mocks.get.mockResolvedValue({ ...initial, default_outbound: "remote_ab" });
+    mocks.routing.mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ outbounds: [{ id: "remote_ab", target: "dual", label: "East" }] });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    await screen.findByText(/Could not load cloud exits/);
+    expect(screen.queryByText(/saved cloud exit is unavailable/)).toBeNull();
+    const refresh = screen.getByRole("button", { name: "Refresh exit list" });
+    refresh.focus();
+    fireEvent.click(refresh);
+    await screen.findByText(/Cloud exits keep local DNS/);
+    expect(screen.getByRole("button", { name: /Global default rule$/ }).textContent).toContain("Cloud · East");
+    expect(document.activeElement).toBe(refresh);
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
+  it("saves only an eligible dual-stack gateway as the global TUN default", async () => {
+    mocks.routing.mockResolvedValue({ outbounds: [
+      { id: "remote_ab", target: "dual", label: "East" },
+      { id: "remote_old", target: "public", label: "West" },
+      { id: "remote_bad!", target: "dual", label: "Invalid" },
+    ] });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    await screen.findByText(/Cloud exits keep local DNS/);
+    fireEvent.click(screen.getByRole("button", { name: /Global default rule$/ }));
+    expect(screen.getAllByRole("option")).toHaveLength(4);
+    fireEvent.click(await screen.findByRole("option", { name: "Cloud · East" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(
+      expect.objectContaining({ default_outbound: "remote_ab" }), ["default_outbound"],
+    ));
+  });
+
+  it("keeps cloud defaults out of app-list-only routing", async () => {
+    mocks.get.mockResolvedValue({ ...initial, local_policy: { only_apps: true } });
+    mocks.routing.mockResolvedValue({ outbounds: [{ id: "remote_ab", target: "dual", label: "East" }] });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    await screen.findByText(/Disable app-list-only routing/);
+    fireEvent.click(screen.getByRole("button", { name: /Global default rule$/ }));
+    expect(screen.queryByRole("option", { name: "Cloud · East" })).toBeNull();
   });
 
   it("offers active selected adapters and keeps an unavailable saved exit visible", async () => {

@@ -6,10 +6,7 @@ type Props = { samples?: TrafficPoint[]; id: string; hidden: boolean };
 
 export const LinkHistory = memo(function LinkHistory({ samples, id, hidden }: Props) {
   const gradient = useId().replace(/:/g, "");
-  const readings = hidden ? [] : samples?.map(sample => ({
-    ...sample, download_bps: sample.links?.[id] ?? NaN, upload_bps: 0,
-  })) ?? [];
-  const { groups, y } = timeline(readings, 30);
+  const graph = !hidden && samples?.length ? timeline(samples, 30, id) : null;
   return (
     <svg aria-hidden="true" className="link-history" viewBox={`0 0 ${chartWidth} ${baseline}`} preserveAspectRatio="none">
       <defs>
@@ -17,8 +14,8 @@ export const LinkHistory = memo(function LinkHistory({ samples, id, hidden }: Pr
           <stop stopColor="currentColor" stopOpacity=".25" /><stop offset="1" stopColor="currentColor" stopOpacity="0" />
         </linearGradient>
       </defs>
-      {groups.map((group, i) => {
-        const path = trace(group, "down", y);
+      {graph?.groups.map((group, i) => {
+        const path = trace(group, "down", graph.y);
         return path && <g key={i}>
           <path d={path.fill} fill={`url(#${gradient})`} className="throughput-fill" />
           <path d={path.line} fill="none" stroke="currentColor" vectorEffect="non-scaling-stroke" className="throughput-line" />

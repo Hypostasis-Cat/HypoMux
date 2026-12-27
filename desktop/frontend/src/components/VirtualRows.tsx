@@ -2,6 +2,28 @@ import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode
 
 export type VirtualRow = { key: string; render: () => ReactNode; estimate?: number };
 
+// Prefix sums are monotone even with measured, uneven rows. The last entry
+// is the total height and doubles as the exclusive end of the last window.
+function lowerBound(offsets: readonly number[], pixel: number) {
+  let low = 0, high = offsets.length - 1;
+  while (low < high) {
+    const mid = low + Math.floor((high - low) / 2);
+    if (offsets[mid] < pixel) low = mid + 1;
+    else high = mid;
+  }
+  return low;
+}
+
+export function visibleWindow(offsets: readonly number[], scrollTop: number, height: number) {
+  const total = offsets[offsets.length - 1];
+  const top = Math.min(scrollTop, Math.max(0, total - height));
+  return {
+    start: Math.max(0, lowerBound(offsets, top - 300) - 1),
+    end: lowerBound(offsets, top + height + 300),
+    total,
+  };
+}
+
 // Scrolling changes the window, not the data in overlapping rows. A new
 // snapshot replaces the row object even when its connection ID is unchanged.
 const WindowRow = memo(function WindowRow({ row, measure }: { row: VirtualRow; measure: RefCallback<HTMLDivElement> }) {
@@ -15,27 +37,22 @@ export function VirtualRows({ rows, scrollRef }: { rows: VirtualRow[]; scrollRef
   const rowObserver = useRef<ResizeObserver | null>(null);
   const virtual = rows.length > 80;
   useEffect(() => {
-    const keys = new Set(rows.map(row => row.key));
     setHeights(previous => {
+      if (!previous.size) return previous;
+      if (!virtual) return new Map();
+      const keys = new Set(rows.map(row => row.key));
       for (const key of previous.keys()) {
         if (!keys.has(key)) return new Map([...previous].filter(([key]) => keys.has(key)));
       }
       return previous;
     });
-  }, [rows]);
+  }, [rows, virtual]);
   const offsets = useMemo(() => {
+    if (!virtual) return null;
     const values = [0];
     rows.forEach(row => values.push(values[values.length - 1] + (heights.get(row.key) ?? row.estimate ?? 72)));
     return values;
-  }, [rows, heights]);
-  const total = offsets[offsets.length - 1];
-  const top = Math.min(viewport.top, Math.max(0, total - viewport.height));
-  let start = 0, end = rows.length;
-  if (virtual) {
-    while (start < rows.length && offsets[start + 1] < top - 300) start++;
-    end = start;
-    while (end < rows.length && offsets[end] < top + viewport.height + 300) end++;
-  }
+  }, [rows, heights, virtual]);
 
   useEffect(() => {
     const scroll = scrollRef.current;
@@ -80,7 +97,8 @@ export function VirtualRows({ rows, scrollRef }: { rows: VirtualRow[]; scrollRef
     return () => observer.unobserve(element);
   }, []);
 
-  if (!virtual) return <div>{rows.map(row => <div key={row.key}>{row.render()}</div>)}</div>;
+  if (!offsets) return <div>{rows.map(row => <div key={row.key}>{row.render()}</div>)}</div>;
+  const { start, end, total } = visibleWindow(offsets, viewport.top, viewport.height);
   return <div>
     <div aria-hidden="true" style={{ height: offsets[start] }} />
     {rows.slice(start, end).map(row => <WindowRow key={row.key} row={row} measure={measure} />)}

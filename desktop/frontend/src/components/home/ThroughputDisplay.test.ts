@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { baseline, chartWidth, nicHistory, rateLabel, timeline, trace } from "./timeline";
 
 const point = (secs: number, down = 5, up = 1) => ({
@@ -6,6 +6,26 @@ const point = (secs: number, down = 5, up = 1) => ({
 });
 
 describe("traffic history", () => {
+  it("parses each retained timestamp once across charts without sharing link values or filling gaps", () => {
+    const samples = [1, 2, 3].map(i => {
+      const links: Record<string, number> = i === 2 ? { lan: 1 } : { lan: 2, wifi: i };
+      return { ...point(i), links };
+    });
+    const parse = vi.spyOn(Date, "parse");
+    try {
+      timeline(samples, 60);
+      const wifi = timeline(samples, 30, "wifi");
+      const lan = timeline(samples, 30, "lan");
+      expect(parse).toHaveBeenCalledTimes(3);
+      expect(wifi.groups.map(group => group.map(s => s.down))).toEqual([[1], [3]]);
+      expect(lan.visible.map(s => s.down)).toEqual([2, 1, 2]);
+      timeline([...samples.slice(1), point(4)], 60);
+      expect(parse).toHaveBeenCalledTimes(4);
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
   it("leaves a gap in TUN history on disconnect and never uses an adapter or Core total to fill it", () => {
     const rate = { download_bps: 8192, upload_bps: 10 };
     const history = [1, 2, 3].map(i => ({

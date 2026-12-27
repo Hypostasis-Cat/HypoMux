@@ -1,3 +1,4 @@
+import "./routing/rules.css";
 import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
 import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { RuleTable, type DraftRule } from "./routing/RuleTable";
@@ -19,7 +20,7 @@ import { PageHeader } from "../components/shell/PageHeader";
 import { useI18n } from "../i18n/i18n";
 import { isDesktopRuntime } from "../platform/runtime";
 import { LatestSaveQueue } from "../platform/latestSaveQueue";
-import { isRemoteExit, localOutbounds, matchesTarget, remoteTargets, type RemoteTarget } from "../state/multipath";
+import { dynamicTarget, isRemoteExit, localOutbounds, matchesTarget, remoteTargets, type RemoteTarget, type GatewayExit } from "../state/multipath";
 import {
   parseRoutingBatchValues,
   ROUTING_BATCH_MAX_VALUES,
@@ -30,6 +31,14 @@ import { remoteRestartMessage, routingFeedback } from "./routingEffect";
 type MatchType = "process" | "domain" | "ip";
 
 function multipathHint(type: MatchType, target: RemoteTarget | undefined, text: (zh: string, en: string) => string) {
+  if (target?.address === "dual") {
+    return text("网关可访问公网 IPv4 和 IPv6，支持 TCP 和 UDP 的 80、443 及 1024–65535 端口。保存后启动或重启 TUN。",
+      "The gateway supports public IPv4 and IPv6 on TCP and UDP ports 80, 443 and 1024–65535. Start or restart TUN after saving.");
+  }
+  if (target?.address === "public") {
+    return text("匹配的公网 IPv4 流量经网关转发，支持 TCP 和 UDP 的 80、443 及 1024–65535 端口。保存后启动或重启 TUN。",
+      "Matching public IPv4 traffic uses the gateway on TCP and UDP ports 80, 443 and 1024–65535. Start or restart TUN after saving.");
+  }
   if (!target) {
     if (type === "process") return text("选择云端网关出口后，仅该进程访问配对 IP 的流量经过网关。其他 IP 沿用原规则。",
       "Gateway rules apply only to the paired IP for this process. Other IPs follow normal rules.");
@@ -115,7 +124,7 @@ const browserRoutingFixture = (): RoutingSnapshot | null => {
   };
 };
 
-export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigger: Element) => void; onBack?: () => void }) {
+export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGateway?: (trigger: Element) => void; onBack?: () => void; gatewayExit?: GatewayExit }) {
   const [ruleView, setRuleView] = useState<"manual" | "sets">("manual");
   const page = useTabReveal<HTMLElement>(ruleView === "manual" ? 0 : 1, ":scope > :is(.routing-workspace, .routing-rulesets-surface)");
   const pageActive = usePageActive();
@@ -152,7 +161,7 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
   const targets = useMemo(() => remoteTargets(outbounds), [outbounds]);
   const pinned = targets.get(newOutbound);
   const staleSelection = isRemoteExit(newOutbound) && (!pinned || pinned.address !== newExit.target);
-  const lockIP = activeType === "ip" && isRemoteExit(newOutbound);
+  const lockIP = activeType === "ip" && isRemoteExit(newOutbound) && !dynamicTarget(newExit.target);
   const composerValue = lockIP ? newExit.target?.split(":")[0] ?? "" : newValue;
   const targetMismatch = useCallback((rule: RoutingRule) => !rule.disabled && isRemoteExit(rule.outbound)
     && !matchesTarget(rule, targets.get(rule.outbound)), [targets]);
@@ -220,6 +229,15 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
   const composeButtonRef = useRef<HTMLButtonElement>(null);
   const filterRef = useRef<HTMLInputElement>(null);
   const [composing, setComposing] = useState(false);
+  // Never replace an unfinished draft. The current routing snapshot must
+  // still authorize this exact pair before Add becomes available.
+  useEffect(() => {
+    if (!fromGateway || !gatewayExit || newValue || (composing && newOutbound !== "aggregation")) return;
+    setNewExit(gatewayExit);
+    setActiveType("process");
+    setFilter("");
+    setComposing(true);
+  }, [fromGateway, gatewayExit]);
   const showComposer = useCallback(() => {
     setComposing(true);
     addRuleInputRef.current?.focus();
@@ -706,21 +724,47 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
     });
   }, [activeRules]);
 
+  // Keep named exits short in narrow rule cells. The picker still shows
+  // their endpoint and capability, and the stable ID remains the value.
+  const gateways = useMemo(() => {
+    const labels = new Map<string, { name: string; endpoint?: string }>();
+    for (const { id, label } of outbounds ?? []) {
+      if (!id.startsWith("remote_gw_") || !label || label === id) continue;
+      const named = /^(.+) · (\d+(?:\.\d+){3}:\d+)$/.exec(label);
+      labels.set(id, { name: named?.[1] ?? label, endpoint: named?.[2] });
+    }
+    const names = Array.from(labels.values(), item => item.name);
+    for (const [id, item] of labels) {
+      if (names.indexOf(item.name) !== names.lastIndexOf(item.name)) item.name += " · " + id.slice(-6);
+    }
+    return labels;
+  }, [outbounds]);
+
   const outboundLabel = useCallback((id: string) => {
     if (id === "aggregation") return t("routing_outbound_aggregation");
     if (id === "direct") return t("routing_outbound_direct");
     if (id === "reject") return t("routing_outbound_reject");
-    if (isRemoteExit(id)) return text(`云端网关 · ${id}`, `Cloud Gateway · ${id}`);
+    if (isRemoteExit(id)) {
+      const server = gateways.get(id)?.name;
+      if (server) {
+        return text(`云端网关 · ${server}`, `Cloud Gateway · ${server}`);
+      }
+      if (targets.get(id)?.address === "dual") return text("云端网关 · 双栈", "Cloud Gateway · Dual stack");
+      if (targets.get(id)?.address === "public") return text("云端网关 · 公网", "Cloud Gateway · Public");
+      const name = id.startsWith("remote_gw_") ? targets.get(id)?.address ?? id : id;
+      return text(`云端网关 · ${name}`, `Cloud Gateway · ${name}`);
+    }
     return (outbounds ?? []).find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
-  }, [outbounds, t, text]);
+  }, [outbounds, t, text, targets, gateways]);
 
   const egressOptions = useMemo(() => localOutbounds(outbounds).map(({ id }) => ({ id, label: outboundLabel(id) })), [outboundLabel, outbounds]);
   const manualOptions = useMemo(() => [
     ...egressOptions,
-    ...Array.from(targets, ([id, { ip, port }]) => ({
-      id, label: outboundLabel(id), description: text(`仅 TCP ${ip}:${port}`, `TCP ${ip}:${port} only`),
+    ...Array.from(targets, ([id, { address }]) => ({
+      id, label: outboundLabel(id), description: [gateways.get(id)?.endpoint, address === "dual" ? "IPv4 + IPv6 · TCP / UDP" :
+        address === "public" ? "IPv4 · TCP / UDP" : text(`仅 TCP ${address}`, `TCP ${address} only`)].filter(Boolean).join(" · "),
     })),
-  ], [egressOptions, outboundLabel, targets, text]);
+  ], [egressOptions, outboundLabel, targets, text, gateways]);
   const disableUnavailableRules = useCallback(async () => {
     setCheckingOutbounds(true);
     try {
@@ -838,7 +882,7 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
             selectedKey={activeType}
             onSelectionChange={key => {
               setActiveType(key as MatchType);
-              if (key !== activeType && isRemoteExit(newOutbound)) setNewExit({ id: "aggregation" });
+              if (key !== activeType && isRemoteExit(newOutbound) && !dynamicTarget(pinned?.address)) setNewExit({ id: "aggregation" });
               setSelected(new Set());
             }}>
             <Tabs.ListContainer>
@@ -931,7 +975,8 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
               ref={addRuleInputRef}
               value={composerValue}
               readOnly={lockIP}
-              placeholder={placeholders[activeType]}
+              placeholder={activeType === "ip" && pinned?.address === "dual"
+                ? text("IPv4、IPv6 地址或 CIDR 网段", "IPv4, IPv6 address or CIDR") : placeholders[activeType]}
               onChange={event => setNewValue(event.target.value)}
               onKeyDown={(event) => {
                 if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
@@ -950,7 +995,7 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
                 size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
             <Choice label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newOutbound}
-              selectedText={pinned ? newOutbound : undefined}
+              selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
               icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
               items={manualOptions} onChange={id => setNewExit({ id, target: targets.get(id)?.address })}
               descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
@@ -967,9 +1012,14 @@ export function RoutingPage({ onOpenGateway, onBack }: { onOpenGateway?: (trigge
           <span id="routing-multipath-hint" aria-live="polite">
             {composing && staleSelection
               ? text("配对目标已变更或不可用，请重选出口并确认目标。", "The paired target changed or is unavailable. Reselect the exit and check its target.")
-              : targets.size ? multipathHint(activeType, composing ? pinned : undefined, text)
-                : text("使用云端网关前，请先在配对文件中指定出口和固定目标，核对网卡授权与地址。",
-                  "Set the gateway exit and target in the pairing file. Check adapter permissions and addresses.")}
+              : !pinned && Array.from(targets.values()).some(target => target.address === "dual")
+                ? text("选择双栈网关作为出口，让匹配的应用、域名或 IPv4、IPv6 网段使用这台服务器。",
+                  "Choose a dual-stack gateway for the matching app, domain, IPv4 or IPv6 range.")
+              : !pinned && Array.from(targets.values()).some(target => target.address === "public")
+                ? text("新建规则时选择「云端网关 · 公网」，让匹配的应用、域名或 IPv4 地址使用网关。", "Choose Cloud Gateway · Public to route an app, domain or IPv4 range through your gateway.")
+              : targets.size ? multipathHint(activeType, pinned, text)
+                : text("先在云端网关添加服务器，验证并保存线路后，就可以在这里选择网关出口。",
+                  "Add a server in Cloud Gateway, then verify and save the paths to make its exit available here.")}
           </span>
           {onOpenGateway && <Button variant="ghost" size="sm" onPress={event => onBack ? onBack() : onOpenGateway(event.target)}>
             {text("云端网关", "Cloud Gateway")}<ArrowUpRight size={14} aria-hidden="true" />

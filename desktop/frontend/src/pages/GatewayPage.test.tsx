@@ -4,8 +4,9 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PageActivity } from "../components/shell/PageActivity";
 import { GatewayPage } from "./GatewayPage";
 
-const api = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), stop: vi.fn(), snapshot: vi.fn() }));
-vi.mock("../platform/services", () => ({ appServices: { multipath: api, routing: { snapshot: api.snapshot } } }));
+const api = vi.hoisted(() => ({ status: vi.fn(), start: vi.fn(), stop: vi.fn(), snapshot: vi.fn(), setup: vi.fn() }));
+vi.mock("../platform/services", () => ({ appServices: { gateway: { setup: api.setup }, multipath: api, routing: { snapshot: api.snapshot },
+  engine: { snapshot: async () => ({ phase: "stopped", mode: "tun" }) } } }));
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("../preview/enabled", () => ({ designPreviewEnabled: () => false }));
 
@@ -15,10 +16,24 @@ const button = (name: string | RegExp) => screen.getByRole("button", { name });
 const tab = (name: string) => screen.getByRole("tab", { name });
 beforeEach(() => {
   vi.resetAllMocks();
+  api.setup.mockResolvedValue({ state: "ok", revision: "empty" });
   api.status.mockResolvedValue({ state: "idle", plan_path: "config/multipath/plan.json" });
   api.snapshot.mockResolvedValue(snapshot);
 });
 afterEach(cleanup);
+
+it("passes the saved exit to Configure routing even when opened from Routing", async () => {
+  const onBack = vi.fn(), onOpenRouting = vi.fn();
+  api.setup.mockResolvedValue({ state: "ok", revision: "r1", exit_id: exit.id, adapters: [],
+    profile: { version: 1, endpoint: "8.8.8.8:7443", target: exit.target } });
+  render(<GatewayPage onBack={onBack} onOpenRouting={onOpenRouting} />);
+  const configure = await screen.findByRole("button", { name: "Configure routing" });
+  fireEvent.click(configure);
+  expect(onOpenRouting).toHaveBeenCalledWith(configure, exit);
+  expect(onBack).not.toHaveBeenCalled();
+  fireEvent.click(button("Back to routing"));
+  expect(onBack).toHaveBeenCalledOnce();
+});
 
 it("lists only eligible exits, counts enabled matching rules and identifies changed targets", async () => {
   const rule = { match_type: "domain", value: "a.example", outbound: exit.id, remote_target: exit.target };
@@ -29,6 +44,7 @@ it("lists only eligible exits, counts enabled matching rules and identifies chan
   });
   const onOpenRouting = vi.fn();
   render(<GatewayPage onOpenRouting={onOpenRouting} />);
+  fireEvent.click(button("Advanced tools"));
   const row = (await screen.findByText(exit.id)).closest("li")!;
   expect(screen.getAllByRole("listitem")).toHaveLength(1);
   expect(within(row).getByText("TCP " + exit.target)).toBeTruthy();
@@ -42,6 +58,7 @@ it("lists only eligible exits, counts enabled matching rules and identifies chan
 
 it("prefills only the proxy draft on explicit selection without starting it or silently changing the target", async () => {
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   const select = await screen.findByRole("button", { name: /Use remote_ab/ });
   fireEvent.click(select);
   expect(tab("Temporary proxy").getAttribute("aria-selected")).toBe("true");
@@ -59,6 +76,7 @@ it("prefills only the proxy draft on explicit selection without starting it or s
 it("keeps manual controls usable when the catalog fails and allows refreshing an empty catalog", async () => {
   api.snapshot.mockRejectedValueOnce(new Error("internal failure")).mockResolvedValueOnce({ outbounds: null, rules: null });
   render(<GatewayPage />);
+  fireEvent.click(button("Advanced tools"));
   await screen.findByText(/Could not load exits/);
   expect(screen.queryByText(/internal failure/)).toBeNull();
   fireEvent.click(button("Configure proxy"));
@@ -76,6 +94,7 @@ it("opens the overview on each routing shortcut while preserving the form and fo
     <GatewayPage onBack={fromRouting ? onBack : undefined} />
   </PageActivity.Provider>;
   const view = render(page(true));
+  fireEvent.click(button("Advanced tools"));
   await screen.findByText(exit.id);
   fireEvent.click(tab("Temporary proxy"));
   fireEvent.change(screen.getByLabelText("Paired exit ID"), { target: { value: "remote_draft" } });
@@ -100,6 +119,7 @@ it("ignores an older catalog arriving after the page reopens", async () => {
     .mockResolvedValueOnce({ ...snapshot, outbounds: [] });
   const page = (active: boolean) => <PageActivity.Provider value={active}><GatewayPage /></PageActivity.Provider>;
   const view = render(page(false));
+  fireEvent.click(button("Advanced tools"));
   expect(api.snapshot).not.toHaveBeenCalled();
   view.rerender(page(true));
   await waitFor(() => expect(api.snapshot).toHaveBeenCalledOnce());

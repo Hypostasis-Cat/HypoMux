@@ -54,7 +54,7 @@ export function MultipathPanel({ session, task, onOpen }: {
     : local ? t("本机模拟下载 · 1.5 MiB", "Simulated download · 1.5 MiB")
     : t("节点上传 · 1 MiB", "Upload to node · 1 MiB");
   const description = proxy
-    ? t("代理需要认证，离开本页后仍会运行。节点须以 forward 模式允许同一目标。", "Requires authentication and stays active after leaving this page. The node must allow this target in forward mode.")
+    ? t("代理需要认证，离开本页后仍会运行。节点须以 gateway 或 forward 模式允许同一目标。", "Requires authentication and stays active after leaving this page. The node must allow the target in gateway or forward mode.")
     : !local
       ? t("向已配对的 serve 节点发送合成数据，每路限速 1.28 Mbps。加密封装和重传另计。", "Send synthetic data to a paired serve node at up to 1.28 Mbps per path. Encryption and retransmissions add traffic.")
       : mode === "independent"
@@ -118,7 +118,7 @@ export function MultipathPanel({ session, task, onOpen }: {
             <strong>{summary}</strong>
             <Chip size="sm" variant="soft">
               {!preview && <LockKeyhole size={13} aria-hidden="true" />}
-              {preview ? t("模拟预览", "Simulated preview") : "QUIC · TLS 1.3"}
+              {preview ? t("模拟预览", "Simulated preview") : proxy ? "TLS 1.3" : "QUIC · TLS 1.3"}
             </Chip>
           </div>
           <p className="mp-note">{description}</p>

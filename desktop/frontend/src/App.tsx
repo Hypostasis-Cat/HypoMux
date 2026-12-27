@@ -7,10 +7,6 @@ import "./app.css";
 import "./theme/controls.css";
 import "./theme/window.css";
 import "./theme/workspaces.css";
-import "./pages/connections.css";
-import "./pages/tools.css";
-import "./pages/diagnostics.css";
-import "./pages/routing/rules.css";
 import "./pages/preferences/preferences.css";
 import "./components/home/home.css";
 import "./theme/icons.css";
@@ -68,7 +64,7 @@ function HypoMuxWindow() {
   const [navigationRevision, setNavigationRevision] = useState(0);
   const [diagnostic, setDiagnostic] = useState<{ view: DiagnosticView }>();
   const [generalRequest, setGeneralRequest] = useState(0);
-  const [origin, setOrigin] = useState<{ page: "routing" | "gateway" | "tools"; trigger: Element }>();
+  const [origin, setOrigin] = useState<{ page: "routing" | "gateway" | "tools"; trigger: Element; exit?: { id: string; target: string } }>();
   const restoreFocus = useRef<Element | null>(null);
   const [connectionsNavigation, setConnectionsNavigation] = useState({ adapter: "", revision: 0 });
   const [runtime] = useState(createAdapterRuntime);
@@ -127,7 +123,7 @@ function HypoMuxWindow() {
         return <AboutPage />;
       case "gateway":
         return <GatewayPage onBack={origin?.page === "routing" ? goBack : undefined}
-          onOpenRouting={trigger => navigate("routing", undefined, { page: "gateway", trigger })} />;
+          onOpenRouting={(trigger, exit) => navigate("routing", undefined, { page: "gateway", trigger, exit })} />;
       case "tools":
         return <ToolsPage onDiagnosis={(view, trigger) => { setDiagnostic({ view }); navigate("health", undefined, { page: "tools", trigger }); }} />;
       case "settings":
@@ -150,7 +146,7 @@ function HypoMuxWindow() {
           />
         );
       case "routing":
-        return <RoutingPage onBack={origin?.page === "gateway" ? goBack : undefined}
+        return <RoutingPage gatewayExit={origin?.exit} onBack={origin?.page === "gateway" ? goBack : undefined}
           onOpenGateway={trigger => navigate("gateway", undefined, { page: "routing", trigger })} />;
       case "home":
         return null; // Remains mounted to keep telemetry and pending operations alive.

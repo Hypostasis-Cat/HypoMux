@@ -105,7 +105,7 @@
 .toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
 .toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
 .toolbox-tile-status[role=alert] { color: var(--hm-danger); }
-.toolbox-section h2 { font: 620 16px/1.45 var(--display-font); margin: 3px 4px 10px; }
+.toolbox-section h2 { font: var(--hm-section-font); margin: 3px 4px 10px; }
 .toolbox-section .tool-list { display: grid; gap: 0; padding: 0; overflow: hidden; }
 .tool-list [data-diagnostic="transfer"] { --tile: var(--symbol-amber); }
 .tool-list [data-diagnostic="link"] { --tile: var(--symbol-teal); }

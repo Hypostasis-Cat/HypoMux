@@ -41,6 +41,63 @@ const openNewEgress = () => fireEvent.click(screen.getByRole("button", { name: /
 const selectIP = () => fireEvent.click(screen.getByRole("tab", { name: /routing_tab_ip/ }));
 const dismissOptions = () => fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
 
+it("opens the paired public gateway without locking CIDR entry or upgrading a legacy rule", async () => {
+  const exit = { id: "remote_gw_abc", target: "public" };
+  const prior = { match_type: "ip", value: "1.1.1.1/32", outbound: exit.id, remote_target: "1.1.1.1:443" };
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [prior], outbounds: [...outbounds, exit] });
+  render(<RoutingPage gatewayExit={exit} onBack={vi.fn()} />);
+  await screen.findByText(/Saved \d/);
+  selectIP();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  expect(input).toHaveProperty("readOnly", false);
+  expect(screen.getByText(/TCP 1.1.1.1:443 → Public IPv4/)).toBeTruthy();
+  fireEvent.change(input, { target: { value: "9.9.9.0/24" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(mocks.validate).toHaveBeenCalledWith(
+    { match_type: "ip", value: "9.9.9.0/24", outbound: exit.id, remote_target: "public" }, [prior]);
+});
+
+it("accepts an IPv6 CIDR on the dual gateway without re-authorizing an IPv4 rule", async () => {
+  const exit = { id: "remote_gw_abc", target: "dual", label: "Singapore · 8.8.8.8:7443" };
+  const prior = { match_type: "ip", value: "1.1.1.1/32", outbound: exit.id, remote_target: "public" };
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [prior], outbounds: [...outbounds, exit] });
+  render(<RoutingPage gatewayExit={exit} onBack={vi.fn()} />);
+  await screen.findByText(/Saved \d/);
+  selectIP();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  expect(input).toHaveProperty("readOnly", false);
+  expect(screen.getByText(/Public IPv4 · TCP \/ UDP → IPv4 \+ IPv6/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /New rule egress$/ }).textContent).toBe("Cloud Gateway · Singapore");
+  openNewEgress();
+  expect(screen.getByRole("option", { name: /Singapore/ }).textContent).toContain("8.8.8.8:7443 · IPv4 + IPv6");
+  dismissOptions();
+  fireEvent.change(input, { target: { value: "2606:4700::/32" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(mocks.validate).toHaveBeenCalledWith(
+    { match_type: "ip", value: "2606:4700::/32", outbound: exit.id, remote_target: "dual" }, [prior]);
+});
+
+it("keeps an unfinished rule and its egress on return through Configure routing", async () => {
+  const exit = { id: "remote_gw_abc", target: "public" };
+  const page = (active: boolean, fromGateway = false) => <PageActivity.Provider value={active}>
+    <RoutingPage gatewayExit={fromGateway ? exit : undefined} onBack={fromGateway ? vi.fn() : undefined} />
+  </PageActivity.Provider>;
+  const view = render(page(true));
+  await screen.findByText(/Saved \d/);
+  selectIP();
+  compose();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(input, { target: { value: "9.9.9.0/24" } });
+  view.rerender(page(false));
+  mocks.snapshot.mockResolvedValueOnce({ revision: "r1", rules: [], outbounds: [...outbounds, exit] });
+  view.rerender(page(true, true));
+  await screen.findByText(/Choose Cloud Gateway · Public/);
+  expect(input).toHaveProperty("value", "9.9.9.0/24");
+  fireEvent.keyDown(input, { key: "Enter" });
+  expect(mocks.validate).toHaveBeenCalledWith(
+    { match_type: "ip", value: "9.9.9.0/24", outbound: "aggregation" }, []);
+});
+
 it("pins the paired IP, explains blocked traffic and requires a TUN restart after autosave", async () => {
   const onOpenGateway = vi.fn();
   mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [], outbounds: paired, restart_required: false });

@@ -8,6 +8,16 @@ type Drafts = Record<GatewayTask, MultipathRequest> & { localMode: "independent"
 
 const live = (s?: MultipathStatus) => s?.state === "running" || s?.state === "listening";
 
+// A running task is polled even while the setup form is open. Avoid replacing
+// the whole page's state when the Agent returns a fresh copy of the same reply.
+const unchangedTask = (current: MultipathStatus | undefined, next: MultipathStatus) =>
+  current && live(current) && current.state === next.state && current.mode === next.mode &&
+  current.scheduler === next.scheduler && current.exit_id === next.exit_id && current.target === next.target &&
+  current.expires_at === next.expires_at && current.plan_path === next.plan_path &&
+  current.error === next.error && current.result === next.result &&
+  current.proxy?.address === next.proxy?.address && current.proxy?.user === next.proxy?.user &&
+  current.proxy?.password === next.proxy?.password;
+
 export function useGatewaySession(active: boolean) {
   const [visible, setVisible] = useState(!document.hidden);
   const [status, setStatus] = useState<MultipathStatus>();
@@ -19,11 +29,14 @@ export function useGatewaySession(active: boolean) {
   const setDraft = (task: GatewayTask, draft: MultipathRequest) => {
     setDrafts(current => {
       const { mode, scheduler } = draft;
+      const prior = current[task];
       // A local status reply contains no exit. Keep the last manually entered
       // node for the next upload, without including it in a local request.
       if (mode === "independent" || mode === "shared") {
+        if (current.localMode === mode && current.test.mode === mode && current.test.scheduler === scheduler) return current;
         return { ...current, localMode: mode, test: { ...current.test, mode, scheduler } };
       }
+      if (prior.mode === mode && prior.scheduler === scheduler && prior.exit_id === draft.exit_id && prior.target === draft.target) return current;
       return { ...current, [task]: draft };
     });
   };
@@ -36,14 +49,18 @@ export function useGatewaySession(active: boolean) {
   const open = active && visible;
 
   useEffect(() => {
+    if (!active) return;
     const update = () => setVisible(!document.hidden);
+    update();
     document.addEventListener("visibilitychange", update);
     return () => document.removeEventListener("visibilitychange", update);
-  }, []);
+  }, [active]);
 
   // The Agent owns the session. Discard its credentials when this view goes
   // away and re-read status on return without starting or stopping anything.
-  const polling = !status ? "load" : live(status) ? "monitor" : "off";
+  // Keep the same poller when the first read finds an existing task, so
+  // monitoring starts on the next tick instead of issuing a second read.
+  const polling = !status || live(status);
   useEffect(() => {
     if (!open) {
       revision.current++;
@@ -51,7 +68,7 @@ export function useGatewaySession(active: boolean) {
       setReadFailed(false);
       return;
     }
-    if (polling === "off" || pending || readFailed) return;
+    if (!polling || pending || readFailed) return;
     const token = ++revision.current;
     const stop = startSerialPoll(async () => {
       try {
@@ -62,7 +79,7 @@ export function useGatewaySession(active: boolean) {
           setDraft(mode === "proxy" ? "proxy" : "test", { mode, scheduler, exit_id, target });
         }
         initialized.current = true;
-        setStatus(snapshot);
+        setStatus(current => unchangedTask(current, snapshot) ? current : snapshot);
         setError(current => current?.code === "busy" ? undefined : current);
       } catch {
         if (token === revision.current) {
