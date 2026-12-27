@@ -92,6 +92,21 @@ func validOperation(op control.Operation, id string, terminal bool) bool {
 	}
 }
 
+// ConfirmSchedulingReceipt checks whether a lookup proves which strategy was submitted.
+func ConfirmSchedulingReceipt(op control.Operation, strategy string) *control.Error {
+	var receipt struct {
+		Strategy string `json:"strategy"`
+	}
+	if op.Method != "scheduling.set" || op.State != "succeeded" || !control.ValidSchedulingStrategy(strategy) ||
+		json.Unmarshal(op.Result, &receipt) != nil || !control.ValidSchedulingStrategy(receipt.Strategy) {
+		return control.Failure("pending", "操作查询结果无法核实本次调度策略")
+	}
+	if receipt.Strategy != strategy {
+		return control.Failure("conflict", "操作 ID 已用于其他调度策略")
+	}
+	return nil
+}
+
 // Run submits once. If acknowledgement is lost, the only permissible
 // follow-up on this connection is to look up the original operation on the
 // same Agent. A rejected request never needs reconciliation.
@@ -128,18 +143,15 @@ func (a Application) Run(ctx context.Context, req control.Request, wait bool) (c
 		}
 		if op.State == "unknown" && req.Method == "scheduling.set" {
 			// The earlier record might be for a conflicting reuse of the same ID.
-			// Only a successful scheduling receipt contains the requested strategy.
-			var receipt struct {
-				Strategy string `json:"strategy"`
-			}
 			var strategy string
-			if result.State != "succeeded" || json.Unmarshal(result.Result, &receipt) != nil ||
-				!control.ValidSchedulingStrategy(receipt.Strategy) || len(req.Params) == 0 ||
-				json.Unmarshal(req.Params[0], &strategy) != nil || !control.ValidSchedulingStrategy(strategy) {
-				return op, control.Failure("pending", "操作查询结果无法核实本次调度策略")
+			if len(req.Params) > 0 {
+				_ = json.Unmarshal(req.Params[0], &strategy)
 			}
-			if receipt.Strategy != strategy {
-				return control.Operation{}, control.Failure("conflict", "操作 ID 已用于其他调度策略")
+			if err := ConfirmSchedulingReceipt(result, strategy); err != nil {
+				if err.Code == "conflict" {
+					return control.Operation{}, err
+				}
+				return op, err
 			}
 		}
 		op = result

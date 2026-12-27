@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -90,6 +91,12 @@ func TestWatchWithInheritedUndrainedStdout(t *testing.T) {
 }
 
 func TestLostConflictDoesNotConfirmDifferentStrategy(t *testing.T) {
+	t.Run("immediate lookup", func(t *testing.T) { checkLostConflict(t, false) })
+	t.Run("retry via next.argv after busy pipe", func(t *testing.T) { checkLostConflict(t, true) })
+}
+
+func checkLostConflict(t *testing.T, delayLookup bool) {
+	t.Helper()
 	const id = "task_1"
 	m := session.New(nil)
 	first, err := control.NewRequest("scheduling.set", "weighted", false)
@@ -113,7 +120,11 @@ func TestLostConflictDoesNotConfirmDifferentStrategy(t *testing.T) {
 	// Reuse the actual operation store. Drop only the conflict response.
 	// The follow-up lookup returns the earlier completed operation.
 	var conflict atomic.Bool
+	var dials atomic.Int32
 	client := agentclient.Client{Dial: func(ctx context.Context) (net.Conn, error) {
+		if dial := dials.Add(1); delayLookup && (dial == 2 || dial == 3) {
+			return nil, control.Failure("busy", "pipe busy")
+		}
 		c, s := net.Pipe()
 		go func() {
 			defer s.Close()
@@ -162,6 +173,21 @@ func TestLostConflictDoesNotConfirmDifferentStrategy(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
 		t.Fatal(err)
 	}
+	if delayLookup {
+		for range 2 {
+			if code != 6 || res.Status != "unknown" || res.Acceptance != "unknown" || res.Next == nil ||
+				res.Next.Action != "query-operation" || !slices.Contains(res.Next.Argv, "--expected-strategy=latency-first") {
+				t.Fatalf("expected pending reply with pinned recovery parameters, got %s", &stdout)
+			}
+			args := res.Next.Argv
+			stdout.Reset()
+			code = runWithBackend(ctx, args, &stdout, io.Discard, b)
+			res = output{}
+			if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	if code != 5 || res.Status != "failed" || res.Acceptance != "" || res.Error == nil || res.Error.Code != "conflict" {
 		t.Errorf("conflicting latency-first write returned %d: %s", code, stdout.String())
 	}
@@ -200,15 +226,23 @@ func TestLostSchedulingReceiptRequiresMatchingStrategy(t *testing.T) {
 				return op, nil
 			})
 			b := testBackend(app, "scheduling.set", "operation.get")
-			var stdout bytes.Buffer
-			args := []string{"scheduling", "set", "--strategy=weighted", "--operation-id=task_1", "--agent-id=agent", "--json"}
-			code := runWithBackend(t.Context(), args, &stdout, io.Discard, b)
-			var res output
-			if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
-				t.Fatal(err)
+			commands := [][]string{
+				{"scheduling", "set", "--strategy=weighted", "--operation-id=task_1", "--agent-id=agent", "--json"},
+				{"operation", "get", "task_1", "--agent-id=agent", "--expected-strategy=weighted", "--json"},
 			}
-			if code != tc.code || res.Status != tc.status || res.Acceptance != tc.acceptance || res.OperationID != "task_1" || writes.Load() != 1 {
-				t.Fatalf("unexpected receipt (exit %d, %d writes): %s", code, writes.Load(), &stdout)
+			for _, args := range commands {
+				var stdout bytes.Buffer
+				code := runWithBackend(t.Context(), args, &stdout, io.Discard, b)
+				var res output
+				if err := json.Unmarshal(stdout.Bytes(), &res); err != nil {
+					t.Fatal(err)
+				}
+				if code != tc.code || res.Status != tc.status || res.Acceptance != tc.acceptance || res.OperationID != "task_1" || writes.Load() != 1 {
+					t.Fatalf("%q: unexpected receipt (exit %d, %d writes): %s", args, code, writes.Load(), &stdout)
+				}
+				if code == 6 && (res.Next == nil || !slices.Contains(res.Next.Argv, "--expected-strategy=weighted")) {
+					t.Fatalf("%q: pending receipt lost expected strategy: %s", args, &stdout)
+				}
 			}
 		})
 	}

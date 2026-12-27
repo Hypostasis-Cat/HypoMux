@@ -66,6 +66,8 @@ $receipt = Get-Content -Raw -LiteralPath './receipt.json' | ConvertFrom-Json
 
 写入时 `--operation-id` 接受 1 至 96 个 ASCII 字母、数字、连字符或下划线，须同时提供 `--agent-id`。每个新的写入意图生成独立 UUID，提交前把两个 ID 持久化到该任务专用的记录。这样即使 CLI 在输出回执前被终止，也能用原 ID 查询。`operation get` 同时支持位置参数形式 `operation get ID`。同一实例保留最近 128 项已结束操作，历史随实例退出而失效。
 
+提交调度写入前还要保存请求的策略。进程重启后，使用保存的操作 ID、`--agent-id` 和 `--expected-strategy NAME` 执行 `operation get`。调度写入返回的 `next.argv` 会携带该选项，后续重查会继续保留。回执策略与预期一致时才能确认成功，策略冲突返回退出码 5，回执不足以核实时返回待确认和退出码 6。省略该选项时，查询返回该 ID 对应的记录。
+
 保存回执中的 `agentID`、`operationID`、`acceptance`。`acceptance: "accepted"` 表示后台已接受，`"unknown"` 表示提交回执丢失，字段缺省时按 `status` 和 `error.code` 处理。`status: "running"` 配合退出码 0 表示已取得回执，操作仍在执行。已接受的操作在 CLI 超时后会继续。`startedAt`、`finishedAt` 在取得相应后台时间时提供。`operation get` 可用 `--wait` 等待最终结果。
 
 | `next.action` | 调用方处理 |
@@ -76,7 +78,7 @@ $receipt = Get-Content -Raw -LiteralPath './receipt.json' | ConvertFrom-Json
 | `check-local-access` | 检查外部控制设置、安装目录、权限和本机用户确认结果 |
 | `check-version` | 使用来自同一安装包的 CLI 和后台 |
 
-`next` 是可选的结构化提示。它提供的参数数组只用于查询。启停或写入调度需要调用方单独决定。CLI 进程退出前未产生 JSON 时，可用已保存的两个 ID 执行 `operation get`，再按查询结果分支。
+`next` 是可选的结构化提示。它提供的参数数组只用于查询。启停或写入调度需要调用方单独决定。
 
 | 退出码 | 含义 |
 | --- | --- |

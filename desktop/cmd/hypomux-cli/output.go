@@ -111,7 +111,8 @@ func commandCatalog() catalog {
 			}
 		case query:
 			entry.Positionals = []catalogOption{{Name: "operationID", Type: "string"}}
-			entry.Options = []catalogOption{wait, agentID, {Name: "--operation-id", Type: "string"}}
+			entry.Options = []catalogOption{wait, agentID, {Name: "--operation-id", Type: "string"},
+				{Name: "--expected-strategy", Type: "enum", Requires: agentID.Name, Values: data.SchedulingStrategies}}
 			entry.ExactlyOneOf = []string{"operationID", "--operation-id"}
 		case watch:
 			entry.Options = []catalogOption{
@@ -233,16 +234,20 @@ type nextAction struct {
 	Argv   []string `json:"argv,omitempty"`
 }
 
-func nextFor(res output) *nextAction {
+func nextFor(res output, expectedStrategy string) *nextAction {
 	code := ""
 	if res.Error != nil {
 		code = res.Error.Code
 	}
 	if res.AgentID != "" && res.OperationID != "" &&
 		(res.Status == "running" || code == "pending" || code == "busy" || code == "timeout" || code == "transport") {
-		return &nextAction{Action: "query-operation", Argv: []string{
+		args := []string{
 			"operation", "get", "--agent-id=" + res.AgentID, "--operation-id=" + res.OperationID, "--json",
-		}}
+		}
+		if expectedStrategy != "" {
+			args = append(args, "--expected-strategy="+expectedStrategy)
+		}
+		return &nextAction{Action: "query-operation", Argv: args}
 	}
 	switch code {
 	case "stale", "unknown", "conflict", "cleanup":
@@ -284,7 +289,11 @@ func report(w, errOut io.Writer, o options, res output) int {
 	code := exitCode(res.Error)
 	if o.json {
 		res.ExitCode = code
-		res.Next = nextFor(res)
+		expectedStrategy := o.expectedStrategy
+		if o.command.mode == scheduling {
+			expectedStrategy = o.strategy
+		}
+		res.Next = nextFor(res, expectedStrategy)
 		if err := json.NewEncoder(w).Encode(res); err != nil {
 			return 7
 		}

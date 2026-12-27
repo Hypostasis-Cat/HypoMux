@@ -42,7 +42,7 @@ var commands = []commandSpec{
 	{"start", "network.start", "[--wait] [--agent-id ID [--operation-id ID]]", "申请启动聚合", submit},
 	{"stop", "network.stop", "[--wait] [--agent-id ID [--operation-id ID]]", "申请停止聚合", submit},
 	{"scheduling set", "scheduling.set", "--strategy NAME [--dry-run | [--wait] [--agent-id ID [--operation-id ID]]]", "修改新连接调度策略", scheduling},
-	{"operation get", "operation.get", "(ID | --operation-id ID) [--wait] [--agent-id ID]", "查询操作结果", query},
+	{"operation get", "operation.get", "(ID | --operation-id ID) [--wait] [--agent-id ID [--expected-strategy NAME]]", "查询操作结果", query},
 }
 
 func (c commandSpec) syntax() string {
@@ -58,6 +58,7 @@ type options struct {
 	timeout, duration              time.Duration
 	count                          int
 	strategy, operationID, agentID string
+	expectedStrategy               string
 	helpTopic                      string
 }
 
@@ -89,7 +90,7 @@ func parse(args []string) (options, error) {
 				invalid = fmt.Errorf("%s 不接受参数", flag)
 				continue
 			}
-		case "--timeout", "--strategy", "--agent-id", "--operation-id", "--count", "--duration":
+		case "--timeout", "--strategy", "--agent-id", "--operation-id", "--count", "--duration", "--expected-strategy":
 			if !assigned && i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") && args[i+1] != "-h" {
 				i++
 				value = args[i]
@@ -121,6 +122,8 @@ func parse(args []string) (options, error) {
 			o.help = true
 		case "--strategy":
 			o.strategy = value
+		case "--expected-strategy":
+			o.expectedStrategy = value
 		case "--agent-id":
 			o.agentID = value
 		case "--operation-id":
@@ -158,7 +161,7 @@ func parse(args []string) (options, error) {
 		words = append(words, "version")
 	}
 	if len(words) == 0 || words[0] == "help" {
-		if len(words) == 0 && !o.help && (o.wait || o.dry || o.strategy != "" || o.agentID != "" || o.operationID != "" || o.count != 0 || o.duration != 0) {
+		if len(words) == 0 && !o.help && (o.wait || o.dry || o.strategy != "" || o.expectedStrategy != "" || o.agentID != "" || o.operationID != "" || o.count != 0 || o.duration != 0) {
 			return o, errors.New("命令专属选项需要指定命令，请使用 hypomux-cli --help")
 		}
 		o.help = true
@@ -205,6 +208,9 @@ func parse(args []string) (options, error) {
 		if flags["--operation-id"] && spec.mode != query && (!o.mutation() || o.agentID == "" || !validCustomOperationID(o.operationID)) {
 			return o, errors.New("--operation-id 仅用于操作查询和写入。写入时须指定 --agent-id，ID 须为 1 至 96 个 ASCII 字母、数字、连字符或下划线")
 		}
+		if o.expectedStrategy != "" && (spec.mode != query || o.agentID == "" || !control.ValidSchedulingStrategy(o.expectedStrategy)) {
+			return o, errors.New("--expected-strategy 仅用于 operation get，须配合 --agent-id 并指定有效的调度策略")
+		}
 		if (o.count != 0 || o.duration != 0) && spec.mode != watch {
 			return o, errors.New("--count 和 --duration 仅用于流量监视")
 		}
@@ -239,6 +245,7 @@ func usage(topic string) string {
 		"  --dry-run       预览调度变更，不请求写入\n" +
 		"  --agent-id ID   写入或查询时指定后台实例\n" +
 		"  --operation-id ID  使用预先保存的操作 ID，写入时须配合 --agent-id\n" +
+		"  --expected-strategy NAME  在 operation get 中核对预先保存的调度策略，须配合 --agent-id\n" +
 		"  --count N       输出 N 条流量快照后退出\n" +
 		"  --duration DURATION  限制流量监视的总时长（含连接、重连和等待输出）\n\n")
 	fmt.Fprintf(&b, "策略  %s\n", strings.Join(control.SchedulingStrategies(), " | "))

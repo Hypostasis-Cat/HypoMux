@@ -100,11 +100,10 @@ func command(ctx context.Context, b backend, o options) output {
 		}
 	}
 	if err != nil {
-		res := connectionFailure(err)
 		if o.command.mode == query {
-			res.AgentID, res.OperationID = o.agentID, o.operationID
+			return queryFailure(o, o.agentID, err)
 		}
-		return res
+		return connectionFailure(err)
 	}
 	if o.command.mode == launch || o.command.mode == discover {
 		return output{Status: "ok", AgentID: app.AgentID, Data: capabilitiesFor(hello)}
@@ -126,13 +125,17 @@ func command(ctx context.Context, b backend, o options) output {
 	if o.command.mode == query {
 		op, err := app.Get(ctx, o.operationID, o.wait)
 		if err != nil {
-			res := connectionFailure(err)
-			res.AgentID, res.OperationID = app.AgentID, o.operationID
-			if o.wait && (timedOut(err) || errors.Is(err, context.Canceled)) {
+			res := queryFailure(o, app.AgentID, err)
+			if o.expectedStrategy == "" && o.wait && (timedOut(err) || errors.Is(err, context.Canceled)) {
 				res.Status = "unknown"
 				res.Error = control.Failure("pending", "尚未取得原操作的最终结果，请用同一操作 ID 再次查询")
 			}
 			return res
+		}
+		if o.expectedStrategy != "" {
+			if detail := agentclient.ConfirmSchedulingReceipt(op, o.expectedStrategy); detail != nil {
+				return queryFailure(o, app.AgentID, detail)
+			}
 		}
 		return operationOutput(op, app.AgentID)
 	}
@@ -183,6 +186,18 @@ func command(ctx context.Context, b backend, o options) output {
 		return failed(err, "protocol")
 	}
 	return output{Status: "ok", AgentID: app.AgentID, Data: data}
+}
+
+func queryFailure(o options, agentID string, err error) output {
+	res := connectionFailure(err)
+	res.AgentID, res.OperationID = agentID, o.operationID
+	if o.expectedStrategy != "" {
+		switch res.Error.Code {
+		case "pending", "busy", "timeout", "transport", "execution":
+			return pending(control.Operation{}, agentID, o.operationID, err)
+		}
+	}
+	return res
 }
 
 func capabilitiesFor(hello control.Hello) capabilities {

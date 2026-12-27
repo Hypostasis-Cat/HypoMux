@@ -23,6 +23,7 @@ func TestCommandSurface(t *testing.T) {
 		"scheduling set --strategy latency-first --dry-run": "scheduling.set", "operation get abc --wait": "operation.get",
 		"traffic watch --count=2 --duration=15s": "status", "start --agent-id=a --operation-id=unique_id-1": "network.start",
 		"operation get --operation-id=--legacy-id --wait --timeout=5s": "operation.get",
+		"operation get abc --agent-id=a --expected-strategy weighted":  "operation.get",
 	} {
 		o, err := parse(strings.Fields(cmd))
 		if err != nil || o.command.method != want {
@@ -45,6 +46,8 @@ func TestCommandSurface(t *testing.T) {
 		"operation get abc --agent-id=a --operation-id=id", "operation get --wait", "scheduling set --strategy weighted --dry-run --agent-id=a",
 		"traffic watch --count=0", "traffic watch --count=1000001", "traffic watch --duration=0s", "traffic watch --duration=25h",
 		"status --count=1", "status --duration=5s",
+		"operation get abc --expected-strategy weighted", "operation get abc --agent-id=a --expected-strategy invalid",
+		"stop --agent-id=a --expected-strategy weighted", "--expected-strategy weighted",
 	} {
 		if _, err := parse(strings.Fields(bad)); err == nil {
 			t.Errorf("unsupported command accepted: %s", bad)
@@ -118,8 +121,16 @@ func TestOfflineCommandCatalogDescribesEffects(t *testing.T) {
 				t.Fatalf("invalid scheduling contract: %+v", entry)
 			}
 		}
-		if entry.Command == "operation get" && !slices.Equal(entry.ExactlyOneOf, []string{"operationID", "--operation-id"}) {
-			t.Fatalf("missing operation ID alternatives: %+v", entry)
+		if entry.Command == "operation get" {
+			if !slices.Equal(entry.ExactlyOneOf, []string{"operationID", "--operation-id"}) {
+				t.Fatalf("missing operation ID alternatives: %+v", entry)
+			}
+			if !slices.ContainsFunc(entry.Options, func(opt catalogOption) bool {
+				return opt.Name == "--expected-strategy" && opt.Type == "enum" && opt.Requires == "--agent-id" &&
+					slices.Equal(opt.Values, control.SchedulingStrategies())
+			}) {
+				t.Fatalf("missing recovery strategy option: %+v", entry)
+			}
 		}
 		delete(want, entry.Command)
 	}
