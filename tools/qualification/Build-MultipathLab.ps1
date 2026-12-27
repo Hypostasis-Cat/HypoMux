@@ -35,7 +35,12 @@ Copy-Item -LiteralPath "$PSScriptRoot/start-multipath-lab.ps1" -Destination $des
 ) | Set-Content -LiteralPath "$dest/Start-Lab.cmd" -Encoding ascii
 
 function Build-LabTool([string]$Name, [string]$RelativePath) {
-    & go -C "$repo/engine" build -mod=readonly -trimpath -buildvcs=false '-ldflags=-s -w' -o "$dest/$RelativePath" "./cmd/$Name"
+    $linkFlags = '-s -w'
+    if ($Name -eq 'hypomux-server') {
+        $version = (Get-Content -LiteralPath "$repo/desktop/VERSION" -Raw).Trim()
+        $linkFlags += " -X main.releaseVersion=$version"
+    }
+    & go -C "$repo/engine" build -mod=readonly -trimpath -buildvcs=false "-ldflags=$linkFlags" -o "$dest/$RelativePath" "./cmd/$Name"
     if ($LASTEXITCODE -ne 0) { throw "Failed to build $RelativePath" }
 }
 $saved = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED

@@ -297,7 +297,7 @@ func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T
 		`secrets.CNB_TOKEN`,
 		`cnb release get -t "${tag}"`,
 		`cnb release create -t "${tag}"`,
-		`release asset-upload -t "${tag}" -f "${installer}"`,
+		`release asset-upload -t "${tag}" "${missing[@]}"`,
 		`HYPOMUX_SIGNED_INSTALLER_TEST`,
 		`git push origin "${channel_commit}:${channel_ref}"`,
 		`git push cnb "${channel_commit}:${channel_ref}"`,
@@ -323,10 +323,48 @@ func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T
 		strings.Contains(workflow, `retrying in 15 seconds`) {
 		t.Fatal("release workflow still waits for asynchronous CNB tag mirroring")
 	}
-	verifyAssets := strings.Index(workflow, `- name: Verify both Release installers are byte-identical`)
+	verifyAssets := strings.Index(workflow, `- name: Verify all Release assets on GitHub and CNB`)
 	publishChannel := strings.Index(workflow, `- name: Publish signed update channel to GitHub and CNB`)
 	if verifyAssets < 0 || publishChannel < 0 || publishChannel < verifyAssets {
-		t.Fatal("update-channel must be published only after both Release installers are verified")
+		t.Fatal("update-channel must be published only after all Release assets are verified on both mirrors")
+	}
+}
+
+func TestGatewayReleaseAssetsStaySeparateFromWindowsUpdate(t *testing.T) {
+	data, err := os.ReadFile("../.github/workflows/build.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	workflow := string(data)
+	_, release, ok := strings.Cut(workflow, "\n  release:\n")
+	if !ok || !strings.Contains(release, `inputs.signing_mode == 'publish' && startsWith(github.ref, 'refs/tags/v')`) {
+		t.Fatal("publishing requires an explicit version-tag dispatch")
+	}
+	for _, required := range []string{
+		`DESKTOP_VERSION: ${{ needs.build.outputs.desktop_version }}`,
+		`if [[ "${DESKTOP_VERSION}" != "${version}" ]]`,
+		`python3 tools/gateway/package.py "${version}" artifacts`,
+		`sha256sum --check --strict SHA256SUMS.txt`,
+		`"HypoMux-Server-${version}-linux-amd64.tar.gz"`,
+		`"HypoMux-Server-${version}-linux-arm64.tar.gz"`,
+		`SHA256SUMS.txt > release-files.txt`,
+		`404) missing+=(-f "artifacts/${name}")`,
+		`files: ${{ steps.github_assets.outputs.files }}`,
+		`overwrite_files: false`,
+		`cmp --silent "artifacts/${name}" "${destination}"`,
+	} {
+		if !strings.Contains(release, required) {
+			t.Fatalf("missing gateway publication guard %q", required)
+		}
+	}
+	if strings.Count(release, `mapfile -t assets < artifacts/release-files.txt`) != 3 {
+		t.Fatal("GitHub, CNB and download verification must share the same release file list")
+	}
+	_, manifest, ok := strings.Cut(release, "- name: Generate update manifest")
+	manifest, _, signed := strings.Cut(manifest, "- name: Sign update manifest")
+	if !ok || !signed || strings.Contains(manifest, "HypoMux-Server") ||
+		strings.Contains(manifest, "SHA256SUMS") || strings.Contains(manifest, "release-files.txt") {
+		t.Fatal("Windows update manifest must only describe the signed installer")
 	}
 }
 

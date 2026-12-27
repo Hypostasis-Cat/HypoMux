@@ -41,6 +41,10 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 普通 main / PR 构建会校验 `VERSION` 和生成字段是否一致。发布 Beta / RC 仍使用正式代码签名；`test` signing mode 只是签名测试，不是预发布渠道。
 
+`publish` 从同一个标签生成签名的 Windows 安装器、`HypoMux-Server-<版本>-linux-amd64.tar.gz`、`HypoMux-Server-<版本>-linux-arm64.tar.gz` 和 `SHA256SUMS.txt`。校验文件只覆盖两个 Linux 包。服务端版本写入二进制，可执行 `./hypomux-server version` 核对。仅在 GitHub 与 CNB 的四个附件分别下载比对通过后才更新 Windows 签名渠道。重跑只补缺失附件，同名内容不一致时停止，保留已发布文件。
+
+桌面部署入口使用本机完整版本号选择标签。新建网关的命令带 `-client-version`，版本不一致会在初始化前停止。已有配对仍按原有协议验证。配对资料中的 `version` 表示授权格式，不能用来比较产品版本。服务端更新和回退步骤见[网关部署说明](architecture/multipath/deploy.md)。
+
 签名构建依次提交后台、桌面界面、CLI、Core、卸载程序和安装包。NSIS 先用签名后的恢复组件生成卸载程序，等 SignPath 返回后再将签名文件原样打包。发布前会从最终安装包中提取 `uninstall.exe`，比对 SignPath 返回文件的 SHA-256，并对安装包与卸载程序分别执行发布者和签名验证。
 
 更新清单签名由 `go -C desktop run ./cmd/update-manifest-sign` 生成。签名与清单使用不同路径。传入 `-verify-public-key` 时，工具先验证新签名，再替换输出文件。`-verify-only` 用于只读核对已有签名。

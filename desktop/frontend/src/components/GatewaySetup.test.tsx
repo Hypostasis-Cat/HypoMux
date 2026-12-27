@@ -2,6 +2,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { GatewaySetup } from "./GatewaySetup";
+import { productInfo } from "../product";
+import { desktopPlatform } from "../platform/desktop";
 import { parseProfile } from "../state/useGatewaySetup";
 
 const setup = vi.hoisted(() => vi.fn());
@@ -15,6 +17,8 @@ vi.mock("../platform/services", () => ({ appServices: {
 }) } } }));
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en" }) }));
 vi.mock("../preview/enabled", () => ({ designPreviewEnabled: () => false }));
+vi.mock("../platform/desktop", () => ({ desktopPlatform: { openURL: vi.fn() } }));
+vi.mock("../product", () => ({ productInfo: { version: "3.0.0-beta.8", repository: "https://github.com/Hypostasis-Cat/HypoMux" } }));
 
 const profile = { version: 1, endpoint: "8.8.8.8:7443", target: "1.1.1.1:443",
   certificate: "-----BEGIN CERTIFICATE-----\nZmFrZQ==\n-----END CERTIFICATE-----" };
@@ -295,9 +299,20 @@ it("offers dual-stack deployment over an IPv4 endpoint and requires an explicit 
     .mockResolvedValueOnce({ state: "ok", paths: paths.map(p => ({ ...p, transport: "tcp", quic_ready: true })) });
   render(<GatewaySetup active onAdvanced={vi.fn()} />);
   fireEvent.click(await button("Set up server"));
-  expect(screen.getByText(/Windows installer.*linux-amd64.*linux-arm64.*deploy\.md/)).toBeTruthy();
+  const version = productInfo.version;
+  expect(screen.getByText(`Matching server · Linux v${version}`)).toBeTruthy();
+  for (const [mirror, base] of [["GitHub", "https://github.com/Hypostasis-Cat/HypoMux"], ["CNB", "https://cnb.cool/Hypostasis-Cat/HypoMux/-"]]) {
+    for (const label of ["AMD64", "ARM64", "SHA-256"]) {
+      const file = label === "SHA-256" ? "SHA256SUMS.txt" : `HypoMux-Server-${version}-linux-${label.toLowerCase()}.tar.gz`;
+      const url = `${base}/releases/download/v${version}/${file}`;
+      const link = screen.getByRole("link", { name: `${mirror} · ${label}` });
+      expect(link.getAttribute("href")).toBe(url);
+      fireEvent.click(link);
+      expect(desktopPlatform.openURL).toHaveBeenLastCalledWith(url);
+    }
+  }
   fireEvent.change(screen.getByLabelText("Server public IPv4 and port"), { target: { value: profile.endpoint } });
-  expect(screen.getByText("./hypomux-server setup -endpoint 8.8.8.8:7443 -target dual")).toBeTruthy();
+  expect(screen.getByText(`./hypomux-server setup -endpoint 8.8.8.8:7443 -target dual -client-version ${version}`)).toBeTruthy();
   expect(screen.getByText(/Both Ethernet and Wi-Fi/)).toBeTruthy();
   fireEvent.click(await button("Import profile"));
   const dual = { ...profile, version: 3, target: "dual" };
@@ -337,6 +352,17 @@ it("keeps fixed and public grants separate, and reports when UDP has no usable p
   expect(routing).toHaveBeenCalledWith(expect.any(Element), { id: stored.exit_id, target: "public" });
 });
 
+it("offers matching downloads after failed verification without changing the existing pairing", async () => {
+  setup.mockResolvedValueOnce(stored).mockResolvedValueOnce({ state: "error", error: "unreachable", paths: [] });
+  render(<GatewaySetup active onAdvanced={vi.fn()} />);
+  fireEvent.click(await button("Verify connection"));
+  expect(await screen.findByText("./hypomux-server version")).toBeTruthy();
+  expect(screen.getByText(/keep gateway-data/)).toBeTruthy();
+  expect(screen.getByRole("link", { name: "CNB · ARM64" }).getAttribute("href"))
+    .toContain(`/releases/download/v${productInfo.version}/`);
+  expect(setup.mock.calls.map(([req]) => req.action)).toEqual(["inspect", "verify"]);
+});
+
 it("explains how to retry when only QUIC is reachable on a split path", async () => {
   const dynamic = { ...profile, version: 2, target: "public" };
   const split = { ...adapters[0], transport: "split" };
@@ -348,6 +374,7 @@ it("explains how to retry when only QUIC is reachable on a split path", async ()
   fireEvent.click(await button("Verify connection"));
   expect(await screen.findByText("QUIC available")).toBeTruthy();
   expect(screen.getByText(/select QUIC only or Auto and retry/)).toBeTruthy();
+  expect(screen.queryByText("./hypomux-server version")).toBeNull();
   expect(screen.queryByText("Unreachable")).toBeNull();
   expect(setup.mock.calls[1][0].adapters).toEqual([split]);
 });

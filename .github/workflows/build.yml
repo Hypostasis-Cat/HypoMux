@@ -39,6 +39,7 @@ jobs:
       # Re-running only the publish job keeps this job's outputs, so the
       # release job downloads the artifact from the attempt that built it.
       artifact_name: ${{ steps.artifact_name.outputs.name }}
+      desktop_version: ${{ steps.artifact_name.outputs.version }}
 
     steps:
       - name: Checkout
@@ -433,7 +434,9 @@ jobs:
       - name: Resolve build artifact name
         id: artifact_name
         shell: bash
-        run: echo "name=HypoMux-Windows-${{ github.sha }}-${{ github.run_attempt }}" >> "${GITHUB_OUTPUT}"
+        run: |
+          echo "name=HypoMux-Windows-${{ github.sha }}-${{ github.run_attempt }}" >> "${GITHUB_OUTPUT}"
+          echo "version=$(tr -d '\r\n' < desktop/VERSION)" >> "${GITHUB_OUTPUT}"
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v7
@@ -463,7 +466,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    name: Publish release installer
+    name: Publish signed installer and Linux gateways
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -513,13 +516,28 @@ jobs:
           fi
           printf 'path=%s\n' "${release_notes_path}" >> "${GITHUB_OUTPUT}"
 
-      - name: Stage legacy-updater-compatible installer name
-        id: stage_release
+      - name: Stage signed installer and build Linux gateway packages
         shell: bash
+        env:
+          DESKTOP_VERSION: ${{ needs.build.outputs.desktop_version }}
         run: |
+          set -euo pipefail
           version="${GITHUB_REF_NAME#v}"
+          if [[ "${DESKTOP_VERSION}" != "${version}" ]]; then
+            echo "Desktop v${DESKTOP_VERSION} does not match the release tag ${GITHUB_REF_NAME}."
+            exit 1
+          fi
+          # Keep the legacy updater's installer name. Only these four files are public.
           cp artifacts/hypomux-amd64-installer.exe "artifacts/HypoMux_Setup_${version}.exe"
-          echo "installer_name=HypoMux_Setup_${version}.exe" >> "${GITHUB_OUTPUT}"
+          python3 tools/gateway/package.py "${version}" artifacts
+          (
+            cd artifacts
+            sha256sum --check --strict SHA256SUMS.txt
+            printf '%s\n' "HypoMux_Setup_${version}.exe" \
+              "HypoMux-Server-${version}-linux-amd64.tar.gz" \
+              "HypoMux-Server-${version}-linux-arm64.tar.gz" \
+              SHA256SUMS.txt > release-files.txt
+          )
 
       - name: Generate update manifest
         shell: bash
@@ -634,7 +652,68 @@ jobs:
             printf 'parent=%s\n' "${github_head:-${cnb_head}}"
           } >> "${GITHUB_OUTPUT}"
 
-      - name: Ensure CNB Release and upload installer
+      - name: Check existing GitHub Release assets
+        id: github_assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          # Query the REST API instead of the public download URL, which can
+          # return 5xx for long stretches; retry transient API failures.
+          existing_names=""
+          for attempt in 1 2 3 4 5; do
+            if existing_names="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" \
+                --jq '.assets[].name' 2>api-error.txt)"; then
+              break
+            fi
+            if grep -q 'HTTP 404' api-error.txt; then
+              existing_names=""
+              break
+            fi
+            if [[ "${attempt}" == 5 ]]; then
+              echo "Unable to inspect the GitHub Release before upload:"
+              cat api-error.txt
+              exit 1
+            fi
+            sleep $((attempt * 15))
+          done
+
+          mapfile -t assets < artifacts/release-files.txt
+          missing=()
+          for name in "${assets[@]}"; do
+            if ! grep -Fxq -- "${name}" <<< "${existing_names}"; then
+              missing+=("artifacts/${name}")
+              continue
+            fi
+            for attempt in 1 2 3 4 5; do
+              existing_dir="artifacts/github-existing/${attempt}"
+              if gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" \
+                  --pattern "${name}" --dir "${existing_dir}"; then
+                break
+              fi
+              if [[ "${attempt}" == 5 ]]; then
+                echo "Unable to download the existing GitHub asset ${name}."
+                exit 1
+              fi
+              sleep $((attempt * 15))
+            done
+            if ! cmp --silent "artifacts/${name}" "${existing_dir}/${name}"; then
+              echo "GitHub Release already contains different bytes for ${name}."
+              exit 1
+            fi
+            echo "GitHub ${name} is byte-identical. Skipping upload."
+          done
+          if (( ${#missing[@]} )); then
+            {
+              echo 'files<<EOF'
+              printf '%s\n' "${missing[@]}"
+              echo 'EOF'
+            } >> "${GITHUB_OUTPUT}"
+          fi
+
+      - name: Ensure CNB Release and upload missing assets
         shell: bash
         env:
           CNB_TOKEN: ${{ secrets.CNB_TOKEN }}
@@ -666,85 +745,37 @@ jobs:
             exit 1
           fi
 
-          installer="artifacts/${{ steps.stage_release.outputs.installer_name }}"
-          asset_url="https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${tag}/$(basename "${installer}")"
-          existing="artifacts/cnb-existing-installer.exe"
-          status="$(curl --silent --show-error --location --output "${existing}" --write-out '%{http_code}' "${asset_url}" || true)"
-          case "${status}" in
-            200)
-              if ! cmp --silent "${installer}" "${existing}"; then
-                echo "CNB Release already contains a different installer with the same name."
+          # Inspect all existing files before uploading any of the missing ones.
+          mapfile -t assets < artifacts/release-files.txt
+          missing=()
+          for name in "${assets[@]}"; do
+            asset_url="https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${tag}/${name}"
+            existing="artifacts/cnb-existing-${name}"
+            status="$(curl --silent --show-error --location --output "${existing}" --write-out '%{http_code}' "${asset_url}")"
+            case "${status}" in
+              200)
+                if ! cmp --silent "artifacts/${name}" "${existing}"; then
+                  echo "CNB Release already contains different bytes for ${name}."
+                  exit 1
+                fi
+                echo "CNB ${name} is byte-identical. Skipping upload."
+                ;;
+              404) missing+=(-f "artifacts/${name}") ;;
+              *)
+                echo "Unable to inspect CNB ${name} before upload (HTTP ${status:-unknown})."
                 exit 1
-              fi
-              echo "CNB installer already exists and is byte-identical; skipping upload."
-              ;;
-            404)
-              docker run --rm -e CNB_TOKEN \
-                -v "${PWD}:/workspace:ro" -w /workspace "${CNB_IMAGE}" \
-                git-cnb --repo=Hypostasis-Cat/HypoMux \
-                  release asset-upload -t "${tag}" -f "${installer}"
-              ;;
-            *)
-              echo "Unable to inspect the CNB installer before upload (HTTP ${status:-unknown})."
-              exit 1
-              ;;
-          esac
-
-      - name: Check existing GitHub installer
-        id: github_installer
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          installer="artifacts/${{ steps.stage_release.outputs.installer_name }}"
-          installer_name="$(basename "${installer}")"
-          existing_dir="artifacts/github-existing"
-
-          # Query the REST API instead of the public download URL, which can
-          # return 5xx for long stretches; retry transient API failures.
-          release_json=""
-          for attempt in 1 2 3 4 5; do
-            if release_json="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}" 2>api-error.txt)"; then
-              break
-            fi
-            if grep -q 'HTTP 404' api-error.txt; then
-              release_json=""
-              break
-            fi
-            if [[ "${attempt}" == 5 ]]; then
-              echo "Unable to inspect the GitHub Release before upload:"
-              cat api-error.txt
-              exit 1
-            fi
-            sleep $((attempt * 15))
+                ;;
+            esac
           done
-
-          if [[ -z "${release_json}" ]] || ! jq -e --arg name "${installer_name}"             'any(.assets[]; .name == $name)' <<< "${release_json}" > /dev/null; then
-            echo "upload=true" >> "${GITHUB_OUTPUT}"
-            exit 0
+          if (( ${#missing[@]} )); then
+            docker run --rm -e CNB_TOKEN \
+              -v "${PWD}/artifacts:/workspace/artifacts:ro" -w /workspace "${CNB_IMAGE}" \
+              git-cnb --repo=Hypostasis-Cat/HypoMux \
+                release asset-upload -t "${tag}" "${missing[@]}"
           fi
-
-          for attempt in 1 2 3 4 5; do
-            rm -rf "${existing_dir}"
-            if gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}"               --pattern "${installer_name}" --dir "${existing_dir}"; then
-              break
-            fi
-            if [[ "${attempt}" == 5 ]]; then
-              echo "Unable to download the existing GitHub installer for comparison."
-              exit 1
-            fi
-            sleep $((attempt * 15))
-          done
-
-          if ! cmp --silent "${installer}" "${existing_dir}/${installer_name}"; then
-            echo "GitHub Release already contains a different installer with the same name."
-            exit 1
-          fi
-          echo "upload=false" >> "${GITHUB_OUTPUT}"
 
       - name: Create or update GitHub Release metadata
-        if: steps.github_installer.outputs.upload == 'false'
+        if: steps.github_assets.outputs.files == ''
         uses: softprops/action-gh-release@v3
         with:
           name: HypoMux ${{ github.ref_name }}
@@ -754,48 +785,44 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Upload installer to GitHub Release
-        if: steps.github_installer.outputs.upload == 'true'
+      - name: Upload missing assets to GitHub Release
+        if: steps.github_assets.outputs.files != ''
         uses: softprops/action-gh-release@v3
         with:
           name: HypoMux ${{ github.ref_name }}
           body_path: ${{ steps.release_notes.outputs.path }}
           prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           make_latest: ${{ steps.version.outputs.make_latest }}
-          files: artifacts/${{ steps.stage_release.outputs.installer_name }}
+          files: ${{ steps.github_assets.outputs.files }}
+          overwrite_files: false
           fail_on_unmatched_files: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Verify both Release installers are byte-identical
+      - name: Verify all Release assets on GitHub and CNB
         shell: bash
         run: |
           set -euo pipefail
-          installer="artifacts/${{ steps.stage_release.outputs.installer_name }}"
-          filename="$(basename "${installer}")"
           verify_download() {
-            local label="$1"
-            local url="$2"
-            local destination="$3"
+            local label="$1" base="$2" name="$3"
+            local destination="artifacts/verify-${label}-${name}"
             for attempt in $(seq 1 12); do
-              if curl --fail --silent --show-error --location --output "${destination}" "${url}" &&
-                 cmp --silent "${installer}" "${destination}"; then
-                echo "${label} installer matches the signed build."
+              if curl --fail --silent --show-error --location --output "${destination}" "${base}/${name}" &&
+                 cmp --silent "artifacts/${name}" "${destination}"; then
+                echo "${label} ${name} matches the staged file."
                 return 0
               fi
-              rm -f "${destination}"
               sleep 5
             done
-            echo "${label} installer did not become available or was not byte-identical."
+            echo "${label} ${name} did not become available or was not byte-identical."
             return 1
           }
-          verify_download GitHub \
-            "https://github.com/Hypostasis-Cat/HypoMux/releases/download/${GITHUB_REF_NAME}/${filename}" \
-            artifacts/verify-github-installer.exe
-          verify_download CNB \
-            "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${GITHUB_REF_NAME}/${filename}" \
-            artifacts/verify-cnb-installer.exe
-          sha256sum "${installer}" artifacts/verify-github-installer.exe artifacts/verify-cnb-installer.exe
+          mapfile -t assets < artifacts/release-files.txt
+          for name in "${assets[@]}"; do
+            verify_download GitHub "https://github.com/Hypostasis-Cat/HypoMux/releases/download/${GITHUB_REF_NAME}" "${name}"
+            verify_download CNB "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/${GITHUB_REF_NAME}" "${name}"
+            sha256sum "artifacts/${name}"
+          done
 
       - name: Publish signed update channel to GitHub and CNB
         shell: bash

@@ -940,8 +940,15 @@ async function checkGatewaySetup(browser) {
     await visit("gateway", ".gw-welcome");
     await check("gateway-welcome");
     await press("部署服务端","Set up server");
+    const { version } = require("../package.json");
+    const downloads = page.locator(".gw-downloads a");
+    assert.equal(await downloads.count(), 6);
+    for (const href of await downloads.evaluateAll(links => links.map(link => link.href))) {
+      assert.ok(href.includes(`/releases/download/v${version}/`), href);
+    }
     const fields = page.locator(".gw-setup .mp-fields input");
     await fields.nth(0).fill("8.8.8.8:7443");
+    if (version !== "3.0.0-beta.6") assert.ok((await first(".gw-command").innerText()).includes(`-client-version ${version}`));
     assert.match(await first(".gw-command").innerText(), /setup -endpoint 8.8.8.8:7443/);
     assert.match(await first(".gw-command").innerText(), /-target dual/);
     await check("gateway-deploy");

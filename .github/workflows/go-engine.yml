@@ -5,6 +5,8 @@ on:
     branches: [main]
     paths:
       - 'engine/**'
+      - 'tools/gateway/**'
+      - 'docs/architecture/multipath/deploy.md'
       - 'bin/sing-box.exe'
       - 'protocol/**'
       - 'Verify.ps1'
@@ -13,6 +15,8 @@ on:
     branches: [main]
     paths:
       - 'engine/**'
+      - 'tools/gateway/**'
+      - 'docs/architecture/multipath/deploy.md'
       - 'bin/sing-box.exe'
       - 'protocol/**'
       - 'Verify.ps1'
@@ -27,6 +31,41 @@ permissions:
   contents: read
 
 jobs:
+  gateway:
+    name: Check Linux gateway packages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: engine/go.mod
+          cache-dependency-path: engine/go.sum
+      - name: Verify both archives and test a fresh deployment
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(tr -d '\r\n' < desktop/VERSION)"
+          python3 tools/gateway/package.py "${version}" "${RUNNER_TEMP}/packages"
+          cd "${RUNNER_TEMP}/packages"
+          sha256sum --check --strict SHA256SUMS.txt
+          for arch in amd64 arm64; do
+            mkdir "${arch}"
+            tar -xzf "HypoMux-Server-${version}-linux-${arch}.tar.gz" -C "${arch}"
+            test -x "${arch}/hypomux-gateway/hypomux-server"
+            test -x "${arch}/hypomux-gateway/install-user-service.sh"
+          done
+          cd amd64/hypomux-gateway
+          test "$(./hypomux-server version)" = "${version}"
+          if ./hypomux-server setup -endpoint 9.9.9.9:7443 -target dual -client-version wrong; then
+            echo "Mismatched gateway deployment was accepted."
+            exit 1
+          fi
+          test ! -e gateway-data
+          ./hypomux-server setup -endpoint 9.9.9.9:7443 -target dual -client-version "${version}" > initial.json
+          ./hypomux-server profile | cmp initial.json -
+
   validate:
     runs-on: windows-2025
     steps:
