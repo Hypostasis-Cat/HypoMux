@@ -83,7 +83,7 @@ func TestStandardDesktopIsPreferredAndLaunchFailureIsNonfatal(t *testing.T) {
 	if got := prepareDesktopLaunch(token, []string{standardUIRelaunchArgument}); got != (DesktopLaunchSecurity{}) {
 		t.Fatalf("a marker changed ordinary privileges: %+v", got)
 	}
-	queryLinkedToken = func(windows.Token) (windows.Token, error) { return windows.OpenCurrentProcessToken() }
+	queryLinkedToken = func(windows.Token) (windows.Token, error) { return openCurrentProcessQueryToken() }
 	for _, fail := range []bool{false, true} {
 		calls := 0
 		launchWithInteractiveShellToken = func(_ windows.Token, exe string, args []string) error {

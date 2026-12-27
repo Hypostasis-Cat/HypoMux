@@ -4,6 +4,8 @@ import (
 	"net"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/testnet"
 )
 
 // Check TCP connection establishment and bidirectional UDP I/O independently
@@ -29,30 +31,5 @@ func requireIPv6Loopback(t *testing.T, network string) {
 		defer server.Close()
 		return
 	}
-	server, err := net.ListenUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback})
-	if err != nil {
-		t.Skipf("IPv6 UDP loopback unavailable: %v", err)
-	}
-	defer server.Close()
-	client, err := net.DialUDP("udp6", &net.UDPAddr{IP: net.IPv6loopback}, server.LocalAddr().(*net.UDPAddr))
-	if err != nil {
-		t.Skipf("IPv6 UDP loopback connect unavailable: %v", err)
-	}
-	defer client.Close()
-	_ = client.SetDeadline(time.Now().Add(time.Second))
-	_ = server.SetDeadline(time.Now().Add(time.Second))
-	if _, err := client.Write([]byte{1}); err != nil {
-		t.Skipf("IPv6 UDP loopback send unavailable: %v", err)
-	}
-	buffer := make([]byte, 1)
-	_, peer, err := server.ReadFromUDP(buffer)
-	if err != nil {
-		t.Skipf("IPv6 UDP loopback receive unavailable: %v", err)
-	}
-	if _, err := server.WriteToUDP(buffer, peer); err != nil {
-		t.Skipf("IPv6 UDP loopback reply unavailable: %v", err)
-	}
-	if _, err := client.Read(buffer); err != nil {
-		t.Skipf("IPv6 UDP loopback reply unavailable: %v", err)
-	}
+	testnet.RequireIPv6UDP(t)
 }

@@ -1,7 +1,7 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Check', 'Frontend', 'Core', 'Desktop', 'Browser', 'Installer', 'All')]
+    [ValidateSet('Check', 'CLI', 'Frontend', 'Core', 'Desktop', 'Browser', 'Installer', 'All')]
     [string]$Scope = 'Check'
 )
 
@@ -19,6 +19,14 @@ function Invoke-Checked {
 }
 
 function Initialize-Pnpm {
+    $nodeMajor = (Get-Content -Raw '.node-version').Trim()
+    if (-not (Get-Command node -CommandType Application -ErrorAction SilentlyContinue)) {
+        throw "Install Node.js $nodeMajor (.node-version) and add it to PATH."
+    }
+    $nodeVersion = & node --version
+    if ($LASTEXITCODE -ne 0 -or $nodeVersion -notmatch ('^v' + [regex]::Escape($nodeMajor) + '\.')) {
+        throw "Expected Node.js $nodeMajor (.node-version), found '$nodeVersion'. Put the required Node.js on PATH first."
+    }
     $manager = (Get-Content -Raw 'desktop/frontend/package.json' | ConvertFrom-Json).packageManager
     if ($manager -notmatch '^pnpm@(\d+\.\d+\.\d+)$') {
         throw 'Expected an exact pnpm version in desktop/frontend/package.json.'
@@ -34,6 +42,40 @@ function Initialize-Pnpm {
         Invoke-Checked npm @('install', '--global', '--prefix', $prefix, $manager, '--no-audit', '--no-fund')
     }
     $env:Path = "$binDir$([IO.Path]::PathSeparator)$env:Path"
+}
+
+function Test-WailsVersion {
+    param([string]$Compiler, [string]$Module, [string]$Version)
+
+    if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { return $false }
+    $metadata = & go version -m -json $Compiler
+    if ($LASTEXITCODE -ne 0 -or -not $metadata) { return $false }
+    $build = $metadata | ConvertFrom-Json
+    return $build.Main.Path -ceq $Module -and $build.Main.Version -ceq $Version
+}
+
+function Initialize-Wails {
+    $module = 'github.com/wailsapp/wails/v3'
+    $version = & go -C desktop list -mod=readonly -m -f '{{.Version}}' $module
+    if ($LASTEXITCODE -ne 0 -or -not $version) { throw 'Could not read the Wails version from desktop/go.mod.' }
+    $existing = Get-Command wails3 -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($existing -and (Test-WailsVersion $existing.Source $module $version)) { return $existing.Source }
+
+    $binDir = Join-Path $PSScriptRoot ".tools/verify/wails-$version"
+    $commandName = if ($IsWindows) { 'wails3.exe' } else { 'wails3' }
+    $compiler = Join-Path $binDir $commandName
+    if (-not (Test-WailsVersion $compiler $module $version)) {
+        $savedGoBin = $env:GOBIN
+        try {
+            $env:GOBIN = $binDir
+            Invoke-Checked go @('install', "$module/cmd/wails3@$version") | Out-Host
+        } finally {
+            $env:GOBIN = $savedGoBin
+        }
+        if (-not (Test-WailsVersion $compiler $module $version)) { throw "Expected Wails CLI $version at $compiler." }
+    }
+    $env:Path = "$binDir$([IO.Path]::PathSeparator)$env:Path"
+    return $compiler
 }
 
 function Invoke-GoTests {
@@ -136,6 +178,10 @@ try {
     if ($checkFrontend -or $checkDesktop -or $checkBrowser -or $checkInstaller) {
         Initialize-Pnpm
     }
+    if ($Scope -eq 'CLI') {
+        Invoke-GoChecks engine @('./cmd/hypomux-engine', './internal/api/v1')
+        Invoke-GoChecks desktop @('./cmd/hypomux-cli', './cmd/hypomux-mcp', './cmd/release-version', './cmd/update-manifest-sign', './internal/agent', './internal/agentclient', './internal/control', './internal/releaseversion')
+    }
     if ($checkFrontend -or $checkDesktop -or $checkBrowser) {
         Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'install', '--frozen-lockfile')
     }
@@ -169,10 +215,14 @@ try {
         Invoke-Checked pnpm @('--dir', 'desktop/frontend', 'test:browser')
     }
     if ($checkInstaller) {
+        $wails = Initialize-Wails
+        $savedWails = $env:WAILS3
         Push-Location desktop
         try {
-            Invoke-Checked wails3 @('task', 'windows:package')
+            $env:WAILS3 = $wails
+            Invoke-Checked $wails @('task', 'windows:package')
         } finally {
+            $env:WAILS3 = $savedWails
             Pop-Location
         }
         $savedHelper = $env:HYPOMUX_DESKTOP_HELPER_TEST
@@ -182,6 +232,13 @@ try {
             Invoke-GoTests desktop @('-run', $installerTests, '.') -RequiredPassingTest 'TestInstallerNativeHelperEntrypoints'
         } finally {
             $env:HYPOMUX_DESKTOP_HELPER_TEST = $savedHelper
+        }
+        $savedCLI = $env:HYPOMUX_CLI_E2E_EXE
+        try {
+            $env:HYPOMUX_CLI_E2E_EXE = (Resolve-Path 'desktop/bin/hypomux-cli.exe').Path
+            Invoke-GoTests desktop @('-run', '^TestCLIFreshAgentProcess$', './cmd/hypomux-cli') -RequiredPassingTest 'TestCLIFreshAgentProcess'
+        } finally {
+            $env:HYPOMUX_CLI_E2E_EXE = $savedCLI
         }
     }
     Write-Host "Verification passed ($Scope)."

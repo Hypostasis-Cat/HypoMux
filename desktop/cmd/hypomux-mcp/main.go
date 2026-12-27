@@ -19,7 +19,10 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
 
-const protocolVersion = "2025-11-25"
+const (
+	protocolVersion = "2025-11-25"
+	serverVersion   = "1.0.0"
+)
 
 type query func(context.Context, string) (json.RawMessage, error)
 
@@ -108,7 +111,7 @@ func (s *server) handle(ctx context.Context, raw []byte) object {
 		return ok(object{
 			"protocolVersion": version,
 			"capabilities":    object{"tools": object{"listChanged": false}},
-			"serverInfo":      object{"name": "hypomux-mcp", "version": "1.0.0"},
+			"serverInfo":      object{"name": "hypomux-mcp", "version": serverVersion},
 		})
 	}
 	if !s.ready {
@@ -170,6 +173,9 @@ func serve(ctx context.Context, in io.Reader, out io.Writer, q query) error {
 }
 
 func main() {
+	if args := os.Args[1:]; len(args) != 0 {
+		os.Exit(runOptions(args, os.Stdout, os.Stderr))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
 	cancelRead := context.AfterFunc(ctx, func() { _ = os.Stdin.Close() })
@@ -178,4 +184,19 @@ func main() {
 		fmt.Fprintln(os.Stderr, "HypoMux MCP stream closed:", err)
 		os.Exit(1)
 	}
+}
+
+func runOptions(args []string, stdout, stderr io.Writer) int {
+	if len(args) == 1 {
+		switch args[0] {
+		case "--help", "-h":
+			fmt.Fprintln(stdout, "usage: hypomux-mcp [--help | --version]\nRun with no arguments for read-only MCP over stdio.")
+			return 0
+		case "--version":
+			fmt.Fprintln(stdout, "hypomux-mcp", serverVersion)
+			return 0
+		}
+	}
+	fmt.Fprintln(stderr, "invalid MCP arguments; see hypomux-mcp --help")
+	return 2
 }

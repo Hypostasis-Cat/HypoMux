@@ -364,7 +364,7 @@ func (p *popup) filter(msg message, a Actions) bool {
 	}
 	switch msg.Message {
 	case wmKeyDown:
-		next := p.focus
+		var next itemID
 		switch msg.WParam {
 		case 0x1b:
 			p.hide()

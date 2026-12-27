@@ -14,6 +14,25 @@ const handshake = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"prot
 {"jsonrpc":"2.0","method":"notifications/initialized"}
 `
 
+func TestOptionsDoNotOpenStdioSession(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		code int
+		text string
+	}{
+		{[]string{"--help"}, 0, "usage:"},
+		{[]string{"--version"}, 0, serverVersion},
+		{[]string{"--json"}, 2, "invalid MCP arguments"},
+	} {
+		var out, stderr bytes.Buffer
+		code := runOptions(tc.args, &out, &stderr)
+		if code != tc.code || !strings.Contains(out.String()+stderr.String(), tc.text) ||
+			(code == 0 && stderr.Len() != 0) || (code != 0 && out.Len() != 0) {
+			t.Fatal(code, out.String(), stderr.String())
+		}
+	}
+}
+
 func TestReadOnlySession(t *testing.T) {
 	var out bytes.Buffer
 	var calls []string

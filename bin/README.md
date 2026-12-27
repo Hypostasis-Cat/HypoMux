@@ -2,14 +2,24 @@
 
 ## sing-box
 
-- Version: **1.14.10** (Windows amd64, official SagerNet build).
-- Release: https://github.com/SagerNet/sing-box/releases/tag/v1.14.10
-- Archive: `sing-box-1.14.10-windows-amd64.zip`
-- Archive SHA-256: `d7511909646e200c4e37ca518755d9c111d890eb41db7314e88c92c5f8005a77`
-- `sing-box.exe` SHA-256: `60b7336156e510111d69ebe58a82d3cef4f96450ee1c4aa65927bd2c4bf4f663`
-- Upstream revision: `b6687472371b340a3eb800beeba34d899c5df659`
+- Version: **1.14.11** (Windows amd64, built with Go 1.26.12).
+- Upstream source: [SagerNet v1.14.11](https://github.com/SagerNet/sing-box/tree/v1.14.11), revision `dd41fd809165ededc39f55d8017713cc7a223b30`.
+- `sing-box.exe` SHA-256: `80e3da5b558f3f879123caba7ab333e9272cd356676fe7dda4f24223340cb1ea`.
 
-The official binary includes gVisor support. HypoMux explicitly selects the
+The bundled build uses the upstream Windows feature set and updates the affected
+Go modules. [The build script](../tools/Build-SingBox.ps1) pins the upstream
+source checksums, toolchain, build flags and dependency updates. From the
+repository root, rebuild into the verification directory and scan the result.
+
+```powershell
+pwsh -NoProfile -File ./tools/Build-SingBox.ps1
+go run golang.org/x/vuln/cmd/govulncheck@v1.6.0 -mode=binary ./.cache/verify/sing-box.exe
+```
+
+The release workflow scans the shipped executable with `govulncheck -mode=binary`
+before signing an installer for publication.
+
+The bundled binary includes gVisor support. HypoMux explicitly selects the
 1.14+ TUN DNS mode: `disabled` for the system DNS policy and `hijack` for the
 other policies. Stop and restart TUN after upgrading to load the new core and
 regenerate its configuration.

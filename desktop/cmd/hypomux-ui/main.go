@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -25,7 +26,18 @@ import (
 )
 
 func main() {
-	launch := startup.PrepareDesktopLaunch(os.Args[1:])
+	args := os.Args[1:]
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(os.Stdout, "usage: hypomux-ui.exe\nFor scripting, use hypomux-cli.exe --help.")
+		return
+	}
+	for _, arg := range args {
+		if arg != "--from-agent" && !startup.IsStandardUIRelaunchArgument(arg) {
+			fmt.Fprintf(os.Stderr, "unknown UI argument %q; see hypomux-ui.exe --help\n", arg)
+			os.Exit(2)
+		}
+	}
+	launch := startup.PrepareDesktopLaunch(args)
 	if launch.Relaunched {
 		return
 	}
@@ -45,7 +57,7 @@ func main() {
 	if err != nil {
 		// A direct launch can carry the internal privilege relaunch marker.
 		// Only an Agent-initiated window must avoid starting its parent again.
-		if !slices.Contains(os.Args[1:], "--from-agent") {
+		if !slices.Contains(args, "--from-agent") {
 			if launchErr := agentclient.LaunchSibling("hypomux.exe"); launchErr == nil {
 				return
 			}

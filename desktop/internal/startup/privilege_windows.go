@@ -33,12 +33,18 @@ var (
 // Prefer a genuine standard user token. When there is none, keep the
 // signed-in user's existing rights. This path never requests elevation.
 func PrepareDesktopLaunch(arguments []string) DesktopLaunchSecurity {
-	token, err := windows.OpenCurrentProcessToken()
+	token, err := openCurrentProcessQueryToken()
 	if err != nil {
 		return DesktopLaunchSecurity{Blocked: fmt.Errorf("无法读取当前 Windows 账户：%w", err)}
 	}
 	defer token.Close()
 	return prepareDesktopLaunch(token, arguments)
+}
+
+func openCurrentProcessQueryToken() (windows.Token, error) {
+	var token windows.Token
+	err := windows.OpenProcessToken(windows.CurrentProcess(), windows.TOKEN_QUERY, &token)
+	return token, err
 }
 
 func prepareDesktopLaunch(currentToken windows.Token, arguments []string) DesktopLaunchSecurity {

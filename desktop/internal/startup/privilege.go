@@ -27,17 +27,21 @@ func (s DesktopLaunchSecurity) WindowArguments() []string {
 
 func hasStandardUIRelaunchArgument(arguments []string) bool {
 	for _, argument := range arguments {
-		if strings.EqualFold(strings.TrimSpace(argument), standardUIRelaunchArgument) {
+		if IsStandardUIRelaunchArgument(argument) {
 			return true
 		}
 	}
 	return false
 }
 
+func IsStandardUIRelaunchArgument(argument string) bool {
+	return strings.EqualFold(strings.TrimSpace(argument), standardUIRelaunchArgument)
+}
+
 func standardUIRelaunchArguments(arguments []string) []string {
 	result := make([]string, 0, len(arguments)+1)
 	for _, argument := range arguments {
-		if strings.EqualFold(strings.TrimSpace(argument), standardUIRelaunchArgument) {
+		if IsStandardUIRelaunchArgument(argument) {
 			continue
 		}
 		result = append(result, argument)

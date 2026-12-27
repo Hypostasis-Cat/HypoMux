@@ -21,6 +21,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/testnet"
 )
 
 func TestIPv6OnlyBindingAndScopedDNS(t *testing.T) {
@@ -160,6 +162,7 @@ func TestIPv6DNSLastWaiterCancellationClosesLookupSocket(t *testing.T) {
 }
 
 func TestIPv6DNSRealUDPAndTCPFallback(t *testing.T) {
+	testnet.RequireIPv6UDP(t)
 	for _, tcpFallback := range []bool{false, true} {
 		t.Run(fmt.Sprintf("tcp=%t", tcpFallback), func(t *testing.T) {
 			var servers sync.WaitGroup

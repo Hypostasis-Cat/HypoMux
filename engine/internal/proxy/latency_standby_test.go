@@ -154,16 +154,16 @@ func TestIdleBackupProbeBudget(t *testing.T) {
 	}
 	primaryDown = true
 	tick()
-	if tick() != 2 || tick() != 2 {
-		t.Error("standby didn't wake on first missed reference")
+	if first, second := tick(), tick(); first != 2 || second != 2 {
+		t.Errorf("standby probes after the first missed reference: %d, %d; want 2 each", first, second)
 	}
 	if !p.failedAgainst(links[0], links[1], "192.0.2.50") {
 		t.Error("three paired losses must still permit existing UDP failover")
 	}
 	primaryDown = false
 	p.watch("192.0.2.75")
-	if tick() != 3 || tick() != 3 {
-		t.Error("active target not measured on standby")
+	if first, second := tick(), tick(); first != 3 || second != 3 {
+		t.Errorf("standby probes with an active target: %d, %d; want 3 each", first, second)
 	}
 	server.registry.adapters["b"].bytesDown.Store(1 << 20)
 	if n := tick(); n != 0 {

@@ -79,7 +79,7 @@ For agent onboarding and development, see [SKILL.md](SKILL.md) and [GUIDE.md](GU
 
 Use Windows 10/11, PowerShell 7, and the Go, Node.js, and pnpm versions listed in the guide. Browser checks use Edge, and native packaging requires the Wails CLI and NSIS.
 
-The bundled sing-box version is **1.14.10**, including gVisor support. See the [runtime notes](bin/README.md) for its source and SHA-256 checksums.
+The bundled sing-box version is **1.14.11**, including gVisor support and dependency security updates. See the [runtime notes](bin/README.md) for its source and SHA-256 checksum.
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1

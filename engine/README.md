@@ -35,8 +35,9 @@ Standard output is reserved for protocol messages; diagnostics belong on
 standard error.
 
 The language-neutral method manifest and canonical wire examples live in
-[`protocol/v1`](../protocol/v1/README.md). Go contract tests and the C# real
-process smoke client validate the same contract.
+[`protocol/v1`](../protocol/v1/README.md). The `Core` and `CLI` verification
+scopes run the Go contract tests. The `Desktop` scope also builds and exercises
+a real Core process over loopback.
 
 Request:
 

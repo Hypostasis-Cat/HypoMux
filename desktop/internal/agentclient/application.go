@@ -92,6 +92,21 @@ func validOperation(op control.Operation, id string, terminal bool) bool {
 	}
 }
 
+// ConfirmSchedulingReceipt checks whether a lookup proves which strategy was submitted.
+func ConfirmSchedulingReceipt(op control.Operation, strategy string) *control.Error {
+	var receipt struct {
+		Strategy string `json:"strategy"`
+	}
+	if op.Method != "scheduling.set" || op.State != "succeeded" || !control.ValidSchedulingStrategy(strategy) ||
+		json.Unmarshal(op.Result, &receipt) != nil || !control.ValidSchedulingStrategy(receipt.Strategy) {
+		return control.Failure("pending", "操作查询结果无法核实本次调度策略")
+	}
+	if receipt.Strategy != strategy {
+		return control.Failure("conflict", "操作 ID 已用于其他调度策略")
+	}
+	return nil
+}
+
 // Run submits once. If acknowledgement is lost, the only permissible
 // follow-up on this connection is to look up the original operation on the
 // same Agent. A rejected request never needs reconciliation.
@@ -125,6 +140,19 @@ func (a Application) Run(ctx context.Context, req control.Request, wait bool) (c
 		}
 		if result.ID != req.ID || result.Method != req.Method {
 			return op, errors.New("操作查询结果与请求不匹配")
+		}
+		if op.State == "unknown" && req.Method == "scheduling.set" {
+			// The earlier record might be for a conflicting reuse of the same ID.
+			var strategy string
+			if len(req.Params) > 0 {
+				_ = json.Unmarshal(req.Params[0], &strategy)
+			}
+			if err := ConfirmSchedulingReceipt(result, strategy); err != nil {
+				if err.Code == "conflict" {
+					return control.Operation{}, err
+				}
+				return op, err
+			}
 		}
 		op = result
 	}

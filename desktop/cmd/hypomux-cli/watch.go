@@ -11,21 +11,38 @@ import (
 )
 
 func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer) int {
+	if o.duration > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, o.duration)
+		defer cancel()
+	}
+	w, closeOutput := watchOutput(ctx, w)
+	defer closeOutput()
+	errOut, closeErrors := watchOutput(ctx, errOut)
+	defer closeErrors()
+	emit := func(res output) int {
+		if ctx.Err() != nil {
+			return 0
+		}
+		code := report(w, errOut, o, res)
+		if ctx.Err() != nil {
+			return 0
+		}
+		return code
+	}
 	startup, cancel := context.WithTimeout(ctx, o.timeout)
 	app, hello, err := b.connectCLI(startup)
 	cancel()
 	if err != nil {
-		if ctx.Err() != nil {
-			return 0
-		}
-		return report(w, errOut, o, connectionFailure(err))
+		return emit(connectionFailure(err))
 	}
 	var sequence uint64
+	remaining := o.count
 	var recoveryDeadline time.Time
 	var reconnected, pollNext bool
 	for ctx.Err() == nil {
 		if !slices.Contains(hello.Methods, "status") {
-			return report(w, errOut, o, failed(errors.New("该后台未提供所需能力"), "forbidden"))
+			return emit(failed(errors.New("该后台未提供所需能力"), "forbidden"))
 		}
 		longPoll := !pollNext && slices.Contains(hello.Methods, "status.wait") && o.timeout > 5*time.Second
 		pollNext = false
@@ -36,7 +53,7 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			req, err = control.NewRequest("status")
 		}
 		if err != nil {
-			return report(w, errOut, o, failed(err, "invalid"))
+			return emit(failed(err, "invalid"))
 		}
 		deadline := time.Now().Add(o.timeout)
 		if !recoveryDeadline.IsZero() && recoveryDeadline.Before(deadline) {
@@ -57,7 +74,7 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 				continue
 			}
 			if !reconnectable(err) {
-				return report(w, errOut, o, connectionFailure(err))
+				return emit(connectionFailure(err))
 			}
 			if recoveryDeadline.IsZero() {
 				recoveryDeadline = time.Now().Add(o.timeout)
@@ -66,13 +83,13 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			if reconnected {
 				pause(recovery, 200*time.Millisecond)
 			}
-			next, nextHello, err := b.awaitAgent(recovery, nil)
+			next, nextHello, err := b.awaitAgent(recovery, nil, false)
 			cancel()
 			if ctx.Err() != nil {
 				return 0
 			}
 			if err != nil {
-				return report(w, errOut, o, connectionFailure(err))
+				return emit(connectionFailure(err))
 			}
 			if next.AgentID != app.AgentID {
 				sequence = 0
@@ -84,11 +101,11 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 		}
 		data, err := decode[statusData](raw)
 		if err != nil {
-			return report(w, errOut, o, failed(err, "protocol"))
+			return emit(failed(err, "protocol"))
 		}
 		next := data.Sequence
 		if (longPoll && next == 0) || next < sequence {
-			return report(w, errOut, o, failed(errors.New("后台返回了无效的采样序号"), "protocol"))
+			return emit(failed(errors.New("后台返回了无效的采样序号"), "protocol"))
 		}
 		recoveryDeadline = time.Time{}
 		if next == 0 || next != sequence {
@@ -96,8 +113,14 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			if sequence != 0 && next > sequence {
 				res.Skipped = next - sequence - 1
 			}
-			if code := report(w, errOut, o, res); code != 0 {
+			if code := emit(res); code != 0 {
 				return code
+			}
+			if remaining > 0 {
+				remaining--
+				if remaining == 0 {
+					return 0
+				}
 			}
 			sequence, reconnected = next, false
 		}

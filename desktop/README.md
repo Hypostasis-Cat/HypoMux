@@ -4,7 +4,7 @@ HypoMux 的 Windows 桌面客户端使用 Wails v3、React、TypeScript、Vite �
 
 主程序 `hypomux.exe` 运行用户后台 Agent，负责托盘、配置、网络会话和 Core 连接。独立的 `hypomux-ui.exe` 在登录用户的桌面上运行 WebView2。默认关窗后 Agent 继续运行，重新打开界面会读取当前会话和最近的速率历史。选择“关闭时停止并退出”时，关窗会请求后台清理网络并退出。
 
-`hypomux-engine.exe` 负责实际转发、TUN、WFP、路由和 DNS。安装版可通过 `HypoMuxCore` Windows 服务执行需要权限的操作。便携版在满足启动条件时可通过 UAC 按需提权。自动化客户端使用[本地 Agent 控制协议](../protocol/control/README.md)。
+`hypomux-engine.exe` 负责实际转发、TUN、WFP、路由和 DNS。安装版可通过 `HypoMuxCore` Windows 服务执行需要权限的操作。便携版在满足启动条件时可通过 UAC 按需提权。脚本和 Agent 可使用[随安装包分发的 CLI](cmd/hypomux-cli/README.md)读取状态和申请网络变更。
 
 ## 启动与恢复
 

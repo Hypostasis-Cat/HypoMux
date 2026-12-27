@@ -1,6 +1,6 @@
 # 可选的 HypoMux MCP 工具
 
-只需要脚本自动化时，使用随应用分发的 [CLI](../../../docs/architecture/backend-control.md) 即可。支持 MCP 的外部客户端还可以按需启动这个单独的工具，读取本机后台的状态。桌面端没有内置模型、聊天界面、API 密钥配置或 MCP 监听端口。
+只需要脚本自动化时，使用随应用分发的 [CLI](../hypomux-cli/README.md) 即可。支持 MCP 的外部客户端还可以按需启动这个单独的工具，读取本机后台的状态。桌面端没有内置模型、聊天界面、API 密钥配置或 MCP 监听端口。
 
 ## 构建和接入
 
@@ -11,6 +11,8 @@ go -C desktop build -trimpath -buildvcs=false -ldflags="-s -w" -o bin/hypomux-mc
 ```
 
 在 `desktop` 目录也可以运行 `wails3 task mcp`。客户端与 `hypomux.exe` 必须位于同一目录、同一用户会话。请使用相同版本的程序，先正常启动后台，再把工具的绝对路径配置给外部宿主。使用 `mcpServers` 配置格式的宿主可以参考下面的示例并按实际目录替换路径。
+
+单独运行 `hypomux-mcp --help` 或 `hypomux-mcp --version` 可离线查询用法和工具版本。宿主以空参数启动 stdio 会话。
 
 ```json
 {

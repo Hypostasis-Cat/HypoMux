@@ -3,10 +3,12 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -574,7 +576,70 @@ func TestInstallerNativeHelperEntrypoints(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, helper, "--setup-transaction", "begin", "--scope", "invalid").CombinedOutput()
+	for _, args := range [][]string{
+		{"--help"}, {"--recover-network", "--help"}, {"--core-service-self-test", "--help"},
+		{"--setup-transaction", "--help"}, {"--setup-transaction", "rollback", "--install-dir", "--help"},
+		{"--webview-check", "--help"}, {"--run-update", "--help"},
+	} {
+		out, err := exec.CommandContext(ctx, helper, args...).CombinedOutput()
+		if err != nil || !strings.Contains(string(out), "usage:") {
+			t.Fatalf("headless help %v: %v %s", args, err, out)
+		}
+	}
+	for _, args := range [][]string{
+		{"--unknown"}, {"--recover-network", "unexpected"}, {"--core-service-self-test", "unexpected"},
+		{"--setup-transaction", "unknown"}, {"--setup-transaction", "rollback", "--scope", "user", "unexpected"},
+		{"--webview-check", "unexpected"}, {"--run-update", "unexpected"},
+	} {
+		out, err := exec.CommandContext(ctx, helper, args...).CombinedOutput()
+		exit, ok := err.(*exec.ExitError)
+		if !ok || exit.ExitCode() != 2 || len(out) == 0 {
+			t.Fatalf("argument validation %v: %v %s", args, err, out)
+		}
+	}
+	cli := filepath.Join(filepath.Dir(helper), "hypomux-cli.exe")
+	version, err := os.ReadFile("VERSION")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.CommandContext(ctx, cli, "--version", "--json").Output()
+	var cliResult struct {
+		Schema int    `json:"schemaVersion"`
+		Status string `json:"status"`
+		Data   struct {
+			Version string `json:"version"`
+		} `json:"data"`
+	}
+	if err != nil || json.Unmarshal(out, &cliResult) != nil ||
+		cliResult.Schema != 1 || cliResult.Status != "ok" || cliResult.Data.Version != strings.TrimSpace(string(version)) {
+		t.Fatalf("packaged CLI version: %v %s", err, out)
+	}
+	out, err = exec.CommandContext(ctx, cli, "commands", "--json").CombinedOutput()
+	var cliCatalog struct {
+		Data struct {
+			Commands []struct {
+				Argv     []string `json:"argv"`
+				Approval string   `json:"approval"`
+				Options  []struct {
+					Name string `json:"name"`
+				} `json:"options"`
+			} `json:"commands"`
+		} `json:"data"`
+	}
+	if err != nil || json.Unmarshal(out, &cliCatalog) != nil {
+		t.Fatalf("packaged CLI catalog: %v %s", err, out)
+	}
+	watchDuration, pinnedStop := false, false
+	for _, cmd := range cliCatalog.Data.Commands {
+		for _, opt := range cmd.Options {
+			watchDuration = watchDuration || (slices.Equal(cmd.Argv, []string{"traffic", "watch"}) && opt.Name == "--duration")
+			pinnedStop = pinnedStop || (slices.Equal(cmd.Argv, []string{"stop"}) && cmd.Approval == "local-user" && opt.Name == "--operation-id")
+		}
+	}
+	if !watchDuration || !pinnedStop {
+		t.Fatalf("packaged CLI catalog lacks automation options: %s", out)
+	}
+	out, err = exec.CommandContext(ctx, helper, "--setup-transaction", "begin", "--scope", "invalid").CombinedOutput()
 	exit, ok := err.(*exec.ExitError)
 	if !ok || exit.ExitCode() != 2 || !strings.Contains(string(out), "invalid install scope") {
 		t.Fatalf("setup entry did not run headlessly: %v %s", err, out)

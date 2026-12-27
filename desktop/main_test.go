@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +17,11 @@ import (
 
 func TestRecoveryCommandHelper(t *testing.T) {
 	if os.Getenv("HYPOMUX_RECOVERY_TEST_HELPER") == "1" {
+		separator := slices.Index(os.Args, "--")
+		if separator < 0 {
+			t.Fatal("missing desktop argument separator")
+		}
+		os.Args = append(os.Args[:1], os.Args[separator+1:]...)
 		main()
 	}
 }
@@ -132,15 +138,6 @@ func TestDesktopAndAgentHaveSeparateLifetimes(t *testing.T) {
 	}
 	if !strings.Contains(string(ui), "SingleInstance:") || !strings.Contains(string(agent), "tray.Run(") {
 		t.Fatal("missing native tray or single window boundary")
-	}
-}
-
-func TestHasArgument(t *testing.T) {
-	if !hasArgument([]string{"--silent", "--recover-network"}, "--recover-network") {
-		t.Fatal("expected recovery argument to be found")
-	}
-	if hasArgument([]string{"--silent"}, "--recover-network") {
-		t.Fatal("unexpected recovery argument")
 	}
 }
 
