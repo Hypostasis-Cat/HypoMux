@@ -33,6 +33,11 @@
 .gw-buttons, .gw-stepbar, .gw-stepbar ol, .gw-stepbar li, .gw-details dt, .gw-nic-label, .gw-result strong { display: flex; align-items: center; gap: 8px; }
 .gw-buttons, .gw-stepbar { flex-wrap: wrap; }
 .gw-buttons { justify-content: center; }
+.gw-downloads { display: grid; gap: 8px; padding: 12px 16px; background: var(--wash); border-radius: var(--field-radius); }
+.gw-downloads > strong { color: var(--ink); font-weight: 600; }
+.gw-downloads > div { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 16px; }
+.gw-downloads small { margin-inline-start: 6px; color: var(--ink-muted); overflow-wrap: anywhere; }
+.gw-downloads .link { color: var(--focus-blue); font-size: inherit; }
 .gw-server-bar { display: flex; align-items: center; gap: 12px; }
 .gw-server-bar .hm-choice { flex: 1; min-width: 0; max-width: 370px; }
 .gw-server-bar .select__trigger > svg:first-child { color: var(--focus-blue); flex: none; margin-inline-end: 8px; }
@@ -110,6 +115,8 @@
   .gw-flow .gw-end small { white-space: normal; }
 }
 @container workspace (width < 420px) {
+  .gw-downloads > div { gap: 8px; }
+  .gw-downloads small { display: block; margin-inline-start: 0; }
   .gw-stepbar li { flex-direction: column; text-align: center; }
   .gw-stepbar li::after { display: none; }
   .gw-stepbar ol { flex: 1 0 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: start; }

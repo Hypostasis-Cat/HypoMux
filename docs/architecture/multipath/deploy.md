@@ -15,13 +15,18 @@ TCP 可以把一条连接的数据分给多条线路，网关按顺序合并。�
 
 ## 1. 准备服务器
 
-准备一个 Linux 普通用户账户。Windows 安装器不包含 Linux 服务端。使用免安装手测包时，在服务器上运行 `uname -m`。显示 `x86_64` 时使用 `linux-amd64`，显示 `aarch64` 时使用 `linux-arm64`。将相应目录中的三个文件复制到该账户的 `~/hypomux-gateway/`，直接进行下方地址配置。请将 Windows 的 `lab-data` 目录留在本机。
+准备一个 Linux 普通用户账户。在客户端「云端网关 → 部署服务端」下载**与本机客户端版本完全一致**的压缩包和 `SHA256SUMS.txt`。也可以在 [GitHub](https://github.com/Hypostasis-Cat/HypoMux/releases) 或 [CNB](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases) 选择对应标签，注意区分 Beta、RC 和正式版。在服务器运行 `uname -m`，`x86_64` 对应 `linux-amd64`，`aarch64` 对应 `linux-arm64`。
+
+将所选架构的压缩包和校验文件放到用户主目录，执行 `sha256sum -c --ignore-missing SHA256SUMS.txt`。确认**所选文件**显示校验通过后，解压到主目录。进入 `~/hypomux-gateway/` 运行 `./hypomux-server version` 可以核对版本。最早发布的 Beta 6 没有这个命令，请按下载标签和校验文件确认。
+
+**已有网关升级**时先停止网关，保留原目录里的 `gateway-data/` 和 `gateway.env`，只替换 `hypomux-server`。重启后在客户端验证连接。无需再次执行 `setup` 或重新生成证书。请将 Windows 手测包的 `lab-data` 留在本机。
 
 如果从源码构建，请使用与桌面端配套的版本，在 Linux 上的仓库根目录执行以下命令。
 
 ```sh
 mkdir -m 700 "$HOME/hypomux-gateway"
-go -C engine build -mod=readonly -trimpath -o "$HOME/hypomux-gateway/hypomux-server" ./cmd/hypomux-server
+version=$(cat desktop/VERSION)
+go -C engine build -mod=readonly -trimpath -ldflags="-X main.releaseVersion=$version" -o "$HOME/hypomux-gateway/hypomux-server" ./cmd/hypomux-server
 cp tools/gateway/hypomux-gateway.service tools/gateway/install-user-service.sh "$HOME/hypomux-gateway/"
 ```
 
@@ -43,12 +48,14 @@ cd "$HOME/hypomux-gateway"
 chmod u+x ./hypomux-server
 ```
 
-也可以直接在服务器上输入以下命令。按提示只输入 IPv4 地址，需要其他端口时修改最后一行。
+如果命令提示版本不匹配或不识别 `-client-version`，请先换用客户端给出的同版服务端，保留版本参数重试。手动部署时也可以在服务器上输入以下命令。按提示填写客户端「关于」里的完整版本号（不含 v）和服务器 IPv4 地址。
 
 ```sh
+printf '客户端版本 > '
+read -r client_version
 printf '网关公网 IPv4 > '
 read -r server_ip
-./hypomux-server setup -endpoint "$server_ip:7443" -target dual
+./hypomux-server setup -endpoint "$server_ip:7443" -target dual -client-version "${client_version:?请填写客户端版本}"
 ```
 
 两种方式任选其一。`setup` 创建私有目录 `gateway-data`，输出一行含节点地址、授权范围和节点公证书的 JSON。双栈模式为 `version=3`、`target=dual`。为兼容已有脚本，命令行省略 `-target` 或使用 `-target public` 仍生成 `version=2` 的 IPv4 资料。固定模式在命令末尾加 `-target IPv4:端口`，得到版本 1 资料。通过可信终端复制整行，在 Windows 点击 **导入连接资料**，粘贴后核对地址和权限，再点 **生成设备公证书**。不要传送任一端的 `identity.key`。

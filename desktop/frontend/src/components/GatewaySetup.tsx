@@ -1,9 +1,11 @@
-import { Button, Checkbox, Chip, FieldError, Input, Label, Spinner, TextArea, TextField } from "@heroui/react";
+import { Button, Checkbox, Chip, FieldError, Input, Label, Link, Spinner, TextArea, TextField } from "@heroui/react";
 import { ArrowLeft, ArrowRight, Check, Cloud, Copy, FileUp, Globe, Laptop, Network, Plus, RefreshCw, Route, Server, ShieldCheck, Terminal, Trash2 } from "lucide-react";
 import { useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
+import { desktopPlatform } from "../platform/desktop";
 import type { GatewayProfile, GatewayTransport } from "../platform/services";
 import { designPreviewEnabled } from "../preview/enabled";
+import { productInfo } from "../product";
 import { validTarget, type GatewayExit } from "../state/multipath";
 import { parseProfile, useGatewaySetup, type Setup } from "../state/useGatewaySetup";
 import { useGatewayExits } from "../state/useGatewayExits";
@@ -74,6 +76,35 @@ function Introduction({ setup }: { setup: Setup }) {
   </Panel>;
 }
 
+function GatewayDownloads() {
+  const t = useText();
+  const { version, repository } = productInfo;
+  const mirrors = [
+    ["GitHub", repository],
+    ["CNB", "https://cnb.cool/Hypostasis-Cat/HypoMux/-"],
+  ];
+  const files = [
+    ["AMD64", "x86_64", `HypoMux-Server-${version}-linux-amd64.tar.gz`],
+    ["ARM64", "aarch64", `HypoMux-Server-${version}-linux-arm64.tar.gz`],
+    ["SHA-256", "SHA256SUMS.txt", "SHA256SUMS.txt"],
+  ];
+  return <div className="gw-downloads">
+    <strong>{t("配套服务端", "Matching server")} · Linux v{version}</strong>
+    {files.map(([label, detail, file]) => <div key={file}>
+      <span>{label} <small>{detail}</small></span>
+      {mirrors.map(([mirror, base]) => {
+        const href = `${base}/releases/download/v${version}/${file}`;
+        return <Link key={mirror} href={href} target="_blank" rel="noopener noreferrer"
+          aria-label={`${mirror} · ${label}`} onClick={event => {
+            if (designPreviewEnabled()) return;
+            event.preventDefault();
+            void desktopPlatform.openURL(href);
+          }}>{mirror}<Link.Icon /></Link>;
+      })}
+    </div>)}
+  </div>;
+}
+
 function Deploy({ setup }: { setup: Setup }) {
   const t = useText();
   const [endpoint, setEndpoint] = useState("");
@@ -83,14 +114,21 @@ function Deploy({ setup }: { setup: Setup }) {
   const serverValid = validTarget(endpoint) && Number(endpoint.split(":")[1]) >= 1024;
   const targetValid = validTarget(target) && endpoint.split(":")[0] !== target.split(":")[0];
   const valid = serverValid && (!fixed || targetValid);
+  // The first public gateway predates -client-version. All subsequent wizard
+  // commands must fail before setup if an old binary cannot check the pin.
+  const version: string = productInfo.version;
+  const pin = version === "3.0.0-beta.6" ? "" : ` -client-version ${version}`;
   const command = "./hypomux-server setup -endpoint " + (valid ? endpoint : "<SERVER_IP>:7443") +
-    " -target " + (fixed ? (valid ? target : "<TARGET_IP>:443") : scope === "dual" ? "dual" : "public");
+    " -target " + (fixed ? (valid ? target : "<TARGET_IP>:443") : scope === "dual" ? "dual" : "public") + pin;
   return <Panel className="gateway-card">
     <h2><Terminal size={18} />{t("在 Linux 服务器上准备网关", "Prepare your Linux server")}</h2>
-    <p>{t("Windows 安装包不含服务端。请上传免安装手测包中的 linux-amd64 或 linux-arm64 目录，或参照同版源码中的 docs/architecture/multipath/deploy.md 构建。",
-      "The Windows installer does not include the server. Upload linux-amd64 or linux-arm64 from the portable test package, or build from the matching source using docs/architecture/multipath/deploy.md.")}</p>
-    <p>{t("进入服务器的网关目录，先执行 ", "In the gateway directory on the server, run ")}
-      <code>chmod +x ./hypomux-server</code>{t("，再运行下方生成的命令。", ", then run the command below.")}</p>
+    <p>{t("在服务器上运行 ", "Run ")}<code>uname -m</code>{t("，按结果下载下方对应架构的压缩包和校验文件。",
+      " on your server. Download the matching archive and checksum file below.")}</p>
+    <GatewayDownloads />
+    <p>{t("将两个文件放到服务器的用户主目录，运行 ", "Place both files in your home directory on the server and run ")}
+      <code>sha256sum -c --ignore-missing SHA256SUMS.txt</code>
+      {t("。确认所选压缩包校验通过后解压，进入 ", ". Once your archive passes verification, extract it and enter ")}
+      <code>~/hypomux-gateway</code>{t("，再运行下方部署命令。", " to run the setup command below.")}</p>
     <div className="mp-fields">
       <TextField value={endpoint} onChange={setEndpoint} isInvalid={!!endpoint && !serverValid}>
         <Label>{t("服务器公网 IPv4 和端口", "Server public IPv4 and port")}</Label>
@@ -119,6 +157,8 @@ function Deploy({ setup }: { setup: Setup }) {
         t("由已配对的电脑按分流规则选择公网目标。", "The paired PC selects destinations using TUN rules. ")}
       {t("目标端口支持 80、443 或 1024–65535。", "Destination ports can be 80, 443 or 1024–65535.")}</p>
     <Command key={command} command={command} disabled={!valid} label={t("复制部署命令", "Copy setup command")} />
+    {pin && <p className="mp-note">{t("若版本不匹配或无法识别 -client-version，请换用上方同版服务端，再运行原命令。",
+      "If the versions differ or -client-version is unknown, download the matching server above and retry the same command.")}</p>}
     <div className="mp-action">
       <div>{t("执行后，复制服务器输出的整行 JSON 连接资料。", "Copy the single line of JSON printed by the server.")}</div>
       <Button onPress={() => setup.navigate("import")}>{t("导入连接资料", "Import profile")}<ArrowRight size={15} /></Button>
@@ -447,6 +487,13 @@ export function GatewaySetup({ active, onAdvanced, onOpenRouting, running }: {
         (stage === "approve" || stage === "configure") && <ServerSettings setup={setup} onOpenRouting={onOpenRouting} />}
       {error && <Notice intent="error"><div className="mp-heading">{messages[error] ?? unavailable}
         {["conflict","unavailable","plan"].includes(error) && <Button variant="secondary" size="sm" onPress={() => void setup.load(true)}>{t("重新载入", "Reload")}</Button>}</div></Notice>}
+      {error === "unreachable" && !quicOnly && <Panel className="gateway-card">
+        <p>{t("如果升级后无法连接，运行 ", "If the connection failed after an update, run ")}
+          <code>./hypomux-server version</code>
+          {t(" 核对服务端版本。更新时先停止网关，保留 gateway-data，只替换 hypomux-server，重启后重新验证。",
+            " to check the server version. To update, stop the gateway, keep gateway-data, replace only hypomux-server, restart and verify again.")}</p>
+        <GatewayDownloads />
+      </Panel>}
     </>}
   </div>;
 }

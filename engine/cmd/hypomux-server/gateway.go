@@ -68,10 +68,11 @@ func gatewayCommand(ctx context.Context, args []string, out io.Writer) error {
 	fs := flag.NewFlagSet("hypomux-server "+args[0], flag.ContinueOnError)
 	dir := fs.String("dir", "gateway-data", "private gateway data directory")
 	var settings gatewaySettings
-	var device string
+	var device, clientVersion string
 	var opts gatewayOptions
 	switch args[0] {
 	case "setup":
+		fs.StringVar(&clientVersion, "client-version", "", "require the matching desktop release before creating the gateway")
 		fs.TextVar(&settings.Endpoint, "endpoint", netip.AddrPort{}, "public server IPv4:port (port >= 1024)")
 		fs.StringVar(&settings.Target, "target", remoteclient.PublicGrant, "dual for IPv4+IPv6 TCP and bonded UDP, public for IPv4, or one IPv4:port for fixed TCP only")
 	case "approve":
@@ -93,6 +94,11 @@ func gatewayCommand(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("expected a data directory and no positional arguments")
 	}
 	if args[0] == "setup" {
+		// The wizard passes the pin only for a new deployment. Older clients
+		// and existing paired gateways keep using the wire protocol checks.
+		if clientVersion != "" && clientVersion != releaseVersion {
+			return fmt.Errorf("client %q and gateway %q do not match. Download the matching Linux server from the desktop setup page", clientVersion, releaseVersion)
+		}
 		if _, err := settings.destination(); err != nil {
 			return err
 		}

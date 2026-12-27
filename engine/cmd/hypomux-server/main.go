@@ -25,6 +25,10 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/relay"
 )
 
+// Set by the public gateway packager. Private builds can still use the
+// original setup command without a desktop release pin.
+var releaseVersion = "dev"
+
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -38,8 +42,12 @@ func main() {
 }
 
 func run(parent context.Context, args []string, out io.Writer) error {
+	if len(args) == 1 && (args[0] == "version" || args[0] == "--version") {
+		_, err := fmt.Fprintln(out, releaseVersion)
+		return err
+	}
 	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
-		fmt.Fprintln(out, "Gateway: hypomux-server setup | profile | approve | gateway (add -h for flags)")
+		fmt.Fprintln(out, "Gateway: hypomux-server version | setup | profile | approve | gateway (add -h for flags)")
 		fmt.Fprintln(out, "Lab:     hypomux-server init | serve | forward")
 		if len(args) == 0 {
 			return errors.New("command required")

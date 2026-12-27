@@ -127,6 +127,36 @@ func TestGatewayApproval(t *testing.T) {
 	}
 }
 
+func TestGatewayDeploymentVersionPin(t *testing.T) {
+	original := releaseVersion
+	t.Cleanup(func() { releaseVersion = original })
+	releaseVersion = "3.0.0-beta.8"
+	var version bytes.Buffer
+	if err := run(t.Context(), []string{"version"}, &version); err != nil || version.String() != releaseVersion+"\n" {
+		t.Fatal("incorrect gateway release", version.String(), err)
+	}
+	dir := filepath.Join(t.TempDir(), "gateway-data")
+	args := []string{"setup", "-dir", dir, "-endpoint", "9.9.9.9:7443", "-target", "dual"}
+	for _, client := range []string{"3.0.0-beta.7", "3.0.0-rc.1", "3.0.0"} {
+		err := run(t.Context(), append(args, "-client-version", client), io.Discard)
+		if err == nil || !strings.Contains(err.Error(), client) || !strings.Contains(err.Error(), releaseVersion) {
+			t.Fatalf("setup did not report both versions: %v", err)
+		}
+		if _, err := os.Stat(dir); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("mismatched setup touched the gateway data directory")
+		}
+	}
+	var initial, existing bytes.Buffer
+	if err := run(t.Context(), append(args, "-client-version", releaseVersion), &initial); err != nil {
+		t.Fatal(err)
+	}
+	// An application update must not invalidate or silently rewrite a pairing.
+	releaseVersion = "3.0.0"
+	if err := run(t.Context(), []string{"profile", "-dir", dir}, &existing); err != nil || !bytes.Equal(initial.Bytes(), existing.Bytes()) {
+		t.Fatal("could not re-export an existing paired profile", err)
+	}
+}
+
 func TestGatewayRejectsBadSetup(t *testing.T) {
 	for _, pair := range [][2]string{
 		{"9.9.9.9:7443", ""}, {"9.9.9.9:7443", "*"}, {"127.0.0.1:7443", "public"},
