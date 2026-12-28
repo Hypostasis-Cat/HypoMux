@@ -16,12 +16,63 @@ import (
 type ApprovedPlan struct {
 	config.Revisions
 	Adapters AdapterConsent
+	// A settings revision alone cannot distinguish two launches of the same
+	// profile. Only external session operations populate this local pin.
+	session *sessionConsent
 	// The pairing file is independent of the profile revision. Keep its
 	// digest in this Agent, never in an approval prompt or public status.
 	remoteDigest string
 	// Only a locally completed desktop TUN check can supply this field.
 	// Automation instead pins the entire set of eligible exits above.
 	preflight *tunStartInspection
+}
+
+type sessionConsent struct {
+	id                 string
+	generation         uint64
+	stop               bool
+	sharingRevision    uint64
+	worker             string
+	sharing, restoring bool
+	clients            int
+}
+
+func (s *EngineService) sessionConsent(stop bool) sessionConsent {
+	s.mu.Lock()
+	c := sessionConsent{id: s.runtimeSession, generation: s.runtimeGeneration, stop: stop}
+	h := s.hotspot
+	c.restoring = stop && s.runtimeBindingRecovery != nil && s.runtimeBindingRecovery.hotspot != nil
+	s.mu.Unlock()
+	if stop {
+		c.sharingRevision = s.hotspotLifecycle.Revision()
+		if h != nil {
+			state := h.snapshot()
+			c.worker = state.SessionID
+			c.sharing = !state.CleanupComplete
+			c.clients = max(0, state.Clients)
+		}
+	}
+	return c
+}
+
+// PinSession also describes the side effect to include in a stop prompt.
+// The hotspot identifier never leaves the service.
+func (p *ApprovedPlan) PinSession(s *EngineService, stop bool) (sharing bool, clients int) {
+	c := s.sessionConsent(stop)
+	p.session = &c
+	return c.sharing || c.restoring, c.clients
+}
+
+func (p ApprovedPlan) SessionCurrent(s *EngineService) bool {
+	return p.session == nil || *p.session == s.sessionConsent(p.session.stop) &&
+		(!p.session.stop || !s.hotspotLifecycle.Starting())
+}
+
+func (p ApprovedPlan) SessionID() string {
+	if p.session == nil {
+		return ""
+	}
+	return p.session.id
 }
 
 func currentRemoteDigest(settings *config.Store) string {

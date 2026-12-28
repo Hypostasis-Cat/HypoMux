@@ -175,6 +175,11 @@ export interface CompleteAppSettings {
   blocked_domain_expiry: boolean;
   close_to_tray: boolean;
   disable_external_control?: boolean;
+  disable_cli_network?: boolean;
+  disable_cli_configure?: boolean;
+  disable_cli_probe?: boolean;
+  disable_cli_nat?: boolean;
+  disable_cli_hotspot?: boolean;
   hide_virtual_adapters?: boolean;
   autostart: boolean;
   auto_start_engine: boolean;
@@ -332,7 +337,26 @@ export interface RoutingDraft {
   outbounds: Outbound[] | null;
 }
 
+export type ProxyCheck = { status: "ok" | "unreachable" | "auth" | "refused" | "relay" | "tls" | "failed" | "no_reply" | "skipped" | "unsupported" | "disabled"; ms: number };
+export type ProxyReport = { port: ProxyCheck; tcp: ProxyCheck; udp: ProxyCheck };
+
+export interface ProxyServer {
+  id: string;
+  name: string;
+  protocol: "socks5" | "http";
+  tcp_only?: boolean;
+  address: string;
+  port: number;
+  username?: string;
+  has_password?: boolean;
+  process?: string;
+}
+
+export type ProxyEdit = (Omit<ProxyServer, "has_password"> & { password?: string; delete?: false })
+  | { id: string; delete: true };
+
 export interface RoutingSnapshot extends RoutingDraft {
+  proxies?: ProxyServer[];
   revision: string;
   published?: boolean;
   restart_required: boolean;

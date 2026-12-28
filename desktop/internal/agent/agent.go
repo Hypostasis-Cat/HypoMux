@@ -16,6 +16,7 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/session"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/update"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/usersecret"
 )
 
 type Host struct {
@@ -36,6 +37,9 @@ type Agent struct {
 	Engine            *services.EngineService
 	Logs              *services.SupportLogStore
 	diagnostics       *services.DiagnosticsService
+	cliPreflight      *services.TunService
+	cancelProbe       context.CancelFunc
+	cancelNATProbe    context.CancelFunc
 	multipath         multipathTool
 	mtu               *services.MTUService
 	state             *observe.Store
@@ -75,21 +79,25 @@ func New(host Host) (*Agent, error) {
 	mtu := services.NewMTUService(engine, settings)
 	initial, err := engine.Snapshot()
 	if err != nil {
-		initial = services.EngineSnapshot{Phase: "failed", Stale: true, Reason: err.Error()}
+		prefs := settings.Observation()
+		initial = services.EngineSnapshot{Phase: "failed", Stale: true, Reason: err.Error(),
+			Mode: prefs.Mode, Strategy: prefs.Strategy, SampledAt: time.Now()}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &Agent{
 		router: NewRouter(), host: host, Settings: settings, Adapters: adapters, Engine: engine, Logs: logs,
-		diagnostics: d, mtu: mtu, state: observe.New(initial), cancel: cancel, quitSignal: make(chan struct{}),
+		diagnostics: d, cliPreflight: services.NewTunService(settings, adapters),
+		mtu: mtu, state: observe.New(initial), cancel: cancel, quitSignal: make(chan struct{}),
 		approvalInventory: adapters.List,
 	}
 	a.operations = session.New(a.state.Refresh)
+	a.router.cliRestrictions = func() config.CLIRestrictions { return settings.Observation().CLIRestrictions }
 	a.updater = update.New(settings.UpdateChannel, a.handoff)
 	a.ruleSets = app.NewRuleSets(settings, adapters, engine.RulePublisher())
 	a.registerControl()
 	a.registerDesktop(desktopServices{
 		diagnostics: d, mtu: mtu, blocked: blocked,
-		routing:  app.NewRouting(settings, adapters, engine.RulePublisher()),
+		routing:  app.NewRouting(settings, adapters, engine.RulePublisher()).WithProxySealer(usersecret.Seal),
 		ruleSets: a.ruleSets,
 	})
 	a.workers.Go(func() {
@@ -144,7 +152,7 @@ func (a *Agent) Handle(ctx context.Context, p control.Peer, r control.Request) c
 		// A revocation can race with a committed submit. Acknowledge only
 		// its request ID, keeping the operation result private.
 		switch r.Method {
-		case "network.start", "network.stop", "scheduling.set":
+		case "network.start", "network.stop", "scheduling.set", "network.configure", "sharing.start", "sharing.stop":
 			var op control.Operation
 			if out.Error == nil && json.Unmarshal(out.Result, &op) == nil && op.ID == r.ID && op.Method == r.Method {
 				reply.Error = &control.Error{Code: "pending", Message: "后台已接受操作，外部控制设置已更改", OperationID: r.ID}
@@ -213,7 +221,7 @@ func (a *Agent) registerControl() {
 	on := a.router.register
 	operators := []control.Role{control.Desktop, control.Launcher, control.CLI}
 	on("agent.show", zero(func() (any, error) { return nil, a.host.Show() }), control.Launcher)
-	// Up to 44 waits (2 quit + 16 UI + 16 CLI + 6 operation + 4 update)
+	// Up to 46 waits (2 quit + 16 UI + 16 CLI + 6 operation + 4 update + 2 CLI checks)
 	// on the 48-connection transport. Point reads do not use these slots.
 	on("agent.wait", boundedWait(2, func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
 		if err := params(r); err != nil {
@@ -281,7 +289,15 @@ func (a *Agent) registerControl() {
 		op, err := a.operations.Get(ctx, p.Role, id, wait)
 		return projectOperation(p.Role, op), err
 	}, operators...)
-	on("operation.current", get(a.operations.Current))
+	on("operation.current", func(_ context.Context, p control.Peer, r control.Request) (any, error) {
+		if err := params(r); err != nil {
+			return nil, err
+		}
+		if p.Role == control.CLI {
+			return control.LatestOperation{ID: a.operations.LatestID(p.Role)}, nil
+		}
+		return a.operations.Current(), nil
+	}, control.Desktop, control.CLI)
 	a.registerAutomation()
 }
 
@@ -295,6 +311,7 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 	settings, revision := a.Settings.ObserveWithRevisions()
 	mode := settings.Mode
 	start := r.Method == "network.start"
+	var stopSession string
 	var desktopPlan *services.ApprovedPlan
 	if start && p.Role == control.Desktop {
 		var confirmation string
@@ -313,6 +330,14 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 			desktopPlan = plan
 		} else if mode != "proxy" || len(r.Params) != 1 {
 			return nil, control.Failure("invalid", "不支持的聚合模式")
+		}
+	} else if !start && p.Role == control.CLI && len(r.Params) == 1 {
+		if err := params(r, &stopSession); err != nil || stopSession == "" || len(stopSession) > 96 {
+			return nil, control.Failure("invalid", "请提供启动回执中的聚合会话 ID")
+		}
+		snap := a.State().Snapshot
+		if !activeSample(snap) || snap.SessionID != stopSession {
+			return nil, control.Failure("stale", "聚合会话已结束、更换或无法确认，未请求停止")
 		}
 	} else if err := params(r); err != nil {
 		return nil, err
@@ -337,6 +362,9 @@ func (a *Agent) network(ctx context.Context, p control.Peer, r control.Request) 
 		}
 	}
 	op, err := a.withApproval(ctx, p, message, revision, mode, r.Method, func(plan services.ApprovedPlan) (control.Operation, error) {
+		if stopSession != "" && plan.SessionID() != stopSession {
+			return control.Operation{}, control.Failure("stale", "聚合会话已更换，未请求停止")
+		}
 		return submit(&plan)
 	})
 	return projectOperation(p.Role, op), err
@@ -348,12 +376,9 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 		var err error
 		if r.Method == "network.start" {
 			snap, err = a.Engine.StartChecked(ctx, mode, expected)
+		} else if expected != nil {
+			snap, err = a.Engine.StopApproved(ctx, *expected)
 		} else {
-			if expected != nil {
-				if disabled, version := a.Settings.AutomationState(); disabled || version != expected.Automation {
-					return nil, control.Failure("denied", "外部控制已停用")
-				}
-			}
 			snap, err = a.Engine.Stop()
 		}
 		if err == nil || snap.CleanupPending {
@@ -369,7 +394,12 @@ func (a *Agent) submit(role control.Role, r control.Request, mode string, expect
 			return nil, err
 		}
 		if external(role) {
-			return publicStatus(snap), nil
+			status := cliStatus(snap)
+			if r.Method == "network.start" && expected != nil && status.SessionID != "" {
+				created := status.SessionID != expected.SessionID()
+				status.StartedNewSession = &created
+			}
+			return status, nil
 		}
 		snap.RateSource = a.Settings.RateSource(snap.Mode)
 		return snap, nil

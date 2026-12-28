@@ -7,6 +7,7 @@ toolchain go1.26.12
 require (
 	github.com/Microsoft/go-winio v0.6.2
 	github.com/pion/stun/v3 v3.1.6
+	github.com/sagernet/sing v0.9.6-0.20260922013354-87c33f17688f
 	github.com/tc-hib/winres v0.3.1
 	github.com/wailsapp/wails/v3 v3.2.0-nightly.20261216
 	golang.org/x/image v0.45.0

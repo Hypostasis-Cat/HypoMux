@@ -172,13 +172,14 @@ type BatchPreview struct {
 
 type Snapshot struct {
 	// Published is a receipt for a write to the declared watch files. It does not imply that the runtime has reloaded them.
-	Published       bool       `json:"published,omitempty"`
-	Revision        string     `json:"revision"`
-	MatchOrder      []string   `json:"match_order"`
-	Rules           []Rule     `json:"rules"`
-	Outbounds       []Outbound `json:"outbounds"`
-	RestartRequired bool       `json:"restart_required"`
-	RestartReason   string     `json:"restart_reason,omitempty"`
+	Published       bool        `json:"published,omitempty"`
+	Revision        string      `json:"revision"`
+	MatchOrder      []string    `json:"match_order"`
+	Rules           []Rule      `json:"rules"`
+	Proxies         []ProxyView `json:"proxies"`
+	Outbounds       []Outbound  `json:"outbounds"`
+	RestartRequired bool        `json:"restart_required"`
+	RestartReason   string      `json:"restart_reason,omitempty"`
 }
 
 type Outbound struct {
@@ -233,7 +234,7 @@ func PreviewBatch(
 		return BatchPreview{}, fmt.Errorf("单次最多预检 %d 条规则", RoutingBatchMaxValues)
 	}
 	outbound = strings.TrimSpace(outbound)
-	if !ValidOutbound(outbound) {
+	if !ValidOutbound(outbound) && ProxyID(outbound) == "" {
 		return BatchPreview{}, fmt.Errorf("未知出口通道")
 	}
 	if err := ValidateOutbounds([]Rule{{Outbound: outbound}}, inventory); err != nil {
@@ -401,7 +402,7 @@ func ValidateOutbounds(rules []Rule, adapters []adapters.View, targets ...map[st
 			}
 			return fmt.Errorf("第 %d 条多路径规则的出口不可用或目标已变更，请检查网卡授权并重新选择配对目标", index+1)
 		}
-		if _, ok := available[rule.Outbound]; !ok {
+		if _, ok := available[BaseOutbound(rule.Outbound)]; !ok {
 			return fmt.Errorf("第 %d 条分流规则引用了未启用或不可用的网卡出口：%s", index+1, rule.Outbound)
 		}
 	}
@@ -417,7 +418,7 @@ func normalizeRule(rule Rule) (Rule, error) {
 	if rule.MatchType != MatchProcess && rule.MatchType != MatchDomain && rule.MatchType != MatchIP {
 		return Rule{}, fmt.Errorf("未知匹配类型")
 	}
-	if !ValidOutbound(rule.Outbound) && !Remote(rule.Outbound) {
+	if !ValidOutbound(rule.Outbound) && !Remote(rule.Outbound) && ProxyID(rule.Outbound) == "" {
 		return Rule{}, fmt.Errorf("未知出口通道")
 	}
 	value := strings.TrimSpace(rule.Value)

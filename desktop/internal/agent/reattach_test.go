@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -170,7 +171,7 @@ func TestReattachDesktopAndConcurrentReadersShareOneAgentView(t *testing.T) {
 	watch := reqFor(a, "status.wait", first.Sequence)
 	response, err := cli.Request(ctx, watch)
 	var streamed status
-	if err != nil || json.Unmarshal(response.Result, &streamed) != nil || streamed != current {
+	if err != nil || json.Unmarshal(response.Result, &streamed) != nil || !reflect.DeepEqual(streamed, current) {
 		t.Fatal("CLI subscription differed from the latest public view", streamed, err)
 	}
 	var wire map[string]any
@@ -224,6 +225,13 @@ func TestLongPollsLeaveRoomForCommandsAndReleaseCapacity(t *testing.T) {
 				synctest.Wait()
 				if len(result) != 0 {
 					t.Errorf("%s rejected observers below limit", tc.req.Method)
+				}
+				if tc.req.Method == "status.wait" {
+					// A separate budget would allow CLI readers to starve commands.
+					other := a.router.Handle(ctx, tc.peer, reqFor(a, "traffic.wait", a.State().Sequence))
+					if other.Error == nil || other.Error.Code != "busy" {
+						t.Fatalf("traffic.wait did not share status.wait capacity: %v", other.Error)
+					}
 				}
 				go func() { result <- a.router.Handle(ctx, tc.peer, tc.req) }()
 				synctest.Wait()

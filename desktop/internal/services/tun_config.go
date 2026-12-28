@@ -47,9 +47,10 @@ type tunRulePlan struct {
 	publisher *rulepublish.Publisher
 	validate  func() error
 	prepared  *routing.Plan
+	session   *rulepublish.ProxySession
 }
 
-func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string) (routing.Plan, error) {
+func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, proxies []routing.ProxyServer) (routing.Plan, error) {
 	if p == nil {
 		p = &tunRulePlan{publisher: rulepublish.New(settingsDirectory(), nil)}
 	}
@@ -61,7 +62,7 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 		}
 		return *p.prepared, nil
 	}
-	plan, err := p.publisher.WritePinnedPlan(rules, sets, outbounds, policy, p.validate, p.digest)
+	plan, err := p.publisher.WriteSession(rules, sets, outbounds, policy, p.validate, p.digest, proxies, p.session)
 	if err != nil {
 		return routing.Plan{}, err
 	}
@@ -70,6 +71,10 @@ func (p *tunRulePlan) prepare(rules []routing.Rule, sets []routing.RuleSet, outb
 }
 
 type tunConfigOptions struct {
+	Proxies         []routing.ProxyServer
+	ProxyUDPDetours map[string]string
+	liveProxies     *liveProxies
+	ProxyActive     bool
 	Remote          map[string]engineclient.MultipathProxy
 	RemoteTargets   map[string]string
 	Local           config.LocalPolicy
@@ -203,7 +208,18 @@ func writeSingBoxConfigWithOptions(
 	if routing.Remote(defaultOutbound) && (!options.GuardRemoteIPv6 || options.Local.OnlyApps) {
 		return "", "", clashAPIConfig{}, fmt.Errorf("全局云端出口需要同时接管 IPv4 和 IPv6，且不能启用仅应用聚合")
 	}
-	ruleSetPlan, err := options.Rules.prepare(rules, options.RuleSets, ruleSetOutbounds, dnsPolicy)
+	options.ProxyActive = options.liveProxies != nil || routing.HasProxy(rules)
+	var proxies upstreamPlan
+	if h := options.liveProxies; h != nil {
+		proxies, options.Rules.session = h.declared()
+		ruleSetOutbounds = append(ruleSetOutbounds, h.slots...)
+	} else {
+		proxies, err = options.upstreamOutbounds(rules, endpoints, proxyListenerName)
+		if err != nil {
+			return "", "", clashAPIConfig{}, err
+		}
+	}
+	ruleSetPlan, err := options.Rules.prepare(rules, options.RuleSets, ruleSetOutbounds, dnsPolicy, options.Proxies)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -236,13 +252,15 @@ func writeSingBoxConfigWithOptions(
 		}
 		routeRules = append(routeRules, resolveRule)
 	}
+	// Pin local proxy cores before domain/IP rules can feed them back to themselves.
+	routeRules = append(routeRules, proxies.processes...)
 	routeRules = append(routeRules, singBoxCompatibilityRouteRules(compatibility, ruleSetPlan)...)
 	// Subscribed lists come before the per-outbound manual files so a
 	// higher-priority category can outrank a low-priority manual rule; the
 	// carve-outs that let an explicit rule win back its destinations live inside
 	// the recomposed rule-set files, which hot reload applies.
 	routeRules = append(routeRules, ruleSetPlan.ExternalRouteRules...)
-	userRoutes, err := guardRemoteRules(ruleSetPlan, options.RemoteTargets, defaultOutbound)
+	userRoutes, err := guardPinnedRules(ruleSetPlan, options.RemoteTargets, defaultOutbound, proxies.udp)
 	if err != nil {
 		return "", "", clashAPIConfig{}, err
 	}
@@ -293,6 +311,7 @@ func writeSingBoxConfigWithOptions(
 	}
 	outbounds = append(outbounds, appOutbounds...)
 	outbounds = append(outbounds, remoteOutbounds...)
+	outbounds = append(outbounds, proxies.outbounds...)
 	for _, name := range nicTargets {
 		port, portErr := loopbackPort(endpoints, name)
 		if portErr != nil {
@@ -462,10 +481,10 @@ func singBoxCompatibilityRouteRules(compatibility compatibilityPlan, plan routin
 	}
 	// A file watcher can briefly miss a scope while resolving new priorities.
 	// Keep the compatibility bypass behind the same immutable scope guard.
-	if len(plan.RemoteScopes) > 0 {
+	if len(plan.PinnedScopes) > 0 {
 		var scopes []any
-		for _, tag := range slices.Sorted(maps.Keys(plan.RemoteScopes)) {
-			scopes = append(scopes, plan.RemoteScopes[tag])
+		for _, tag := range slices.Sorted(maps.Keys(plan.PinnedScopes)) {
+			scopes = append(scopes, plan.PinnedScopes[tag])
 		}
 		guard = append(guard, map[string]any{"type": "logical", "mode": "or", "rules": scopes, "invert": true})
 	}

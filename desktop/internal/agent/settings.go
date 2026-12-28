@@ -32,11 +32,12 @@ func (a *Agent) patchSettings(raw json.RawMessage, fields []string) (config.Sett
 	if err := json.Unmarshal(raw, &values); err != nil {
 		return config.Settings{}, control.Failure("invalid", "设置补丁类型错误")
 	}
+	before := a.Settings.Revisions().Automation
 	current, err := a.updateSettings(values, fields)
 	if err == nil && slices.Contains(fields, "update_channel") {
 		a.updater.ChannelChanged()
 	}
-	if err == nil && current.DisableExternalControl {
+	if err == nil && (current.DisableExternalControl || before != a.Settings.Revisions().Automation) {
 		a.revokeApproval()
 	}
 	return current, err

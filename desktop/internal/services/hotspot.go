@@ -280,18 +280,22 @@ func (s *EngineService) StartHotspot(config HotspotConfig) (HotspotStatus, error
 	if err := config.Validate(); err != nil {
 		return s.HotspotStatus(), err
 	}
+	return s.startHotspot(context.Background(), config, s.hotspotLifecycle.Revision(), nil)
+}
+
+func (s *EngineService) startHotspot(parent context.Context, config HotspotConfig, revision uint64, check func(context.Context) error) (HotspotStatus, error) {
 	// Allow profile discovery, configuration, startup, private-network readiness
 	// and bounded broker inspection retries to finish within their deadlines.
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
+	ctx, cancel := context.WithTimeout(parent, 150*time.Second)
 	defer cancel()
 	var status HotspotStatus
-	err := s.hotspotLifecycle.Start(ctx, s.hotspotLifecycle.Revision(), func(ctx context.Context) error {
+	err := s.hotspotLifecycle.Start(ctx, revision, func(ctx context.Context) error {
 		if err := s.acquireLifecycle(ctx); err != nil {
 			return err
 		}
 		defer s.releaseLifecycle()
 		var err error
-		status, err = s.startHotspotLocked(ctx, config)
+		status, err = s.launchHotspotLocked(ctx, config, check)
 		return err
 	})
 	if err != nil {
@@ -301,6 +305,10 @@ func (s *EngineService) StartHotspot(config HotspotConfig) (HotspotStatus, error
 }
 
 func (s *EngineService) startHotspotLocked(ctx context.Context, config HotspotConfig) (HotspotStatus, error) {
+	return s.launchHotspotLocked(ctx, config, nil)
+}
+
+func (s *EngineService) launchHotspotLocked(ctx context.Context, config HotspotConfig, check func(context.Context) error) (HotspotStatus, error) {
 	if err := ctx.Err(); err != nil {
 		return s.HotspotStatus(), err
 	}
@@ -337,7 +345,13 @@ func (s *EngineService) startHotspotLocked(ctx context.Context, config HotspotCo
 	if err != nil {
 		return s.HotspotStatus(), err
 	}
-	if err := saveHotspotPreferences(config); err != nil {
+	if check != nil {
+		// An approved CLI action reuses the existing preferences and must
+		// never overwrite a change made while the prompt was open.
+		if err := check(ctx); err != nil {
+			return s.HotspotStatus(), err
+		}
+	} else if err := saveHotspotPreferences(config); err != nil {
 		return s.HotspotStatus(), err
 	}
 	_, err = launchHotspotObserved(ctx, command, config, func(h *hotspotSession) {
@@ -408,6 +422,10 @@ func (s *EngineService) StopHotspot() (HotspotStatus, error) {
 		return s.HotspotStatus(), err
 	}
 	defer s.releaseLifecycle()
+	return s.stopHotspotLocked(ctx)
+}
+
+func (s *EngineService) stopHotspotLocked(ctx context.Context) (HotspotStatus, error) {
 	s.mu.Lock()
 	if s.runtimeBindingRecovery != nil {
 		s.runtimeBindingRecovery.hotspot = nil

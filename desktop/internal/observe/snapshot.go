@@ -36,18 +36,23 @@ type GameActivity struct {
 }
 
 type AdapterRuntime struct {
-	GameUDP     *GameActivity       `json:"game_udp,omitempty"`
-	Quota       string              `json:"quota,omitempty"`
-	Scheduling  *LinkScheduling     `json:"scheduling,omitempty"`
-	ID          string              `json:"id"`
-	DownloadBPS float64             `json:"download_bps"`
-	UploadBPS   float64             `json:"upload_bps"`
-	Connections int                 `json:"connections"`
-	BytesDown   int64               `json:"bytes_down"`
-	BytesUp     int64               `json:"bytes_up"`
-	HealthState string              `json:"health_state"`
-	IPv4Health  FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
-	IPv6Health  FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
+	// Agent-only metadata for the same Core sample. Never send device
+	// identities or this internal representation to external tools.
+	RateValid, PoolMember bool                `json:"-"`
+	Kind                  string              `json:"-"`
+	Weight                int                 `json:"-"`
+	GameUDP               *GameActivity       `json:"game_udp,omitempty"`
+	Quota                 string              `json:"quota,omitempty"`
+	Scheduling            *LinkScheduling     `json:"scheduling,omitempty"`
+	ID                    string              `json:"id"`
+	DownloadBPS           float64             `json:"download_bps"`
+	UploadBPS             float64             `json:"upload_bps"`
+	Connections           int                 `json:"connections"`
+	BytesDown             int64               `json:"bytes_down"`
+	BytesUp               int64               `json:"bytes_up"`
+	HealthState           string              `json:"health_state"`
+	IPv4Health            FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
+	IPv6Health            FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
 }
 
 type FamilyRuntimeHealth struct {
@@ -85,6 +90,10 @@ type GatewayPath struct {
 }
 
 type EngineSnapshot struct {
+	// Local-only, independent of the Core clock and the settings revision.
+	SessionID            string           `json:"-"`
+	RateValid            bool             `json:"-"`
+	TUNConnectivity      string           `json:"-"`
 	GatewayPaths         []GatewayPath    `json:"gateway_paths,omitempty"`
 	GameMode             bool             `json:"game_mode,omitempty"`
 	SchedulingState      string           `json:"scheduling_state,omitempty"`

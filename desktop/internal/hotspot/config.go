@@ -37,6 +37,7 @@ type Status struct {
 	Clients               int      `json:"clients"`
 	SharedAdapter         string   `json:"shared_adapter"`
 	SharingVerified       bool     `json:"sharing_verified"`
+	SharingCheck          string   `json:"sharing_check,omitempty"`
 	CleanupComplete       bool     `json:"cleanup_complete"`
 	HotspotOffConfirmed   *bool    `json:"hotspot_off_confirmed,omitempty"`
 	ConfigurationRestored *bool    `json:"configuration_restored,omitempty"`

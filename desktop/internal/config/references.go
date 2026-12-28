@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/networkplan"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 func ExitReferences(settings Profile) []networkplan.Reference {
@@ -17,7 +18,7 @@ func ExitReferences(settings Profile) []networkplan.Reference {
 	add(settings.DefaultOutbound, "全局默认规则")
 	for i, r := range settings.RoutingRules {
 		if !r.Disabled {
-			add(r.Outbound, fmt.Sprintf("第 %d 条分流规则", i+1))
+			add(routing.BaseOutbound(r.Outbound), fmt.Sprintf("第 %d 条分流规则", i+1))
 		}
 	}
 	for i, set := range settings.RuleSets {

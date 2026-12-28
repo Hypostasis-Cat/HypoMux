@@ -202,6 +202,7 @@ func decodeProfile(data []byte) (profileFile, error) {
 
 func validateProfileFields(fields map[string]json.RawMessage) error {
 	for _, name := range []string{"disable_external_control", "system_proxy_takeover", "autostart",
+		"disable_cli_network", "disable_cli_configure", "disable_cli_probe", "disable_cli_nat", "disable_cli_hotspot",
 		"auto_start_engine", "auto_connect_wifi", "close_to_tray", "strict_route", "force_tun_connectivity_bypass"} {
 		if string(fields[name]) == "null" {
 			return fmt.Errorf("字段 %s 不能为空", name)

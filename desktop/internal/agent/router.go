@@ -44,8 +44,25 @@ type route struct {
 }
 
 type Router struct {
-	id     string
-	routes map[string]route
+	id              string
+	routes          map[string]route
+	cliRestrictions func() config.CLIRestrictions
+}
+
+func cliDisabled(policy config.CLIRestrictions, method string) bool {
+	switch method {
+	case "network.start", "network.stop":
+		return policy.DisableCLINetwork
+	case "network.configure", "scheduling.set":
+		return policy.DisableCLIConfigure
+	case "diagnostics.probe":
+		return policy.DisableCLIProbe
+	case "nat.probe":
+		return policy.DisableCLINAT
+	case "sharing.start", "sharing.stop":
+		return policy.DisableCLIHotspot
+	}
+	return false
 }
 
 func NewRouter() *Router {
@@ -55,11 +72,21 @@ func NewRouter() *Router {
 			return nil, err
 		}
 		hello := control.Hello{AgentID: r.id, Role: p.Role, MaxFrame: control.MaxFrame}
+		var policy config.CLIRestrictions
+		if p.Role == control.CLI && r.cliRestrictions != nil {
+			policy = r.cliRestrictions()
+		}
 		for method, route := range r.routes {
 			if slices.Contains(route.roles, p.Role) {
+				if cliDisabled(policy, method) {
+					hello.DisabledMethods = append(hello.DisabledMethods, method)
+					continue
+				}
 				hello.Methods = append(hello.Methods, method)
 			}
 		}
+		slices.Sort(hello.DisabledMethods)
+		hello.SessionStop = p.Role == control.CLI && slices.Contains(hello.Methods, "network.stop")
 		slices.Sort(hello.Methods)
 		return hello, nil
 	}, control.Desktop, control.CLI, control.MCP, control.Launcher)
@@ -85,6 +112,10 @@ func (r *Router) Handle(ctx context.Context, p control.Peer, req control.Request
 	route, ok := r.routes[req.Method]
 	if !ok || !slices.Contains(route.roles, p.Role) {
 		out.Error = control.Failure("forbidden", "该客户端无权限使用此操作")
+		return
+	}
+	if p.Role == control.CLI && r.cliRestrictions != nil && cliDisabled(r.cliRestrictions(), req.Method) {
+		out.Error = control.Failure("forbidden", "桌面端的本地自动化设置已禁用此功能")
 		return
 	}
 	if req.Method != "hello" && (req.AgentID != "" && req.AgentID != r.id) {

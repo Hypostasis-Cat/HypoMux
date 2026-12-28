@@ -17,9 +17,12 @@ func (s *Store) RateSource(mode string) string {
 // Periodic tray, telemetry and isolation checks never need copies of routing
 // rules, subscriptions or adapter lists. Keep this projection scalar only.
 type Observation struct {
+	CLIRestrictions
 	Mode, Strategy, Language                       string
 	Weighted, SystemProxyTakeover, SteamCDNEnabled bool
 	BlockedDomainBypass, BlockedDomainExpiry       bool
+	DisableExternalControl                         bool
+	StrictRoute                                    bool
 }
 
 func (s *Store) Observation() Observation {
@@ -33,10 +36,13 @@ func (s *Store) ObserveWithRevisions() (Observation, Revisions) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	return Observation{
-		Mode: s.settings.Mode, Strategy: EffectiveStrategy(s.settings), Weighted: s.settings.Weighted,
+		CLIRestrictions: s.settings.CLIRestrictions,
+		Mode:            s.settings.Mode, Strategy: EffectiveStrategy(s.settings), Weighted: s.settings.Weighted,
 		Language: s.settings.Language, SystemProxyTakeover: s.settings.SystemProxyTakeover,
-		SteamCDNEnabled:     s.settings.SteamCDNEnabled,
-		BlockedDomainBypass: s.settings.BlockedDomainBypass, BlockedDomainExpiry: s.settings.BlockedDomainExpiry,
+		SteamCDNEnabled:        s.settings.SteamCDNEnabled,
+		DisableExternalControl: s.settings.DisableExternalControl,
+		StrictRoute:            s.settings.StrictRoute,
+		BlockedDomainBypass:    s.settings.BlockedDomainBypass, BlockedDomainExpiry: s.settings.BlockedDomainExpiry,
 	}, s.revisions
 }
 

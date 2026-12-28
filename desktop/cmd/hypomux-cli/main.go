@@ -14,6 +14,7 @@ import (
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/agentclient"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/releaseversion"
 )
 
 var version = "dev"
@@ -79,9 +80,16 @@ func reconnectable(err error) bool {
 }
 
 func command(ctx context.Context, b backend, o options) output {
+	if o.command.mode == versionInfo {
+		// A slow optional lookup must not stall the local version command.
+		o.timeout = min(o.timeout, 2*time.Second)
+	}
 	ctx, cancel := context.WithTimeout(ctx, o.timeout)
 	defer cancel()
 	app, hello, err := b.connectCLI(ctx)
+	if o.command.mode == versionInfo || o.command.mode == doctor {
+		return inspectInstallation(ctx, o.command.mode, app, hello, err)
+	}
 	var detail *control.Error
 	if o.command.mode == launch && errors.As(err, &detail) && detail.Code == "busy" {
 		app, hello, err = b.awaitAgent(ctx, nil, true)
@@ -105,17 +113,28 @@ func command(ctx context.Context, b backend, o options) output {
 		}
 		return connectionFailure(err)
 	}
-	if o.command.mode == launch || o.command.mode == discover {
-		return output{Status: "ok", AgentID: app.AgentID, Data: capabilitiesFor(hello)}
-	}
 	if o.agentID != "" && o.agentID != app.AgentID {
 		res := failed(errors.New("原后台已更换，请核对当前网络状态"), "stale")
 		res.AgentID, res.OperationID = o.agentID, o.operationID
 		return res
 	}
+	if o.command.mode == launch || o.command.mode == discover {
+		return output{Status: "ok", AgentID: app.AgentID, Data: capabilitiesFor(hello)}
+	}
+	if o.command.mode == permissions {
+		return output{Status: "ok", AgentID: app.AgentID, Data: permissionsFor(hello)}
+	}
 	method := o.command.method
 	if !slices.Contains(hello.Methods, method) {
 		res := failed(errors.New("该后台未提供所需能力"), "forbidden")
+		if slices.Contains(hello.DisabledMethods, method) {
+			res = failed(errors.New("桌面端已禁用此功能，请查看「设置 → 高级网络 → 本地自动化」"), "forbidden")
+		} else if method != "operation.get" {
+			switch o.command.mode {
+			case proxy, probe, preflight, support, settings, configure, gateway, steam, rules, query, hotspot, sharing, natSummary, natProbe, firewall, wfp:
+				res = failed(errors.New("当前后台未提供该命令，请用 capabilities 查看支持范围"), "version")
+			}
+		}
 		res.AgentID = app.AgentID
 		if o.command.mode == query {
 			res.OperationID = o.operationID
@@ -123,6 +142,24 @@ func command(ctx context.Context, b backend, o options) output {
 		return res
 	}
 	if o.command.mode == query {
+		if method == "operation.current" {
+			if !slices.Contains(hello.Methods, "operation.get") {
+				return failed(errors.New("当前后台无法查询回执"), "version")
+			}
+			req, _ := control.NewRequest(method)
+			raw, err := app.Invoke(ctx, req)
+			if err != nil {
+				return connectionFailure(err)
+			}
+			last, err := decode[latestData](raw, "operation_id")
+			if err != nil || len(last.ID) > 96 {
+				return failed(errors.New("后台操作标识无效"), "protocol")
+			}
+			if last.ID == "" {
+				return output{Status: "ok", AgentID: app.AgentID, Data: last}
+			}
+			o.operationID = last.ID
+		}
 		op, err := app.Get(ctx, o.operationID, o.wait)
 		if err != nil {
 			res := queryFailure(o, app.AgentID, err)
@@ -137,11 +174,24 @@ func command(ctx context.Context, b backend, o options) output {
 				return queryFailure(o, app.AgentID, detail)
 			}
 		}
-		return operationOutput(op, app.AgentID)
+		return operationOutput(op, app.AgentID, options{})
 	}
 	var req control.Request
-	if o.command.mode == scheduling {
+	if o.sessionID != "" {
+		if !hello.SessionStop {
+			return failed(errors.New("当前后台不支持按聚合会话停止，未发送停止请求"), "version")
+		}
+		req, err = control.NewRequest(method, o.sessionID)
+	} else if o.command.mode == configure {
+		req, err = control.NewRequest(method, o.edit, o.dry)
+	} else if o.command.mode == sharing {
+		req, err = control.NewRequest(method, o.dry)
+	} else if o.command.mode == natProbe {
+		req, err = control.NewRequest(method, o.adapterIDs[0])
+	} else if o.command.mode == scheduling {
 		req, err = control.NewRequest(method, o.strategy, o.dry)
+	} else if len(o.adapterIDs) > 0 {
+		req, err = control.NewRequest(method, o.adapterIDs)
 	} else {
 		req, err = control.NewRequest(method)
 	}
@@ -161,7 +211,7 @@ func command(ctx context.Context, b backend, o options) output {
 			return pending(op, app.AgentID, op.ID, err)
 		}
 		if op.ID != "" {
-			return operationOutput(op, app.AgentID)
+			return operationOutput(op, app.AgentID, o)
 		}
 		res := connectionFailure(err)
 		res.AgentID = app.AgentID
@@ -178,9 +228,56 @@ func command(ctx context.Context, b backend, o options) output {
 	case status:
 		data, err = decode[statusData](raw)
 	case links:
-		data, err = decode[[]linkData](raw)
+		data, err = decode[linkList](raw)
+	case settings:
+		data, err = decode[networkData](raw)
+	case configure:
+		data, err = decodeChange(raw, o.edit, true)
+	case gateway:
+		data, err = decode[gatewayData](raw, "alternate_in_use")
+	case steam:
+		data, err = decode[steamData](raw, "configured", "enabled", "available", "recognized", "effective_replacements", "fallbacks", "transfer_failures", "switched_bytes", "original_bytes")
+	case rules:
+		data, err = decode[rulesData](raw, "total", "enabled", "process", "domain", "ip", "subscriptions", "enabled_subscriptions", "pending_downloads")
+	case hotspot:
+		data, err = decodeHotspot(raw, "")
+	case sharing:
+		data, err = decodeSharingPreview(raw, method)
+	case natSummary, natProbe:
+		var result natData
+		result, err = decode[natData](raw, "host_firewall_limited", "attempts", "duration_ms")
+		if err == nil && o.command.mode == natProbe && (result.Adapter != o.adapterIDs[0] || (result.State != "completed" && result.State != "inconclusive")) {
+			err = errors.New("后台 NAT 检测结果与所选网卡或请求不匹配")
+		}
+		data = result
+	case firewall:
+		data, err = decode[firewallData](raw, "supported", "enabled", "allowed")
+	case wfp:
+		data, err = decode[wfpData](raw, "supported", "engine_available", "strict_route", "remembered_failure", "checked_at")
+	case proxy:
+		data, err = decode[proxyData](raw, "active", "stale", "system_proxy_takeover")
+	case probe:
+		var result diagnosticData
+		result, err = decode[diagnosticData](raw)
+		if err == nil && method == "diagnostics.probe" && !result.matches(o.adapterIDs) {
+			err = errors.New("后台体检结果未完成或与所选网卡不匹配")
+		}
+		data = result
+	case preflight:
+		data, err = decode[preflightData](raw, "ready")
+	case support:
+		var summary reportData
+		summary, err = decode[reportData](raw)
+		summary.CLI = releaseversion.CurrentVersion
+		data = summary
 	case scheduling:
-		data, err = decode[schedulingPreview](raw)
+		var preview schedulingPreview
+		preview, err = decode[schedulingPreview](raw, "requires_approval")
+		if err == nil && (preview.Strategy != o.strategy || !control.ValidSchedulingStrategy(preview.Current) ||
+			!slices.Contains([]string{"none", "retained"}, preview.ExistingConnections)) {
+			err = errors.New("调度预览缺少必要字段或与请求不匹配")
+		}
+		data = preview
 	}
 	if err != nil {
 		return failed(err, "protocol")
@@ -203,7 +300,19 @@ func queryFailure(o options, agentID string, err error) output {
 func capabilitiesFor(hello control.Hello) capabilities {
 	data := capabilities{Hello: hello, Commands: []string{}, AvailableCommands: []string{}}
 	for _, spec := range commands {
-		if spec.mode == launch || slices.Contains(hello.Methods, spec.method) {
+		if spec.mode == launch || spec.mode == versionInfo || spec.mode == listCommands || slices.Contains(hello.Methods, spec.method) {
+			if spec.mode == watch && !slices.Contains(hello.Methods, "traffic") {
+				spec.arguments = "[--count N] [--duration DURATION]"
+			}
+			if spec.mode == scheduling && !slices.Contains(hello.Methods, "network.configure") {
+				spec.arguments = "--strategy NAME [--wait | --dry-run]"
+			}
+			if spec.method == "network.stop" && !hello.SessionStop {
+				spec.arguments = "[--wait]"
+			}
+			if spec.method == "operation.current" && !slices.Contains(hello.Methods, "operation.get") {
+				continue
+			}
 			data.Commands = append(data.Commands, spec.syntax())
 			data.AvailableCommands = append(data.AvailableCommands, spec.path)
 		}
@@ -227,21 +336,27 @@ func runWithBackend(ctx context.Context, args []string, w, errOut io.Writer, b b
 		return 0
 	}
 	switch o.command.mode {
-	case showVersion:
-		if o.json {
-			return report(w, errOut, o, output{Status: "ok", Data: versionData{Version: version}})
+	case versionInfo:
+		if !o.withAgent {
+			if o.json {
+				return report(w, errOut, o, output{Status: "ok", Data: localVersion()})
+			}
+			if _, err := fmt.Fprintln(w, "hypomux-cli", version, "· 控制协议", control.Version); err != nil {
+				return 7
+			}
+			return 0
 		}
-		if _, err := fmt.Fprintln(w, "hypomux-cli", version); err != nil {
-			return 7
-		}
-		return 0
 	case listCommands:
 		return report(w, errOut, o, output{Status: "ok", Data: commandCatalog()})
 	case watch:
 		return watchTraffic(ctx, b, o, w, errOut)
-	default:
-		return report(w, errOut, o, command(ctx, b, o))
 	}
+	if !o.json && o.needsApproval() {
+		if _, err := fmt.Fprintln(errOut, "请求需要本机确认，请留意 HypoMux 确认框（最多 45 秒）。"); err != nil {
+			return 7
+		}
+	}
+	return report(w, errOut, o, command(ctx, b, o))
 }
 
 func run(ctx context.Context, args []string, w, errOut io.Writer) int {
@@ -261,10 +376,29 @@ func main() {
 	os.Exit(code)
 }
 
-func decode[T any](raw json.RawMessage) (T, error) {
+func decode[T any](raw json.RawMessage, required ...string) (T, error) {
 	var value T
 	if len(raw) == 0 || string(raw) == "null" {
 		return value, errors.New("后台响应缺少结果")
 	}
-	return value, json.Unmarshal(raw, &value)
+	if err := json.Unmarshal(raw, &value); err != nil {
+		return value, errors.New("后台结果格式无效")
+	}
+	// A missing or null decision must not silently become false. Only
+	// commands with mandatory zero-valued fields need this presence check.
+	if len(required) != 0 {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(raw, &fields); err != nil {
+			return value, errors.New("后台响应不是有效对象")
+		}
+		for _, key := range required {
+			if field := fields[key]; len(field) == 0 || string(field) == "null" {
+				return value, fmt.Errorf("后台响应缺少字段 %s", key)
+			}
+		}
+	}
+	if checked, ok := any(value).(interface{ validate() error }); ok {
+		return value, checked.validate()
+	}
+	return value, nil
 }

@@ -265,6 +265,10 @@ $answer = 'mismatch'
 $rejected = $false
 try { Update-SharingCheck $id } catch { $rejected = $true }
 if (-not $rejected) { throw 'wrong egress not rejected immediately' }
+function Publish-State([string]$state, [string]$message, [bool]$verified, [string]$check) {
+    if ($state -ne 'running' -or $verified -ne ($check -eq 'verified') -or $check -ne $expected) { throw 'incorrect public verification code' }
+}
+foreach ($expected in @('verified', 'unobserved', 'transitional', 'query_error')) { Publish-Running $expected }
 `)
 }
 

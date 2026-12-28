@@ -21,7 +21,7 @@ type admission struct {
 
 func (a *Agent) admit(method string) (finish func(), ok bool) {
 	switch method {
-	case "hello", "agent.wait", "agent.ping", "state.get", "state.view", "state.wait", "status", "status.wait", "operation.get", "operation.current", "update.progress":
+	case "hello", "agent.wait", "agent.ping", "state.get", "state.view", "state.wait", "status", "status.wait", "traffic", "traffic.wait", "operation.get", "operation.current", "update.progress":
 		return nil, true
 	case "update.install", "update.check", "update.download", "update.redownload":
 		// The updater owns its tasks. Installation serializes with exit via

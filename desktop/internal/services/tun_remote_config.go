@@ -17,7 +17,7 @@ import (
 // reserve any IPv6 traffic. A usable IPv6 address on an unselected interface
 // still lets Windows bypass an IPv4-only TUN, even with only IPv4 egresses.
 func (p networkPlan) remoteIPv6Guard(addresses func() ([]net.Addr, error)) (bool, error) {
-	if p.cloudDefault {
+	if p.cloudDefault || routing.HasProxy(p.rules) {
 		return true, nil
 	}
 	// A v3 gateway supplies IPv6 egress even when every physical source
@@ -85,7 +85,7 @@ func checkRemoteExclusions(targets map[string]string, exclusions []string) error
 // port at that IP. Keep protected families under TUN and rely on the
 // bound DNS sockets and self-process bypass. Preserve discovery exclusions.
 func (o tunConfigOptions) remoteDNSExclusions(bootstrap []string) []string {
-	public := false
+	public := o.ProxyActive
 	for _, target := range o.RemoteTargets {
 		if routing.DynamicTarget(target) {
 			public = true
@@ -143,12 +143,12 @@ func remoteSOCKS(rules []routing.Rule, targets map[string]string, proxies map[st
 // Keep the compiler's ordering and priority carve-outs. The guard must be
 // a logical AND: sing-box ORs address predicates in a single default rule.
 // Reject all remaining matches before any local fallback can take them.
-func guardRemoteRules(plan routing.Plan, targets map[string]string, fallback string) ([]any, error) {
+func guardPinnedRules(plan routing.Plan, targets map[string]string, fallback string, proxyUDP map[string]string) ([]any, error) {
 	rules := plan.UserRouteRules
-	if len(targets) == 0 && len(plan.RemoteScopes) == 0 {
+	if len(targets) == 0 && len(plan.PinnedScopes) == 0 && !plan.LiveProxies {
 		return rules, nil
 	}
-	out := make([]any, 0, len(rules)+2*len(plan.RemoteScopes))
+	out := make([]any, 0, len(rules)+2*len(plan.PinnedScopes))
 	used := map[string]bool{}
 	if routing.Remote(fallback) {
 		used[fallback] = true
@@ -158,21 +158,46 @@ func guardRemoteRules(plan routing.Plan, targets map[string]string, fallback str
 	for _, raw := range rules {
 		ref, _ := raw.(map[string]any)
 		id, _ := ref["outbound"].(string)
-		if !routing.Remote(id) {
+		proxy := routing.ProxyID(id) != ""
+		if !routing.Remote(id) && !proxy {
 			out = append(out, raw)
 			continue
 		}
 		tags, _ := ref["rule_set"].([]string)
-		if targets[id] == "" || len(tags) != 1 || seen[tags[0]] || plan.RemoteScopes[tags[0]] == nil {
+		// A live slot uses one immutable authenticated relay for TCP and UDP.
+		// Its watched rule-set is the scope. The relay rejects unsupported
+		// transports and unassigned slots without consulting route.final.
+		if plan.LiveProxies && proxy && len(tags) == 1 && proxyUDP[id] == id {
+			out = append(out, map[string]any{"rule_set": tags, "outbound": id, "network": []string{"tcp", "udp"}, "udp_connect": true},
+				map[string]any{"rule_set": tags, "action": "reject"})
+			continue
+		}
+		if (!proxy && targets[id] == "") || len(tags) != 1 || seen[tags[0]] || plan.PinnedScopes[tags[0]] == nil {
 			return nil, fmt.Errorf("多路径目标缺失或重复")
 		}
-		scope := plan.RemoteScopes[tags[0]]
+		scope := plan.PinnedScopes[tags[0]]
 		seen[tags[0]] = true
-		used[id] = true
+		if !proxy {
+			used[id] = true
+		}
 		guards = append(guards, scope)
 		match := map[string]any{"rule_set": tags}
 		route := map[string]any{"type": "logical", "mode": "and", "action": "route", "outbound": id}
-		if routing.DynamicTarget(targets[id]) {
+		if proxy {
+			// Bind each UDP flow to one peer. The adjacent reject keeps UDP
+			// off the default route for HTTP CONNECT and TCP-only SOCKS5.
+			transport := map[string]any{"network": "tcp"}
+			if udp := proxyUDP[id]; udp != "" && udp != id {
+				out = append(out, map[string]any{
+					"type": "logical", "mode": "and", "action": "route", "outbound": udp,
+					"udp_connect": true, "rules": []any{match, scope, map[string]any{"network": "udp"}},
+				})
+			} else if udp == id {
+				route["udp_connect"] = true
+				transport["network"] = []string{"tcp", "udp"}
+			}
+			route["rules"] = []any{match, scope, transport}
+		} else if routing.DynamicTarget(targets[id]) {
 			// Constrain each UDP association to the resolved IP peer.
 			// Both Core and the server enforce the public-address policy.
 			families := []string{"0.0.0.0/0"}
@@ -197,8 +222,11 @@ func guardRemoteRules(plan routing.Plan, targets map[string]string, fallback str
 			"type": "logical", "mode": "and", "rules": []any{match, scope}, "action": "reject",
 		})
 	}
-	if len(used) != len(targets) || len(seen) != len(plan.RemoteScopes) {
+	if len(used) != len(targets) || len(seen) != len(plan.PinnedScopes) {
 		return nil, fmt.Errorf("多路径出口缺少引用规则")
+	}
+	if plan.ProxyGuard != "" {
+		out = append(out, map[string]any{"rule_set": []string{plan.ProxyGuard}, "action": "reject"})
 	}
 	if len(guards) == 0 {
 		// A global exit may be the only listener. There is no mutable

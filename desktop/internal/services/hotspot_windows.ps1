@@ -42,7 +42,7 @@ $shareAdapters = $false
 $adapterSnapshot = $null
 $nextNetworkCheck = [DateTime]::MinValue
 
-function Publish-State([string]$state, [string]$message, [bool]$verified) {
+function Publish-State([string]$state, [string]$message, [bool]$verified, [string]$check = '') {
     $clients = 0
     $devices = @(); $devicesAvailable = $false
     if ($null -ne $manager -and $state -eq 'running') { $clients = [int]$manager.ClientCount }
@@ -59,7 +59,7 @@ function Publish-State([string]$state, [string]$message, [bool]$verified) {
     if ($config.compatibility_mode) { $band = '2.4' }
     [Console]::WriteLine((@{
         state = $state; ssid = $ssid; band = $band; clients = $clients
-        shared_adapter = 'HypoMux-Tun'; sharing_verified = $verified; message = $message
+        shared_adapter = 'HypoMux-Tun'; sharing_verified = $verified; sharing_check = $check; message = $message
         cleanup_complete = (($state -eq 'stopped' -or $state -eq 'failed') -and -not $cleanupFailed)
         hotspot_off_confirmed = $hotspotOffConfirmed
         configuration_restored = $configurationRestored
@@ -317,7 +317,7 @@ function Publish-Running([string]$verdict) {
         $message = '暂时无法读取 Windows 共享状态，热点保持开启并持续重试；当前出口尚未确认。'
         if ($reason -ne '') { $message += '（' + $reason + '）' }
     }
-    Publish-State 'running' $message ($verdict -eq 'verified')
+    Publish-State 'running' $message ($verdict -eq 'verified') $verdict
 }
 
 function Get-StartFailure([string]$status, [string]$band = 'auto') {

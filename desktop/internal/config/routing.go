@@ -12,6 +12,7 @@ var ErrRoutingChanged = errors.New("分流规则或可用出口已更改，请�
 // RoutingState is a detached projection. Its revision covers the rules,
 // subscriptions, and egress permissions used during validation.
 type RoutingState struct {
+	Proxies               []routing.ProxyServer
 	Rules                 []routing.Rule
 	Order                 []string
 	Sets                  []routing.RuleSet
@@ -27,6 +28,7 @@ func (s *Store) Routing() RoutingState {
 
 func (s *Store) routingLocked() RoutingState {
 	return RoutingState{
+		Proxies: slices.Clone(s.settings.ProxyServers),
 		Rules:   slices.Clone(s.settings.RoutingRules),
 		Order:   slices.Clone(s.settings.RoutingMatchOrder),
 		Sets:    cloneRuleSets(s.settings.RuleSets),
@@ -61,10 +63,14 @@ func (s *Store) CommitRouting(state *RoutingState) error {
 			return errors.New("分流规则需要先规范化并去重")
 		}
 	}
+	if err := routing.ValidateProxies(state.Rules, state.Proxies); err != nil {
+		return err
+	}
 	if err := routing.ValidateRuleSets(state.Sets); err != nil {
 		return err
 	}
 	next := s.settings
+	next.ProxyServers = state.Proxies
 	next.RoutingRules = state.Rules
 	next.RoutingMatchOrder = state.Order
 	next.RuleSets = state.Sets
@@ -80,7 +86,7 @@ func (s *Store) CommitRouting(state *RoutingState) error {
 // restart. A -> B -> A and delete/re-add invalidate an old response. A
 // concurrent priority, label or enablement edit can still be merged.
 func (s *Store) advanceEdits(nextProfile Profile, version uint64) {
-	if !slices.Equal(nextProfile.RoutingRules, s.settings.RoutingRules) || !slices.Equal(nextProfile.RoutingMatchOrder, s.settings.RoutingMatchOrder) {
+	if !slices.Equal(nextProfile.ProxyServers, s.settings.ProxyServers) || !slices.Equal(nextProfile.RoutingRules, s.settings.RoutingRules) || !slices.Equal(nextProfile.RoutingMatchOrder, s.settings.RoutingMatchOrder) {
 		s.manualRevision = version
 	}
 	next := nextProfile.RuleSets

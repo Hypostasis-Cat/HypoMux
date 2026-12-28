@@ -23,9 +23,10 @@ type Inventory interface {
 }
 
 type Routing struct {
-	settings  *config.Store
-	adapters  Inventory
-	publisher *rulepublish.Publisher
+	settings     *config.Store
+	adapters     Inventory
+	publisher    *rulepublish.Publisher
+	sealPassword func(routing.ProxySpec, string) (string, error)
 }
 
 func NewRouting(settings *config.Store, inventory Inventory, publisher *rulepublish.Publisher) *Routing {
@@ -39,9 +40,10 @@ func editRevision(version uint64, value any) string {
 
 func routingRevision(state config.RoutingState) string {
 	return editRevision(state.Manual, struct {
-		Rules []routing.Rule `json:"rules,omitempty"`
-		Order []string       `json:"order,omitempty"`
-	}{state.Rules, state.Order})
+		Proxies []routing.ProxyServer `json:"proxies,omitempty"`
+		Rules   []routing.Rule        `json:"rules,omitempty"`
+		Order   []string              `json:"order,omitempty"`
+	}{state.Proxies, state.Rules, state.Order})
 }
 
 func publish(ctx context.Context, store *config.Store, publisher *rulepublish.Publisher, state *config.RoutingState, source *rulepublish.Source) (bool, error) {
@@ -59,7 +61,7 @@ func publish(ctx context.Context, store *config.Store, publisher *rulepublish.Pu
 			return err
 		}
 		return store.CommitRouting(state)
-	})
+	}, state.Proxies...)
 }
 
 func (s *Routing) Snapshot() (routing.Snapshot, error) {
@@ -76,9 +78,9 @@ func (s *Routing) snapshot(state config.RoutingState, inventory []adapters.View)
 	if rules == nil {
 		rules = []routing.Rule{}
 	}
-	required, reason := s.publisher.RestartRequirement(rules, state.Sets)
+	required, reason := s.publisher.RestartRequirement(rules, state.Sets, state.Proxies...)
 	return routing.Snapshot{
-		Revision: routingRevision(state), Rules: rules, Outbounds: s.choices(inventory),
+		Proxies: routing.ProxyViews(state.Proxies), Revision: routingRevision(state), Rules: rules, Outbounds: s.choices(inventory),
 		MatchOrder: routing.MatchOrder(rules, state.Order), RestartRequired: required, RestartReason: reason,
 	}
 }
@@ -131,7 +133,14 @@ func (s *Routing) Validate(rule routing.Rule, existing []routing.Rule) routing.V
 	if err != nil {
 		return routing.Validation{Rule: rule, Message: fmt.Sprintf("读取可用网卡失败：%v", err)}
 	}
-	return routing.Validate(rule, existing, inventory, s.targets(inventory))
+	result := routing.Validate(rule, existing, inventory, s.targets(inventory))
+	if result.Valid {
+		if err := routing.ValidateProxies(append(slices.Clone(existing), result.Rule), s.settings.Routing().Proxies); err != nil {
+			result.Valid = false
+			result.Message = err.Error()
+		}
+	}
+	return result
 }
 
 func (s *Routing) PreviewBatch(matchType string, values []string, outbound string, existing []routing.Rule) (routing.BatchPreview, error) {
@@ -166,6 +175,9 @@ func (s *Routing) save(state config.RoutingState, rules []routing.Rule) (routing
 	if err := routing.ValidateOutbounds(normalized, inventory, s.targets(inventory)); err != nil {
 		return routing.Snapshot{}, err
 	}
+	if err := routing.ValidateProxies(normalized, state.Proxies); err != nil {
+		return routing.Snapshot{}, err
+	}
 	state.Rules = normalized
 	published, err := publish(context.Background(), s.settings, s.publisher, &state, nil)
 	if err != nil {
@@ -186,6 +198,9 @@ func (s *Routing) ImportContent(content string) (routing.Snapshot, error) {
 	}
 	inventory, err := s.adapters.List()
 	if err != nil {
+		return routing.Snapshot{}, err
+	}
+	if err := routing.ValidateProxies(backup.Rules, s.settings.Routing().Proxies); err != nil {
 		return routing.Snapshot{}, err
 	}
 	return routing.Snapshot{Rules: backup.Rules, Outbounds: s.choices(inventory), MatchOrder: backup.MatchOrder}, nil

@@ -154,6 +154,23 @@ func (m *Manager) Current() Operation {
 	return Operation{}
 }
 
+// LatestID returns only an ID owned by the caller's role. The existing Get
+// path remains responsible for validating access to the receipt and waiting.
+func (m *Manager) LatestID(owner control.Role) string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.active != nil && m.active.owner == owner {
+		return m.active.op.ID
+	}
+	for i := len(m.history) - 1; i >= 0; i-- {
+		id := m.history[i]
+		if m.tasks[id].owner == owner {
+			return id
+		}
+	}
+	return ""
+}
+
 func (m *Manager) Get(ctx context.Context, owner control.Role, id string, wait bool) (Operation, error) {
 	m.mu.Lock()
 	t := m.tasks[id]

@@ -1,0 +1,212 @@
+//go:build windows
+
+package services
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/usersecret"
+	"golang.org/x/net/proxy"
+)
+
+func serveHotTest(l net.Listener, handler func(net.Conn)) *atomic.Int32 {
+	count := new(atomic.Int32)
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			count.Add(1)
+			go handler(c)
+		}
+	}()
+	return count
+}
+
+// One sing-box process and a persistent TCP connection span the whole
+// edit sequence, including a failed profile write and a change of server.
+func TestProxyHotPublish(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	pub := rulepublish.New(t.TempDir(), nil)
+	first, second, target := listenUpstreamTest(t), listenUpstreamTest(t), listenUpstreamTest(t)
+	a, b := serveHotTest(first, serveTestSOCKS5), serveHotTest(second, serveTestSOCKS5)
+	delivered := serveHotTest(target, func(c net.Conn) { defer c.Close(); io.Copy(c, c) })
+	p := routing.ProxyServer{ProxySpec: routing.ProxySpec{ID: strings.Repeat("a", 24), Address: "127.0.0.1", Name: "one", Protocol: "socks5", Port: first.Addr().(*net.TCPAddr).Port}}
+	entry := startUpstreamRouter(t, p, upstreamTestRoute{via: "direct", hot: pub})
+	d, err := proxy.SOCKS5("tcp", entry, nil, &net.Dialer{Timeout: 2 * time.Second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	connect := func() (net.Conn, error) {
+		return d.(proxy.ContextDialer).DialContext(t.Context(), "tcp", target.Addr().String())
+	}
+	echo := func(c net.Conn) {
+		t.Helper()
+		c.SetDeadline(time.Now().Add(2 * time.Second))
+		if _, err := c.Write([]byte("hello")); err != nil {
+			t.Fatal(err)
+		}
+		var buf [5]byte
+		if _, err := io.ReadFull(c, buf[:]); err != nil || string(buf[:]) != "hello" {
+			t.Fatalf("lost connection: %q %v", buf, err)
+		}
+	}
+	open := func() net.Conn {
+		t.Helper()
+		c, err := connect()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.Close() })
+		echo(c)
+		return c
+	}
+	original := open()
+	if a.Load() != 1 || b.Load() != 0 {
+		t.Fatal("wrong initial route")
+	}
+	rules := []routing.Rule{{MatchType: routing.MatchIP, Value: "127.0.0.1/32", Outbound: "proxy_" + p.ID + "_direct"}}
+	ok := func() error { return nil }
+	failure := errors.New("profile write failed")
+	initial := p
+	p.Port = second.Addr().(*net.TCPAddr).Port
+	if published, err := pub.Commit(rules, nil, nil, ok, func() error { return failure }, p); published || !errors.Is(err, failure) {
+		t.Fatal(published, err)
+	}
+	open().Close()
+	if a.Load() != 2 || b.Load() != 0 {
+		t.Fatal("a failed edit switched upstream")
+	}
+	if restart, why := pub.RestartRequirement(rules, nil, initial); restart {
+		t.Fatal("rollback failed", why)
+	}
+	save := func(servers ...routing.ProxyServer) {
+		t.Helper()
+		published, err := pub.Commit(rules, nil, nil, ok, ok, servers...)
+		restart, why := pub.RestartRequirement(rules, nil, servers...)
+		if err != nil || !published || restart {
+			t.Fatalf("published=%v restart=%q err=%v", published, why, err)
+		}
+	}
+	save(p)
+	echo(original)
+	open().Close()
+	if a.Load() != 2 || b.Load() != 1 {
+		t.Fatal("new connections did not switch", a.Load(), b.Load())
+	}
+	p.TCPOnly = true
+	save(p)
+	q := initial
+	q.Name, q.ID = "two", strings.Repeat("b", 24)
+	rules[0].Outbound = "proxy_" + q.ID + "_direct"
+	save(p, q)
+	until := time.Now().Add(4 * time.Second)
+	for {
+		beforeA, beforeB := a.Load(), b.Load()
+		c, err := connect()
+		if err == nil {
+			echo(c)
+			c.Close()
+			if a.Load() > beforeA {
+				break
+			}
+			if b.Load() == beforeB {
+				t.Fatal("proxy switch fell through to direct")
+			}
+		}
+		if time.Now().After(until) {
+			t.Fatal("watched rule did not change proxy", err)
+		}
+		time.Sleep(40 * time.Millisecond)
+	}
+	echo(original)
+	first.Close()
+	before := delivered.Load()
+	if c, err := connect(); err == nil {
+		// The inbound can acknowledge SOCKS before dialing the destination.
+		c.SetDeadline(time.Now().Add(3 * time.Second))
+		_, _ = c.Write([]byte("offline"))
+		var reply [1]byte
+		n, _ := c.Read(reply[:])
+		c.Close()
+		if n != 0 {
+			t.Fatal("closed upstream still reached target")
+		}
+	}
+	if delivered.Load() != before {
+		t.Fatal("offline proxy leaked to direct")
+	}
+	echo(original)
+}
+
+func TestProxyLiveTUNConfigAndRestart(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	pub := rulepublish.New(t.TempDir(), nil)
+	lease := &tunRoutes{cancel: func() {}, failed: make(chan struct{})}
+	t.Cleanup(lease.close)
+	srv := routing.ProxyServer{ProxySpec: routing.ProxySpec{ID: strings.Repeat("b", 24), Name: "lan", Address: "192.168.0.13", Port: 1080, Protocol: "socks5", Username: "test-account"}}
+	var err error
+	srv.PasswordBlob, err = usersecret.Seal(srv.ProxySpec, "upstream-fixture-only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	servers := []routing.ProxyServer{srv}
+	channels := map[string]string{"aggregation": "127.0.0.1:43981", "nic_a": "127.0.0.1:43982"}
+	h, err := startLiveProxies(lease, networkPlan{}, servers, channels, AdapterView{Address: "192.168.0.11"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := tunConfigOptions{DNSPolicy: "system", IPv4Address: "172.23.101.1/30", IPv6Available: true, GuardRemoteIPv6: true, Proxies: servers, Rules: &tunRulePlan{publisher: pub}, liveProxies: h}
+	exe, path, _, err := writeSingBoxConfigWithOptions(channels, AdapterView{}, dnsResolveResult{}, nil, compatibilityPlan{}, true, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func() {
+		t.Helper()
+		if out, err := exec.Command(exe, "check", "-c", path).CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil || !bytes.Contains(raw, []byte(h.password)) || !bytes.Contains(raw, []byte("hypomux-proxy-scope")) || bytes.Contains(raw, []byte(srv.Address)) || bytes.Contains(raw, []byte("upstream-fixture-only")) {
+			t.Fatal("invalid live TUN config", err)
+		}
+		manifest, err := os.ReadFile(pub.ManifestPath())
+		if err != nil || bytes.Contains(manifest, []byte(h.password)) || bytes.Contains(manifest, []byte(srv.Username)) || bytes.Contains(manifest, []byte(servers[0].PasswordBlob)) {
+			t.Fatal("secret found in watch manifest", err)
+		}
+	}
+	check()
+	rules := []routing.Rule{{MatchType: routing.MatchIP, Value: "2001:db8::/32", Outbound: "proxy_" + srv.ID + "_nic_a"}}
+	ok := func() error { return nil }
+	if published, err := pub.Commit(rules, nil, nil, ok, ok, servers...); err != nil || !published {
+		t.Fatal("first LAN route not published", err)
+	}
+	check()
+	last := h.current.Load()
+	if len(last.clients) != 1 {
+		t.Fatal("missing live route")
+	}
+	// A newly bound local process cannot be pinned in a running main config.
+	local := listenUpstreamTest(t)
+	next := routing.ProxyServer{ProxySpec: srv.ProxySpec}
+	next.Address, next.Port, next.Username = "127.0.0.1", local.Addr().(*net.TCPAddr).Port, ""
+	if published, err := pub.Commit(rules, nil, nil, ok, ok, next); err != nil || published {
+		t.Fatal("new process should require restart", err)
+	}
+	if restart, reason := pub.RestartRequirement(rules, nil, next); !restart || reason != "proxy_changed" || last != h.current.Load() {
+		t.Fatal("session changed before restart", restart, reason)
+	}
+	check()
+}

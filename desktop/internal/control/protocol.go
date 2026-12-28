@@ -57,6 +57,7 @@ type Response struct {
 type Error struct {
 	Code        string `json:"code"`
 	Message     string `json:"message"`
+	Hint        string `json:"hint,omitempty"`
 	OperationID string `json:"operation_id,omitempty"`
 }
 
@@ -99,10 +100,12 @@ func (r Request) Validate() *Error {
 }
 
 type Hello struct {
-	AgentID  string   `json:"agent_id"`
-	Role     Role     `json:"role"`
-	Methods  []string `json:"methods"`
-	MaxFrame int      `json:"max_frame"`
+	SessionStop     bool     `json:"session_stop,omitempty"`
+	DisabledMethods []string `json:"disabled_methods,omitempty"`
+	AgentID         string   `json:"agent_id"`
+	Role            Role     `json:"role"`
+	Methods         []string `json:"methods"`
+	MaxFrame        int      `json:"max_frame"`
 }
 
 type Operation struct {

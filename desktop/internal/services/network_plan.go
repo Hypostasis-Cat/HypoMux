@@ -110,6 +110,9 @@ func compileWithTargets(settings config.Profile, inventory []AdapterView, tun bo
 		result.cloudDefault = true
 		result.remote = map[string]string{settings.DefaultOutbound: routing.DualTarget}
 	}
+	if err = routing.ValidateProxies(result.rules, settings.ProxyServers); err != nil {
+		return networkPlan{}, err
+	}
 	if err = routing.ValidateOutbounds(result.rules, result.bindings, targets); err != nil {
 		return networkPlan{}, err
 	}

@@ -17,31 +17,20 @@ func external(role control.Role) bool { return role == control.CLI || role == co
 
 func operationFailure(err error) error {
 	if errors.Is(err, config.ErrPlanChanged) || errors.Is(err, config.ErrProfileChanged) {
-		return control.Failure("stale", "操作期间网卡或配置已改变，请重新确认")
+		return control.Failure("stale", "操作期间网卡、配置或会话已改变，请重新确认")
 	}
 	return err
 }
 
-// Public data is projected, never derived by trying to redact serialized
-// desktop responses. In particular do not disclose endpoints, command lines,
-// subscription URLs, IPs, connection targets or hotspot credentials.
-type status struct {
-	CleanupPending bool      `json:"cleanup_pending,omitempty"`
-	Sequence       uint64    `json:"sequence,omitempty,string"`
-	Phase          string    `json:"phase"`
-	Mode           string    `json:"mode"`
-	Strategy       string    `json:"strategy"`
-	Connected      bool      `json:"core_connected"`
-	Stale          bool      `json:"stale"`
-	Download       float64   `json:"download_bps"`
-	Upload         float64   `json:"upload_bps"`
-	Connections    int       `json:"connections"`
-	SessionBytes   int64     `json:"session_bytes,string"`
-	SampledAt      time.Time `json:"sampled_at"`
-}
+type status = control.AutomationStatus
+type link = control.AutomationLink
 
 func publicStatus(s services.EngineSnapshot) status {
-	return status{CleanupPending: s.CleanupPending, Phase: s.Phase, Mode: s.Mode, Strategy: s.Strategy, Connected: s.CoreConnected, Stale: s.Stale, Download: s.DownloadBPS, Upload: s.UploadBPS, Connections: s.Connections, SessionBytes: s.SessionBytes, SampledAt: s.SampledAt}
+	return status{
+		CleanupPending: s.CleanupPending, Phase: s.Phase, Mode: s.Mode, Strategy: s.Strategy,
+		Connected: s.CoreConnected, Stale: s.Stale, Download: s.DownloadBPS, Upload: s.UploadBPS,
+		Connections: s.Connections, SessionBytes: s.SessionBytes, SampledAt: s.SampledAt,
+	}
 }
 
 func publicView(view observe.View) status {
@@ -50,44 +39,16 @@ func publicView(view observe.View) status {
 	return result
 }
 
-type link struct {
-	ID          string  `json:"id"`
-	Kind        string  `json:"kind"`
-	Allowed     bool    `json:"allowed"`
-	Selected    bool    `json:"selected"`
-	Weight      int     `json:"weight"`
-	Download    float64 `json:"download_bps"`
-	Upload      float64 `json:"upload_bps"`
-	Connections int     `json:"connections"`
-}
-
-func (a *Agent) publicLinks() ([]link, error) {
-	adapters, err := a.Adapters.List()
-	if err != nil {
-		return nil, err
-	}
-	current := a.State().Snapshot
-	result := make([]link, 0, len(adapters))
-	for _, adapter := range adapters {
-		l := link{ID: a.linkID(adapter.ID), Kind: adapter.Kind, Allowed: adapter.Allowed, Selected: adapter.Selected, Weight: adapter.Weight}
-		for _, runtime := range current.Adapters {
-			if runtime.ID == adapter.ID {
-				l.Download = runtime.DownloadBPS
-				l.Upload = runtime.UploadBPS
-				l.Connections = runtime.Connections
-				break
-			}
-		}
-		result = append(result, l)
-	}
-	return result, nil
-}
-
 func (a *Agent) linkID(id string) string {
-	if value, ok := a.linkIDs.Load(id); ok {
+	return a.alias("link", id)
+}
+
+func (a *Agent) alias(kind, id string) string {
+	key := kind + "\x00" + id
+	if value, ok := a.linkIDs.Load(key); ok {
 		return value.(string)
 	}
-	value, _ := a.linkIDs.LoadOrStore(id, "link-"+control.NewID()[:16])
+	value, _ := a.linkIDs.LoadOrStore(key, kind+"-"+control.NewID()[:16])
 	return value.(string)
 }
 
@@ -106,6 +67,12 @@ func projectOperation(role control.Role, op control.Operation) control.Operation
 func (a *Agent) revokeApproval() {
 	a.approvalMu.Lock()
 	defer a.approvalMu.Unlock()
+	if a.cancelProbe != nil {
+		a.cancelProbe()
+	}
+	if a.cancelNATProbe != nil {
+		a.cancelNATProbe()
+	}
 	if a.cancelApproval != nil {
 		a.cancelApproval()
 	}
@@ -139,7 +106,8 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 		a.approvalMu.Unlock()
 		return control.Operation{}, control.Failure("busy", "已有外部请求等待确认")
 	}
-	if disabled, rev := a.Settings.AutomationState(); disabled || rev != expected.Automation || a.draining.Load() || ctx.Err() != nil {
+	prefs, rev := a.Settings.ObserveWithRevisions()
+	if prefs.DisableExternalControl || cliDisabled(prefs.CLIRestrictions, method) || rev.Automation != expected.Automation || a.draining.Load() || ctx.Err() != nil {
 		a.approvalMu.Unlock()
 		return control.Operation{}, control.Failure("denied", "外部控制不可用")
 	}
@@ -156,12 +124,24 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 	// A stop must remain possible if enumeration fails or a link disappears.
 	// Never hold approvalMu during either OS scan: local stop can supersede us.
 	plan := services.ApprovedPlan{Revisions: expected}
+	if method == "network.start" || method == "network.stop" || method == "scheduling.set" {
+		sharing, clients := plan.PinSession(a.Engine, method == "network.stop")
+		if method == "network.stop" && a.sharingOperationActive() {
+			return control.Operation{}, control.Failure("busy", "热点正在切换，请稍后核对热点状态")
+		}
+		if sharing {
+			if prefs.DisableCLIHotspot {
+				return control.Operation{}, control.Failure("forbidden", "停止聚合也会停止热点。热点操作已禁用，请先在桌面端停止热点")
+			}
+			action += fmt.Sprintf("。同时停止当前热点或取消其恢复，断开已接入的 %d 台设备", clients)
+		}
+	}
 	if method == "network.start" && mode == "tun" {
 		if err := plan.PinRemotePlan(a.Settings); err != nil {
 			return control.Operation{}, operationFailure(err)
 		}
 	}
-	usesAdapters := method != "network.stop"
+	usesAdapters := method != "network.stop" && method != "sharing.stop"
 	if usesAdapters {
 		inventory, err := a.approvalInventory()
 		if err != nil {
@@ -171,7 +151,11 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 		var pool, exits []string
 		for _, link := range inventory {
 			if link.Selected {
-				pool = append(pool, fmt.Sprintf("%q", link.Name))
+				name := fmt.Sprintf("%q", link.Name)
+				if method == "network.configure" {
+					name += fmt.Sprintf(" × %d", max(1, link.Weight))
+				}
+				pool = append(pool, name)
 			} else if link.Allowed {
 				exits = append(exits, fmt.Sprintf("%q", link.Name))
 			}
@@ -201,8 +185,8 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 		return control.Operation{}, control.Failure("denied", "用户未批准此次操作或确认已过期")
 	}
 	current := a.Settings.Revisions()
-	if !unchanged {
-		return control.Operation{}, control.Failure("stale", "确认期间网卡或配对计划已改变或不可用，请重新申请")
+	if !unchanged || !plan.SessionCurrent(a.Engine) || method == "network.stop" && a.sharingOperationActive() {
+		return control.Operation{}, control.Failure("stale", "确认期间网卡、配对计划或网络会话已改变，请重新申请")
 	}
 	if current.Automation != expected.Automation || !current.SamePlan(expected, mode) {
 		return control.Operation{}, control.Failure("stale", "确认期间设置已改变，请重新查询后再试")
@@ -210,24 +194,17 @@ func (a *Agent) withApproval(ctx context.Context, p control.Peer, action string,
 	return submit(plan)
 }
 
+func (a *Agent) sharingOperationActive() bool {
+	op := a.operations.Current()
+	return op.State == "running" && (op.Method == "sharing.start" || op.Method == "sharing.stop")
+}
+
 func (a *Agent) registerAutomation() {
 	on := a.router.register
-	on("status", get(func() status { return publicView(a.State()) }), control.CLI, control.MCP)
-	// Reserve transport capacity for lifecycle requests even with many CLI
-	// observers. Clients see only the latest public projection, never history.
-	on("status.wait", boundedWait(16, func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {
-		if r.AgentID != a.router.id {
-			return nil, control.Failure("stale", "后台已更换，请重新查询")
-		}
-		var since uint64
-		if err := params(r, &since); err != nil {
-			return nil, err
-		}
-		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
-		defer cancel()
-		return publicView(a.project(a.state.Wait(wait, since))), nil
-	}), control.CLI)
-	on("links", zero(a.publicLinks), control.CLI, control.MCP)
+	a.registerObservations()
+	a.registerDiagnostics()
+	a.registerNetworkTools()
+	a.registerUtilities()
 	on("scheduling.set", func(ctx context.Context, p control.Peer, r control.Request) (any, error) {
 		var strategy string
 		var preview bool
@@ -239,7 +216,15 @@ func (a *Agent) registerAutomation() {
 		}
 		settings, revision := a.Settings.ObserveWithRevisions()
 		if preview {
-			return map[string]any{"strategy": strategy, "current": a.State().Snapshot.Strategy, "requires_approval": true, "existing_connections": "retained"}, nil
+			snap, scope := a.State().Snapshot, a.Engine.NetworkScope()
+			if scope.Busy || snap.Stale || snap.CleanupPending || scope.Active != activeSample(snap) || snap.Phase == "starting" || snap.Phase == "stopping" {
+				return nil, control.Failure("busy", "网络正在切换或采样已过期，请先查询 status")
+			}
+			current, effect := settings.Strategy, "none"
+			if scope.Active {
+				current, effect = snap.Strategy, "retained"
+			}
+			return map[string]any{"strategy": strategy, "current": current, "requires_approval": true, "existing_connections": effect}, nil
 		}
 		if r.AgentID != a.router.id {
 			return nil, control.Failure("stale", "后台已更换，请重新查询")

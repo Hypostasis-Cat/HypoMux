@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net"
 	"os"
@@ -31,7 +30,7 @@ func TestWatchDurationWithUndrainedStdout(t *testing.T) {
 
 	var count atomic.Int64
 	app := testApplication("agent", func(control.Request) (any, *control.Error) {
-		return json.RawMessage(fmt.Sprintf("{\"sequence\":\"%d\"}", count.Add(1))), nil
+		return watchSample(uint64(count.Add(1))), nil
 	})
 	b := testBackend(app, "status", "status.wait")
 	done := make(chan int, 1)
@@ -67,7 +66,9 @@ func TestWatchWithInheritedUndrainedStdout(t *testing.T) {
 	if os.Getenv(child) == "1" {
 		app := testApplication("agent", func(control.Request) (any, *control.Error) {
 			// One sample exceeds the anonymous pipe buffer and cannot be fully written.
-			return map[string]string{"sequence": "1", "phase": strings.Repeat("a", 128<<10)}, nil
+			sample := watchSample(1)
+			sample.Phase = strings.Repeat("a", 128<<10)
+			return sample, nil
 		})
 		args := []string{"traffic", "watch", "--json", "--duration=500ms"}
 		os.Exit(runWithBackend(t.Context(), args, os.Stdout, os.Stderr, testBackend(app, "status", "status.wait")))

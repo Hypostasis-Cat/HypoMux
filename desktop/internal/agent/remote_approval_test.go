@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/services"
@@ -15,10 +14,10 @@ import (
 
 func TestRemoteApprovalRejectsEditedPairingBeforeSubmit(t *testing.T) {
 	dir := t.TempDir()
-	t.Setenv("HYPOMUX_DATA_DIR", dir)
-	a := &Agent{Settings: config.New(), approvalInventory: func() ([]services.AdapterView, error) {
+	a := testAgentInProfile(t, dir, nil)
+	a.approvalInventory = func() ([]services.AdapterView, error) {
 		return []services.AdapterView{{ID: "fixture", Selected: true}}, nil
-	}}
+	}
 	state := a.Settings.Routing()
 	state.Rules = []routing.Rule{{MatchType: "ip", Value: "1.1.1.1/32", Outbound: "remote_test"}}
 	if err := a.Settings.CommitRouting(&state); err != nil {

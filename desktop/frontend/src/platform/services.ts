@@ -82,6 +82,9 @@ export const appServices = {
   },
   routing: {
     snapshot: () => invoke<T.RoutingSnapshot>("routing.get"),
+    saveProxy: (edit: T.ProxyEdit, revision: string) => invoke<T.RoutingSnapshot>("routing.proxy.save", edit, revision),
+    probeProxy: (edit: T.ProxyEdit) => invoke<T.ProxyReport>("routing.proxy.probe", edit),
+    checkProxyPort: (address: string, port: number) => invoke<number>("routing.proxy.check", address, port),
     validate: (rule: T.RoutingRule, existing: T.RoutingRule[]) =>
       invoke<T.RoutingValidation>("routing.validate", rule, existing),
     previewBatch: (type: string, values: string[], outbound: string, existing: T.RoutingRule[]) =>

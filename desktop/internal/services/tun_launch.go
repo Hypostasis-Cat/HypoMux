@@ -46,13 +46,15 @@ func (tun *tunLaunch) startSidecar(ctx context.Context) (err error) {
 		if err != nil {
 			return err
 		}
+	}
+	if len(tun.remote) > 0 || len(tun.settings.ProxyServers) > 0 {
 		// No credentials or source files are needed for connectivity
 		// verification. The running sidecar already owns its staged copy.
 		defer func() {
 			clear(tun.remote)
 			for _, c := range tun.configs {
 				if cleanupErr := c.remove(); cleanupErr != nil {
-					err = errors.Join(err, fmt.Errorf("清理多路径运行配置失败：%w", cleanupErr))
+					err = errors.Join(err, fmt.Errorf("清理代理或网关运行配置失败：%w", cleanupErr))
 				}
 			}
 		}()
@@ -122,7 +124,23 @@ func (t *tunLaunch) writeConfigWithAddresses(ctx context.Context, addresses func
 	if s.logs != nil {
 		s.logs.RecordEvent("tun_address", "selected", map[string]any{"ipv4": tunAddress})
 	}
+	var hot *liveProxies
+	// Never open a relay for profiles without any proxy configuration.
+	// Reserve slots even if the first proxy rule is added later.
+	if len(settings.ProxyServers) > 0 {
+		guardIPv6 = true
+		if t.routes == nil {
+			t.routes = &tunRoutes{cancel: func() {}, failed: make(chan struct{})}
+		}
+		hot, err = startLiveProxies(t.routes, t.network, settings.ProxyServers, started.Endpoints.Channels, systemDirectEgress.Adapter)
+		if err != nil {
+			return err
+		}
+	}
 	configOptions := tunConfigOptions{
+		liveProxies:         hot,
+		Proxies:             settings.ProxyServers,
+		ProxyActive:         hot != nil,
 		Remote:              t.remote,
 		RemoteTargets:       t.network.remote,
 		Rules:               &tunRulePlan{publisher: s.rules, digest: t.network.remoteDigest, validate: func() error { return t.check(ctx) }},
@@ -152,7 +170,7 @@ func (t *tunLaunch) writeConfigWithAddresses(ctx context.Context, addresses func
 	if configDigest == "" {
 		return errors.New("固定 TUN 配置摘要失败")
 	}
-	if len(t.remote) != 0 {
+	if len(t.remote) != 0 || configOptions.ProxyActive {
 		t.configs = append(t.configs, routeConfig{path: configPath, digest: configDigest})
 	}
 	ipv4FallbackPath := ""
@@ -177,7 +195,7 @@ func (t *tunLaunch) writeConfigWithAddresses(ctx context.Context, addresses func
 		if ipv4FallbackDigest == "" {
 			return errors.New("固定 IPv4 TUN 配置摘要失败")
 		}
-		if len(t.remote) != 0 {
+		if len(t.remote) != 0 || configOptions.ProxyActive {
 			t.configs = append(t.configs, routeConfig{path: ipv4FallbackPath, digest: ipv4FallbackDigest})
 		}
 	}

@@ -29,6 +29,9 @@ func TestThroughputSharedSamplingWindow(t *testing.T) {
 	} {
 		view := sample(step.ms, step.down)
 		meter.Update(&view, step.down, step.down/2)
+		if view.RateValid != (step.ms != 0) || view.Adapters[0].RateValid != view.RateValid {
+			t.Fatalf("invalid baseline/idle flag at %d ms", step.ms)
+		}
 		if view.DownloadBPS != step.want || view.UploadBPS != step.want/2 ||
 			view.Adapters[0].DownloadBPS != step.want || view.Adapters[0].UploadBPS != step.want/2 {
 			t.Fatalf("at %d ms: %+v, want %v/%v", step.ms, view, step.want, step.want/2)
@@ -61,7 +64,7 @@ func TestThroughputResetsBaseline(t *testing.T) {
 			if reason != "adapter reset" && (next.DownloadBPS != 0 || next.UploadBPS != 0) {
 				t.Fatalf("invalid interval produced rates: %+v", next)
 			}
-			if next.Adapters[0].DownloadBPS != 0 || next.Adapters[0].UploadBPS != 0 {
+			if next.Adapters[0].RateValid || next.Adapters[0].DownloadBPS != 0 || next.Adapters[0].UploadBPS != 0 {
 				t.Fatalf("invalid adapter interval produced rates: %+v", next.Adapters)
 			}
 			next.SampledAt = next.SampledAt.Add(time.Second)
@@ -85,7 +88,7 @@ func TestAdapterReplacementStartsANewRateWindow(t *testing.T) {
 	view.SampledAt = view.SampledAt.Add(time.Second)
 	view.Adapters[0] = AdapterRuntime{ID: "replacement", BytesDown: 5000}
 	meter.Update(&view, 5000, 0)
-	if view.DownloadBPS != 4950 || view.Adapters[0].DownloadBPS != 0 {
+	if view.DownloadBPS != 4950 || !view.RateValid || view.Adapters[0].RateValid || view.Adapters[0].DownloadBPS != 0 {
 		t.Fatalf("new interface inherited another rate: %+v", view)
 	}
 }

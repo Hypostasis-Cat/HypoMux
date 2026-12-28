@@ -162,22 +162,34 @@ func (s *DiagnosticsService) natServerStore() *natServerStore {
 	return s.natServers
 }
 
+var ErrNATBusy = errors.New("NAT 类型检测已在运行")
+
+func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetectionResult, error) {
+	return s.beginNAT(context.Background(), adapterID, serverID, nil)
+}
+
+// An external caller can only probe a pinned, selected IPv4 link. Never
+// forward desktop-selected custom STUN targets to an external probe.
+func (s *DiagnosticsService) RunApprovedNAT(ctx context.Context, adapterID string, plan ApprovedPlan) (NATDetectionResult, error) {
+	return s.beginNAT(ctx, adapterID, "", &plan)
+}
+
 // Reserve a cancellable run before waiting for the lifecycle gate or scanning
 // adapters. An immediate Cancel must also cover those two slow operations.
-func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetectionResult, error) {
+func (s *DiagnosticsService) beginNAT(parent context.Context, adapterID, serverID string, plan *ApprovedPlan) (NATDetectionResult, error) {
 	s.mu.Lock()
 	if s.natCancel != nil {
 		s.mu.Unlock()
-		return NATDetectionResult{}, errors.New("NAT 类型检测已在运行")
+		return NATDetectionResult{}, ErrNATBusy
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	previous := s.natLatest
 	s.natCancel = cancel
 	s.natLatest = NATDetectionResult{State: "running", AdapterID: adapterID, StartedAt: time.Now()}
 	s.mu.Unlock()
 
-	result, err := s.runNAT(ctx, adapterID, serverID)
+	result, err := s.runNAT(ctx, adapterID, serverID, plan)
 	s.mu.Lock()
 	// Serialize cancellation with publication. A stale detector result must
 	// never turn a cancelled probe into a successful NAT classification.
@@ -216,7 +228,7 @@ func (s *DiagnosticsService) RunNAT(adapterID string, serverID string) (NATDetec
 	return result, nil
 }
 
-func (s *DiagnosticsService) runNAT(ctx context.Context, adapterID, serverID string) (NATDetectionResult, error) {
+func (s *DiagnosticsService) runNAT(ctx context.Context, adapterID, serverID string, plan *ApprovedPlan) (NATDetectionResult, error) {
 	if s.natAcquireIdle != nil {
 		wait, cancel := context.WithTimeout(ctx, 5*time.Second)
 		release, err := s.natAcquireIdle(wait)
@@ -229,16 +241,23 @@ func (s *DiagnosticsService) runNAT(ctx context.Context, adapterID, serverID str
 	if err := ctx.Err(); err != nil {
 		return NATDetectionResult{}, err
 	}
-	servers, err := s.natServerStore().selectedServers(serverID)
-	if err != nil {
-		return NATDetectionResult{}, err
+	servers := defaultNATServers()
+	if plan == nil {
+		var err error
+		servers, err = s.natServerStore().selectedServers(serverID)
+		if err != nil {
+			return NATDetectionResult{}, err
+		}
 	}
 	available, err := s.listAdapters()
 	if err != nil {
 		return NATDetectionResult{}, fmt.Errorf("扫描网络适配器失败：%w", err)
 	}
+	if plan != nil && !s.natPlanCurrent(plan, available) {
+		return NATDetectionResult{}, config.ErrPlanChanged
+	}
 	for _, adapter := range available {
-		if adapter.ID != adapterID || !adapter.Operational || adapter.Address == "" {
+		if adapter.ID != adapterID || !adapter.Operational || adapter.Address == "" || (plan != nil && !adapter.Selected) {
 			continue
 		}
 		s.mu.Lock()
@@ -251,9 +270,24 @@ func (s *DiagnosticsService) runNAT(ctx context.Context, adapterID, serverID str
 		if detector == nil {
 			detector = detectAdapterNAT
 		}
-		return detector(ctx, adapter, servers), nil
+		result := detector(ctx, adapter, servers)
+		// A probe can span several retries. Never attribute an earlier
+		// binding to a replacement adapter or to a revoked approval.
+		if plan != nil && ctx.Err() == nil {
+			after, scanErr := s.listAdapters()
+			if scanErr != nil || !s.natPlanCurrent(plan, after) {
+				return NATDetectionResult{}, config.ErrPlanChanged
+			}
+		}
+		return result, nil
 	}
 	return NATDetectionResult{}, errors.New("请选择一张拥有有效 IPv4 的活动网卡")
+}
+
+func (s *DiagnosticsService) natPlanCurrent(plan *ApprovedPlan, inventory []AdapterView) bool {
+	prefs, rev := s.settings.ObserveWithRevisions()
+	return !prefs.DisableExternalControl && !prefs.DisableCLINAT && rev.Automation == plan.Automation &&
+		rev.SamePlan(plan.Revisions, prefs.Mode) && plan.Adapters.Matches(inventory)
 }
 
 func (s *DiagnosticsService) CancelNAT() NATDetectionResult {
@@ -265,13 +299,28 @@ func (s *DiagnosticsService) CancelNAT() NATDetectionResult {
 	return s.natLatest
 }
 
+var ErrDiagnosticsBusy = errors.New("网络体检已在运行")
+
 func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error) {
+	return s.run(context.Background(), adapterIDs, nil)
+}
+
+// RunApproved binds a CLI probe to the caller's lifetime and the adapters
+// actually shown at approval. A desktop run has its own cancellation handle.
+func (s *DiagnosticsService) RunApproved(ctx context.Context, adapterIDs []string, plan ApprovedPlan) (DiagnosticSnapshot, error) {
+	return s.run(ctx, adapterIDs, &plan)
+}
+
+func (s *DiagnosticsService) run(parent context.Context, adapterIDs []string, plan *ApprovedPlan) (DiagnosticSnapshot, error) {
+	if err := parent.Err(); err != nil {
+		return DiagnosticSnapshot{}, err
+	}
 	s.mu.Lock()
 	if s.latest.State == "running" {
 		s.mu.Unlock()
-		return DiagnosticSnapshot{}, errors.New("网络体检已在运行")
+		return DiagnosticSnapshot{}, ErrDiagnosticsBusy
 	}
-	ctx, cancel := context.WithCancel(context.Background())
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	s.cancel = cancel
 	// Reserve the run before adapter discovery, so concurrent callers cannot
@@ -299,9 +348,15 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 	}
 	selected := make([]AdapterView, 0, len(wanted))
 	for _, adapter := range available {
+		if plan != nil && !adapter.Selected {
+			continue
+		}
 		if _, ok := wanted[adapter.ID]; ok && adapter.Operational && (adapter.Address != "" || adapter.SourceIPv6 != "") {
 			selected = append(selected, adapter)
 		}
+	}
+	if plan != nil && (len(selected) != len(wanted) || !plan.Adapters.Matches(available)) {
+		return s.failRun(config.ErrPlanChanged)
 	}
 	if len(selected) == 0 {
 		return s.failRun(errors.New("请至少选择一张拥有有效 IPv4 或 IPv6 的活动网卡"))
@@ -328,7 +383,17 @@ func (s *DiagnosticsService) Run(adapterIDs []string) (DiagnosticSnapshot, error
 		"run_id": runID, "adapters": names, "target_ip": targetIP,
 	})
 
-	for _, adapter := range selected {
+	for i, adapter := range selected {
+		if plan != nil {
+			if i > 0 {
+				available, err = s.listAdapters()
+			}
+			current, rev := s.settings.ObserveWithRevisions()
+			if err != nil || current.DisableExternalControl || current.DisableCLIProbe || rev.Automation != plan.Automation ||
+				!rev.SamePlan(plan.Revisions, current.Mode) || !plan.Adapters.Matches(available) {
+				return s.completeRun("cancelled", "", logOwned), config.ErrPlanChanged
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return s.completeRun("cancelled", "", logOwned), nil

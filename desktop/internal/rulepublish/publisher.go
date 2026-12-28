@@ -2,6 +2,7 @@ package rulepublish
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 // and device enumeration take place before entering a publication. The
 // supplied commit must reject a changed profile revision.
 type Publisher struct {
+	proxies   *ProxySession
 	mu        sync.RWMutex
 	directory string
 	replace   func(string, []byte, os.FileMode) error
@@ -50,7 +52,20 @@ func (p *Publisher) planChanged(want string) bool {
 	return got != want
 }
 
-func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, validate func() error, digest string) (routing.Plan, error) {
+func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, validate func() error, digest string, proxies ...routing.ProxyServer) (routing.Plan, error) {
+	return p.WriteSession(rules, sets, outbounds, policy, validate, digest, proxies, nil)
+}
+
+// A session owns its loopback listener and the credentials used by the
+// running TUN. Prepare must be side-effect free until its receipt is applied.
+type ProxySession struct {
+	Context context.Context
+	ID      string
+	Initial map[string]string
+	Prepare func([]routing.Rule, []routing.ProxyServer) (slots map[string]string, apply func(), err error)
+}
+
+func (p *Publisher) WriteSession(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, validate func() error, digest string, proxies []routing.ProxyServer, session *ProxySession) (routing.Plan, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.planChanged(digest) {
@@ -66,7 +81,12 @@ func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet
 		return routing.Plan{}, err
 	}
 	usesFakeIP := routing.NeedsFakeIP(policy, rules, live)
-	plan, files, err := routing.CompileWithRemotePlan(p.directory, rules, live, payloads, outbounds, usesFakeIP, nil, digest)
+	var id string
+	var slots map[string]string
+	if session != nil {
+		id, slots = session.ID, session.Initial
+	}
+	plan, files, err := routing.CompileSession(p.directory, rules, live, payloads, outbounds, usesFakeIP, nil, digest, proxies, id, slots)
 	if err != nil {
 		return routing.Plan{}, err
 	}
@@ -87,6 +107,16 @@ func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet
 			return routing.Plan{}, errors.Join(err, rollback())
 		}
 	}
+	p.proxies = session
+	if session != nil {
+		context.AfterFunc(session.Context, func() {
+			p.mu.Lock()
+			defer p.mu.Unlock()
+			if p.proxies == session {
+				p.proxies = nil
+			}
+		})
+	}
 	cleanupOrphanExternalRuleSets(p.directory, sets)
 	return plan, nil
 }
@@ -94,7 +124,7 @@ func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet
 // Commit snapshots every changed file before the first replacement. Even
 // when no TUN manifest exists a new source belongs to the same transaction.
 // No acknowledgement of runtime adoption is implied by publication.
-func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source *Source, validate, commit func() error) (bool, error) {
+func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source *Source, validate, commit func() error, proxies ...routing.ProxyServer) (bool, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if err := validate(); err != nil {
@@ -124,17 +154,42 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 		verified = routing.Sources{source.Set.ID: items}
 	}
 	manifest, err := p.readManifest()
+	var apply func()
+	changed := manifest.ProxyDigest != routing.ProxyDigest(rules, proxies)
+	session := p.proxies
+	canUpdate := session != nil && session.ID == manifest.ProxySession && session.Context.Err() == nil
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:
 		return false, fmt.Errorf("读取 sing-box 规则集清单失败：%w", err)
-	case routing.RemoteChanged(rules, manifest) || p.planChanged(manifest.PlanDigest):
+	case (changed && !canUpdate) || routing.RemoteChanged(rules, manifest) || p.planChanged(manifest.PlanDigest):
 		// Store the next profile and any source update, keeping all watched
 		// files from this session together until a complete TUN restart.
 	default:
 		live, payloads, err := p.loadSources(sets, &manifest, verified)
 		if err != nil {
 			return false, err
+		}
+		if changed {
+			slots, adopt, err := session.Prepare(rules, proxies)
+			if err != nil {
+				return false, err
+			}
+			// Changed physical bindings, new process pins and an exhausted
+			// slot pool require a fresh TUN. Keep all watched files intact.
+			if adopt == nil {
+				break
+			}
+			manifest.ProxySlots, manifest.ProxyDigest = slots, routing.ProxyDigest(rules, proxies)
+			if restart, _ := routing.RestartRequirement(rules, live, manifest, proxies...); restart {
+				break
+			}
+			next, err := json.MarshalIndent(manifest, "", "  ")
+			if err != nil {
+				return false, err
+			}
+			files = append(files, routing.File{Path: p.ManifestPath(), Data: append(next, '\n'), Mode: 0600})
+			apply = adopt
 		}
 		_, watched, err := routing.Compile(p.directory, rules, live, payloads, manifest.Outbounds, manifest.UsesFakeIP, &manifest)
 		if err != nil {
@@ -164,10 +219,13 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 	if err := commit(); err != nil {
 		return false, errors.Join(err, rollback())
 	}
+	if apply != nil {
+		apply()
+	}
 	return published, nil
 }
 
-func (p *Publisher) RestartRequirement(rules []routing.Rule, sets []routing.RuleSet) (bool, string) {
+func (p *Publisher) RestartRequirement(rules []routing.Rule, sets []routing.RuleSet, proxies ...routing.ProxyServer) (bool, string) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	manifest, err := p.readManifest()
@@ -180,7 +238,7 @@ func (p *Publisher) RestartRequirement(rules []routing.Rule, sets []routing.Rule
 	if p.planChanged(manifest.PlanDigest) {
 		return true, "remote_exit"
 	}
-	return routing.RestartRequirement(rules, Live(p.directory, sets), manifest)
+	return routing.RestartRequirement(rules, Live(p.directory, sets), manifest, proxies...)
 }
 
 type ruleSetFileSnapshot struct {

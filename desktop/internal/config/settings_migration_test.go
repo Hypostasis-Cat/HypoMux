@@ -79,9 +79,10 @@ func TestLegacyMigrationRollbackRestoresNewSettings(t *testing.T) {
 	if _, err := service.MigrateLegacy(nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := service.UpdateFields(Settings{DisableExternalControl: true, CloseToTray: false, Language: "en",
+	permissions := CLIRestrictions{DisableCLIHotspot: true, DisableCLIConfigure: true}
+	if _, err := service.UpdateFields(Settings{DisableExternalControl: true, CLIRestrictions: permissions, CloseToTray: false, Language: "en",
 		HideVirtualAdapters: false, UpdateChannel: "preview", AutoConnectWiFi: true},
-		[]string{"disable_external_control", "close_to_tray", "language", "hide_virtual_adapters", "update_channel", "auto_connect_wifi"}); err != nil {
+		[]string{"disable_external_control", "disable_cli_hotspot", "disable_cli_configure", "close_to_tray", "language", "hide_virtual_adapters", "update_channel", "auto_connect_wifi"}); err != nil {
 		t.Fatal(err)
 	}
 	service = New()
@@ -92,7 +93,7 @@ func TestLegacyMigrationRollbackRestoresNewSettings(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if restored.SOCKSPort != 14080 || restored.HTTPPort != 14081 || !restored.DisableExternalControl {
+	if restored.SOCKSPort != 14080 || restored.HTTPPort != 14081 || !restored.DisableExternalControl || restored.CLIRestrictions != permissions {
 		t.Fatalf("rollback did not restore current settings: %#v", restored)
 	}
 	if restored.CloseToTray || restored.Language != "en" || restored.HideVirtualAdapters || restored.UpdateChannel != "preview" || !restored.AutoConnectWiFi {

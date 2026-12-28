@@ -1,3 +1,4 @@
+import { allowsProxy, proxyOutbound, proxyRoute } from "./proxies";
 import { Checkbox, Input, Spinner, Table } from "@heroui/react";
 import { CircleAlert, CircleCheck } from "lucide-react";
 import { memo } from "react";
@@ -18,6 +19,8 @@ export type DraftRule = RoutingRule & {
 type RuleTableProps = {
   activeRules: DraftRule[];
   options: ChoiceItem[];
+  proxies: ChoiceItem[];
+  proxyEgress: ChoiceItem[];
   targets: ReadonlyMap<string, RemoteTarget>;
   draftError: (rule: DraftRule) => string | undefined;
   outboundLabel: (id: string) => string;
@@ -28,16 +31,17 @@ type RuleTableProps = {
 
 // Drafting a new rule or opening a menu should not re-render every editable row.
 export const RuleTable = memo(function RuleTable({
-  activeRules, options, targets, outboundLabel, selected, setSelected, updateRule, draftError,
+  activeRules, options, proxies, proxyEgress, targets, outboundLabel, selected, setSelected, updateRule, draftError,
 }: RuleTableProps) {
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
+  const showProxy = proxies.length > 1;
   const checked = activeRules.filter(rule => selected.has(rule.id)).length;
   const selectAll = text("全选当前规则", "Select all current rules");
 
   // Edits and row selection are independent. Only checkboxes change the bulk action target.
   return (
-    <Table className="routing-grid">
+    <Table className={showProxy ? "routing-grid with-proxies" : "routing-grid"}>
       <Table.ScrollContainer>
         <Table.Content aria-label={text("分流规则", "Routing rules")}>
           <Table.Header>
@@ -51,17 +55,19 @@ export const RuleTable = memo(function RuleTable({
             <Table.Column>{text("启用", "Enabled")}</Table.Column>
             <Table.Column isRowHeader>{text("匹配值", "Match value")}</Table.Column>
             <Table.Column>{t("routing_col_nic")}</Table.Column>
+            {showProxy && <Table.Column>{text("代理服务器", "Proxy server")}</Table.Column>}
             <Table.Column>{text("状态", "Status")}</Table.Column>
           </Table.Header>
           <Table.Body>
             {activeRules.map(item => {
+              const { base, proxy } = proxyRoute(item.outbound);
               const remote = isRemoteExit(item.outbound);
               const target = targets.get(item.outbound);
               const stale = remote && !matchesTarget(item, target);
               const error = draftError(item);
               // Preserve ordinary IP rules. Only an explicit rebind of a stale
               // exit can replace the old address with its new paired address.
-              const items = item.match_type === "ip" && targets.size
+              const items = proxy ? proxyEgress : item.match_type === "ip" && targets.size
                 ? options.filter(option => !isRemoteExit(option.id) || dynamicTarget(targets.get(option.id)?.address) || matchesIP(item.value, targets.get(option.id)?.ip)
                     || (stale && option.id === item.outbound))
                 : options;
@@ -114,18 +120,24 @@ export const RuleTable = memo(function RuleTable({
                 <Table.Cell>
                   <Choice label={text(`出口：${item.value}`, `Egress: ${item.value}`)} className="routing-cell-dropdown"
                     invalid={stale && Boolean(error)}
-                    value={stale ? "" : item.outbound} icon={<EgressIcon outbound={item.outbound} />}
+                    value={stale ? "" : base} icon={<EgressIcon outbound={base} />}
                     descriptionId={remote ? detailId : undefined}
                     selectedText={remote && !item.outbound.startsWith("remote_gw_") ? item.outbound : undefined}
                     placeholder={remote ? item.outbound : undefined}
-                    items={remote || items.some(option => option.id === item.outbound)
-                      ? items : [...items, { id: item.outbound, label: outboundLabel(item.outbound) }]}
+                    items={remote || items.some(option => option.id === base)
+                      ? items : [...items, { id: base, label: outboundLabel(base) }]}
                     onChange={outbound => {
                       const next = targets.get(outbound);
                       const rebind = next?.ip && item.match_type === "ip" && !matchesIP(item.value, next.ip);
-                      updateRule(item.id, { outbound, remote_target: next?.address, ...(rebind ? { value: next.ip } : {}) });
+                      updateRule(item.id, { outbound: proxyOutbound(outbound, proxy), remote_target: next?.address, ...(rebind ? { value: next.ip } : {}) });
                     }} />
                 </Table.Cell>
+                {showProxy && <Table.Cell>
+                  <Choice label={text(`代理服务器：${item.value}`, `Proxy server: ${item.value}`)}
+                    className="routing-cell-dropdown" disabled={!allowsProxy(base)} items={proxies}
+                    value={proxy || "none"} placeholder={text("代理不可用", "Proxy unavailable")}
+                    onChange={id => updateRule(item.id, { outbound: proxyOutbound(base, id) })} />
+                </Table.Cell>}
                 <Table.Cell>
                   {item.validating
                     ? <span className="routing-rule-status"><Spinner aria-hidden="true" size="sm" />{text("校验中", "Checking")}</span>

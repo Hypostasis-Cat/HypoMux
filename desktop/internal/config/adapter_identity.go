@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/storage"
 )
 
@@ -85,7 +86,8 @@ func resolveAdapterAliases(next *Profile, inventory map[int]adapters.Metadata) {
 	next.DNSAdapterID = resolve(next.DNSAdapterID)
 	next.DefaultOutbound = outbound(next.DefaultOutbound)
 	for i, rule := range next.RoutingRules {
-		next.RoutingRules[i].Outbound = outbound(rule.Outbound)
+		base := routing.BaseOutbound(rule.Outbound)
+		next.RoutingRules[i].Outbound = strings.TrimSuffix(rule.Outbound, base) + outbound(base)
 	}
 	for i, set := range next.RuleSets {
 		next.RuleSets[i].Outbound = outbound(set.Outbound)

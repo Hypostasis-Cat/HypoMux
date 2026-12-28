@@ -63,6 +63,19 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 		return routes.Validate(rule, rules), nil
 	}))
 	on("routing.preview", four(routes.PreviewBatch))
+	on("routing.proxy.check", two(app.CheckProxyPort))
+	on("routing.proxy.probe", func(ctx context.Context, _ control.Peer, req control.Request) (any, error) {
+		var edit app.ProxyEdit
+		if err := params(req, &edit); err != nil {
+			return nil, err
+		}
+		p, err := routes.ProxyForProbe(edit)
+		if err != nil {
+			return nil, err
+		}
+		return services.ProbeProxy(ctx, p)
+	})
+	on("routing.proxy.save", withRuleReferences(two(routes.SaveProxy)))
 	on("routing.save", withRuleReferences(three(routes.SaveOrderedChecked)))
 	on("routing.processes", zero(processes.List))
 	on("routing.choices", zero(processes.Choices))

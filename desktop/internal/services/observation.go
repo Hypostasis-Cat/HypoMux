@@ -113,9 +113,13 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	if s.runtimeBindingMode != "" {
 		snapshot.Mode = s.runtimeBindingMode
 	}
+	snapshot.SessionID = s.runtimeSession
 	if snapshot.Mode == "proxy" && s.runtimeProxy != nil {
 		active := *s.runtimeProxy
 		snapshot.ActiveProxy = &active
+	}
+	if snapshot.Mode == "tun" {
+		snapshot.TUNConnectivity = s.activeTUN.connectivityState()
 	}
 	s.mu.Unlock()
 	telemetry, err := sampleTelemetry(ctx, status, s.client.Request)
@@ -170,8 +174,18 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		return EngineSnapshot{}, errStaleRuntimeSample
 	}
 	bindingIDs := make(map[string]string, len(s.runtimeBindings))
+	type linkMetadata struct {
+		kind   string
+		weight int
+		member bool
+	}
+	metadata := make(map[string]linkMetadata, len(s.runtimeBindings))
 	for _, binding := range s.runtimeBindings {
 		bindingIDs[binding.Name] = binding.ID
+		metadata[binding.ID] = linkMetadata{kind: binding.Kind, weight: binding.Weight}
+	}
+	for _, adapter := range pool {
+		metadata[adapter.ID] = linkMetadata{kind: adapter.Kind, weight: adapter.Weight, member: true}
 	}
 	snapshot.Adapters = make([]AdapterRuntime, 0, len(telemetry.Adapters))
 	for _, item := range telemetry.Adapters {
@@ -179,7 +193,9 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		if id == "" {
 			id = item.Name
 		}
+		meta := metadata[id]
 		runtime := AdapterRuntime{
+			Kind: meta.kind, Weight: meta.weight, PoolMember: meta.member,
 			GameUDP: item.GameUDP,
 			ID:      id, Quota: item.Quota, Connections: item.Connections, BytesDown: item.BytesDown,
 			BytesUp: item.BytesUp, HealthState: item.HealthState, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,

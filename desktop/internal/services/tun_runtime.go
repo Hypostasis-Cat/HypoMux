@@ -18,6 +18,7 @@ type tunRuntime struct {
 	bypass, ipv4OnlyFallback bool
 
 	notice, networkFingerprint string
+	connectivity               string
 	lastCheck                  time.Time
 	cancelProbe                context.CancelFunc
 }
@@ -35,10 +36,22 @@ func (t *tunRuntime) cancelObservers() {
 
 func (t *tunRuntime) setConnectivityOutcome(err error) string {
 	t.notice = ""
+	t.connectivity = "verified"
 	if err != nil {
+		t.connectivity = "unverified"
 		t.notice = "提示：虚拟网卡已启动，但外部联网探测未通过。探测站点可能受限，请以实际访问为准；若无法联网，请手动停止并查看网络诊断。"
 	}
 	return t.notice
+}
+
+func (t *tunRuntime) connectivityState() string {
+	if t.bypass {
+		return "skipped"
+	}
+	if t.connectivity == "" {
+		return "unknown"
+	}
+	return t.connectivity
 }
 
 type tunProbe struct {

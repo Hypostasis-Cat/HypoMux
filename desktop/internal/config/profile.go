@@ -14,9 +14,20 @@ const (
 	AdapterWeightDefault = adapters.WeightDefault
 )
 
+// Existing profiles may request approval. Each restriction removes that
+// ability for one group. No setting can bypass interactive approval.
+type CLIRestrictions struct {
+	DisableCLINetwork   bool `json:"disable_cli_network,omitempty"`
+	DisableCLIConfigure bool `json:"disable_cli_configure,omitempty"`
+	DisableCLIProbe     bool `json:"disable_cli_probe,omitempty"`
+	DisableCLINAT       bool `json:"disable_cli_nat,omitempty"`
+	DisableCLIHotspot   bool `json:"disable_cli_hotspot,omitempty"`
+}
+
 // Settings is the desktop preference view. The routing table and subscription
 // metadata travel only through their dedicated, revisioned endpoints.
 type Settings struct {
+	CLIRestrictions
 	Local                  LocalPolicy           `json:"local_policy,omitzero"`
 	DefaultOutbound        string                `json:"default_outbound"`
 	SteamCDNEnabled        bool                  `json:"steam_cdn_enabled"`
@@ -58,9 +69,10 @@ type Settings struct {
 // the flat JSON layout used by existing versions, backups and migrations.
 type Profile struct {
 	Settings
-	RoutingMatchOrder []string          `json:"routing_match_order,omitempty"`
-	RoutingRules      []routing.Rule    `json:"routing_rules"`
-	RuleSets          []routing.RuleSet `json:"rule_sets,omitempty"`
+	ProxyServers      []routing.ProxyServer `json:"proxy_servers,omitempty"`
+	RoutingMatchOrder []string              `json:"routing_match_order,omitempty"`
+	RoutingRules      []routing.Rule        `json:"routing_rules"`
+	RuleSets          []routing.RuleSet     `json:"rule_sets,omitempty"`
 }
 
 type WFPCompatibilityState struct {
@@ -116,6 +128,7 @@ func Clone(value Profile) Profile {
 	value.RoutingMatchOrder = slices.Clone(value.RoutingMatchOrder)
 	result := value
 	result.Settings = value.Settings.clone()
+	result.ProxyServers = slices.Clone(value.ProxyServers)
 	result.RoutingRules = slices.Clone(value.RoutingRules)
 	result.RuleSets = cloneRuleSets(value.RuleSets)
 	return result

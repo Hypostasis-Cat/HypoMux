@@ -27,21 +27,85 @@
 | --- | --- |
 | `desktop` | 界面读取 `state.view`、`state.wait`、操作进度和最近历史，编辑配置、执行诊断。具体参数见[桌面路由](../../desktop/internal/agent/desktop.go) |
 | `launcher` | 请求显示界面或退出后台，检查后台可用性，执行本地启停和操作查询 |
-| `cli` | 读取精简状态与链路，调用 `status.wait` 等待更新。启动、停止和提交调度策略需要一次性确认 |
+| `cli` | [命令行](../../desktop/cmd/hypomux-cli/README.md)可读取状态、链路、版本、本机代理、预检、诊断、网关、Steam 和分流摘要。启停、变更选卡、权重、模式、调度策略和主动体检需要本机确认 |
 | `mcp` | 只有握手、精简状态和链路查询。stdio 工具只发布 `hypomux_status` 和 `hypomux_links` |
 
-停用外部控制时 CLI 和 MCP 无法握手或调用命令。[状态投影](../../desktop/internal/agent/automation.go)使用临时网卡标识，省略原始故障描述、地址和热点凭据。`status.sequence` 与 `session_bytes` 为十进制字符串。`status.wait` 传入上次序号对应的无符号整数，最多等待 5 秒，同时最多 16 个 CLI 等待者。遇到 `cleanup_pending: true` 时先重试停止，等待网络清理完成。
+停用外部控制时 CLI 和 MCP 无法握手或调用后台方法。[状态投影](../../desktop/internal/agent/automation_observe.go)使用当前 Agent 实例内有效的临时网卡标识，省略原始故障描述、地址和凭据。`status.sequence` 与 `session_bytes` 为十进制字符串。遇到 `cleanup_pending: true` 时先重试停止，等待网络清理完成。
+
+### CLI 会话保护
+
+握手可选字段 `session_stop=true` 表示 CLI 可用 `network.stop` 的单参数形式 `[session_id]`。原来的 `[]` 参数形式保留。参数仅限 CLI，其他角色的调用约定不变。旧后台没有声明此能力时，CLI 拒绝带会话约束的停止请求。
+
+CLI 的 `status`、流量采样和成功的 `network.start` 回执在活动会话可核实时返回匿名 `session_id`。启动回执另含 `started_new_session`，重复启动同一会话时为 `false`。标识随实际启动更换，不出现在 MCP、桌面快照或导出报告中。它只能限制操作对象，不能代替本机确认。后台在确认前、提交前及进入网络生命周期锁后核对会话。启停与调度授权不能跨会话复用。
+
+### CLI 观测与诊断
+
+按握手中的 `methods` 判断支持范围。下表的新增方法只对 CLI 开放，[数据结构](../../desktop/internal/control/automation.go)与桌面快照分开。MCP 保留原有精简状态和链路字段。
+
+| 方法 | 有序参数 | 结果与约束 |
+| --- | --- | --- |
+| `version` | `[]` | Agent 发行版本、Core 连接状态及可用的 Core 版本。CLI 自行补充本地版本和协议版本 |
+| `proxy.show` | `[]` | 仅已提交且未过期的活动代理会话返回 `active=true`、本机 HTTP 和 SOCKS5 端口及接管状态。状态、报告和操作回执均不含端口 |
+| `traffic`、`traffic.wait` | `[]`、`[sequence]` | 同一份采样的总量及 `adapters`。等待参数为上次序号对应的无符号整数，首次为 0。与 `status.wait` 共用 16 个名额，每次最长 5 秒 |
+| `diagnostics.summary` | `[]` | 最近一次体检的时间、进度、分卡指标、问题代码和建议。未检测为 `idle` |
+| `diagnostics.probe` | `[]` 或 `[[id, ...]]` | 当前选中且可用的全部网卡，或其中 1 至 64 个不同的匿名 ID。一次本机确认后向内置目标探测。复核网卡和配置，断连或撤销授权会取消探测。同一时刻只有一项体检 |
+| `tun.check` | `[]` | 按已保存选卡只读预检，最长 30 秒。返回 `ready`、检查时间、组件状态及问题摘要。与桌面启动确认缓存隔离，不发放确认凭据 |
+| `report` | `[]` | 汇总版本、当前状态、匿名链路、最近体检和最近预检。无预检时 `preflight.available=false`。不发起体检或预检，不返回原始日志 |
+
+CLI 的 `status`、`status.wait` 和启停结果可附加 `system_proxy_takeover` 或 TUN 启动探测结果 `connectivity`（`verified`、`unverified`、`skipped`、`unknown`），仅 IPv4 回退时标记 `ipv4_only_fallback=true`。探测未通过时仍可处于 `running`。
+
+速率沿用 Core 转发口径，单位为字节每秒。`sample_valid=false` 表示缺少有效速率，只有有效采样中的零表示空闲。`links` 扫描系统网卡并标记 `online`。流量订阅复用运行采样，不逐次扫描系统。已选但缺样的网卡保留匿名行，`participating` 表示是否在当前聚合池中。
+
+### CLI 配置与只读摘要
+
+下表使用[网络配置与摘要类型](../../desktop/internal/control/network.go)。CLI 不接收设备名称、系统接口编号、网关地址、订阅内容或凭据。`operation.current` 为桌面保留原有结果类型，CLI 只能查询本角色的操作。
+
+| 方法 | 有序参数 | 结果与约束 |
+| --- | --- | --- |
+| `network.settings` | `[]` | `saved`、可核对时的 `active` 以及 `state`。支持 `saved`、`applied`、`partial`、`restart_required`、`unknown` |
+| `network.configure` | `[edit, dry_run]` | 预览返回 `before`、`after`、`requires_approval`、`restart_required`、`connections`、`existing_connections` 和提示。提交返回操作，成功结果为 `saved` 或 `applied` |
+| `operation.current` | `[]` | CLI 先查本角色正在执行的操作，再查本角色最近完成的操作。返回 `operation_id`，无记录时为空字符串。通过 `operation.get` 获取回执或等待完成 |
+| `gateway.status` | `[]` | 仅返回 TUN 网关的匿名路径、出口和节点标识。`rate_unit` 为 `bit/s`，`rtt_ms` 为毫秒。超过 4 秒的路径采样标记为 `stale` 并清除指标。`alternate_in_use` 仅表明其他节点有连接或流量 |
+| `steam.summary` | `[]` | Steam CDN 的 `configured`、`available`、`enabled`、`state` 和计数。`switched_bytes`、`original_bytes` 为十进制字符串 |
+| `rules.summary` | `[]` | 规则总数、已启用的分类计数、订阅数、待下载数与重启原因。`compatible` 只表示当前清单兼容 |
+
+`edit` 为非空对象，只接受 `mode`（`proxy` 或 `tun`）、`strategy`、`adapters` 和 `weights`。显式的 `adapters` 为 1 至 64 个不同的已授权在线网卡匿名 ID，替换完整选卡列表。`weights` 将 1 至 64 个可用的已选网卡 ID 映射到 1 至 100 的整数。省略字段保留原值，不会改变网卡授权。拒绝重复键、未知字段和空值。
+
+`network.configure` 必须携带本次握手的 `agent_id`。预览不写入，也不发放提交凭据。提交须经本机确认，Agent 复核会话、设备绑定和配置版本。运行中调度变更沿用 Core 的更新及失败补偿流程。若预览要求停止，直接提交返回 `conflict`，调用方须单独申请停止。CLI 的 `operation.current` 和 `operation.get` 均不会重放操作。
+
+### CLI 分项授权、热点和 NAT
+
+`hello.methods` 是当前可调用的方法。桌面端 `config.patch` 可分别写入下列布尔字段。缺省为 `false`，只允许申请本机确认。禁用的方法从 CLI 的 `methods` 移入可选的 `disabled_methods`，直接调用返回 `forbidden`。CLI 的 `permissions` 在本地解释本次握手。配置恢复和迁移保留当前授权。MCP 的方法集保持不变。
+
+| 禁用字段 | 受控方法 |
+| --- | --- |
+| `disable_cli_network` | `network.start`、`network.stop` |
+| `disable_cli_configure` | `network.configure`、`scheduling.set` |
+| `disable_cli_probe` | `diagnostics.probe` |
+| `disable_cli_nat` | `nat.probe` |
+| `disable_cli_hotspot` | `sharing.start`、`sharing.stop` 以及会连带停止热点或取消其恢复的 `network.stop` |
+
+总开关或分项权限变更会更新授权版本，使待确认请求失效，并取消 CLI 发起的主动体检与 NAT 探测。关闭总开关仍拒绝 CLI 与 MCP 握手。下列新增方法只向 CLI 开放，参见[结果类型](../../desktop/internal/control/utilities.go)。
+
+| 方法 | 有序参数 | 结果与约束 |
+| --- | --- | --- |
+| `sharing.summary` | `[]` | 热点状态、TUN 是否就绪、共享验证、设备数、频段和清理情况。可选 `gateway_ready` 只表示本地网关就绪。`sharing_check` 仅允许 `verified`、`unobserved`、`transitional` 和 `query_error`。隐藏热点名、设备详情、网络地址和热点会话 ID |
+| `sharing.start`、`sharing.stop` | `[dry_run]` | 绑定当前实例。预览返回 `action`、`current` 和 `requires_approval=true`。提交经确认后返回操作回执。开启只复用保存的热点配置和运行中的 TUN。停止只作用于用户看到的热点会话 |
+| `nat.summary` | `[]` | 最近检测的状态、匿名网卡、类型、映射和过滤行为、时间、尝试结果代码及防火墙影响。终态可返回布尔值 `mapped_endpoint_observed`。省略服务器、端点、原始错误 |
+| `nat.probe` | `[id]` | 使用本实例 `links` 中 `selected` 和 `ipv4_available` 为真的单个匿名 ID。聚合停止后，经本机确认向内置 STUN 服务器发送 UDP 探测。与桌面检测互斥。断连或取消不发布迟到的成功结果 |
+| `nat.firewall.summary` | `[]` | 只读返回 `supported`、`enabled` 和 `allowed`。不改防火墙规则 |
+| `wfp.summary` | `[]` | 当前权限下的 WFP 引擎访问结果、严格路由设置和已记录的兼容性问题。不申请提升或修复 |
 
 ## 会话与修复状态
 
 - `waiting_network` 表示登录自启正在等待网卡。桌面可用 `network.stop` 取消等待。正在执行的启停操作、待清理和过期状态优先于等待提示。
-- `state.wait` 和 `status.wait` 共用一个采样源。持续订阅时每秒采样，无订阅后每两秒采样。普通快照读取和托盘刷新不会加速采样。启停等状态变化会立即唤醒读者，健康监测和网卡恢复使用独立的计时器。
+- `state.wait`、`status.wait` 和 `traffic.wait` 共用一个采样源。持续订阅时每秒采样，无订阅后每两秒采样。普通快照读取和托盘刷新不会加速采样。启停等状态变化会立即唤醒读者，健康监测和网卡恢复使用独立的计时器。
 - 桌面 `state.view` 与 `state.wait` 的结果携带 `agent_id`。序号只在同一实例内有意义。首次连接失败后恢复或更换实例时，界面重新读取配置、端口、网卡和诊断，保留未提交的分流草稿。旧连接的迟到响应不能覆盖新实例的状态。
 - 桌面 `snapshot` 和 `history` 中的 `download_bps`、`upload_bps` 保持核心转发口径，单位为字节每秒。可选的 `tun` 是当前 sing-box 会话的上下行速率，`nic.links` 是所选网卡的各自速率，只有全部网卡读数有效时才提供 `nic.total`。来源可能覆盖同一批流量，不能相加。缺失表示暂无读数，零表示该采样区间内没有流量。
 - 首页和托盘使用 `snapshot.rate_source` 选择显示来源，缺省值为 `aggregate`。桌面可通过 `config.patch` 分别设置 `proxy_rate_source` 和 `tun_rate_source`。两者均接受 `aggregate` 和 `nic`，仅后者接受 `tun`。变更会唤醒视图读者，不增加历史点，不改变 CLI 统计或网络配置版本。
 - `state.view` 和单参数 `state.wait(sequence)` 返回完整速率历史，最多 60 个采样点。响应中有 `history_keep` 时，桌面端可用 `state.wait(sequence, agent_id)` 请求增量。保留上次视图末尾的 `history_keep` 个点，再追加本次 `history` 中的点。缺少 `history` 时不追加。实例更换、历史重置或旧采样全部过期时，`history_keep` 为 0，直接使用本次历史。若本地历史不足，重新读取 `state.view`。每次响应的 `snapshot` 都是完整状态。
-- 长等待有独立并发上限。`agent.wait` 允许 2 个，`state.wait` 和 `status.wait` 各 16 个，`operation.get` 等待完成时允许 6 个，检查更新、下载与重新下载共用 4 个。超过上限时返回 `busy`，已完成操作仍可立即查询。其他短请求也计入 48 条连接的总上限。
-- CLI 申请启动或切换调度时，Agent 在展示原生确认前记录网卡身份及绑定，确认后和实际执行前再次核对。设备替换、地址或 DNS 变化会使原确认失效。停止操作不依赖成功枚举网卡。
+- 长等待有独立并发上限。`agent.wait` 允许 2 个，`state.wait` 允许 16 个，两个 CLI 订阅方法共用 16 个，`operation.get` 等待完成时允许 6 个，检查更新、下载与重新下载共用 4 个。`tun.check` 和 `diagnostics.probe` 各允许 1 个。超过上限时返回 `busy`，已完成操作仍可立即查询。其他短请求也计入 48 条连接的总上限。
+- CLI 申请启动或变更网络配置时，Agent 在展示原生确认前记录网卡身份及绑定，确认后和实际执行前再次核对。设备替换、地址或 DNS 变化会使原确认失效。停止操作不依赖成功枚举网卡。
 - 配置损坏时 `state.get` 返回 `repair`。此时不创建 Core、配置写入或更新服务，CLI 和 MCP 不可用。桌面握手只提供 `hello`、`agent.ping`、`agent.show`、`agent.quit`、`state.get` 和 `config.path`。桌面将 `agent.show` 绑定到握手返回的后台实例并打开原生修复窗口。修复重试后客户端需要重新握手。
 
 ## 桌面写入契约
@@ -51,6 +115,8 @@
 | 方法 | 参数 | 返回与约束 |
 | --- | --- | --- |
 | `config.get`、`config.patch` | `[]`、`[subset, fields]` | 读取当前设置，或提交只含声明字段的对象和非空字段名列表。拒绝多余、缺少、重复、空值和非白名单字段。显式的 `false` 有效 |
+| `routing.proxy.save` | `[edit, revision]` | 桌面端增删改本机及局域网代理。新增时 ID 留空，删除传 ID 和 `delete: true`。密码只写，清空用户名移除凭据，`routing.get` 仅返回 `proxies` 元数据和密码是否已设置。手动规则出口 `proxy_<24位小写十六进制ID>_<原出口>` 同时绑定代理和网卡，活动绑定变化须重启 TUN。 |
+| `routing.proxy.check` | `[address, port]` | 桌面端测试回环或私网 IP 的 TCP 端口，返回连接耗时（毫秒）。不发送密码。 |
 | `routing.get`、`routing.save` | `[]`、`[rules, order, revision]` | 返回规则快照。保存使用上次读取的编辑版本。写入受监视文件后返回 `published`，运行时采纳情况仍需单独验证 |
 | `routing.validate`、`routing.preview` | `[rule, existing]`、`[type, values, outbound, existing]` | 对当前候选项或批量新增项校验和预览 |
 | `routing.import`、`routing.export` | `[content]`、`[rules, order]` | 导入返回草稿，另行调用保存。导出使用传入的草稿 |

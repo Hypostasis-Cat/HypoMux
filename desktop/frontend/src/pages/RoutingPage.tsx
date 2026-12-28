@@ -1,4 +1,6 @@
 import "./routing/rules.css";
+import { ProxyServers } from "./routing/ProxyServers";
+import { allowsProxy, proxyEndpoint, proxyOutbound, proxyRoute, proxyType } from "./routing/proxies";
 import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
 import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { RuleTable, type DraftRule } from "./routing/RuleTable";
@@ -14,7 +16,7 @@ import { useAppNotifications } from "../components/notifications/AppNotification
 import { AppWindow, ArrowDown, ArrowLeft, ArrowUpRight, ArrowUp, CircleCheck, Cloud, Ellipsis, Globe, PanelsTopLeft, Plug, Plus, RefreshCw, Save, Search, Trash2 } from "lucide-react";
 import { IconAction } from "../components/ui/IconAction";
 import { useTabReveal } from "../components/ui/useTabReveal";
-import { appServices, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot } from "../platform/services";
+import { appServices, type ProxyEdit, type ProxyServer, type RoutingBatchPreview, type RoutingDraft, type RoutingRule, type RoutingSnapshot } from "../platform/services";
 import { RuleSetsPanel } from "../components/RuleSetsPanel";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useI18n } from "../i18n/i18n";
@@ -125,8 +127,8 @@ const browserRoutingFixture = (): RoutingSnapshot | null => {
 };
 
 export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGateway?: (trigger: Element) => void; onBack?: () => void; gatewayExit?: GatewayExit }) {
-  const [ruleView, setRuleView] = useState<"manual" | "sets">("manual");
-  const page = useTabReveal<HTMLElement>(ruleView === "manual" ? 0 : 1, ":scope > :is(.routing-workspace, .routing-rulesets-surface)");
+  const [ruleView, setRuleView] = useState<"manual" | "sets" | "proxies">("manual");
+  const page = useTabReveal<HTMLElement>(ruleView === "manual" ? 0 : ruleView === "sets" ? 1 : 2, ":scope > :is(.routing-workspace, .routing-rulesets-surface, .upstream-panel)");
   const pageActive = usePageActive();
   const heading = useRef<HTMLHeadingElement>(null);
   const fromGateway = pageActive && !!onBack;
@@ -152,12 +154,18 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const orderRef = useRef(matchOrders[0]);
   const [rules, setRules] = useState<DraftRule[]>([]);
   const [outbounds, setOutbounds] = useState<RoutingSnapshot["outbounds"]>([]);
+  const [proxies, setProxies] = useState<ProxyServer[]>([]);
+  const proxyOptions = useMemo(() => [
+    { id: "none", label: text("不使用代理", "No proxy") },
+    ...proxies.map(p => ({ id: p.id, label: p.name, description: proxyType(p) + " · " + proxyEndpoint(p) })),
+  ], [proxies, text]);
   const [activeType, setActiveType] = useState<MatchType>("process");
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newValue, setNewValue] = useState("");
   const [newExit, setNewExit] = useState<{ id: string; target?: string }>({ id: "aggregation" });
   const newOutbound = newExit.id;
+  const newRoute = proxyRoute(newOutbound);
   const targets = useMemo(() => remoteTargets(outbounds), [outbounds]);
   const pinned = targets.get(newOutbound);
   const staleSelection = isRemoteExit(newOutbound) && (!pinned || pinned.address !== newExit.target);
@@ -184,6 +192,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchType, setBatchType] = useState<MatchType>("domain");
   const [batchOutbound, setBatchOutbound] = useState("aggregation");
+  const batchRoute = proxyRoute(batchOutbound);
   const [batchText, setBatchText] = useState("");
   const [batchPreview, setBatchPreview] = useState<RoutingBatchPreview | null>(null);
   const batchRequest = useRef(0);
@@ -283,17 +292,18 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
       setRevisionMissing(false);
       clearValidation();
       backendRevision.current = snapshot.revision;
+      setProxies(snapshot.proxies ?? []);
       orderRef.current = normalizeOrder(snapshot.match_order);
       setMatchOrder(orderRef.current);
       const available = new Set((snapshot.outbounds ?? []).map((outbound) => outbound.id));
       const nextRules = reconcileSavedDrafts(snapshot.rules ?? [], rulesRef.current).map((rule) => rule.disabled ||
-        isRemoteExit(rule.outbound) || available.has(rule.outbound)
+        isRemoteExit(rule.outbound) || available.has(proxyRoute(rule.outbound).base)
         ? rule
         : {
             ...rule,
             error: text(
-              `出口 ${rule.outbound.replace(/^nic_/, "")} 未启用或当前不可用`,
-              `Outbound ${rule.outbound.replace(/^nic_/, "")} is disabled or unavailable`,
+              `出口 ${proxyRoute(rule.outbound).base.replace(/^nic_/, "")} 未启用或当前不可用`,
+              `Outbound ${proxyRoute(rule.outbound).base.replace(/^nic_/, "")} is disabled or unavailable`,
             ),
           });
       rulesRef.current = nextRules;
@@ -710,9 +720,11 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const activeRules = useMemo(() => rules.filter((rule) => {
     if (rule.match_type !== activeType) return false;
     const keyword = filter.trim().toLowerCase();
+    const { base, proxy } = proxyRoute(rule.outbound);
     return !keyword || rule.value.toLowerCase().includes(keyword) || rule.remote_target?.includes(keyword) ||
-      (outbounds ?? []).find((outbound) => outbound.id === rule.outbound)?.label.toLowerCase().includes(keyword);
-  }), [activeType, filter, outbounds, rules]);
+      proxies.find(p => p.id === proxy)?.name.toLowerCase().includes(keyword) ||
+      (outbounds ?? []).find((outbound) => outbound.id === base)?.label.toLowerCase().includes(keyword);
+  }), [activeType, filter, outbounds, proxies, rules]);
 
   // Filtering, a background refresh or editing a match can hide a selected row.
   // Destructive actions must only target what the user can still see.
@@ -757,6 +769,12 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     return (outbounds ?? []).find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
   }, [outbounds, t, text, targets, gateways]);
 
+  const fullOutboundLabel = (id: string) => {
+    const { base, proxy } = proxyRoute(id);
+    const name = proxies.find(p => p.id === proxy)?.name;
+    return name ? outboundLabel(base) + " → " + name : outboundLabel(base);
+  };
+
   const egressOptions = useMemo(() => localOutbounds(outbounds).map(({ id }) => ({ id, label: outboundLabel(id) })), [outboundLabel, outbounds]);
   const manualOptions = useMemo(() => [
     ...egressOptions,
@@ -765,13 +783,34 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
         address === "public" ? "IPv4 · TCP / UDP" : text(`仅 TCP ${address}`, `TCP ${address} only`)].filter(Boolean).join(" · "),
     })),
   ], [egressOptions, outboundLabel, targets, text, gateways]);
+  const proxyEgress = useMemo(() => egressOptions.filter(o => allowsProxy(o.id)).map(o =>
+    o.id === "direct" ? { ...o, label: text("系统默认网卡", "System interface") } : o
+  ), [egressOptions, text]);
+  const saveProxy = async (edit: ProxyEdit) => {
+    if (!backendRevision.current || localEdits.current) throw new Error(versionNotice);
+    const saved = await appServices.routing.saveProxy(edit, backendRevision.current);
+    if (!hasRevision(saved)) {
+      setRevisionMissing(true);
+      throw new Error(versionNotice);
+    }
+    ++loadRequest.current;
+    backendRevision.current = saved.revision;
+    setProxies(saved.proxies ?? []);
+    setOutbounds(saved.outbounds ?? []);
+    if (edit.delete && newRoute.proxy === edit.id) setNewExit({ id: newRoute.base });
+    if (saved.published && !saved.restart_required && engineRuntime.mode === "tun" && ["running", "degraded"].includes(engineRuntime.phase)) {
+      notify(text("代理已更新", "Proxy updated"), text("新连接将使用新配置，已有连接保持不变。", "New connections will use these settings. Existing connections stay open."), "success");
+    }
+    applyResult(saved);
+    setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
+  };
   const disableUnavailableRules = useCallback(async () => {
     setCheckingOutbounds(true);
     try {
       const snapshot = await appServices.routing.snapshot();
       setOutbounds(snapshot.outbounds ?? []);
       const available = new Set((snapshot.outbounds ?? []).map((item) => item.id));
-      const targets = rulesRef.current.filter((rule) => !rule.disabled && rule.outbound.startsWith("nic_") && !available.has(rule.outbound));
+      const targets = rulesRef.current.filter((rule) => !rule.disabled && proxyRoute(rule.outbound).base.startsWith("nic_") && !available.has(proxyRoute(rule.outbound).base));
       // Use the normal validation and save queue so edits in flight cannot restore an old state.
       targets.forEach((rule) => updateRule(rule.id, { disabled: true }));
       notify(text("出口检查完成", "Egress check complete"), targets.length
@@ -804,10 +843,11 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
         segments={<Tabs
           className="page-tabs"
           selectedKey={ruleView}
-          onSelectionChange={key => setRuleView(key as "manual" | "sets")}>
+          onSelectionChange={key => setRuleView(key as "manual" | "sets" | "proxies")}>
           <Tabs.ListContainer>
             <Tabs.List aria-label={text("规则管理", "Rule management")}>
             <Tabs.Tab id="manual">{text("手动规则", "Manual rules")}<Tabs.Indicator /></Tabs.Tab>
+            <Tabs.Tab id="proxies">{text("代理服务器", "Proxy servers")}<Tabs.Indicator /></Tabs.Tab>
             <Tabs.Tab id="sets">{text("规则集订阅", "Rule set subscriptions")}<Tabs.Indicator /></Tabs.Tab>
           </Tabs.List>
           </Tabs.ListContainer>
@@ -841,6 +881,8 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
       <div className="routing-notice-slot">
         {revisionMissing && ruleView === "manual" ? (
           <Notice intent="warning">{versionNotice}</Notice>
+        ) : restartRequirement.required && restartRequirement.reason === "proxy_changed" ? (
+          <Notice intent="warning">{text("代理配置已更改。请启动或重启 TUN 以应用规则。", "Proxy settings changed. Start or restart TUN to apply the rules.")}</Notice>
         ) : restartRequirement.required && restartRequirement.reason === "remote_exit" ? (
           <Notice intent="warning">{pendingSave || saving
             ? text("请先保存更改，再重启 TUN 以应用网关规则。", "Save your changes, then restart TUN to apply the gateway rules.")
@@ -869,6 +911,8 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                   "TUN watches the rule files. New connections use the changes after loading. Existing connections keep their paths.",
                 )}
           </Notice>
+        ) : !pendingSave && rules.some(rule => !rule.disabled && !rule.error && proxyRoute(rule.outbound).proxy) ? (
+          <Notice intent="info">{text("代理规则将在下次启动 TUN 时生效。", "Proxy rules apply the next time TUN starts.")}</Notice>
         ) : !pendingSave && !rules.some(targetMismatch) && rules.some(rule => !rule.disabled && !rule.error && isRemoteExit(rule.outbound)) ? (
           <Notice intent="info">{text("网关规则已保存，将在下次启动 TUN 时生效。",
             "Gateway rules saved. They will take effect the next time TUN starts.")}</Notice>
@@ -994,12 +1038,16 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                 variant="secondary"
                 size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
-            <Choice label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newOutbound}
+            <Choice label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
               selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
               icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
-              items={manualOptions} onChange={id => setNewExit({ id, target: targets.get(id)?.address })}
+              items={newRoute.proxy ? proxyEgress : manualOptions}
+              onChange={id => setNewExit({ id: proxyOutbound(id, newRoute.proxy), target: targets.get(id)?.address })}
               descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
               placeholder={text("请重选出口", "Reselect exit")} />
+            {proxies.length > 0 && <Choice label={text("新规则代理服务器", "New rule proxy server")} items={proxyOptions}
+              disabled={!allowsProxy(newRoute.base)} value={newRoute.proxy || "none"}
+              onChange={id => setNewExit({ id: proxyOutbound(newRoute.base, id) })} />}
             <Button isDisabled={staleSelection || !composerValue.trim()} onPress={() => void addRule()} size="sm">
               {t("routing_add")}
             </Button>
@@ -1046,7 +1094,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                 </>}
             </div>
           ) : (
-            <RuleTable activeRules={activeRules} options={manualOptions} targets={targets} outboundLabel={outboundLabel}
+            <RuleTable activeRules={activeRules} proxies={proxyOptions} proxyEgress={proxyEgress} options={manualOptions} targets={targets} outboundLabel={outboundLabel}
               selected={selected} setSelected={setSelected} updateRule={updateRule} draftError={draftError} />
           )}
         </div>
@@ -1069,7 +1117,10 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
         </div>
         <span>{text(`显示 ${activeRules.length} 条 · 共 ${rules.length} 条`, `${activeRules.length} shown · ${rules.length} total`)}</span>
       </footer>
-      </> : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()} onChanged={() => {
+      </> : ruleView === "proxies" ? (
+        <ProxyServers servers={proxies} rules={rules} save={saveProxy}
+          disabled={loading || saving || pendingSave || batchApplying || revisionMissing} />
+      ) : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()} onChanged={() => {
         void appServices.routing.snapshot().then((snapshot) => {
           setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
         }).catch((error) => notify(text("无法刷新生效状态", "Unable to refresh apply status"), String(error), "warning"));
@@ -1125,8 +1176,11 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                     invalidateBatch();
                   }} />
                 <Choice label={text("出口策略", "Egress policy")} caption={text("出口策略", "Egress policy")}
-                  disabled={batchApplying} value={batchOutbound} items={egressOptions}
-                  onChange={id => { setBatchOutbound(id); invalidateBatch(); }} />
+                  disabled={batchApplying} value={batchRoute.base} items={batchRoute.proxy ? proxyEgress : egressOptions}
+                  onChange={id => { setBatchOutbound(proxyOutbound(id, batchRoute.proxy)); invalidateBatch(); }} />
+                {proxies.length > 0 && <Choice label={text("代理服务器", "Proxy server")} caption={text("代理服务器", "Proxy server")}
+                  disabled={batchApplying || !allowsProxy(batchRoute.base)} value={batchRoute.proxy || "none"} items={proxyOptions}
+                  onChange={id => { setBatchOutbound(proxyOutbound(batchRoute.base, id)); invalidateBatch(); }} />}
               </div>
               <TextField className="routing-batch-editor" isDisabled={batchApplying} isInvalid={overBatchLimit}
                 validationBehavior="aria" value={batchText} onChange={value => { setBatchText(value); invalidateBatch(); }}>
@@ -1178,7 +1232,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                           <div key={`${item.status}-${item.input}-${index}`} className={`routing-batch-issue is-${item.status}`}>
                             <strong>{item.input}</strong>
                             <span>{item.status === "conflict"
-                              ? text(`当前出口：${outboundLabel(item.existing_outbound || "")}`, `Current egress: ${outboundLabel(item.existing_outbound || "")}`)
+                              ? text(`当前出口：${fullOutboundLabel(item.existing_outbound || "")}`, `Current egress: ${fullOutboundLabel(item.existing_outbound || "")}`)
                               : item.message}</span>
                           </div>
                         ))}

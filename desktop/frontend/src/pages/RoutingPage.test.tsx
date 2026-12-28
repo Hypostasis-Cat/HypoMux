@@ -4,9 +4,9 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RoutingPage, reconcileSavedDrafts } from "./RoutingPage";
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), save: vi.fn(), validate: vi.fn(), listProcesses: vi.fn(), importRules: vi.fn(), previewBatch: vi.fn(), notify: vi.fn(), translate: (key: string) => key }));
+const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), save: vi.fn(), saveProxy: vi.fn(), probeProxy: vi.fn(), checkProxyPort: vi.fn(), validate: vi.fn(), listProcesses: vi.fn(), importRules: vi.fn(), previewBatch: vi.fn(), notify: vi.fn(), translate: (key: string) => key }));
 vi.mock("../platform/services", () => ({ appServices: {
-  routing: { snapshot: mocks.snapshot, save: mocks.save, validate: mocks.validate, listProcessChoices: mocks.listProcesses, importRules: mocks.importRules, previewBatch: mocks.previewBatch },
+  routing: { snapshot: mocks.snapshot, saveProxy: mocks.saveProxy, probeProxy: mocks.probeProxy, checkProxyPort: mocks.checkProxyPort, save: mocks.save, validate: mocks.validate, listProcessChoices: mocks.listProcesses, importRules: mocks.importRules, previewBatch: mocks.previewBatch },
   engine: { snapshot: async () => ({ phase: "stopped", mode: "tun" }) },
 } }));
 vi.mock("../components/notifications/AppNotifications", () => ({ useAppNotifications: () => ({ notify: mocks.notify }) }));
@@ -31,6 +31,101 @@ beforeEach(() => {
   mocks.save.mockImplementation(async (rules) => ({ revision: "r2", rules, outbounds, restart_required: false }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+const office = { id: "a".repeat(24), protocol: "http", name: "Office", address: "192.168.0.10", port: 8118 };
+const proxied = `proxy_${office.id}_nic_lan`;
+const exits = [...outbounds, { id: "nic_lan", label: "Ethernet" }];
+
+it("keeps the adapter when adding and removing a proxy on an existing rule", async () => {
+  const rule = { match_type: "process", value: "client.exe", outbound: "nic_lan" };
+  mocks.snapshot.mockResolvedValue({ revision: "p1", rules: [rule], proxies: [office], outbounds: exits });
+  mocks.save.mockImplementation(async rules => ({ revision: "p2", rules, proxies: [office], outbounds: exits, restart_required: true, restart_reason: "proxy_changed" }));
+  renderPage();
+  const proxy = await screen.findByRole("button", { name: /Proxy server: client.exe/ });
+  fireEvent.click(proxy);
+  fireEvent.click(screen.getByRole("option", { name: /Office/ }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith([{ ...rule, outbound: proxied }], expect.any(Array), "p1"), { timeout: 3000 });
+  expect(await screen.findByText(/Proxy settings changed/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: /Egress: client.exe/ }).textContent).toContain("Ethernet");
+  fireEvent.click(screen.getByRole("button", { name: /Proxy server: client.exe/ }));
+  fireEvent.click(screen.getByRole("option", { name: /No proxy/ }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith([rule], expect.any(Array), "p2"), { timeout: 3000 });
+});
+
+it("allows disabling UDP per SOCKS5 server and never offers it for HTTP CONNECT", async () => {
+  const socks = { ...office, id: "b".repeat(24), name: "Game", protocol: "socks5" };
+  const state = { revision: "p1", rules: [], proxies: [office, socks], outbounds: exits };
+  mocks.snapshot.mockResolvedValue(state);
+  mocks.saveProxy.mockResolvedValue({ ...state, revision: "p2", proxies: [office, { ...socks, tcp_only: true }] });
+  renderPage();
+  await screen.findByText(/Saved /);
+  fireEvent.click(screen.getByRole("tab", { name: "Proxy servers" }));
+  expect(screen.getByText(/SOCKS5 · TCP \/ UDP/)).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Edit Game" }));
+  const modal = within(await screen.findByRole("dialog"));
+  fireEvent.click(modal.getByRole("checkbox", { name: /Forward UDP/ }));
+  fireEvent.click(modal.getByRole("button", { name: "Save proxy" }));
+  await waitFor(() => expect(mocks.saveProxy).toHaveBeenCalledWith(expect.objectContaining({ id: socks.id, tcp_only: true }), "p1"));
+  await screen.findByText(/SOCKS5 · TCP ·/);
+  fireEvent.click(screen.getByRole("button", { name: "Edit Office" }));
+  const http = within(await screen.findByRole("dialog"));
+  expect(http.queryByRole("checkbox", { name: /Forward UDP/ })).toBeNull();
+});
+
+it("tests saved credentials and drafts separately without saving or keeping a stale result", async () => {
+  const socks = { ...office, name: "Office", protocol: "socks5", username: "user", has_password: true };
+  mocks.snapshot.mockResolvedValue({ revision: "p1", rules: [], proxies: [socks], outbounds: exits });
+  mocks.probeProxy.mockResolvedValue({ port: { status: "ok", ms: 2 }, tcp: { status: "ok", ms: 92 }, udp: { status: "no_reply", ms: 4000 } });
+  renderPage();
+  await screen.findByText(/Saved /);
+  fireEvent.click(screen.getByRole("tab", { name: "Proxy servers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Test proxy Office" }));
+  expect(await screen.findByText(/HTTPS OK · 92 ms/)).toBeTruthy();
+  expect(screen.getByText("UDP No reply")).toBeTruthy();
+  expect(mocks.probeProxy.mock.calls[0][0]).not.toHaveProperty("password");
+  fireEvent.click(screen.getByRole("button", { name: "Edit Office" }));
+  const modal = within(await screen.findByRole("dialog"));
+  const test = modal.getByRole("button", { name: "Test proxy" }) as HTMLButtonElement;
+  fireEvent.change(modal.getByLabelText("Port"), { target: { value: "9090" } });
+  expect(test.disabled).toBe(true);
+  fireEvent.change(modal.getByLabelText("Password"), { target: { value: "fixture" } });
+  fireEvent.click(test);
+  expect(await modal.findByText("UDP No reply")).toBeTruthy();
+  expect(mocks.probeProxy).toHaveBeenLastCalledWith(expect.objectContaining({ id: socks.id, port: 9090, password: "fixture" }));
+  fireEvent.click(modal.getByRole("checkbox", { name: /Forward UDP/ }));
+  expect(modal.queryByText("UDP No reply")).toBeNull();
+  expect(mocks.saveProxy).not.toHaveBeenCalled();
+});
+
+it("adds a local server, tests its port and uses the new revision for proxy rules", async () => {
+  const local = { ...office, name: "Local", address: "127.0.0.1", port: 7890, protocol: "socks5" };
+  mocks.snapshot.mockResolvedValue({ revision: "p1", rules: [], proxies: [], outbounds: exits });
+  mocks.saveProxy.mockResolvedValue({ revision: "p2", rules: [], proxies: [local], outbounds: exits });
+  mocks.checkProxyPort.mockResolvedValue(3);
+  renderPage();
+  await screen.findByText(/Saved /);
+  fireEvent.click(screen.getByRole("tab", { name: "Proxy servers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Add proxy" }));
+  const modal = within(await screen.findByRole("dialog"));
+  fireEvent.change(modal.getByLabelText("Name"), { target: { value: "Local" } });
+  expect((modal.getByRole("checkbox", { name: /Forward UDP/ }) as HTMLInputElement).checked).toBe(true);
+  fireEvent.click(modal.getByRole("button", { name: "Test port" }));
+  expect(await modal.findByText(/Port reachable/)).toBeTruthy();
+  expect(mocks.checkProxyPort).toHaveBeenCalledWith("127.0.0.1", 7890);
+  fireEvent.click(modal.getByRole("button", { name: "Save proxy" }));
+  await screen.findByText("Local");
+  expect(mocks.saveProxy).toHaveBeenCalledWith(expect.objectContaining({ name: "Local", address: "127.0.0.1", port: 7890, protocol: "socks5", tcp_only: false }), "p1");
+  fireEvent.click(screen.getByRole("tab", { name: "Manual rules" }));
+  compose();
+  fireEvent.click(screen.getByRole("button", { name: /New rule proxy server/ }));
+  fireEvent.click(screen.getByRole("option", { name: /Local/ }));
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(input, { target: { value: "worker.exe" } });
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith([
+    { match_type: "process", value: "worker.exe", outbound: `proxy_${local.id}_aggregation` },
+  ], expect.any(Array), "p2"), { timeout: 3000 });
+});
 
 const paired = [...outbounds,
   { id: "remote_ab", label: "remote_ab", target: "1.1.1.1:443" },

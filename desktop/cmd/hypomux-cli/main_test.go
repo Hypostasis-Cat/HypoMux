@@ -43,9 +43,11 @@ func TestCommandSurface(t *testing.T) {
 	}
 	for _, bad := range []string{
 		"stop --operation-id=id", "stop --agent-id=a --operation-id=路径", "stop --agent-id=a --operation-id=bad/id",
-		"operation get abc --agent-id=a --operation-id=id", "operation get --wait", "scheduling set --strategy weighted --dry-run --agent-id=a",
+		"operation get abc --agent-id=a --operation-id=id", "operation get --wait", "scheduling set --strategy weighted --dry-run --agent-id=a --operation-id=id",
 		"traffic watch --count=0", "traffic watch --count=1000001", "traffic watch --duration=0s", "traffic watch --duration=25h",
-		"status --count=1", "status --duration=5s",
+		"status --count=1", "status --duration=5s", "status --agent", "commands --agent",
+		"operation current --operation-id=bad", "operation current --expected-strategy weighted --agent-id=a",
+		"configure --mode tun --dry-run --agent-id=a --operation-id=id", "diagnose --agent-id=a --operation-id=id",
 		"operation get abc --expected-strategy weighted", "operation get abc --agent-id=a --expected-strategy invalid",
 		"stop --agent-id=a --expected-strategy weighted", "--expected-strategy weighted",
 	} {
@@ -96,6 +98,13 @@ func TestOfflineCommandCatalogDescribesEffects(t *testing.T) {
 	}
 	want := map[string]string{
 		"version": "local", "commands": "local", "agent start": "start-agent",
+		"doctor": "read", "permissions": "read", "config show": "read", "configure": "preview-or-write",
+		"mode set": "preview-or-write", "adapters select": "preview-or-write", "adapters weight": "preview-or-write",
+		"gateway status": "read", "steam status": "read", "rules list": "read", "hotspot status": "read",
+		"hotspot start": "preview-or-write", "hotspot stop": "preview-or-write", "nat status": "read",
+		"nat detect": "probe", "nat firewall": "read", "wfp status": "read", "proxy show": "read",
+		"diagnose": "probe", "diagnose --latest": "read", "diagnostics latest": "read",
+		"preflight": "read", "report": "read", "operation current": "read",
 		"status": "read", "capabilities": "read", "adapters list": "read", "traffic watch": "read",
 		"start": "write", "stop": "write", "scheduling set": "preview-or-write", "operation get": "read",
 	}
@@ -311,7 +320,7 @@ func TestCommandHelpAndCapabilitiesUseCLICommands(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout.String(), `"adapters list"`) || strings.Contains(stdout.String(), `"traffic watch"`) {
 		t.Fatal(code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stdout.String(), `"availableCommands":["agent start","capabilities","adapters list"]`) {
+	if !strings.Contains(stdout.String(), `"availableCommands":["version","commands","doctor","agent start","capabilities","permissions","adapters list"]`) {
 		t.Fatal(stdout.String())
 	}
 }
@@ -329,7 +338,7 @@ func TestCallerCanRecoverPinnedOperationAfterLostAcknowledgement(t *testing.T) {
 		}
 		now := time.Now()
 		return control.Operation{ID: id, Method: "network.stop", State: "succeeded", Started: now, Finished: &now,
-			Result: json.RawMessage(`{"phase":"stopped"}`)}, nil
+			Result: json.RawMessage(`{"phase":"stopped","mode":"proxy","strategy":"weighted","sampled_at":"2026-12-01T00:00:00Z"}`)}, nil
 	})
 	dial := app.Client.Dial
 	firstDial := true
@@ -409,7 +418,7 @@ func TestOperationStatesAndAgentIdentityReachCLIOutput(t *testing.T) {
 
 func TestCLIProjectsStatusData(t *testing.T) {
 	app := testApplication("agent", func(control.Request) (any, *control.Error) {
-		return json.RawMessage(`{"phase":"running","sequence":"42","session_bytes":"19000000000000001","unexpected":"hidden"}`), nil
+		return json.RawMessage(`{"phase":"running","mode":"proxy","strategy":"weighted","sampled_at":"2026-01-01T00:00:00Z","sequence":"42","session_bytes":"19000000000000001","unexpected":"hidden"}`), nil
 	})
 	var stdout, stderr bytes.Buffer
 	code := runWithBackend(t.Context(), []string{"status", "--json"}, &stdout, &stderr, testBackend(app, "status"))

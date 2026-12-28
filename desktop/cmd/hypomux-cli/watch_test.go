@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"net"
 	"strings"
 	"sync/atomic"
@@ -15,9 +14,14 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/control"
 )
 
+func watchSample(sequence uint64) statusData {
+	valid := true
+	return statusData{Phase: "running", Mode: "proxy", Strategy: "weighted", SampledAt: time.Now(), Sequence: sequence, SessionBytes: 19000000000000001, SampleValid: &valid}
+}
+
 func TestTrafficReconnectPreservesOfflineError(t *testing.T) {
 	app := testApplication("agent", func(control.Request) (any, *control.Error) {
-		return json.RawMessage(`{"sequence":"1"}`), nil
+		return watchSample(1), nil
 	})
 	dial := app.Client.Dial
 	sent := false
@@ -74,7 +78,7 @@ func TestTrafficStreamSkipsDuplicateSnapshotsAndReportsGaps(t *testing.T) {
 			t.Errorf("invalid watch request %+v", req)
 			return nil, control.Failure("invalid", "invalid request")
 		}
-		return json.RawMessage(fmt.Appendf(nil, `{"sequence":"%d","session_bytes":"19000000000000001"}`, samples[index])), nil
+		return watchSample(samples[index]), nil
 	})
 	code := runWithBackend(ctx, []string{"traffic", "watch", "--count=2", "--json"}, &out, &logs, testBackend(app, "status", "status.wait"))
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
@@ -93,7 +97,7 @@ func TestTrafficDurationBoundsAnIdleStream(t *testing.T) {
 	var calls atomic.Int32
 	app := testApplication("agent", func(control.Request) (any, *control.Error) {
 		calls.Add(1)
-		return json.RawMessage(`{"sequence":"1"}`), nil
+		return watchSample(1), nil
 	})
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -105,45 +109,61 @@ func TestTrafficDurationBoundsAnIdleStream(t *testing.T) {
 }
 
 func TestTrafficReconnectResetsSequenceAndBusyFallsBackToPolling(t *testing.T) {
+	t.Run("total", func(t *testing.T) { checkTrafficReconnect(t, false) })
+	t.Run("adapters", func(t *testing.T) { checkTrafficReconnect(t, true) })
+}
+
+func checkTrafficReconnect(t *testing.T, perAdapter bool) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	var logs bytes.Buffer
 	out := sampleOutput{remaining: 3, cancel: cancel}
+	method := "status"
+	if perAdapter {
+		method = "traffic"
+	}
+	sample := func(seq uint64) any {
+		s := watchSample(seq)
+		if perAdapter {
+			return control.TrafficSnapshot{AutomationStatus: control.AutomationStatus(s), Adapters: []linkData{}}
+		}
+		return s
+	}
 	var oldCalls, newCalls atomic.Int32
 	oldApp := testApplication("old", func(_ control.Request) (any, *control.Error) {
 		if oldCalls.Add(1) == 1 {
-			return json.RawMessage(`{"sequence":"50"}`), nil
+			return sample(50), nil
 		}
 		return nil, control.Failure("stale", "restarted")
 	})
 	newApp := testApplication("new", func(req control.Request) (any, *control.Error) {
 		switch newCalls.Add(1) {
 		case 1:
-			if req.Method != "status" {
+			if req.Method != method {
 				t.Errorf("reconnect must start with a fresh snapshot: %v", req)
 			}
-			return json.RawMessage(`{"sequence":"1"}`), nil
+			return sample(1), nil
 		case 2:
-			if req.Method != "status.wait" {
+			if req.Method != method+".wait" {
 				t.Errorf("did not resume long polling: %v", req)
 			}
 			return nil, control.Failure("busy", "slots full")
 		default:
-			if req.Method != "status" {
-				t.Errorf("did not fall back to status: %v", req)
+			if req.Method != method {
+				t.Errorf("did not fall back to %s: %v", method, req)
 			}
-			return json.RawMessage(`{"sequence":"2"}`), nil
+			return sample(2), nil
 		}
 	})
 	connects := 0
 	b := backend{connect: func(ctx context.Context) (agentclient.Application, control.Hello, error) {
 		connects++
 		if connects == 1 {
-			return testBackend(oldApp, "status", "status.wait").connect(ctx)
+			return testBackend(oldApp, method, method+".wait").connect(ctx)
 		}
-		return testBackend(newApp, "status", "status.wait").connect(ctx)
+		return testBackend(newApp, method, method+".wait").connect(ctx)
 	}}
-	code := watchTraffic(ctx, b, options{json: true, timeout: time.Minute}, &out, &logs)
+	code := watchTraffic(ctx, b, options{json: true, timeout: time.Minute, perAdapter: perAdapter}, &out, &logs)
 	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
 	if code != 0 || logs.Len() != 0 || connects != 2 || len(lines) != 3 ||
 		!strings.Contains(lines[1], `"agentID":"new"`) || !strings.Contains(lines[1], `"reconnected":true`) ||

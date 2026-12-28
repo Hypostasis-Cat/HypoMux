@@ -52,7 +52,7 @@ func (r Revisions) advance(a, b Profile) Revisions {
 		r.DNS++
 	}
 	if a.DefaultOutbound != b.DefaultOutbound || !slices.Equal(a.RoutingMatchOrder, b.RoutingMatchOrder) ||
-		!slices.Equal(a.RoutingRules, b.RoutingRules) || !slices.Equal(a.RuleSets, b.RuleSets) {
+		!slices.Equal(a.ProxyServers, b.ProxyServers) || !slices.Equal(a.RoutingRules, b.RoutingRules) || !slices.Equal(a.RuleSets, b.RuleSets) {
 		r.Routing++
 	}
 	if a.UpdateChannel != b.UpdateChannel {
@@ -64,7 +64,7 @@ func (r Revisions) advance(a, b Profile) Revisions {
 		a.AutoStartEngine != b.AutoStartEngine || a.AutoConnectWiFi != b.AutoConnectWiFi {
 		r.Preferences++
 	}
-	if a.DisableExternalControl != b.DisableExternalControl {
+	if a.DisableExternalControl != b.DisableExternalControl || a.CLIRestrictions != b.CLIRestrictions {
 		r.Automation++
 	}
 	if a.WFPCompatibility != b.WFPCompatibility {
@@ -114,7 +114,7 @@ func (s *Store) commitStart(expected Revisions, mode string, external bool) erro
 	s.writer.Lock()
 	defer s.writer.Unlock()
 	if !s.revisions.SamePlan(expected, mode) || (external &&
-		(s.settings.DisableExternalControl || expected.Automation != s.revisions.Automation || s.settings.Mode != mode)) {
+		(s.settings.DisableExternalControl || s.settings.DisableCLINetwork || expected.Automation != s.revisions.Automation || s.settings.Mode != mode)) {
 		return ErrPlanChanged
 	}
 	if s.settings.Mode == mode {

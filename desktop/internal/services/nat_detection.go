@@ -25,6 +25,7 @@ const (
 var (
 	errNATProbeTimeout      = errors.New("STUN response timeout")
 	errNATServerUnsupported = errors.New("STUN server does not support RFC 5780 OTHER-ADDRESS")
+	errNATInvalidResponse   = errors.New("invalid STUN endpoint")
 	errNATFakeIP            = errors.New("STUN hostname resolved to a fake-IP address")
 	natFakeIPNetwork        = mustParseCIDR("198.18.0.0/15")
 )
@@ -114,17 +115,6 @@ func detectAdapterNAT(parent context.Context, adapter AdapterView, servers []NAT
 			probe.DurationMS = probe.CompletedAt.Sub(started).Milliseconds()
 			return probe
 		}
-		if ctx.Err() != nil {
-			result.State = "cancelled"
-			result.Detail = "NAT detection cancelled"
-			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-				result.State = "inconclusive"
-				result.Detail = "NAT detection timed out"
-			}
-			result.CompletedAt = time.Now()
-			result.DurationMS = result.CompletedAt.Sub(started).Milliseconds()
-			return result
-		}
 		if result.PublicEndpoint == "" && probe.PublicEndpoint != "" {
 			result.PublicEndpoint = probe.PublicEndpoint
 			result.Server = server.Address
@@ -132,6 +122,21 @@ func detectAdapterNAT(parent context.Context, adapter AdapterView, servers []NAT
 		attempt := NATProbeAttempt{
 			Server: server.Address, Resolved: resolved, Code: natProbeErrorCode(err),
 			Detail: err.Error(), DurationMS: time.Since(attemptStarted).Milliseconds(),
+		}
+		// The overall deadline can interrupt the first server after its
+		// initial binding reply. Count the attempt and retain that evidence.
+		if ctx.Err() != nil {
+			result.State = "cancelled"
+			result.Detail = "NAT detection cancelled"
+			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+				result.State, result.NATType = "inconclusive", "inconclusive"
+				result.Detail = "NAT detection timed out"
+				attempt.Code = "timeout"
+				result.Attempts = append(result.Attempts, attempt)
+			}
+			result.CompletedAt = time.Now()
+			result.DurationMS = result.CompletedAt.Sub(started).Milliseconds()
+			return result
 		}
 		result.Attempts = append(result.Attempts, attempt)
 		failures = append(failures, fmt.Sprintf("%s: %v", server.Address, err))
@@ -179,6 +184,9 @@ func probeNATBehavior(ctx context.Context, adapter AdapterView, server string) (
 		return result, resolved, err
 	}
 	primaryOrigin := initial.source
+	if !validNATAlternate(primaryOrigin, other) {
+		return result, resolved, errNATInvalidResponse
+	}
 
 	// Filtering tests run before the mapping tests so an expected timeout
 	// does not inherit state created by probes to the alternate endpoint.
@@ -186,7 +194,7 @@ func probeNATBehavior(ctx context.Context, adapter AdapterView, server string) (
 	switch {
 	case changedBothErr == nil:
 		if !sameUDPEndpoint(changedBoth.source, other) {
-			return result, resolved, errors.New("STUN server replied from an unexpected change-address endpoint")
+			return result, resolved, fmt.Errorf("%w: unexpected change-address response", errNATInvalidResponse)
 		}
 		result.FilteringBehavior = natEndpointIndependent
 	case changedBothErr != nil && !errors.Is(changedBothErr, errNATProbeTimeout):
@@ -202,7 +210,7 @@ func probeNATBehavior(ctx context.Context, adapter AdapterView, server string) (
 		case changedPortErr != nil:
 			return result, resolved, fmt.Errorf("filtering change-port test: %w", changedPortErr)
 		default:
-			return result, resolved, errors.New("STUN server replied from an unexpected filtering endpoint")
+			return result, resolved, fmt.Errorf("%w: unexpected filtering response", errNATInvalidResponse)
 		}
 	}
 
@@ -337,7 +345,7 @@ func natProbeErrorCode(err error) string {
 		return "fake_ip"
 	case strings.Contains(err.Error(), "resolve STUN server"):
 		return "resolve_failed"
-	case strings.Contains(err.Error(), "XOR-MAPPED-ADDRESS"):
+	case errors.Is(err, errNATInvalidResponse), strings.Contains(err.Error(), "XOR-MAPPED-ADDRESS"):
 		return "invalid_response"
 	default:
 		return "network_error"
@@ -353,6 +361,9 @@ func mustParseCIDR(value string) *net.IPNet {
 }
 
 func (s *natSTUNSession) roundTrip(ctx context.Context, target *net.UDPAddr, changeRequest byte) (*natSTUNResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	request := stun.MustBuild(stun.TransactionID, stun.BindingRequest)
 	if changeRequest != 0 {
 		request.Add(stun.AttrChangeRequest, []byte{0x00, 0x00, 0x00, changeRequest})
@@ -398,6 +409,9 @@ func (s *natSTUNSession) roundTrip(ctx context.Context, target *net.UDPAddr, cha
 		if err := message.Decode(); err != nil || message.TransactionID != request.TransactionID {
 			continue
 		}
+		if changeRequest == 0 && !sameUDPEndpoint(source, target) {
+			return nil, fmt.Errorf("%w: unexpected binding response origin", errNATInvalidResponse)
+		}
 		if message.Type != stun.BindingSuccess {
 			return nil, fmt.Errorf("unexpected STUN response type %s", message.Type)
 		}
@@ -405,10 +419,27 @@ func (s *natSTUNSession) roundTrip(ctx context.Context, target *net.UDPAddr, cha
 	}
 }
 
+// Mapping tests require an alternate IPv4 address AND a different port.
+// Keep explicitly local test/custom servers local and do not follow a
+// public server's OTHER-ADDRESS into the user's LAN.
+func validNATAlternate(primary, other *net.UDPAddr) bool {
+	if primary == nil || other == nil || other.IP.To4() == nil || other.Port < 1 || other.Port > 65535 ||
+		other.Port == primary.Port || primary.IP.Equal(other.IP) || natFakeIPNetwork.Contains(other.IP) {
+		return false
+	}
+	if primary.IP.IsLoopback() || other.IP.IsLoopback() {
+		return primary.IP.IsLoopback() && other.IP.IsLoopback()
+	}
+	return other.IP.IsGlobalUnicast() && primary.IP.IsPrivate() == other.IP.IsPrivate()
+}
+
 func parseNATAddresses(message *stun.Message) (*net.UDPAddr, *net.UDPAddr, error) {
 	mapped := &stun.XORMappedAddress{}
 	if err := mapped.GetFrom(message); err != nil {
 		return nil, nil, fmt.Errorf("STUN response has no XOR-MAPPED-ADDRESS: %w", err)
+	}
+	if mapped.Port <= 0 || mapped.IP.To4() == nil || mapped.IP.IsUnspecified() || mapped.IP.IsMulticast() {
+		return nil, nil, errNATInvalidResponse
 	}
 	other := &stun.OtherAddress{}
 	if err := other.GetFrom(message); err != nil {

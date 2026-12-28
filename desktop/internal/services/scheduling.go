@@ -82,11 +82,11 @@ func (s *EngineService) SaveScheduling(mode, strategy string, adapters []Adapter
 // ApplyStrategy is the narrow automation operation. It never accepts a link
 // list, weights, addresses or a new mode from an external process.
 func (s *EngineService) ApplyStrategy(ctx context.Context, strategy string, expected ApprovedPlan) error {
-	_, err := s.saveScheduling(ctx, "", strategy, nil, &expected)
+	_, err := s.saveScheduling(ctx, "", strategy, nil, &approvedScheduling{ApprovedPlan: expected})
 	return err
 }
 
-func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *ApprovedPlan) ([]AdapterView, error) {
+func (s *EngineService) saveScheduling(parent context.Context, mode, strategy string, adapters []AdapterView, expected *approvedScheduling) ([]AdapterView, error) {
 	strategy, err := config.NormalizeStrategy(strategy, false)
 	if err != nil {
 		return nil, err
@@ -104,7 +104,7 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	}
 	current, rev := s.settings.Read()
 	if expected != nil {
-		if current.DisableExternalControl || rev.Automation != expected.Automation || !rev.SamePlan(expected.Revisions, current.Mode) ||
+		if !expected.SessionCurrent(s) || current.DisableExternalControl || current.DisableCLIConfigure || rev.Automation != expected.Automation || !rev.SamePlan(expected.Revisions, current.Mode) ||
 			!expected.Adapters.Matches(available) {
 			return nil, config.ErrPlanChanged
 		}
@@ -114,7 +114,26 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 		return nil, fmt.Errorf("不支持的运行模式：%s", mode)
 	}
 	var persist func() error
-	if expected != nil {
+	configuring := expected != nil && expected.change != nil
+	var approvedPool []AdapterView
+	if configuring {
+		scope := s.NetworkScope()
+		if !expected.scope.Matches(scope) || !rev.SamePlan(expected.Revisions, "tun") {
+			return nil, config.ErrPlanChanged
+		}
+		var next config.Profile
+		next, approvedPool, err = scope.Resolve(current, *expected.change, available)
+		if err != nil {
+			return nil, err
+		}
+		mode, strategy, weighted = next.Mode, config.EffectiveStrategy(next), next.Weighted
+		persist = func() error {
+			if !expected.scope.Matches(s.NetworkScope()) {
+				return config.ErrPlanChanged
+			}
+			return s.settings.CommitApprovedNetwork(expected.Revisions, *expected.change)
+		}
+	} else if expected != nil {
 		persist = func() error {
 			return s.settings.CommitApprovedStrategy(expected.Revisions, strategy)
 		}
@@ -137,6 +156,12 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	}
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	if configuring {
+		live := status.Engine.State == "running" || status.Engine.State == "degraded"
+		if status.CleanupPending || live != expected.scope.Active {
+			return nil, config.ErrPlanChanged
+		}
 	}
 	if status.Engine.State == "stopped" || status.Engine.State == "failed" {
 		s.mu.Lock()
@@ -163,11 +188,12 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 		return nil, fmt.Errorf("当前 Core 不支持所选调度策略，请更新核心或选择轮询")
 	}
 	s.mu.Lock()
-	bound := routing.Links(s.runtimeBindings)
 	initial := slices.Clone(s.runtimeBindings)
 	selected := s.runtimePool // immutable copy of the last acknowledged scheduler pool
 	s.mu.Unlock()
-	if expected != nil {
+	if configuring {
+		selected = approvedPool
+	} else if expected != nil {
 		// A strategy-only operation must preserve the live order and bindings.
 		// Refuse to silently add, remove or rebind a device during a rescan.
 		if len(selected) == 0 || !PinAdapterConsent(selected).Matches(poolMembers(available)) {
@@ -180,13 +206,8 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 			return nil, err
 		}
 	}
-	if err := networkplan.ValidateLiveIdentities(bound, routing.Links(selected)); err != nil {
+	if err := validateLivePool(current, initial, selected); err != nil {
 		return nil, err
-	}
-	for _, rule := range current.Local.Links {
-		if slices.ContainsFunc(selected, func(a AdapterView) bool { return a.ID == rule.ID }) && !slices.ContainsFunc(initial, func(a AdapterView) bool { return a.ID == rule.ID }) {
-			return nil, fmt.Errorf("新增网卡已设置参与条件或用量上限，请停止后重新启动聚合")
-		}
 	}
 	err = commitScheduling(ctx, s.client.Request, map[string]any{
 		"strategy": strategy, "weighted": weighted, "adapters": engineAdapters(selected),
@@ -194,10 +215,23 @@ func (s *EngineService) saveScheduling(parent context.Context, mode, strategy st
 	if err != nil {
 		return nil, err
 	}
-	if expected == nil {
+	if expected == nil || configuring {
 		s.rememberAdditionalRuntimeBindings(selected)
 	}
 	return s.settings.ApplyPreferences(available), nil
+}
+
+func validateLivePool(current config.Profile, bound, selected []AdapterView) error {
+	if err := networkplan.ValidateLiveIdentities(routing.Links(bound), routing.Links(selected)); err != nil {
+		return err
+	}
+	for _, rule := range current.Local.Links {
+		matches := func(a AdapterView) bool { return a.ID == rule.ID }
+		if slices.ContainsFunc(selected, matches) && !slices.ContainsFunc(bound, matches) {
+			return fmt.Errorf("新增网卡已设置参与条件或用量上限，请停止后重新启动聚合")
+		}
+	}
+	return nil
 }
 
 func commitScheduling(ctx context.Context, request func(context.Context, string, any, any) error, next any, persist func() error) error {

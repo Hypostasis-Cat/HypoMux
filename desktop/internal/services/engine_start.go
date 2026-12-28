@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -76,6 +77,9 @@ func (s *EngineService) StartChecked(parent context.Context, mode string, expect
 		return EngineSnapshot{}, err
 	}
 	defer a.releaseGate()
+	if expected != nil && !expected.SessionCurrent(s) {
+		return EngineSnapshot{}, config.ErrPlanChanged
+	}
 	s.mu.Lock()
 	pending := s.recovery.pending
 	s.mu.Unlock()
@@ -141,7 +145,7 @@ func (a *startAttempt) launch(ctx context.Context, expected *ApprovedPlan) (snap
 	cfg, base := s.settings.Read()
 	a.external = expected != nil && expected.preflight == nil
 	if expected != nil && (!base.SamePlan(expected.Revisions, mode) ||
-		(a.external && (cfg.DisableExternalControl || base.Automation != expected.Automation)) ||
+		(a.external && (cfg.DisableExternalControl || cfg.DisableCLINetwork || base.Automation != expected.Automation)) ||
 		(expected.preflight != nil && mode != "tun") ||
 		(mode == "tun" && !expected.RemotePlanCurrent(s.settings))) {
 		return EngineSnapshot{}, config.ErrPlanChanged
@@ -609,6 +613,8 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 		s.activeTUN.lastCheck = time.Now()
 	}
 	s.rememberRuntimeBindingsLocked(mode, a.network.bindings, a.network.dns.Adapter)
+	session := "session-" + rand.Text()
+	s.runtimeSession = session
 	s.runtimeLocal = settings.Local.Clone()
 	s.runtimeDomainIsolation = settings.BlockedDomainBypass
 	s.runtimeProxy = nil
@@ -621,6 +627,7 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 	}
 	generation := s.runtimeGeneration
 	ipv4Only := s.activeTUN.ipv4OnlyFallback
+	connectivity := s.activeTUN.connectivityState()
 	connectivityNotice := withTUNFallbackNotice(s.activeTUN.notice, ipv4Only)
 	s.mu.Unlock()
 	if mode == "tun" {
@@ -638,6 +645,6 @@ func (a *startAttempt) publish(ctx context.Context) (EngineSnapshot, error) {
 	return EngineSnapshot{
 		Phase: "running", Reason: connectivityNotice, Mode: mode, Weighted: settings.Weighted, Strategy: config.EffectiveStrategy(settings), CoreConnected: true,
 		CoreVersion: hello.EngineVersion, CoreElevated: hello.Elevated, SampledAt: time.Now(), ActiveProxy: proxy,
-		IPv4OnlyFallback: ipv4Only, StartedAt: a.startedAt,
+		IPv4OnlyFallback: ipv4Only, StartedAt: a.startedAt, TUNConnectivity: connectivity, SessionID: session,
 	}, nil
 }

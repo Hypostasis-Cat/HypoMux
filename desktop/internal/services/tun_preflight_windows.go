@@ -46,6 +46,13 @@ func inspectTunPlatform(ctx context.Context, checkWFP bool) tunPlatformSnapshot 
 	return snapshot
 }
 
+// WFPAvailability only opens and closes a local engine handle in this
+// process. It never requests elevation or starts a repair.
+func WFPAvailability() (supported, ready bool) {
+	ready, _ = probeWFPEngine()
+	return true, ready
+}
+
 func probeWFPEngine() (bool, string) {
 	library := windows.NewLazySystemDLL("fwpuclnt.dll")
 	open := library.NewProc("FwpmEngineOpen0")

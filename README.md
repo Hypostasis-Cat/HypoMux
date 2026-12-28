@@ -46,6 +46,7 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 - **多网卡调度**　为每条连接选择网卡，避开无法访问目标域名的线路。
 - **[分流规则](https://hypomux.com/docs/routing)**　按进程、域名或 IP/CIDR 选择多卡聚合、直连或指定网卡。
+- **[本机和局域网代理](desktop/README.md#本机和局域网代理)**　在「分流规则 → 代理服务器」中添加 SOCKS5 或 HTTP CONNECT 服务，再为手动规则选择代理。仅适用于虚拟网卡模式。SOCKS5 默认转发 TCP 和 UDP（含 QUIC），HTTP CONNECT 仅转发 TCP。「检测代理」可分别检查端口、HTTPS 和 UDP 回包。常用代理设置支持热更新，新连接使用新配置。
 - **网络诊断**　实时查看各网卡速率、连接数和总吞吐量，检查延迟、抖动、丢包与 DNS。
 - **加密 DNS**　支持 DoH 和自定义 DoT。DoT 查询失败时不会降级为明文 DNS。
 

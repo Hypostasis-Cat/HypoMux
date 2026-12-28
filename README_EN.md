@@ -46,6 +46,7 @@ Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature]
 
 - **Adapter scheduling** distributes connections across adapters and skips links that cannot reach a given domain.
 - **[Routing rules](https://hypomux.com/en/docs/routing)** let you choose aggregation, a direct connection, or a specific adapter by process, domain, IP address, or CIDR range.
+- **Local and LAN proxies** are available in TUN mode. Add a SOCKS5 or HTTP CONNECT server under **Routing → Proxy servers**, choose it alongside the adapter in a manual rule, then start TUN. **Test proxy** checks the port, HTTPS certificate and UDP replies through the proxy. Most edits apply to new connections without interrupting existing sessions. Restart TUN when prompted. SOCKS5 forwards TCP and, by default, UDP including QUIC. The server must support UDP ASSOCIATE. HTTP CONNECT and SOCKS5 with UDP disabled block matching UDP traffic. Start the local proxy first and turn off its own TUN. All connections from that proxy process share one egress.
 - **Network diagnostics** show per-adapter speeds, connection counts, and total throughput. Check latency, jitter, packet loss, and DNS.
 - **Encrypted DNS** supports DoH and custom DoT servers. Failed DoT queries never fall back to plaintext DNS.
 

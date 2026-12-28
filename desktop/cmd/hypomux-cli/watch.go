@@ -37,20 +37,27 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 		return emit(connectionFailure(err))
 	}
 	var sequence uint64
+	method := "status"
+	if o.perAdapter {
+		method = "traffic"
+	}
 	remaining := o.count
 	var recoveryDeadline time.Time
 	var reconnected, pollNext bool
 	for ctx.Err() == nil {
-		if !slices.Contains(hello.Methods, "status") {
+		if !slices.Contains(hello.Methods, method) {
+			if o.perAdapter {
+				return emit(failed(errors.New("后台不支持该流量查询，请核对版本或使用普通 traffic watch"), "version"))
+			}
 			return emit(failed(errors.New("该后台未提供所需能力"), "forbidden"))
 		}
-		longPoll := !pollNext && slices.Contains(hello.Methods, "status.wait") && o.timeout > 5*time.Second
+		longPoll := !pollNext && slices.Contains(hello.Methods, method+".wait") && o.timeout > 5*time.Second
 		pollNext = false
 		var req control.Request
 		if longPoll {
-			req, err = control.NewRequest("status.wait", sequence)
+			req, err = control.NewRequest(method+".wait", sequence)
 		} else {
-			req, err = control.NewRequest("status")
+			req, err = control.NewRequest(method)
 		}
 		if err != nil {
 			return emit(failed(err, "invalid"))
@@ -99,11 +106,20 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			pollNext = true
 			continue
 		}
-		data, err := decode[statusData](raw)
+		var data any
+		var next uint64
+		if o.perAdapter {
+			var traffic trafficData
+			traffic, err = decode[trafficData](raw)
+			data, next = traffic, traffic.Sequence
+		} else {
+			var sample statusData
+			sample, err = decode[statusData](raw)
+			data, next = sample, sample.Sequence
+		}
 		if err != nil {
 			return emit(failed(err, "protocol"))
 		}
-		next := data.Sequence
 		if (longPoll && next == 0) || next < sequence {
 			return emit(failed(errors.New("后台返回了无效的采样序号"), "protocol"))
 		}

@@ -94,9 +94,9 @@ func resolveAutomaticTUNDNSEgress(
 		}
 		switch rule.Value {
 		case "0.0.0.0/0":
-			ipv4 = rule.Outbound
+			ipv4 = routing.BaseOutbound(rule.Outbound)
 		case "::/0":
-			ipv6 = rule.Outbound
+			ipv6 = routing.BaseOutbound(rule.Outbound)
 		}
 	}
 

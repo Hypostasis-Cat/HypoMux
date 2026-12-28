@@ -13,7 +13,12 @@ func TestDesktopDependencyBoundaries(t *testing.T) {
 	const desktop = "github.com/Hypostasis-Cat/HypoMux/desktop"
 	const core = "github.com/Hypostasis-Cat/HypoMux/engine"
 	const wails = "github.com/wailsapp/wails"
-	clients := []string{"internal/app", "internal/config", "internal/processes", "internal/mpcatalog", "internal/routing", "internal/rulepublish", "internal/subscription", "internal/update", "internal/controlapi", "internal/agent", "internal/services", "internal/engineclient", "internal/tray", "internal/session", "internal/systemproxy"}
+	clients := []string{
+		"internal/app", "internal/config", "internal/processes", "internal/mpcatalog", "internal/routing",
+		"internal/rulepublish", "internal/subscription", "internal/update", "internal/controlapi", "internal/agent",
+		"internal/services", "internal/engineclient", "internal/tray", "internal/session", "internal/systemproxy",
+		"internal/usersecret",
+	}
 	automation := append([]string{"internal/ui", "internal/appearance", "internal/storage", "internal/platform", "frontend"}, clients...)
 	forbidden := map[string][]string{
 		".":                    {"internal/ui", "internal/appearance", "internal/platform/wails", "frontend"},
@@ -44,6 +49,7 @@ func TestDesktopDependencyBoundaries(t *testing.T) {
 		"internal/mpcatalog":      {"adapters", "jsonobject", "routing"},
 		"internal/rulepublish":    {"mpcatalog", "routing", "storage"},
 		"internal/subscription":   {"routing", "systemproxy"},
+		"internal/usersecret":     {"routing"},
 		"internal/processes":      {},
 		"internal/update":         {"jsonobject", "maintenance", "platform", "releaseversion"},
 		"internal/maintenance":    {},

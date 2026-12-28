@@ -25,12 +25,15 @@ const (
 )
 
 type Manifest struct {
-	Version        int      `json:"version"`
-	Outbounds      []string `json:"outbounds"`
-	UsesFakeIP     bool     `json:"uses_fakeip"`
-	CustomPriority bool     `json:"custom_priority"`
-	RemoteRules    []Rule   `json:"remote_rules,omitempty"`
-	PlanDigest     string   `json:"remote_plan_sha256,omitempty"`
+	Version        int               `json:"version"`
+	Outbounds      []string          `json:"outbounds"`
+	UsesFakeIP     bool              `json:"uses_fakeip"`
+	CustomPriority bool              `json:"custom_priority"`
+	RemoteRules    []Rule            `json:"remote_rules,omitempty"`
+	ProxyDigest    string            `json:"proxy_sha256,omitempty"`
+	ProxySlots     map[string]string `json:"proxy_slots,omitempty"`
+	ProxySession   string            `json:"proxy_session,omitempty"`
+	PlanDigest     string            `json:"remote_plan_sha256,omitempty"`
 	// ExternalSets lists the external rule-sets the pinned main configuration
 	// declares route rules for. A refresh may only recompose these, because the
 	// main configuration is not rewritten while the engine runs.
@@ -51,6 +54,8 @@ type singBoxRuleSetBinding struct {
 }
 
 type Plan struct {
+	LiveProxies        bool
+	ProxyGuard         string
 	UsesFakeIP         bool
 	Definitions        []any
 	EarlyRouteRules    []any
@@ -59,7 +64,7 @@ type Plan struct {
 	PriorityRuleSets   []string
 	// Indexed by the watched set tag. Remains fixed until the next start,
 	// independently of any edits to priorities in the watched files.
-	RemoteScopes map[string]map[string]any
+	PinnedScopes map[string]map[string]any
 }
 
 // composeExternalRuleSetFile merges the ingested subscription entries with the
@@ -170,11 +175,13 @@ func Outbounds(outbounds []string, rules []Rule, sets []RuleSet) []string {
 	return append(result, missing...)
 }
 
+func pinnedExit(outbound string) bool { return Remote(outbound) || ProxyID(outbound) != "" }
+
 func buildSingBoxRuleSetBindings(directory string, outbounds []string) []singBoxRuleSetBinding {
 	bindings := make([]singBoxRuleSetBinding, 0, len(outbounds)*4)
 	for _, scope := range []string{ScopeProcess, ScopeDomain, ScopeIP, ruleSetScopeCustomIP} {
 		for _, outbound := range outbounds {
-			if Remote(outbound) && scope == ruleSetScopeCustomIP {
+			if pinnedExit(outbound) && scope == ruleSetScopeCustomIP {
 				continue
 			}
 			bindings = append(bindings, newSingBoxRuleSetBinding(directory, scope, outbound))
@@ -208,7 +215,31 @@ func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, o
 	return CompileWithRemotePlan(directory, rules, live, payloads, outbounds, usesFakeIP, pinned, "")
 }
 
-func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string) (Plan, []File, error) {
+func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string, proxies ...ProxyServer) (Plan, []File, error) {
+	return CompileSession(directory, rules, live, payloads, outbounds, usesFakeIP, pinned, digest, proxies, "", nil)
+}
+
+// CompileSession translates only the runtime copy of manual rules.
+// Slots are fixed SOCKS outbounds in the main configuration. Their
+// destinations and opaque per-session password are never in the manifest.
+func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string, proxies []ProxyServer, session string, slots map[string]string) (Plan, []File, error) {
+	proxyDigest := ProxyDigest(rules, proxies)
+	if pinned != nil && pinned.ProxySession != "" {
+		session, slots = pinned.ProxySession, pinned.ProxySlots
+	}
+	if session != "" {
+		rules = slices.Clone(rules)
+		for i, r := range rules {
+			if r.Disabled || ProxyID(r.Outbound) == "" {
+				continue
+			}
+			tag := slots[r.Outbound]
+			if ProxyID(tag) == "" || !slices.Contains(outbounds, tag) {
+				return Plan{}, nil, fmt.Errorf("缺少代理会话出口")
+			}
+			rules[i].Outbound = tag
+		}
+	}
 	outbounds = Outbounds(outbounds, rules, live)
 	bindings := buildSingBoxRuleSetBindings(directory, outbounds)
 	candidates := manualRoutingCandidates(rules)
@@ -216,6 +247,7 @@ func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, paylo
 	overlaps := overlappingRules(candidates)
 	external := sortedExternalRuleSets(live)
 	plan := Plan{
+		LiveProxies:        session != "",
 		UsesFakeIP:         usesFakeIP,
 		Definitions:        make([]any, 0, len(bindings)+len(live)),
 		EarlyRouteRules:    make([]any, 0, len(outbounds)),
@@ -223,35 +255,58 @@ func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, paylo
 		ExternalRouteRules: make([]any, 0, len(live)),
 	}
 	files := make([]File, 0, len(bindings)+len(live)+1)
+	if session != "" {
+		// When a match moves between proxies, sing-box may reload the
+		// two watched files in either order. Keep the union of proxied
+		// destinations in a separate guard, unchanged during that move.
+		var proxied []Rule
+		for _, r := range rules {
+			if !r.Disabled && ProxyID(r.Outbound) != "" {
+				proxied = append(proxied, r)
+			}
+		}
+		matches := append([]any{}, headlessMatches(proxied)...)
+		payload, err := json.Marshal(map[string]any{"version": RuleSetVersion, "rules": matches})
+		if err != nil {
+			return Plan{}, nil, err
+		}
+		plan.ProxyGuard = "hypomux-proxy-scope"
+		path := filepath.Join(directory, "proxy-scope.json")
+		files = append(files, File{Path: path, Data: append(payload, '\n'), Mode: 0600})
+		plan.Definitions = append(plan.Definitions, map[string]any{
+			"type": "local", "tag": plan.ProxyGuard, "format": "source", "path": path,
+		})
+		plan.PriorityRuleSets = append(plan.PriorityRuleSets, plan.ProxyGuard)
+	}
 	// A single authenticated listener can serve several types of rule.
 	// Only materialize scopes that are bound to this pinned session.
 	type group struct{ exit, scope string }
 	var groups map[group][]Rule
 	for _, r := range rules {
-		if r.Disabled || !Remote(r.Outbound) {
+		if r.Disabled || !pinnedExit(r.Outbound) {
 			continue
 		}
 		if normalized, err := normalizeRule(r); err != nil || normalized != r {
-			return Plan{}, nil, fmt.Errorf("多路径分流规则未规范化或缺少目标")
+			return Plan{}, nil, fmt.Errorf("代理或网关分流规则未规范化或缺少目标")
 		}
 		if groups == nil {
 			groups = make(map[group][]Rule)
-			plan.RemoteScopes = make(map[string]map[string]any)
+			plan.PinnedScopes = make(map[string]map[string]any)
 		}
 		key := group{r.Outbound, r.MatchType}
 		groups[key] = append(groups[key], r)
 	}
 	for _, binding := range bindings {
-		if Remote(binding.Outbound) {
+		if pinnedExit(binding.Outbound) && !(session != "" && ProxyID(binding.Outbound) != "") {
 			groupRules := groups[group{binding.Outbound, binding.Scope}]
 			if len(groupRules) == 0 {
 				continue
 			}
 			matches := headlessMatches(groupRules)
 			if len(matches) != 1 {
-				return Plan{}, nil, fmt.Errorf("同一多路径出口不能绑定多个服务地址")
+				return Plan{}, nil, fmt.Errorf("同一代理或网关出口不能绑定多个服务地址")
 			}
-			plan.RemoteScopes[binding.Tag] = matches[0].(map[string]any)
+			plan.PinnedScopes[binding.Tag] = matches[0].(map[string]any)
 		}
 		sourceRules := buildSingBoxSourceRules(candidates, overlaps, binding)
 		payload, err := json.MarshalIndent(map[string]any{
@@ -280,7 +335,7 @@ func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, paylo
 			plan.PriorityRuleSets = append(plan.PriorityRuleSets, binding.Tag)
 		} else {
 			plan.UserRouteRules = append(plan.UserRouteRules, reference)
-			if binding.Scope == ScopeProcess || binding.Scope == ScopeDomain || Remote(binding.Outbound) {
+			if binding.Scope == ScopeProcess || binding.Scope == ScopeDomain || pinnedExit(binding.Outbound) {
 				plan.PriorityRuleSets = append(plan.PriorityRuleSets, binding.Tag)
 			}
 		}
@@ -317,7 +372,7 @@ func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, paylo
 		manifest, err := json.MarshalIndent(Manifest{
 			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP, PlanDigest: digest,
 			CustomPriority: true, ExternalSets: Declarations(external),
-			RemoteRules: remoteRules(rules),
+			RemoteRules: remoteRules(rules), ProxyDigest: proxyDigest, ProxySession: session, ProxySlots: slots,
 		}, "", "  ")
 		if err != nil {
 			return Plan{}, nil, fmt.Errorf("编码 sing-box 规则集清单失败：%w", err)
@@ -384,7 +439,10 @@ func RemoteChanged(rules []Rule, manifest Manifest) bool {
 
 // RestartRequirement reports whether the currently declared references can
 // express this policy. It is independent of the file publisher and OS.
-func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest) (bool, string) {
+func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest, proxies ...ProxyServer) (bool, string) {
+	if manifest.ProxyDigest != ProxyDigest(rules, proxies) {
+		return true, "proxy_changed"
+	}
 	if RemoteChanged(rules, manifest) {
 		return true, "remote_exit"
 	}
@@ -406,7 +464,11 @@ func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest) (bool, 
 		if rule.Priority > 0 && !manifest.CustomPriority {
 			return true, "priority_changed"
 		}
-		if _, ok := available[rule.Outbound]; !ok {
+		outbound := rule.Outbound
+		if manifest.ProxySession != "" && ProxyID(outbound) != "" {
+			outbound = manifest.ProxySlots[outbound]
+		}
+		if _, ok := available[outbound]; !ok {
 			return true, "outbound_changed"
 		}
 	}

@@ -66,6 +66,16 @@ func (s *Store) UpdateFields(values Settings, fields []string) (Settings, error)
 			next.BlockedDomainExpiry = values.BlockedDomainExpiry
 		case "disable_external_control":
 			next.DisableExternalControl = values.DisableExternalControl
+		case "disable_cli_network":
+			next.DisableCLINetwork = values.DisableCLINetwork
+		case "disable_cli_configure":
+			next.DisableCLIConfigure = values.DisableCLIConfigure
+		case "disable_cli_probe":
+			next.DisableCLIProbe = values.DisableCLIProbe
+		case "disable_cli_nat":
+			next.DisableCLINAT = values.DisableCLINAT
+		case "disable_cli_hotspot":
+			next.DisableCLIHotspot = values.DisableCLIHotspot
 		case "close_to_tray":
 			next.CloseToTray = values.CloseToTray
 		case "hide_virtual_adapters":

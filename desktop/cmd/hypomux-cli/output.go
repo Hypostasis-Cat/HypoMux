@@ -22,6 +22,7 @@ type output struct {
 	AgentID     string         `json:"agentID,omitempty"`
 	OperationID string         `json:"operationID,omitempty"`
 	Acceptance  string         `json:"acceptance,omitempty"`
+	Method      string         `json:"method,omitempty"`
 	StartedAt   *time.Time     `json:"startedAt,omitempty"`
 	FinishedAt  *time.Time     `json:"finishedAt,omitempty"`
 	Reconnected bool           `json:"reconnected,omitempty"`
@@ -35,10 +36,6 @@ type capabilities struct {
 	control.Hello
 	Commands          []string `json:"commands"`
 	AvailableCommands []string `json:"availableCommands"`
-}
-
-type versionData struct {
-	Version string `json:"version"`
 }
 
 type catalog struct {
@@ -62,14 +59,16 @@ type catalogEntry struct {
 }
 
 type catalogOption struct {
-	Name      string   `json:"name"`
-	Type      string   `json:"type"`
-	Required  bool     `json:"required,omitempty"`
-	Values    []string `json:"values,omitempty"`
-	Default   string   `json:"default,omitempty"`
-	Maximum   string   `json:"maximum,omitempty"`
-	Requires  string   `json:"requires,omitempty"`
-	WriteOnly bool     `json:"writeOnly,omitempty"`
+	Name       string   `json:"name"`
+	Type       string   `json:"type"`
+	Required   bool     `json:"required,omitempty"`
+	Values     []string `json:"values,omitempty"`
+	Default    string   `json:"default,omitempty"`
+	Maximum    string   `json:"maximum,omitempty"`
+	Requires   string   `json:"requires,omitempty"`
+	WriteOnly  bool     `json:"writeOnly,omitempty"`
+	Repeatable bool     `json:"repeatable,omitempty"`
+	Multiple   bool     `json:"multiple,omitempty"`
 }
 
 func commandCatalog() catalog {
@@ -91,33 +90,60 @@ func commandCatalog() catalog {
 			Effect: "read", Approval: "none", Options: []catalogOption{}, Positionals: []catalogOption{},
 		}
 		switch spec.mode {
-		case listCommands, showVersion:
+		case listCommands, versionInfo:
 			entry.Effect = "local"
+			if spec.mode == versionInfo {
+				entry.Options = []catalogOption{{Name: "--agent", Type: "boolean"}}
+			}
 		case launch:
 			entry.Effect = "start-agent"
-		case submit, scheduling:
+		case submit, scheduling, configure, sharing:
 			entry.Effect, entry.Approval = "write", "local-user"
 			entry.Options = []catalogOption{wait, agentID, {Name: "--operation-id", Type: "string", Requires: agentID.Name}}
-			if spec.mode == scheduling {
-				entry.Effect = "preview-or-write"
-				entry.PreviewOption = "--dry-run"
-				for i := range entry.Options {
-					entry.Options[i].WriteOnly = true
+			if spec.mode == submit {
+				if spec.method == "network.stop" {
+					entry.Options = append(entry.Options, catalogOption{Name: "--session-id", Type: "string"})
 				}
+				break
+			}
+			entry.Effect, entry.PreviewOption = "preview-or-write", "--dry-run"
+			entry.Options[0].WriteOnly = true
+			entry.Options[2].WriteOnly = true
+			entry.Options = append(entry.Options, catalogOption{Name: entry.PreviewOption, Type: "boolean"})
+			modes := []string{"proxy", "tun"}
+			switch spec.path {
+			case "mode set":
+				entry.Positionals = []catalogOption{{Name: "mode", Type: "enum", Required: true, Values: modes}}
+			case "adapters select":
+				entry.Positionals = []catalogOption{{Name: "adapterID", Type: "string", Required: true, Repeatable: true}}
+			case "adapters weight":
+				entry.Positionals = []catalogOption{{Name: "adapterID", Type: "string", Required: true}, {Name: "weight", Type: "integer", Required: true, Maximum: "100"}}
+			case "configure", "scheduling set":
 				entry.Options = append(entry.Options,
-					catalogOption{Name: "--strategy", Type: "enum", Required: true, Values: data.SchedulingStrategies},
-					catalogOption{Name: entry.PreviewOption, Type: "boolean"},
-				)
+					catalogOption{Name: "--strategy", Type: "enum", Required: spec.mode == scheduling, Values: data.SchedulingStrategies},
+					catalogOption{Name: "--weight", Type: "string", Repeatable: true})
+				if spec.mode == configure {
+					entry.Options = append(entry.Options, catalogOption{Name: "--mode", Type: "enum", Values: modes}, catalogOption{Name: "--adapters", Type: "string", Multiple: true})
+				}
+			}
+		case probe, natProbe:
+			if spec.method != "diagnostics.summary" {
+				entry.Effect, entry.Approval = "probe", "local-user"
+				entry.Options = []catalogOption{agentID, {Name: "--adapter", Type: "string", Required: spec.mode == natProbe, Repeatable: spec.mode == probe}}
 			}
 		case query:
-			entry.Positionals = []catalogOption{{Name: "operationID", Type: "string"}}
-			entry.Options = []catalogOption{wait, agentID, {Name: "--operation-id", Type: "string"},
-				{Name: "--expected-strategy", Type: "enum", Requires: agentID.Name, Values: data.SchedulingStrategies}}
-			entry.ExactlyOneOf = []string{"operationID", "--operation-id"}
+			entry.Options = []catalogOption{wait, agentID}
+			if spec.method == "operation.get" {
+				entry.Positionals = []catalogOption{{Name: "operationID", Type: "string"}}
+				entry.Options = append(entry.Options, catalogOption{Name: "--operation-id", Type: "string"},
+					catalogOption{Name: "--expected-strategy", Type: "enum", Requires: agentID.Name, Values: data.SchedulingStrategies})
+				entry.ExactlyOneOf = []string{"operationID", "--operation-id"}
+			}
 		case watch:
 			entry.Options = []catalogOption{
 				{Name: "--count", Type: "integer", Maximum: fmt.Sprint(maxWatchCount)},
 				{Name: "--duration", Type: "duration", Maximum: maxWatchDuration.String()},
+				{Name: "--per-adapter", Type: "boolean"},
 			}
 		}
 		data.Commands = append(data.Commands, entry)
@@ -125,34 +151,28 @@ func commandCatalog() catalog {
 	return data
 }
 
-type statusData struct {
-	CleanupPending bool      `json:"cleanup_pending,omitempty"`
-	Sequence       uint64    `json:"sequence,omitempty,string"`
-	Phase          string    `json:"phase"`
-	Mode           string    `json:"mode"`
-	Strategy       string    `json:"strategy"`
-	Connected      bool      `json:"core_connected"`
-	Stale          bool      `json:"stale"`
-	Download       float64   `json:"download_bps"`
-	Upload         float64   `json:"upload_bps"`
-	Connections    int       `json:"connections"`
-	SessionBytes   int64     `json:"session_bytes,string"`
-	SampledAt      time.Time `json:"sampled_at"`
+type statusData control.AutomationStatus
+
+func (s statusData) validate() error {
+	if strings.TrimSpace(s.Phase) == "" || (s.Mode != "proxy" && s.Mode != "tun") ||
+		strings.TrimSpace(s.Strategy) == "" || s.SampledAt.IsZero() || s.Download < 0 ||
+		s.Upload < 0 || s.SessionBytes < 0 || s.Connections < 0 {
+		return errors.New("后台状态缺少必要字段或采样数据无效")
+	}
+	return nil
 }
 
-type linkData struct {
-	ID          string  `json:"id"`
-	Kind        string  `json:"kind"`
-	Allowed     bool    `json:"allowed"`
-	Selected    bool    `json:"selected"`
-	Weight      int     `json:"weight"`
-	Download    float64 `json:"download_bps"`
-	Upload      float64 `json:"upload_bps"`
-	Connections int     `json:"connections"`
-}
+type linkData = control.AutomationLink
 
 type schedulingResult struct {
 	Strategy string `json:"strategy"`
+}
+
+func (s schedulingResult) validate() error {
+	if !control.ValidSchedulingStrategy(s.Strategy) {
+		return errors.New("后台未返回有效的调度策略")
+	}
+	return nil
 }
 
 type schedulingPreview struct {
@@ -160,6 +180,25 @@ type schedulingPreview struct {
 	Current             string `json:"current"`
 	RequiresApproval    bool   `json:"requires_approval"`
 	ExistingConnections string `json:"existing_connections"`
+}
+
+func (s schedulingResult) text() string {
+	return "调度策略已更新为 " + s.Strategy + "\n"
+}
+
+func (p schedulingPreview) text() string {
+	effect := "仅保存供下次启动使用"
+	if p.ExistingConnections == "retained" {
+		effect = "应用于新连接，保留已有连接"
+	}
+	if p.RequiresApproval {
+		effect += "。提交时需本机确认"
+	}
+	return fmt.Sprintf("仅预览 · 调度策略 %s → %s · %s。\n", p.Current, p.Strategy, effect)
+}
+
+func (c capabilities) text() string {
+	return "Agent ID " + c.AgentID + "\n可用命令\n  " + strings.Join(c.Commands, "\n  ") + "\n"
 }
 
 func failed(err error, code string) output {
@@ -196,7 +235,7 @@ func pending(op control.Operation, agentID, id string, cause error) output {
 	message := "提交结果待确认。先查询原操作，查不到时核对当前网络状态"
 	if op.State == "running" {
 		res.Status, res.Acceptance = "running", "accepted"
-		res.StartedAt = &op.Started
+		res.Method, res.StartedAt = op.Method, &op.Started
 		message = "后台已接受操作，尚无最终结果。请查询原操作"
 	}
 	var detail *control.Error
@@ -207,23 +246,42 @@ func pending(op control.Operation, agentID, id string, cause error) output {
 	return res
 }
 
-func operationOutput(op control.Operation, agentID string) output {
-	res := output{Status: op.State, AgentID: agentID, OperationID: op.ID, Acceptance: "accepted", Error: op.Error,
-		StartedAt: &op.Started, FinishedAt: op.Finished}
+func operationOutput(op control.Operation, agentID string, request options) output {
+	res := output{
+		Status: op.State, AgentID: agentID, OperationID: op.ID, Acceptance: "accepted", Error: op.Error,
+		Method: op.Method, StartedAt: &op.Started, FinishedAt: op.Finished,
+	}
 	if op.State != "succeeded" {
 		return res
 	}
 	var err error
 	switch op.Method {
 	case "network.start", "network.stop":
-		res.Data, err = decode[statusData](op.Result)
+		var state statusData
+		state, err = decode[statusData](op.Result)
+		if err == nil && (state.Stale || state.CleanupPending ||
+			op.Method == "network.stop" && state.Phase != "stopped" ||
+			op.Method == "network.start" && state.Phase != "running" && state.Phase != "degraded") {
+			err = errors.New("聚合启停回执与请求不符")
+		}
+		res.Data = state
+	case "network.configure":
+		res.Data, err = decodeChange(op.Result, request.edit, false)
+	case "sharing.start", "sharing.stop":
+		res.Data, err = decodeHotspot(op.Result, op.Method)
 	case "scheduling.set":
-		res.Data, err = decode[schedulingResult](op.Result)
+		var changed schedulingResult
+		changed, err = decode[schedulingResult](op.Result)
+		if err == nil && request.strategy != "" && changed.Strategy != request.strategy {
+			err = errors.New("后台调度策略与请求不匹配")
+		}
+		res.Data = changed
 	default:
 		err = errors.New("后台返回了未知的操作类型")
 	}
 	if err != nil {
-		res.Error = control.Failure("protocol", err.Error())
+		res.Status = "failed"
+		res.Error = control.Failure("protocol", err.Error()+"。请查询原操作并核对当前状态，避免重复提交")
 		res.Data = nil
 	}
 	return res
@@ -286,6 +344,11 @@ func exitCode(e *control.Error) int {
 
 func report(w, errOut io.Writer, o options, res output) int {
 	res.Schema = 1
+	if res.Error != nil {
+		detail := *res.Error
+		detail.Hint = errorHint(detail.Code)
+		res.Error = &detail
+	}
 	code := exitCode(res.Error)
 	if o.json {
 		res.ExitCode = code
@@ -300,8 +363,18 @@ func report(w, errOut io.Writer, o options, res output) int {
 		return code
 	}
 	if res.Error != nil {
+		if d, ok := res.Data.(doctorData); ok {
+			if _, err := io.WriteString(w, d.text()); err != nil {
+				return 7
+			}
+		}
 		if _, err := fmt.Fprintln(errOut, res.Error.Message); err != nil {
 			return 7
+		}
+		if res.Error.Hint != "" {
+			if _, err := fmt.Fprintln(errOut, res.Error.Hint); err != nil {
+				return 7
+			}
 		}
 		if res.OperationID != "" {
 			if _, err := fmt.Fprintf(errOut, "%s · 操作 ID %s · Agent ID %s\n", res.Status, res.OperationID, res.AgentID); err != nil {
@@ -318,21 +391,24 @@ func report(w, errOut io.Writer, o options, res output) int {
 	if res.Data == nil {
 		return code
 	}
-	if data, ok := res.Data.(statusData); ok && res.OperationID == "" {
-		notice := ""
-		if data.Stale {
-			notice += " · 数据已过期"
+	var text string
+	switch data := res.Data.(type) {
+	case statusData:
+		text = statusLine(data, res)
+		if data.SessionID != "" && o.command.mode != watch {
+			text += "聚合会话 ID " + data.SessionID
+			if data.StartedNewSession != nil && !*data.StartedNewSession {
+				text += " · 已沿用原会话"
+			}
+			text += "\n"
 		}
-		if data.CleanupPending {
-			notice += " · 网络需要清理"
-		}
-		if res.Reconnected {
-			notice += " · 已重新连接后台"
-		}
-		if res.Skipped != 0 {
-			notice += fmt.Sprintf(" · 跳过 %d 个状态序号", res.Skipped)
-		}
-		if _, err := fmt.Fprintf(w, "%s · %s · %s   ↓ %.2f MB/s   ↑ %.2f MB/s   %d 个连接%s\n", data.Phase, data.Mode, data.Strategy, data.Download/1e6, data.Upload/1e6, data.Connections, notice); err != nil {
+	case trafficData:
+		text = statusLine(statusData(data.AutomationStatus), res) + linkList(data.Adapters).text()
+	case interface{ text() string }:
+		text = data.text()
+	}
+	if text != "" {
+		if _, err := io.WriteString(w, text); err != nil {
 			return 7
 		}
 		return code

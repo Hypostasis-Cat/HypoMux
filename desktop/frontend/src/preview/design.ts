@@ -249,6 +249,31 @@ export function installDesignPreview() {
       natFirewallState: async () => ({ supported: false, enabled: false, allowed: false }),
     },
     routing: {
+      checkProxyPort: async () => { await delay(200); return 3; },
+      probeProxy: async edit => {
+        await delay(350);
+        const udp = !edit.delete && edit.protocol === "http" ? "unsupported" : !edit.delete && edit.tcp_only ? "disabled" : "ok";
+        return { port: { status: "ok", ms: 3 }, tcp: { status: "ok", ms: 86 }, udp: { status: udp, ms: udp === "ok" ? 32 : 0 } };
+      },
+      saveProxy: async (edit, revision) => {
+        if (revision !== routes.revision) throw new Error(en ? "Reload routing rules." : "请重新加载规则。");
+        const proxies = [...(routes.proxies ?? [])];
+        const index = proxies.findIndex(p => p.id === edit.id);
+        const bound = !!edit.id && routes.rules?.some(r => r.outbound.startsWith("proxy_" + edit.id + "_"));
+        if (edit.delete) {
+          if (bound || index < 0) throw new Error(en ? "Proxy still in use." : "代理仍被规则引用。");
+          proxies.splice(index, 1);
+        } else {
+          const { password, ...spec } = edit;
+          const id = edit.id || crypto.randomUUID().replace(/-/g, "").slice(0, 24);
+          if (proxies.some(p => p.id !== id && p.name === spec.name)) throw new Error(en ? "Duplicate name." : "代理名称重复。");
+          const item = { ...spec, id, has_password: !!(edit.username && (password || proxies[index]?.has_password)) };
+          if (index < 0) proxies.push(item); else proxies[index] = item;
+        }
+        routes = { ...routes, proxies, outbounds: outbounds(), revision: `preview-${++routingVersion}` };
+        routes.published = !!bound && tunPreview && read().snapshot.phase === "running" && !routes.restart_required;
+        return routes;
+      },
       snapshot: async () => ({ ...routes, outbounds: outbounds() }),
       listProcesses: async () => [],
       listProcessChoices: async () => processes.map(name => ({ name })),
@@ -286,6 +311,7 @@ export function installDesignPreview() {
           routes.restart_required = rules.some(rule => rule.outbound === "remote_ab" && !rule.disabled);
           routes.restart_reason = routes.restart_required ? "remote_exit" : undefined;
         }
+        routes.published = tunPreview && read().snapshot.phase === "running" && !routes.restart_required;
         return routes;
       },
     },

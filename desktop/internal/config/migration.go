@@ -129,6 +129,7 @@ func preserveLocalPreferences(target *Profile, current Profile) {
 	target.AutoConnectWiFi = current.AutoConnectWiFi
 	target.Autostart, target.AutoStartEngine = current.Autostart, current.AutoStartEngine
 	target.DisableExternalControl = current.DisableExternalControl
+	target.CLIRestrictions = current.CLIRestrictions
 }
 
 func (s *Store) RollbackLegacyMigration(inventory map[int]adapters.Metadata, cache MigrationCache) (Profile, error) {

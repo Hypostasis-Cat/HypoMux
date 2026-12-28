@@ -7,6 +7,7 @@ import "time"
 const minimumThroughputInterval = 500 * time.Millisecond
 
 type counters struct {
+	valid                  bool
 	down, up               int64
 	downloadBPS, uploadBPS float64
 }
@@ -14,6 +15,7 @@ type counters struct {
 func measure(previous counters, down, up int64, elapsed time.Duration) counters {
 	now := counters{down: down, up: up}
 	if elapsed > 0 && down >= previous.down && up >= previous.up {
+		now.valid = true
 		now.downloadBPS = float64(down-previous.down) / elapsed.Seconds()
 		now.uploadBPS = float64(up-previous.up) / elapsed.Seconds()
 	}
@@ -33,10 +35,12 @@ func (s *Throughput) Reset() { *s = Throughput{} }
 
 func (s *Throughput) Update(view *EngineSnapshot, down, up int64) {
 	s.record(view, down, up)
+	view.RateValid = s.total.valid
 	view.DownloadBPS, view.UploadBPS = s.total.downloadBPS, s.total.uploadBPS
 	for i := range view.Adapters {
 		link := &view.Adapters[i]
 		rates := s.links[link.ID]
+		link.RateValid = rates.valid
 		link.DownloadBPS, link.UploadBPS = rates.downloadBPS, rates.uploadBPS
 	}
 }

@@ -161,6 +161,7 @@ type EngineService struct {
 	changeScanCancel       context.CancelFunc
 	transitionPhase        string
 	runtimeGeneration      uint64
+	runtimeSession         string
 	client                 *engineclient.Client
 	settings               *config.Store
 	adapters               *AdapterService
@@ -375,6 +376,29 @@ func (s *EngineService) Stop() (EngineSnapshot, error) {
 		return EngineSnapshot{}, err
 	}
 	defer s.releaseLifecycle()
+	return s.stopLocked(ctx)
+}
+
+// StopApproved waits for ownership before disturbing recovery or sharing.
+// Local emergency Stop retains its ability to cancel a pending startup.
+func (s *EngineService) StopApproved(parent context.Context, expected ApprovedPlan) (EngineSnapshot, error) {
+	ctx, cancel := context.WithTimeout(parent, 75*time.Second)
+	defer cancel()
+	if err := s.acquireLifecycle(ctx); err != nil {
+		return EngineSnapshot{}, err
+	}
+	defer s.releaseLifecycle()
+	prefs, rev := s.settings.ObserveWithRevisions()
+	pin := expected.session
+	if pin == nil || !pin.stop || !expected.SessionCurrent(s) ||
+		prefs.DisableExternalControl || prefs.DisableCLINetwork || rev.Automation != expected.Automation ||
+		!rev.SamePlan(expected.Revisions, prefs.Mode) ||
+		(prefs.DisableCLIHotspot && (pin.sharing || pin.restoring)) {
+		return EngineSnapshot{}, config.ErrPlanChanged
+	}
+	finish := s.hotspotLifecycle.BeginStop()
+	defer finish()
+	s.cancelRuntimeBindingRefresh()
 	return s.stopLocked(ctx)
 }
 

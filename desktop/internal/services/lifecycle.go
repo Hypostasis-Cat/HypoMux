@@ -40,6 +40,7 @@ func (s *EngineService) isCurrentGeneration(generation uint64) bool {
 func (s *EngineService) beginTransitionLocked(phase string) {
 	s.activeTUN.cancelObservers()
 	s.runtimeGeneration++
+	s.runtimeSession = ""
 	s.transitionPhase = phase
 }
 

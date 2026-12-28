@@ -14,7 +14,7 @@ func (s *Store) CommitApprovedStrategy(expected Revisions, strategy string) erro
 	}
 	s.writer.Lock()
 	defer s.writer.Unlock()
-	if s.settings.DisableExternalControl || expected.Automation != s.revisions.Automation ||
+	if s.settings.DisableExternalControl || s.settings.DisableCLIConfigure || expected.Automation != s.revisions.Automation ||
 		!s.revisions.SamePlan(expected, s.settings.Mode) {
 		return ErrPlanChanged
 	}
