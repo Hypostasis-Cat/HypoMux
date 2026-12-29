@@ -136,6 +136,15 @@ while another succeeds for the same domain. All-adapter failures are never
 learned as a domain quarantine, and TUN literal-IP traffic never manufactures
 domain state.
 
+New TCP connections and UDP flows can try up to two adapters within the
+selected channel. Round-robin selection keeps separate positions for each
+candidate count so a retry on a smaller pool cannot reset the full pool.
+For native IP targets the shared TCP pool reserves part of the connect
+timeout for a viable second path, including on pools of three or more
+adapters. Parallel handshakes remain limited to two unrestricted links
+under the elastic strategy. UDP setup stops trying other paths once a
+write reports any bytes sent.
+
 ## Compatibility policy
 
 - Every request and message declares `protocol`.

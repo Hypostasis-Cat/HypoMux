@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"slices"
 	"time"
 )
 
@@ -25,9 +26,12 @@ type literalMiss struct {
 	until       time.Time
 }
 
-func (s *scheduler) rememberMiss(miss *literalMiss) {
+func (s *scheduler) rememberMiss(miss *literalMiss, started time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if started.Before(s.targets.resetAt) {
+		return
+	}
 	miss.until = time.Now().Add(30 * time.Second)
 	s.retryMiss = miss
 }
@@ -44,10 +48,11 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.explicit || len(s.adapters) != 2 {
+	if s.explicit || len(s.adapters) < 2 {
 		return literalRetry{}
 	}
-	if key := performanceKey(first); performanceKey(s.adapters[0]) != key && performanceKey(s.adapters[1]) != key {
+	key := performanceKey(first)
+	if !slices.ContainsFunc(s.adapters, func(a Adapter) bool { return performanceKey(a) == key }) {
 		return literalRetry{}
 	}
 	remaining := time.Until(deadline)
@@ -55,25 +60,25 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 		return literalRetry{}
 	}
 	peers := s.candidatesLocked(excluded, "")
-	if len(peers) != 1 {
-		return literalRetry{}
-	}
-	peer := peers[0]
-	if !adapterSupportsNetwork(peer, network) {
+	if len(peers) == 0 {
 		return literalRetry{}
 	}
 	h := s.health
 	h.mu.Lock()
 	now := h.now()
-	ready := h.peerReadyLocked(peer, network, now)
+	// A sequential retry is selected again under the live policy. Only
+	// shorten the first dial when every current candidate is usable.
+	for _, peer := range peers {
+		if !adapterSupportsNetwork(peer, network) || !h.peerReadyLocked(peer, network, now) {
+			h.mu.Unlock()
+			return literalRetry{}
+		}
+	}
 	state := h.adapters[first.Name]
 	weakened := state.timeoutFailures >= 2 && now.Sub(state.firstTimeoutAt) < 30*time.Second
 	h.mu.Unlock()
-	if !ready {
-		return literalRetry{}
-	}
-
-	if s.strategy == StrategyElastic && s.unrestricted(first) && s.unrestricted(peer) {
+	peer := peers[0]
+	if len(s.adapters) == 2 && len(peers) == 1 && s.strategy == StrategyElastic && s.unrestricted(first) && s.unrestricted(peer) {
 		// A late peer winning repeatedly can shorten the wait without
 		// turning cancellations into failures or changing the first choice.
 		delay := s.handshakes.delay(target, first, peer, now)
@@ -84,18 +89,24 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 	}
 	// Backups, on-demand and metered paths can only start after failure.
 	// Keep most of the original budget for an unproven slow primary.
-	if miss := s.retryMiss; miss != nil {
-		if time.Now().After(miss.until) {
-			s.retryMiss = nil
-		} else if miss.first == performanceKey(first) && miss.peer == performanceKey(peer) && miss.target == target {
-			return literalRetry{}
+	// Only a sole alternative can justify suppressing the next split.
+	// With several backups, the next retry may use a different link.
+	var other bindingKey
+	if len(peers) == 1 {
+		other = performanceKey(peer)
+		if miss := s.retryMiss; miss != nil {
+			if time.Now().After(miss.until) {
+				s.retryMiss = nil
+			} else if miss.first == key && miss.peer == other && miss.target == target {
+				return literalRetry{}
+			}
 		}
 	}
 	reserve := min(remaining/6, 2*connectionAttemptDelay)
 	if weakened {
 		reserve = min(remaining/4, 4*connectionAttemptDelay)
 	}
-	return literalRetry{at: deadline.Add(-reserve), other: performanceKey(peer)}
+	return literalRetry{at: deadline.Add(-reserve), other: other}
 }
 
 // Recheck the live channel, policy and binding before spending a reservation.

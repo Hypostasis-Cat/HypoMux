@@ -52,6 +52,19 @@ func DiscoverNAT64Prefix(answers []string) (netip.Prefix, error) {
 	return netip.Prefix{}, fmt.Errorf("selected network DNS did not advertise a NAT64 prefix")
 }
 
+// CanDiscoverNAT64 reports whether this binding has a compatible network
+// resolver for RFC 7050. A configured global upstream cannot replace it.
+func (b Binding) CanDiscoverNAT64() bool {
+	if b.SourceIPv6 != "" {
+		for _, server := range b.DNSServers {
+			if supportsEndpoint(b, server) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (r *Resolver) TranslateIPv4(ctx context.Context, binding Binding, ip net.IP) (net.IP, error) {
 	if r == nil || ip.To4() == nil || binding.SourceIPv6 == "" {
 		return nil, fmt.Errorf("NAT64 requires an IPv6 source and IPv4 target")

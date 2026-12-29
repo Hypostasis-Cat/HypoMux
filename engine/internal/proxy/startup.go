@@ -108,7 +108,7 @@ func (s *scheduler) burstTCP(req *tcpArrival, pool []Adapter) (Adapter, *perform
 		b.issued++
 		// On a failed preference the next arrival must try the other link.
 		if b.issued == 1 {
-			s.next = 1 - index
+			s.nextBySize[len(pool)] = 1 - index
 		}
 	} else if b == req.observed && b.overflow && chosen >= 0 {
 		b.trial = lease

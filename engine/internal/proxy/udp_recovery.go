@@ -25,7 +25,9 @@ func (s *scheduler) recoveryUDP(old *udpFlow, network string, excluded map[strin
 	if table == nil || !old.silent() {
 		return Adapter{}, nil, "", false
 	}
-	excludeCoolingFamilies(s.adapters, excluded, s.health, network)
+	if err := s.excludeUnavailable(s.adapters, excluded, network, old.adapter.Name); err != nil {
+		return Adapter{}, nil, "", false
+	}
 	candidates := s.candidatesLocked(excluded, "")
 	peer, reason, ok := table.recoveryPeer(candidates, old, network, confirm)
 	if !ok {

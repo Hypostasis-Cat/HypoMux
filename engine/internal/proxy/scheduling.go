@@ -84,7 +84,7 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	s.scratch = make([]Adapter, 0, len(s.adapters))
 	s.weighted = config.Weighted
 	s.setStrategy(config.Strategy)
-	s.next = 0
+	s.nextBySize = make([]int, len(s.adapters)+1)
 	s.currentWeight = make(map[string]int, len(config.Adapters))
 	return previous
 }

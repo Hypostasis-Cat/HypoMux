@@ -27,25 +27,23 @@ func (s *Server) dialUpstream(
 	}
 
 	adapters := channelScheduler.adapterPool()
+	excluded := make(map[string]struct{}, len(adapters))
+	if targetIP != nil {
+		if err := channelScheduler.excludeUnavailable(adapters, excluded, networkForIP("tcp", targetIP), ""); err != nil {
+			return nil, Adapter{}, err
+		}
+	}
 	// Bound the entire attempt using the same live channel snapshot as
 	// address-family selection. Startup links can be retired or lack a
 	// newly selected IPv6-only link's NAT64 discovery requirements.
 	budget := s.config.ConnectTimeout
 	for _, adapter := range adapters {
-		budget = max(budget, adapterConnectionBudget(s.config, adapter, targetIP))
+		if _, skip := excluded[adapter.Name]; !skip {
+			budget = max(budget, adapterConnectionBudget(s.config, adapter, targetIP))
+		}
 	}
 	ctx, cancel := context.WithTimeout(ctx, budget)
 	defer cancel()
-	excluded := make(map[string]struct{}, len(adapters))
-	if targetIP != nil {
-		network := networkForIP("tcp", targetIP)
-		for _, adapter := range adapters {
-			if !adapterSupportsNetwork(adapter, network) && !(targetIP.To4() != nil && adapter.SourceIPv6 != "") {
-				excluded[adapter.Name] = struct{}{}
-			}
-		}
-		excludeCoolingFamilies(adapters, excluded, channelScheduler.health, network)
-	}
 
 	attempts := len(adapters) - len(excluded)
 	if attempts > 2 {
@@ -59,7 +57,8 @@ func (s *Server) dialUpstream(
 	var comparativeFailures []string
 	var timedOut []Adapter
 	var miss *literalMiss
-	trackTarget := channelScheduler == s.scheduler && targetIP != nil && len(adapters) == 2 && budget == s.config.ConnectTimeout
+	planLiteral := channelScheduler == s.scheduler && targetIP != nil && budget == s.config.ConnectTimeout
+	trackTarget := planLiteral && len(adapters) == 2
 	started := channelScheduler.health.now()
 	var pending *performanceLease
 	defer func() {
@@ -88,7 +87,7 @@ func (s *Server) dialUpstream(
 		var connection net.Conn
 		var err error
 		plan := literalRetry{}
-		if attempt == 0 && attempts == 2 && trackTarget {
+		if attempt == 0 && attempts == 2 && planLiteral {
 			plan = channelScheduler.literalPlan(ctx, adapter, excluded, networkForIP("tcp", targetIP), target)
 		}
 		if plan.overlap {
@@ -104,7 +103,7 @@ func (s *Server) dialUpstream(
 			run, stop := context.WithDeadline(ctx, plan.at)
 			connection, err = s.dialAdapterTargets(run, adapter, host, port, targetIP, channelScheduler, tuneTCP)
 			stop()
-			if isConnectTimeout(err) && !time.Now().Before(plan.at) && ctx.Err() == nil {
+			if plan.other.name != "" && isConnectTimeout(err) && !time.Now().Before(plan.at) && ctx.Err() == nil {
 				miss = &literalMiss{first: performanceKey(adapter), peer: plan.other, target: target}
 			}
 		} else {
@@ -145,9 +144,9 @@ func (s *Server) dialUpstream(
 			timedOut = append(timedOut, adapter)
 		}
 		failures = append(failures, fmt.Errorf("%s connect: %w", adapter.Name, err))
-	}
-	if miss != nil && len(failures) >= 2 && !errors.Is(ctx.Err(), context.Canceled) {
-		channelScheduler.rememberMiss(miss)
+		if miss != nil && attempt == 1 && performanceKey(adapter) == miss.peer && !errors.Is(ctx.Err(), context.Canceled) {
+			channelScheduler.rememberMiss(miss, started)
+		}
 	}
 	if trackTarget && len(failures) >= 2 && !errors.Is(ctx.Err(), context.Canceled) {
 		channelScheduler.targetResult(target, Adapter{}, Adapter{}, started)
@@ -170,6 +169,44 @@ func adapterSupportsNetwork(adapter Adapter, network string) bool {
 		return adapter.SourceIPv6 != ""
 	}
 	return adapter.SourceIP != ""
+}
+
+// Check hard exclusions before family cooldowns. An exhausted link or one
+// without a usable NAT64 resolver cannot serve as the alternative that
+// prevents a recovery probe. Admission checks quotas again at selection.
+func (s *scheduler) excludeUnavailable(adapters []Adapter, excluded map[string]struct{}, network, replacing string) error {
+	now := time.Now()
+	// A UDP recovery must use a verified native peer for the same family.
+	allowNAT64 := replacing == "" && networkFamily(network) == "ipv4"
+	missingDNS := false
+	for _, a := range adapters {
+		if a.Name == replacing {
+			excluded[a.Name] = struct{}{}
+			continue
+		}
+		if _, skip := excluded[a.Name]; skip {
+			continue
+		}
+		if link := s.links[a.Name]; link != nil && (link.rule.Daily > 0 || link.rule.Monthly > 0) && !link.allowed(now) {
+			excluded[a.Name] = struct{}{}
+			continue
+		}
+		if adapterSupportsNetwork(a, network) {
+			continue
+		}
+		if allowNAT64 {
+			if adapterDNSBinding(a).CanDiscoverNAT64() {
+				continue
+			}
+			missingDNS = true
+		}
+		excluded[a.Name] = struct{}{}
+	}
+	if missingDNS && len(excluded) == len(adapters) {
+		return errors.New("NAT64 prefix discovery requires a compatible network DNS server")
+	}
+	excludeCoolingFamilies(adapters, excluded, s.health, network)
+	return nil
 }
 
 // Prefer a working family on another selected NIC, but retain recovery attempts

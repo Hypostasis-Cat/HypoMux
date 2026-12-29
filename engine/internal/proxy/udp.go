@@ -271,15 +271,13 @@ func (a *udpAssociation) createFlow(
 	}
 	adapters := a.scheduler.adapterPool()
 	excluded := make(map[string]struct{}, len(adapters))
-	for _, adapter := range adapters {
-		if old != nil && adapter.Name == old.adapter.Name {
-			excluded[adapter.Name] = struct{}{}
-		}
-		if !adapterSupportsNetwork(adapter, network) && !(old == nil && targetIP.To4() != nil && adapter.SourceIPv6 != "") {
-			excluded[adapter.Name] = struct{}{}
-		}
+	var replacing string
+	if old != nil {
+		replacing = old.adapter.Name
 	}
-	excludeCoolingFamilies(adapters, excluded, a.scheduler.health, network)
+	if err := a.scheduler.excludeUnavailable(adapters, excluded, network, replacing); err != nil {
+		return nil, err
+	}
 	attempts := len(adapters) - len(excluded)
 	if attempts > 2 {
 		attempts = 2
@@ -333,6 +331,7 @@ func (a *udpAssociation) createFlow(
 		upstream, err := a.server.dialUDP(ctx, dialer, dialTarget)
 		cancel()
 		attempted := false
+		var written int
 		if err == nil {
 			if old != nil {
 				_, _, reason, ok = a.scheduler.recoveryUDP(old, network, excluded, &adapter)
@@ -349,7 +348,6 @@ func (a *udpAssociation) createFlow(
 				tuneUDPConnection(upstream)
 			}
 			attempted = true
-			var written int
 			written, err = upstream.Write(firstPayload)
 			if err == nil && written != len(firstPayload) {
 				err = io.ErrShortWrite
@@ -371,6 +369,11 @@ func (a *udpAssociation) createFlow(
 				return nil, errors.Join(errUDPRecoveryWrite, err)
 			}
 			failures = append(failures, fmt.Errorf("%s UDP setup: %w", adapter.Name, err))
+			// Even a partial write may have put the datagram on the wire.
+			// Only retry a new flow when no bytes were accepted.
+			if written > 0 {
+				break
+			}
 			continue
 		}
 		a.scheduler.MarkSuccess(adapter.Name)

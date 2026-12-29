@@ -23,7 +23,7 @@ type scheduler struct {
 	latency        *latencyTable
 	game           *latencyTable // optional UDP-only view of latency, fixed at startup
 	weighted       bool
-	next           int
+	nextBySize     []int // Independent round-robin cursors for each candidate count.
 	currentWeight  map[string]int
 	health         *healthTable
 
@@ -71,6 +71,7 @@ func newScheduler(
 	return &scheduler{
 		adapters:      append([]Adapter(nil), adapters...),
 		scratch:       make([]Adapter, 0, len(adapters)),
+		nextBySize:    make([]int, len(adapters)+1),
 		weighted:      weighted,
 		currentWeight: make(map[string]int, len(adapters)),
 		health:        health,
@@ -116,9 +117,12 @@ func (s *scheduler) selectLocked(candidates []Adapter, target ...string) (Adapte
 	if s.weighted {
 		return s.selectWeighted(candidates), true
 	}
-	selected := candidates[s.next%len(candidates)]
-	s.next = (s.next + 1) % len(candidates)
-	return selected, true
+	// A retry on [B,C] must not reset the next primary for [A,B,C].
+	// Otherwise a failed A,C pair can skip a healthy B indefinitely.
+	n := len(candidates)
+	index := s.nextBySize[n]
+	s.nextBySize[n] = (index + 1) % n
+	return candidates[index], true
 }
 
 func (s *scheduler) MarkFailure(name string) {
