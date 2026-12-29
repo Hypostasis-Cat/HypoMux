@@ -71,19 +71,28 @@ func (s *EngineService) runRuntimeBindingMonitor(done <-chan struct{}, ticks <-c
 }
 func (s *EngineService) monitorBindingEvents(done <-chan struct{}, ticks <-chan time.Time, events <-chan struct{}) {
 	// Bound latency even if a driver emits events continuously.
+	const debounce = 350 * time.Millisecond
 	var due <-chan time.Time
+	var lastEventScan time.Time
 	for {
 		select {
 		case <-done:
 			return
 		case <-events:
 			if due == nil {
-				due = time.After(350 * time.Millisecond)
+				due = time.After(debounce)
 			}
 		case <-due:
 			due = nil
-			s.scheduleRuntimeBindingRefresh()
+			if s.scheduleRuntimeBindingRefresh() != nil {
+				lastEventScan = time.Now()
+			}
 		case <-ticks:
+			// A timer tick just after an event scan is still part of the
+			// same notification burst, not independent evidence for a restart.
+			if time.Since(lastEventScan) < debounce {
+				continue
+			}
 			due = nil
 			s.scheduleRuntimeBindingRefresh()
 		}

@@ -86,12 +86,19 @@ describe("Steam operation flows", () => {
     expect(screen.queryByText("1.2.3.4")).toBeNull();
     expect(screen.getByText("5.6.7.8")).toBeTruthy();
   });
+  it("does not describe a failed first load as cached data", async () => {
+    mocks.status.mockRejectedValue(new Error("Core disconnected"));
+    render(<SteamCDNPanel enabled saving={false} />);
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Core disconnected");
+    expect(alert.textContent).not.toContain("last successful refresh");
+  });
   it("retains last good data after failure and allows a read-only retry", async () => {
     mocks.status.mockResolvedValueOnce({ ...emptyStatus, entries: [original] }).mockRejectedValueOnce(new Error("Core disconnected")).mockResolvedValue(emptyStatus);
     render(<SteamCDNPanel enabled saving={false} />);
     await screen.findByText("1.2.3.4");
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect((await screen.findByRole("alert")).textContent).toContain("last successful refresh");
     expect(screen.getByText("1.2.3.4")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Re-evaluate nodes" }).hasAttribute("disabled")).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));

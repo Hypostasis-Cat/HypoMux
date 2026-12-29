@@ -59,10 +59,11 @@ func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet
 // A session owns its loopback listener and the credentials used by the
 // running TUN. Prepare must be side-effect free until its receipt is applied.
 type ProxySession struct {
-	Context context.Context
-	ID      string
-	Initial map[string]string
-	Prepare func([]routing.Rule, []routing.ProxyServer) (slots map[string]string, apply func(), err error)
+	Context        context.Context
+	ID             string
+	Initial        map[string]string
+	Prepare        func([]routing.Rule, []routing.ProxyServer) (slots map[string]string, apply func(), err error)
+	CheckProcesses func([]routing.Rule) error
 }
 
 func (p *Publisher) WriteSession(rules []routing.Rule, sets []routing.RuleSet, outbounds []string, policy string, validate func() error, digest string, proxies []routing.ProxyServer, session *ProxySession) (routing.Plan, error) {
@@ -158,6 +159,14 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 	changed := manifest.ProxyDigest != routing.ProxyDigest(rules, proxies)
 	session := p.proxies
 	canUpdate := session != nil && session.ID == manifest.ProxySession && session.Context.Err() == nil
+	// An ordinary process edit leaves the proxy digest unchanged. Check
+	// against the listener names pinned at launch even if now offline.
+	// A proxy edit instead validates its new bindings in Prepare.
+	if err == nil && !changed && canUpdate && session.CheckProcesses != nil {
+		if err := session.CheckProcesses(rules); err != nil {
+			return false, err
+		}
+	}
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 	case err != nil:

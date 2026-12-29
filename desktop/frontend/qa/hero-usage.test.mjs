@@ -1,9 +1,30 @@
+import { mkdtempSync, readFileSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
+import { pathToFileURL } from "node:url";
 import { expect, it } from "vitest";
 import { inventory } from "./hero-usage.mjs";
 
 const { components, native } = inventory(new URL("../src/", import.meta.url));
+
+it("tracks aliased and compound HeroUI tags alongside native controls in TSX", () => {
+  const dir = mkdtempSync(join(tmpdir(), "hero-usage-"));
+  const file = join(dir, "sample.tsx");
+  writeFileSync(file, [
+    'import { Button as Action } from "@heroui/react";',
+    'import * as UI from "@heroui/react";',
+    'const label: string = "中文";',
+    'const view = <UI.Card.Header><Action /><a className={nativeLink()}>{label}</a></UI.Card.Header>;',
+  ].join("\r\n"));
+  try {
+    const sample = inventory(pathToFileURL(dir));
+    expect([...sample.components].sort()).toEqual(["Button", "Card"]);
+    expect(sample.native).toEqual([{ file: "sample.tsx", line: 4, tag: "a", recipe: "nativeLink" }]);
+  } finally {
+    unlinkSync(file);
+    rmdirSync(dir);
+  }
+});
 
 it("includes styles for the HeroUI components used in desktop views", () => {
   const css = readFileSync(new URL("../src/theme/hero.css", import.meta.url), "utf8");

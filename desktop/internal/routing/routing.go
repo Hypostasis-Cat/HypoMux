@@ -3,8 +3,10 @@ package routing
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/netip"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -226,6 +228,7 @@ func PreviewBatch(
 	values []string,
 	outbound string,
 	existing []Rule,
+	proxies ...ProxyServer,
 ) (BatchPreview, error) {
 	if len(values) == 0 {
 		return BatchPreview{}, fmt.Errorf("批量输入不能为空")
@@ -241,11 +244,11 @@ func PreviewBatch(
 		return BatchPreview{}, err
 	}
 
-	existingByIdentity := make(map[string]Rule, len(existing))
+	rulesByIdentity := make(map[string]Rule, len(existing))
 	for _, raw := range existing {
 		rule, err := normalizeRule(raw)
 		if err == nil {
-			existingByIdentity[ruleIdentity(rule)] = rule
+			rulesByIdentity[ruleIdentity(rule)] = rule
 		}
 	}
 	preview := BatchPreview{Items: make([]BatchItem, 0, len(values))}
@@ -273,7 +276,7 @@ func PreviewBatch(
 			continue
 		}
 		seenBatch[identity] = struct{}{}
-		if current, exists := existingByIdentity[identity]; exists {
+		if current, exists := rulesByIdentity[identity]; exists {
 			// Replacing an outbound must not change whether the rule is enabled
 			// or its saved priority.
 			item.Rule.Disabled = current.Disabled
@@ -292,8 +295,27 @@ func PreviewBatch(
 			continue
 		}
 		item.Status = RoutingBatchAdd
+		rulesByIdentity[identity] = rule
 		preview.AddCount++
 		preview.Items = append(preview.Items, item)
+	}
+	if preview.InvalidCount == 0 && (ProxyID(outbound) != "" || HasProxy(existing)) {
+		// A batch may skip conflicts or replace all of them. Keep the
+		// preview available if either choice produces a valid edit.
+		check := func() error { return ValidateProxies(slices.Collect(maps.Values(rulesByIdentity)), proxies) }
+		if preview.AddCount > 0 {
+			if err := check(); err == nil || preview.ConflictCount == 0 {
+				return preview, err
+			}
+		}
+		if preview.ConflictCount > 0 {
+			for _, item := range preview.Items {
+				if item.Status == RoutingBatchConflict {
+					rulesByIdentity[ruleIdentity(item.Rule)] = item.Rule
+				}
+			}
+			return preview, check()
+		}
 	}
 	return preview, nil
 }

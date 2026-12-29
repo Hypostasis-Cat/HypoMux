@@ -154,9 +154,10 @@ describe("HotspotPanel", () => {
     await waitFor(() => expect((screen.getByLabelText("Network password") as HTMLInputElement).value).toBe("saved-pass"));
   });
   it.each([true, false])("reports cleanup failure accurately when off confirmation is %s", async (off) => {
-    mocks.status.mockResolvedValue({ ...stopped, state: "failed", cleanup_complete: false, hotspot_off_confirmed: off, configuration_restored: false });
+    mocks.status.mockResolvedValue({ ...stopped, state: "failed", cleanup_complete: false, hotspot_off_confirmed: off, configuration_restored: false, message: "Restore failed" });
     render(<HotspotPanel />);
     expect(await screen.findByText(off ? /The hotspot is off, but its original settings/ : /Hotspot shutdown is unconfirmed/)).toBeTruthy();
+    expect(screen.getByRole("alert").textContent).toContain("Restore failed");
     expect(screen.queryByRole("button", { name: /Retry/ })).toBeNull();
     expect(mocks.stop).not.toHaveBeenCalled();
   });
@@ -234,10 +235,9 @@ describe("HotspotPanel", () => {
   });
   it("keeps unverified egress details in diagnostics without an orange error", async () => {
     mocks.status.mockResolvedValue({ ...running, sharing_verified: false, message: "Egress verification unavailable" });
-    const view = render(<HotspotPanel />);
+    render(<HotspotPanel />);
     await screen.findByText("Hotspot is on · egress unverified");
     expect(screen.getByText("Egress verification unavailable").closest('[data-slot="disclosure"]')).toBeTruthy();
-    expect(view.container.querySelector(".hotspot-feedback .hotspot-error")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
   });
   it("animates internal state changes without remounting the settings inputs", async () => {

@@ -5,6 +5,7 @@ import { Toggle } from "./ui/Toggle";
 import { Choice } from "./ui/Choice";
 import { BookOpen, Copy, Eye, EyeOff, QrCode, RefreshCw, Save, Settings2, Shuffle, Smartphone, Stethoscope, Wifi } from "lucide-react";
 import { IconAction } from "./ui/IconAction";
+import { Notice } from "./ui/Notice";
 import { SettingRow, SettingSwitch } from "./ui/SettingRow";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
@@ -121,6 +122,8 @@ export function HotspotPanel() {
     return () => { cancelled = true; mounted.current = false; clearTimeout(timer); };
   }, []);
   const active = status?.state === "running" || status?.state === "starting" || status?.state === "stopping";
+  const cleanupFailed = status?.state === "failed" && !status.cleanup_complete;
+  const operationError = error || pollError || (status?.state === "failed" && status.message);
   const liveConfig = sessionConfig?.id === status?.session_id ? sessionConfig?.config : undefined;
   const displayedConfig = active ? liveConfig : config;
   const adapterID = active ? liveConfig?.adapter_id ?? status?.hotspot_adapter_id ?? "" : config.adapter_id ?? "";
@@ -290,14 +293,20 @@ export function HotspotPanel() {
               <Save size={15} aria-hidden="true" />{text("保存设置", "Save settings")}
             </Button>
           </div>
-          {active && credentialsError && <p role="alert">{text("无法读取当前热点的连接信息。", "Cannot read this hotspot's connection details.")}<Button size="sm" onPress={() => setCredentialsRevision(value => value + 1)} variant="secondary">{text("重试", "Retry")}</Button></p>}
+          {active && credentialsError && <Notice intent="error" className="tool-retry">
+            <p>{text("无法读取当前热点的连接信息。", "Cannot read this hotspot's connection details.")}</p>
+            <Button size="sm" variant="secondary" isDisabled={pending || status?.state !== "running"}
+              onPress={() => setCredentialsRevision(value => value + 1)}>{text("重试", "Retry")}</Button>
+          </Notice>}
         </div>
         <div className="hotspot-feedback" tabIndex={0} aria-label={text("操作与状态提示", "Operation and status messages")}>
           {notice && <p className="hotspot-notice" role="status">{notice}</p>}
-          {status?.state === "failed" && !status.cleanup_complete && <p className="hotspot-error" role="alert">{status.hotspot_off_confirmed === true
-            ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码、频段和安全类型。", "The hotspot is off, but its original settings were not fully restored. Check the name, password, band and security type in Windows Mobile hotspot settings.")
-            : text("尚未确认热点已关闭。请在 Windows 设置中检查并关闭移动热点，然后重新开启聚合热点。", "Hotspot shutdown is unconfirmed. Check and turn off Mobile hotspot in Windows Settings before starting again.")}</p>}
-          {(error || pollError || (status?.state === "failed" && status.message)) && <p className="hotspot-error" role={error || pollError || status?.state === "failed" ? "alert" : "status"}>{error || pollError || status?.message}</p>}
+          {(cleanupFailed || operationError) && <Notice intent="error">
+            {cleanupFailed && <p>{status.hotspot_off_confirmed === true
+              ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码、频段和安全类型。", "The hotspot is off, but its original settings were not fully restored. Check the name, password, band and security type in Windows Mobile hotspot settings.")
+              : text("尚未确认热点已关闭。请在 Windows 设置中检查并关闭移动热点，然后重新开启聚合热点。", "Hotspot shutdown is unconfirmed. Check and turn off Mobile hotspot in Windows Settings before starting again.")}</p>}
+            {operationError && <p>{operationError}</p>}
+          </Notice>}
           {!error && !pollError && status?.stop_reason === "windows_off" && status.message && <p className="hotspot-notice" role="status">{status.message}</p>}
         </div>
       </Panel>

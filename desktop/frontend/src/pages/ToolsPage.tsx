@@ -3,6 +3,7 @@ import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
 import { Button, Chip, Tooltip } from "@heroui/react";
 import { IconAction } from "../components/ui/IconAction";
+import { Notice } from "../components/ui/Notice";
 import { useTabReveal } from "../components/ui/useTabReveal";
 import { Toggle } from "../components/ui/Toggle";
 import { ArrowLeft, ArrowRight, ArrowUpRight, Download, Gauge, Activity, Waypoints, MoveHorizontal, Radio } from "lucide-react";
@@ -152,7 +153,7 @@ export function ToolsPage({ onDiagnosis }: {
     : (status.recognized ?? 0) > 0 ? text("已识别下载 · 沿用原节点", "Download recognized · using original nodes")
     : text("已开启 · 等待下载", "Enabled · waiting for download");
   const control = <Toggle checked={enabled} disabled={loading || saving || !!error} onChange={checked => void toggle(checked)} label={name} />;
-  const loadError = error && <div role="alert" className="tool-load-error"><p>{text("无法读取工具设置：", "Unable to load tool settings: ")}{error}</p><Button onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{text("重试", "Retry")}</Button></div>;
+  const retrySettings = () => setRevision(value => value + 1);
 
   return <main className="tools-page" ref={scroll}>
     {detail ? <div key={detail} className="tool-view tool-detail">
@@ -179,7 +180,15 @@ export function ToolsPage({ onDiagnosis }: {
           </div>
           {control}
         </Panel>
-        {loadError || <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
+        {error ? <Notice intent="error" className="tool-retry">
+          <div>
+            <strong>{text("无法读取工具设置", "Unable to load tool settings")}</strong>
+            <p>{error}</p>
+          </div>
+          <Button size="sm" variant="secondary" isDisabled={loading || saving} onPress={retrySettings}>
+            {text("重试", "Retry")}
+          </Button>
+        </Notice> : <SteamCDNPanel enabled={enabled} saving={loading || saving} />}
       </>}
     </div> : <div key="overview" className="tool-view">
       <PageHeader title={text("工具箱", "Toolbox")} />
@@ -189,12 +198,12 @@ export function ToolsPage({ onDiagnosis }: {
           description={text("根据下载记录推荐地区，优先使用速度快的节点。", "Use download history to find faster regions and servers.")}>
           <div className="toolbox-tile-switch">{control}</div>
           <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
-            <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError} />
+            <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError && !error} />
             <Tooltip delay={450}>
               <Tooltip.Trigger role="group" className="toolbox-status-text" aria-label={stateText}><span>{stateText}</span></Tooltip.Trigger>
               <Tooltip.Content>{error || stateText}</Tooltip.Content>
             </Tooltip>
-            {error && <Button size="sm" onPress={() => setRevision(value => value + 1)} variant="ghost">{text("重试", "Retry")}</Button>}
+            {error && <Button size="sm" variant="ghost" isDisabled={loading || saving} onPress={retrySettings}>{text("重试", "Retry")}</Button>}
           </div>
         </ToolTile>
         <ToolTile id="hotspot" name={text("聚合热点", "Aggregation hotspot")} entryRef={hotspotEntryRef}

@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net"
-	"reflect"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -37,7 +36,7 @@ type liveProxies struct {
 type proxyTable struct {
 	bindings map[string]string
 	clients  map[string]upstreamClient
-	pins     []any
+	pins     proxyProcessPins
 }
 
 func sessionToken() string {
@@ -113,7 +112,10 @@ func (h *liveProxies) declared() (upstreamPlan, *rulepublish.ProxySession) {
 		plan.outbounds = append(plan.outbounds, o)
 		plan.udp[slot] = slot
 	}
-	return plan, &rulepublish.ProxySession{Context: h.ctx, ID: sessionToken(), Initial: current.bindings, Prepare: h.prepare}
+	return plan, &rulepublish.ProxySession{
+		Context: h.ctx, ID: sessionToken(), Initial: current.bindings,
+		Prepare: h.prepare, CheckProcesses: current.pins.validate,
+	}
 }
 
 func (h *liveProxies) prepare(rules []routing.Rule, servers []routing.ProxyServer) (map[string]string, func(), error) {
@@ -137,7 +139,7 @@ func (h *liveProxies) prepare(rules []routing.Rule, servers []routing.ProxyServe
 	if err != nil {
 		return nil, nil, err
 	}
-	if old != nil && !reflect.DeepEqual(old.pins, plan.processes) {
+	if old != nil && !maps.Equal(old.pins, plan.processes) {
 		return nil, nil, nil
 	}
 	next := &proxyTable{bindings: map[string]string{}, clients: map[string]upstreamClient{}, pins: plan.processes}

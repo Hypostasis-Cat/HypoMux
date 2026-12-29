@@ -52,6 +52,25 @@ func TestBlockedDomainServiceReadsLegacyListAndPersistsRemovals(t *testing.T) {
 	}
 }
 
+func TestBlockedDomainLegacyDeadlineSurvivesRestart(t *testing.T) {
+	s := newBlockedDomainTestService(t, true)
+	start := s.now()
+	if err := os.WriteFile(s.path, []byte(`{"WLAN":["example.com"],"LAN":{"known.test":1700003600}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	s = reloadBlockedDomainTestService(t, s)
+	want := map[string]time.Time{
+		"WLAN/example.com": start.Add(blockedDomainExpiryTTL),
+		"LAN/known.test":   start.Add(time.Hour),
+	}
+	requireBlockedDomainRecords(t, s, want)
+	s.now = func() time.Time { return start.Add(20 * time.Minute) }
+	requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, s), want)
+	s.now = func() time.Time { return start.Add(blockedDomainExpiryTTL) }
+	delete(want, "WLAN/example.com")
+	requireBlockedDomainRecords(t, reloadBlockedDomainTestService(t, s), want)
+}
+
 func newBlockedDomainTestService(t testing.TB, useExpiry bool) *BlockedDomainService {
 	t.Helper()
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())

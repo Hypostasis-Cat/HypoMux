@@ -14,8 +14,37 @@ import (
 )
 
 type upstreamPlan struct {
-	outbounds, processes []any
-	udp                  map[string]string // rule outbound -> SOCKS5 outbound supporting UDP
+	outbounds []any
+	processes proxyProcessPins
+	udp       map[string]string // rule outbound -> SOCKS5 outbound supporting UDP
+}
+
+type proxyProcessPin struct{ name, via string }
+type proxyProcessPins map[string]proxyProcessPin
+
+func (pins proxyProcessPins) validate(rules []routing.Rule) error {
+	if len(pins) == 0 {
+		return nil
+	}
+	for _, r := range rules {
+		if r.Disabled || r.MatchType != routing.MatchProcess {
+			continue
+		}
+		pin, ok := pins[strings.ToLower(r.Value)]
+		if ok && !(r.Outbound == pin.via || (r.Outbound == "direct" && pin.via == "system-direct")) {
+			return fmt.Errorf("进程 %s 是本机代理内核，请移除回环规则或统一其网卡出口", r.Value)
+		}
+	}
+	return nil
+}
+
+func (pins proxyProcessPins) routeRules() []any {
+	var rules []any
+	for _, name := range slices.Sorted(maps.Keys(pins)) {
+		pin := pins[name]
+		rules = append(rules, map[string]any{"process_name": []string{pin.name}, "outbound": pin.via})
+	}
+	return rules
 }
 
 // A SOCKS5 server may require UDP datagrams to come from the same IP as
@@ -107,9 +136,7 @@ func (o tunConfigOptions) upstreamOutbounds(rules []routing.Rule, channels map[s
 		byID[p.ID] = p
 	}
 	used := map[string]bool{}
-	owners := map[string]string{}
-	images := map[string]string{}
-	plan := upstreamPlan{udp: make(map[string]string)}
+	plan := upstreamPlan{udp: make(map[string]string), processes: make(proxyProcessPins)}
 	for _, r := range rules {
 		id := routing.ProxyID(r.Outbound)
 		if r.Disabled || id == "" || used[r.Outbound] {
@@ -158,11 +185,10 @@ func (o tunConfigOptions) upstreamOutbounds(rules []routing.Rule, channels map[s
 					return upstreamPlan{}, fmt.Errorf("sing-box.exe 与内置核心同名，请选择系统默认网卡")
 				}
 			}
-			if previous, ok := owners[key]; ok && previous != via {
+			if previous, ok := plan.processes[key]; ok && previous.via != via {
 				return upstreamPlan{}, fmt.Errorf("本机代理进程 %s 不能同时使用不同出口，请统一相关规则", name)
 			}
-			owners[key] = via
-			images[key] = name
+			plan.processes[key] = proxyProcessPin{name, via}
 		} else {
 			obj["detour"] = via
 		}
@@ -190,17 +216,8 @@ func (o tunConfigOptions) upstreamOutbounds(rules []routing.Rule, channels map[s
 		}
 		plan.outbounds = append(plan.outbounds, obj)
 	}
-	for _, r := range rules {
-		if r.Disabled || r.MatchType != routing.MatchProcess {
-			continue
-		}
-		via, ok := owners[strings.ToLower(r.Value)]
-		if ok && !(r.Outbound == via || (r.Outbound == "direct" && via == "system-direct")) {
-			return upstreamPlan{}, fmt.Errorf("进程 %s 是本机代理内核，请移除回环规则或统一其网卡出口", r.Value)
-		}
-	}
-	for _, name := range slices.Sorted(maps.Keys(owners)) {
-		plan.processes = append(plan.processes, map[string]any{"process_name": []string{images[name]}, "outbound": owners[name]})
+	if err := plan.processes.validate(rules); err != nil {
+		return upstreamPlan{}, err
 	}
 	return plan, nil
 }

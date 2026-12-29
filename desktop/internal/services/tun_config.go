@@ -253,7 +253,7 @@ func writeSingBoxConfigWithOptions(
 		routeRules = append(routeRules, resolveRule)
 	}
 	// Pin local proxy cores before domain/IP rules can feed them back to themselves.
-	routeRules = append(routeRules, proxies.processes...)
+	routeRules = append(routeRules, proxies.processes.routeRules()...)
 	routeRules = append(routeRules, singBoxCompatibilityRouteRules(compatibility, ruleSetPlan)...)
 	// Subscribed lists come before the per-outbound manual files so a
 	// higher-priority category can outrank a low-priority manual rule; the

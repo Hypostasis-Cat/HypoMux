@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
-HypoMux is an open-source Windows tool that distributes connections across network adapters. Steam and IDM downloads can use Ethernet, Wi-Fi, and a mobile hotspot at the same time. Each TCP connection is still limited by the speed of its own link.
+HypoMux is an open-source Windows tool that distributes connections across network adapters. Steam and IDM downloads can use Ethernet, Wi-Fi, and a mobile hotspot at the same time. Local aggregation assigns each TCP connection to one link.
 
 [Website](https://hypomux.com/en/) · [Documentation](https://hypomux.com/en/docs/) · [FAQ](https://hypomux.com/en/faq/) · [Support on Ko-fi](https://ko-fi.com/hypomux) · Business inquiries [business@hypomux.com](mailto:business@hypomux.com)
 
@@ -22,6 +22,8 @@ HypoMux is an open-source Windows tool that distributes connections across netwo
 **Windows 10 / 11** · [GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [Tencent CNB mirror](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
 
 Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature](#sponsors) lists **SignPath Foundation** as the publisher.
+
+Find **3.0 previews** on the [releases page](https://github.com/Hypostasis-Cat/HypoMux/releases). A self-hosted [Cloud Gateway](https://hypomux.com/en/docs/gateway) lets one TCP connection or UDP session use multiple links. Match the Linux gateway to the full Windows client version. The local and LAN proxy feature below requires 3.0 RC1 or later.
 
 ## UI preview
 
@@ -52,7 +54,7 @@ Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature]
 
 ## Usage notes
 
-- Each link keeps its own public IP. Aggregation does not guarantee lower latency. Use direct routing for competitive games, voice chat, and meetings.
+- Each link keeps its own public IP in local aggregation mode. With a gateway or proxy, the destination sees that server's exit IP. Aggregation does not guarantee lower latency. Use direct routing for competitive games, voice chat, and meetings.
 - Avoid letting two apps control the system proxy or claim the default route through virtual adapters at the same time. See [compatibility notes](https://hypomux.com/en/docs/routing#third-party-proxies-and-accelerators).
 - The desktop interface runs without elevated privileges. The Core service processes traffic locally. When stopped, it tries to restore the network settings it managed and preserves changes other apps made to the system proxy. Retry from Home or the tray if needed.
 - HypoMux does not read game memory, inject DLLs, or alter private game protocol packets. Follow each platform’s terms and anti-cheat rules.
@@ -80,7 +82,7 @@ For agent onboarding and development, see [SKILL.md](SKILL.md) and [GUIDE.md](GU
 
 Use Windows 10/11, PowerShell 7, and the Go, Node.js, and pnpm versions listed in the guide. Browser checks use Edge, and native packaging requires the Wails CLI and NSIS.
 
-The bundled sing-box version is **1.14.11**, including gVisor support and dependency security updates. See the [runtime notes](bin/README.md) for its source and SHA-256 checksum.
+The bundled sing-box version is **1.14.12**, including gVisor support and dependency security updates. See the [runtime notes](bin/README.md) for its source and SHA-256 checksum.
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1

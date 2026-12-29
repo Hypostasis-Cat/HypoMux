@@ -5,6 +5,19 @@ export function proxyRoute(outbound: string) {
   return match ? { proxy: match[1], base: match[2] } : { proxy: "", base: outbound };
 }
 
+export function proxyRouteLabel(
+  outbound: string,
+  proxies: readonly ProxyServer[] | undefined,
+  label: (base: string) => string,
+  text: (zh: string, en: string) => string,
+) {
+  const { base, proxy } = proxyRoute(outbound);
+  if (!proxy) return label(base);
+  const name = proxies?.find(server => server.id === proxy)?.name?.trim();
+  const egress = base === "direct" ? text("系统默认网卡", "System interface") : label(base);
+  return egress + " → " + (name || text("代理不可用", "Proxy unavailable"));
+}
+
 export const allowsProxy = (base: string) => base === "direct" || base === "aggregation" || base.startsWith("nic_");
 
 export const proxyOutbound = (base: string, proxy: string) =>

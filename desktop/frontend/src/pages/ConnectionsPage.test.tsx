@@ -543,19 +543,28 @@ describe("ConnectionsPage interactions", () => {
     await expectNotificationDetail(/restart aggregation to enable the DNS configuration required for domain routing/i);
   });
 
-  it("updates only the exact conflicting rule selected from a connection", async () => {
+  const server = { id: "abcdef0123456789abcdef01", name: "Office SOCKS", address: "127.0.0.1", port: 1080, protocol: "socks5" };
+  it.each([
+    { outbound: "direct", proxies: [], label: "Direct" },
+    { outbound: `proxy_${server.id}_direct`, proxies: [server], label: "System interface → Office SOCKS" },
+    { outbound: `proxy_${server.id}_nic_eth`, proxies: [server], label: "Ethernet → Office SOCKS" },
+    { outbound: `proxy_${server.id}_aggregation`, proxies: undefined, label: "Aggregation → Proxy unavailable" },
+    { outbound: `proxy_${server.id}_direct`, proxies: [{ ...server, name: "" }], label: "System interface → Proxy unavailable" },
+  ])("shows $label before updating only the selected conflicting rule", async ({ outbound, proxies, label }) => {
     const existingRules = [
       { match_type: "process", value: "Existing.exe", outbound: "direct" },
-      { match_type: "domain", value: "ethernet.example", outbound: "direct" },
+      { match_type: "domain", value: "ethernet.example", outbound },
       { match_type: "domain", value: "other.example", outbound: "direct" },
     ];
     mocks.routingSnapshot.mockResolvedValue({
       match_order: ["ip", "domain", "process"],
       revision: "saved-revision",
       rules: existingRules,
+      proxies,
       outbounds: [
         { id: "aggregation", label: "Aggregated" },
         { id: "direct", label: "Direct / bypass" },
+        { id: "nic_eth", label: "Ethernet" },
       ],
     });
     mocks.previewBatch.mockResolvedValue({
@@ -563,7 +572,7 @@ describe("ConnectionsPage interactions", () => {
         input: "ethernet.example",
         status: "conflict",
         rule: { match_type: "domain", value: "ethernet.example", outbound: "aggregation" },
-        existing_outbound: "direct",
+        existing_outbound: outbound,
       }],
       add_count: 0,
       duplicate_count: 0,
@@ -578,6 +587,8 @@ describe("ConnectionsPage interactions", () => {
 
     const dialog = await screen.findByRole("dialog");
     const updateButton = await readyDialogAction(dialog, "Update rule");
+    expect(dialog.textContent).toContain(`currently uses ${label};`);
+    expect(dialog.textContent).not.toContain(server.id);
     fireEvent.click(updateButton);
 
     await waitFor(() => expect(mocks.saveRules).toHaveBeenCalledWith([
@@ -616,6 +627,22 @@ describe("ConnectionsPage interactions", () => {
     expect(mocks.saveRules.mock.calls[0].slice(1)).toEqual([["ip", "domain", "process"], "saved-revision"]);
   });
 
+  it("retries a failed quick rule check in the dialog before allowing a save", async () => {
+    mocks.previewBatch.mockRejectedValueOnce(new Error("Agent offline"));
+    renderPage(<ConnectionsPage adapterRuntime={adapterRuntime} />);
+    const row = (await screen.findByText("Zulu.exe")).closest("article")!;
+    fireEvent.contextMenu(row);
+    fireEvent.click(await screen.findByRole("menuitem", { name: /Add by domain/ }));
+    const dialog = await screen.findByRole("dialog");
+    expect((await within(dialog).findByRole("alert")).textContent).toContain("Agent offline");
+    expect(within(dialog).queryByRole("button", { name: "Add rule" })).toBeNull();
+    fireEvent.click(await readyDialogAction(dialog, "Retry check"));
+    await readyDialogAction(dialog, "Add rule");
+    expect(within(dialog).queryByRole("alert")).toBeNull();
+    expect(mocks.previewBatch).toHaveBeenCalledTimes(2);
+    expect(mocks.saveRules).not.toHaveBeenCalled();
+  });
+
   it("requires reviewing a newly discovered conflict before replacing it", async () => {
     renderPage(<ConnectionsPage adapterRuntime={adapterRuntime} />);
     const row = (await screen.findByText("Zulu.exe")).closest("article")!;
@@ -623,6 +650,15 @@ describe("ConnectionsPage interactions", () => {
     fireEvent.click(await screen.findByRole("menuitem", { name: /Add by domain/ }));
     const dialog = await screen.findByRole("dialog");
     const button = await readyDialogAction(dialog, "Add rule");
+    mocks.routingSnapshot.mockResolvedValue({
+      revision: "new-revision",
+      rules: [{ match_type: "domain", value: "ethernet.example", outbound: "direct" }],
+      outbounds: [
+        { id: "aggregation", label: "Aggregation" },
+        { id: "direct", label: "Direct" },
+        { id: "remote_gw_abc", label: "Cloud Gateway", target: "dual" },
+      ],
+    });
     mocks.previewBatch.mockResolvedValue({
       items: [{ input: "ethernet.example", status: "conflict", existing_outbound: "direct",
         rule: { match_type: "domain", value: "ethernet.example", outbound: "aggregation" } }],
@@ -631,6 +667,10 @@ describe("ConnectionsPage interactions", () => {
     fireEvent.click(button);
     expect(await screen.findByText("Existing rule changed")).not.toBeNull();
     expect(mocks.saveRules).not.toHaveBeenCalled();
+    fireEvent.click(within(dialog).getByRole("button", { name: /Egress policy/ }));
+    const list = await screen.findByRole("listbox");
+    expect(within(list).queryByText("Cloud Gateway")).toBeNull();
+    fireEvent.keyDown(list, { key: "Escape" });
     fireEvent.click(await readyDialogAction(dialog, "Update rule"));
     await waitFor(() => expect(mocks.saveRules).toHaveBeenCalledTimes(1));
   });

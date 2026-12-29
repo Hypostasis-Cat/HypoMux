@@ -36,6 +36,32 @@ const office = { id: "a".repeat(24), protocol: "http", name: "Office", address: 
 const proxied = `proxy_${office.id}_nic_lan`;
 const exits = [...outbounds, { id: "nic_lan", label: "Ethernet" }];
 
+it.each(["Edit", "Delete"])("blocks a stale proxy %s after the Agent refreshes the configuration", async action => {
+  const state = { revision: "p1", rules: [], proxies: [office], outbounds: exits };
+  mocks.snapshot.mockResolvedValue(state);
+  renderPage();
+  await screen.findByText(/Saved /);
+  fireEvent.click(screen.getByRole("tab", { name: "Proxy servers" }));
+  fireEvent.click(screen.getByRole("button", { name: action + " Office" }));
+  const dialog = within(await screen.findByRole(action === "Edit" ? "dialog" : "alertdialog"));
+  if (action === "Edit") fireEvent.change(dialog.getByLabelText("Name"), { target: { value: "Draft" } });
+  mocks.snapshot.mockResolvedValue({ ...state, revision: "p2", proxies: [{ ...office, name: "Updated" }] });
+  await act(async () => { window.dispatchEvent(new Event("hypomux:config-changed")); });
+
+  expect((await dialog.findByRole("alert")).textContent).toContain("Routing settings changed");
+  if (action === "Edit") expect(dialog.getByLabelText("Name")).toHaveProperty("value", "Draft");
+  const confirm = dialog.getByRole("button", { name: action === "Edit" ? "Save proxy" : "Delete" });
+  expect(confirm).toHaveProperty("disabled", true);
+  fireEvent.click(confirm);
+  expect(mocks.saveProxy).not.toHaveBeenCalled();
+
+  fireEvent.click(dialog.getByRole("button", { name: "Cancel" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Edit Updated" }));
+  const fresh = within(await screen.findByRole("dialog"));
+  expect(fresh.getByLabelText("Name")).toHaveProperty("value", "Updated");
+  expect(fresh.getByRole("button", { name: "Save proxy" })).toHaveProperty("disabled", false);
+});
+
 it("keeps the adapter when adding and removing a proxy on an existing rule", async () => {
   const rule = { match_type: "process", value: "client.exe", outbound: "nic_lan" };
   mocks.snapshot.mockResolvedValue({ revision: "p1", rules: [rule], proxies: [office], outbounds: exits });
@@ -88,13 +114,39 @@ it("tests saved credentials and drafts separately without saving or keeping a st
   const test = modal.getByRole("button", { name: "Test proxy" }) as HTMLButtonElement;
   fireEvent.change(modal.getByLabelText("Port"), { target: { value: "9090" } });
   expect(test.disabled).toBe(true);
+  expect(modal.getByText(/Enter the password again/)).toBeTruthy();
   fireEvent.change(modal.getByLabelText("Password"), { target: { value: "fixture" } });
+  expect(modal.queryByText(/Enter the password again/)).toBeNull();
   fireEvent.click(test);
   expect(await modal.findByText("UDP No reply")).toBeTruthy();
   expect(mocks.probeProxy).toHaveBeenLastCalledWith(expect.objectContaining({ id: socks.id, port: 9090, password: "fixture" }));
   fireEvent.click(modal.getByRole("checkbox", { name: /Forward UDP/ }));
   expect(modal.queryByText("UDP No reply")).toBeNull();
   expect(mocks.saveProxy).not.toHaveBeenCalled();
+});
+
+it("explains invalid ports and clears failed proxy feedback after correcting credentials", async () => {
+  const server = { ...office, username: "user", has_password: true };
+  mocks.snapshot.mockResolvedValue({ revision: "p1", rules: [], proxies: [server], outbounds: exits });
+  mocks.saveProxy.mockRejectedValueOnce(new Error("Credential error"));
+  renderPage();
+  await screen.findByText(/Saved /);
+  fireEvent.click(screen.getByRole("tab", { name: "Proxy servers" }));
+  fireEvent.click(screen.getByRole("button", { name: "Edit Office" }));
+  const modal = within(await screen.findByRole("dialog"));
+  const port = modal.getByLabelText("Port");
+  const save = modal.getByRole("button", { name: "Save proxy" });
+  fireEvent.change(port, { target: { value: "65536" } });
+  expect(port.getAttribute("aria-invalid")).toBe("true");
+  expect(modal.getByText(/1 to 65535/)).toBeTruthy();
+  expect(save).toHaveProperty("disabled", true);
+  expect(modal.getByRole("button", { name: "Test port" })).toHaveProperty("disabled", true);
+  fireEvent.change(port, { target: { value: String(server.port) } });
+  expect(modal.queryByText(/1 to 65535/)).toBeNull();
+  fireEvent.click(save);
+  expect((await modal.findByRole("alert")).textContent).toContain("Credential error");
+  fireEvent.change(modal.getByLabelText("Password"), { target: { value: "corrected" } });
+  expect(modal.queryByRole("alert")).toBeNull();
 });
 
 it("adds a local server, tests its port and uses the new revision for proxy rules", async () => {

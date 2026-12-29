@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
@@ -50,6 +51,42 @@ func startTestRuntimeBindingMonitor(t *testing.T, service *EngineService) (tick,
 		}
 	}
 	return tick, stop
+}
+
+func TestRuntimeBindingMonitorCoalescesEventAndAdjacentPoll(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		done := make(chan struct{})
+		defer close(done)
+		ticks, events := make(chan time.Time), make(chan struct{})
+		old := runtimeBindingFixture()
+		scans := 0
+		s := &EngineService{
+			lifecycleGate: make(chan struct{}, 1), runtimeBindingEnabled: true,
+			runtimeBindings: []AdapterView{old},
+			runtimeAdapters: func() ([]AdapterView, error) {
+				scans++
+				return []AdapterView{old}, nil
+			},
+		}
+		go s.monitorBindingEvents(done, ticks, events)
+		events <- struct{}{}
+		time.Sleep(360 * time.Millisecond)
+		synctest.Wait()
+		if scans != 1 {
+			t.Fatalf("expected a prompt event scan, got %d", scans)
+		}
+		ticks <- time.Now()
+		synctest.Wait()
+		if scans != 1 {
+			t.Fatal("an adjacent poll could confirm the same transient change twice")
+		}
+		time.Sleep(runtimeBindingPollInterval)
+		ticks <- time.Now()
+		synctest.Wait()
+		if scans != 2 {
+			t.Fatal("the next regular poll must still run")
+		}
+	})
 }
 
 func TestRuntimeBindingMonitorScansWithoutSnapshotsAndStopsScanningAfterStop(t *testing.T) {

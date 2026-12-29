@@ -9,7 +9,7 @@
 | 工具 | 版本来源 |
 | --- | --- |
 | Go | [engine/go.mod](engine/go.mod) 与 [desktop/go.mod](desktop/go.mod) 的 `toolchain` |
-| Node.js | [.node-version](.node-version) |
+| Node.js | [.node-version](.node-version) 指定 22 系列。桌面前端的 jsdom 31 和 Stylelint 18 要求至少 22.22.2 |
 | pnpm | [前端 package.json](desktop/frontend/package.json) 的 `packageManager` |
 | Wails CLI | [桌面 Go 模块](desktop/go.mod) 指定的 Wails 版本，供原生开发与打包使用 |
 | NSIS | [桌面 CI](.github/workflows/build.yml) 指定的版本，供安装器编译与回归夹具使用 |

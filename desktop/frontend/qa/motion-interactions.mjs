@@ -104,7 +104,14 @@ export async function checkMotion(browser, preview) {
     await first(".traffic-card").waitFor();
     const enterGateway = () => page.evaluate(async () => {
       document.querySelector('[aria-keyshortcuts="Control+8"]').click();
+      // Let the navigation commit queue its rail update before our first
+      // animation-frame callback. Both still run before the first paint.
+      await Promise.resolve();
       const frames = [];
+      let stagger;
+      let effects;
+      const top = ".gateway-overview .gw-live";
+      const bottom = ".gateway-overview .gateway-test";
       const start = performance.now();
       do {
         await new Promise(requestAnimationFrame);
@@ -115,20 +122,42 @@ export async function checkMotion(browser, preview) {
           return new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
         };
         frames.push({
-          // The live panel now leads the four-card reveal. The pairing
-          // guide is fifth and intentionally outside usePageReveal's cap.
-          top: matrix(".gw-live").m42,
-          bottom: matrix(".gateway-test").m42,
+          top: matrix(top).m42,
+          bottom: matrix(bottom).m42,
           rail: matrix(".nav-lens").m42,
           icon: matrix(".nav-destination[aria-current] svg").a,
         });
+        // A busy compositor can skip the short interval between card starts.
+        // Sample both real transform effects at the same point in that interval,
+        // then restore their clocks before paint. Keep the live frames above.
+        if (!stagger) {
+          effects = [top, bottom].map(selector => gateway.querySelector(selector).getAnimations()
+            .find(a => a.effect?.getKeyframes().some(key => key.transform)));
+          if (effects.every(a => a?.currentTime != null)) {
+            const times = effects.map(a => a.currentTime);
+            const delays = effects.map(a => a.effect.getTiming().delay);
+            const midpoint = (delays[0] + delays[1]) / 2;
+            try {
+              for (const a of effects) a.currentTime = midpoint;
+              stagger = { delays, midpoint, gap: matrix(bottom).m42 - matrix(top).m42, sampled: false };
+            } finally {
+              effects.forEach((a, index) => { a.currentTime = times[index]; });
+            }
+          }
+        }
+        if (stagger && effects[0].currentTime >= stagger.midpoint && effects[0].currentTime <= stagger.delays[1]) {
+          stagger.sampled = true;
+        }
       } while (performance.now() - start < 620);
-      return frames;
+      return { frames, stagger };
     });
     const atRest = { top: 0, bottom: 0, rail: 0, icon: 1 };
-    const entries = await enterGateway();
-    assert.ok(entries[0].top > 0 && entries[0].rail < 0, "first frame appeared at rest");
-    assert.ok(entries.some(frame => frame.bottom > frame.top + 3), "no stagger between gateway cards");
+    const { frames: entries, stagger } = await enterGateway();
+    assert.ok(entries[0].top > 0 && entries[0].rail < 0, `first frame appeared at rest: ${JSON.stringify(entries[0])}`);
+    assert.ok(stagger && stagger.delays[1] > stagger.delays[0] && stagger.gap > 3,
+      `no stagger between gateway cards: ${JSON.stringify(stagger)}`);
+    const observedGap = Math.max(...entries.map(frame => frame.bottom - frame.top));
+    if (stagger.sampled) assert.ok(observedGap > 3, `no visible stagger between gateway cards: ${observedGap}`);
     assert.ok(entries.some(frame => frame.icon > 1.05), "selection icon did not respond");
     assert.deepEqual(entries.at(-1), atRest);
     await first(".gateway-page [role=tab]").press("ArrowRight");
@@ -138,7 +167,9 @@ export async function checkMotion(browser, preview) {
     await page.emulateMedia({ reducedMotion: "reduce" });
     await page.keyboard.press("Control+1");
     await first(".traffic-card").waitFor();
-    for (const frame of await enterGateway()) assert.deepEqual(frame, atRest);
+    const reduced = await enterGateway();
+    assert.equal(reduced.stagger, undefined, "gateway cards animated with reduced motion");
+    for (const frame of reduced.frames) assert.deepEqual(frame, atRest);
     await page.keyboard.press("Control+,");
     await first(".preference-content").waitFor();
     await page.waitForFunction(() => getComputedStyle(document.querySelector(".switch__thumb")).transitionDuration === "0s");

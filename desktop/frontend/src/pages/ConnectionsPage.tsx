@@ -22,6 +22,7 @@ import {
   type RoutingBatchPreview,
   type RoutingRule,
   type RoutingDraft,
+  type RoutingSnapshot,
   withServiceTimeout,
 } from "../platform/services";
 import { startSerialPoll } from "../platform/serialPoll";
@@ -40,6 +41,7 @@ import {
 } from "./connectionSort";
 import { routingRuleIdentity } from "./routingBatch";
 import { routingFeedback } from "./routingEffect";
+import { proxyRouteLabel } from "./routing/proxies";
 
 type QuickRuleMatchType = "process" | "domain" | "ip";
 
@@ -170,7 +172,7 @@ export function ConnectionsPage({
   const [quickRule, setQuickRule] = useState<QuickRuleSelection | null>(null);
   // Retain the content during the modal exit animation to avoid a collapsing dialog.
   const [quickRuleOpen, setQuickRuleOpen] = useState(false);
-  const [quickRuleSnapshot, setQuickRuleSnapshot] = useState<RoutingDraft>({
+  const [quickRuleSnapshot, setQuickRuleSnapshot] = useState<Pick<RoutingSnapshot, "rules" | "outbounds" | "proxies">>({
     rules: [],
     outbounds: [],
   });
@@ -178,7 +180,7 @@ export function ConnectionsPage({
   const [quickRulePreview, setQuickRulePreview] = useState<RoutingBatchPreview | null>(null);
   const [quickRuleLoading, setQuickRuleLoading] = useState(false);
   const [quickRuleSaving, setQuickRuleSaving] = useState(false);
-  const [quickRuleSaveError, setQuickRuleSaveError] = useState("");
+  const [quickRuleError, setQuickRuleError] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   useListShortcuts(pageActive, searchRef);
   const requestActive = useRef(false);
@@ -310,11 +312,13 @@ export function ConnectionsPage({
     ip: "IP",
   })[matchType], [text]);
 
-  const outboundLabel = useCallback((id: string, outbounds = quickRuleSnapshot.outbounds ?? []) => {
-    if (id === "aggregation") return text("多网卡聚合", "Aggregated");
-    if (id === "direct") return text("直连 / 绕过", "Direct / bypass");
-    return outbounds.find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
-  }, [quickRuleSnapshot.outbounds, text]);
+  const outboundLabel = useCallback((id: string, draft = quickRuleSnapshot) =>
+    proxyRouteLabel(id, draft.proxies, base => {
+      if (base === "aggregation") return text("多网卡聚合", "Aggregation");
+      if (base === "direct") return text("直连", "Direct");
+      if (base === "reject") return text("拒绝连接", "Reject connection");
+      return draft.outbounds?.find(outbound => outbound.id === base)?.label ?? base.replace(/^nic_/, "");
+    }, text), [quickRuleSnapshot, text]);
 
   const loadQuickRulePreview = useCallback(async (
     selection: QuickRuleSelection,
@@ -335,21 +339,16 @@ export function ConnectionsPage({
     } catch (error) {
       if (quickRuleRequest.current !== request) return;
       setQuickRulePreview(null);
-      notify({
-        title: text("无法检查分流规则", "Unable to check routing rule"),
-        message: error instanceof Error ? error.message : String(error),
-        intent: "error",
-        dedupeKey: "connections:quick-rule-preview",
-      });
+      setQuickRuleError(text("无法检查分流规则：", "Unable to check routing rule: ") + (error instanceof Error ? error.message : String(error)));
     }
-  }, [notify, text]);
+  }, [text]);
 
   const openQuickRule = useCallback(async (candidate: QuickRuleCandidate, connection: ConnectionView) => {
     const selection = { ...candidate, connection };
     const request = quickRuleRequest.current + 1;
     quickRuleRequest.current = request;
     setContextMenu(null);
-    setQuickRuleSaveError("");
+    setQuickRuleError("");
     setQuickRule(selection);
     setQuickRuleOpen(true);
     setQuickRuleLoading(true);
@@ -360,7 +359,6 @@ export function ConnectionsPage({
       const normalizedSnapshot = {
         ...routingSnapshot,
         rules: routingSnapshot.rules ?? [],
-        outbounds: localOutbounds(routingSnapshot.outbounds),
       };
       const outbound = preferredConnectionRuleOutbound(connection, normalizedSnapshot.outbounds);
       setQuickRuleSnapshot(normalizedSnapshot);
@@ -387,6 +385,7 @@ export function ConnectionsPage({
     const request = quickRuleRequest.current + 1;
     quickRuleRequest.current = request;
     setQuickRuleOutbound(outbound);
+    setQuickRuleError("");
     setQuickRulePreview(null);
     setQuickRuleLoading(true);
     void loadQuickRulePreview(
@@ -400,8 +399,8 @@ export function ConnectionsPage({
   }, [loadQuickRulePreview, quickRule, quickRuleSnapshot.rules]);
 
   const saveQuickRule = useCallback(async () => {
-    if (!quickRule || !quickRuleOutbound || quickRuleSaving) return;
-    setQuickRuleSaveError("");
+    if (!quickRule || !quickRuleOutbound || !quickRulePreview || quickRuleSaving) return;
+    setQuickRuleError("");
     setQuickRuleSaving(true);
     try {
       // Preserve the order and revision across a concurrent editor's save.
@@ -452,7 +451,7 @@ export function ConnectionsPage({
       const saved = await appServices.routing.save(nextRules, latest.match_order ?? undefined, latest.revision);
       const feedback = routingFeedback(saved, snapshot.phase, snapshot.mode, text);
       setQuickRuleOpen(false);
-      const savedRule = `${matchTypeLabel(quickRule.matchType)} ${item.rule.value} → ${outboundLabel(quickRuleOutbound, latest.outbounds ?? [])}`;
+      const savedRule = `${matchTypeLabel(quickRule.matchType)} ${item.rule.value} → ${outboundLabel(quickRuleOutbound, latest)}`;
       notify({
         title: item.status === "conflict"
           ? text("分流规则已更新", "Routing rule updated")
@@ -462,7 +461,7 @@ export function ConnectionsPage({
         dedupeKey: `connections:quick-rule-saved:${identity}`,
       });
     } catch (error) {
-      setQuickRuleSaveError(error instanceof Error ? error.message : String(error));
+      setQuickRuleError(error instanceof Error ? error.message : String(error));
       notify({
         title: text("无法保存分流规则", "Unable to save routing rule"),
         message: error instanceof Error ? error.message : String(error),
@@ -861,7 +860,7 @@ export function ConnectionsPage({
 
             <Modal.Header><Modal.Heading className="routing-batch-title">{text("添加分流规则", "Add routing rule")}</Modal.Heading></Modal.Header>
             <Modal.Body>
-              {quickRuleSaveError && <Notice intent="error">{quickRuleSaveError}</Notice>}
+              {quickRuleError && <Notice intent="error">{quickRuleError}</Notice>}
               {quickRule && (
                 <>
                   <div className="quick-rule-summary">
@@ -871,11 +870,11 @@ export function ConnectionsPage({
                   </div>
                   <Choice className="quick-rule-field" label={text("出口策略", "Egress policy")} caption={text("出口策略", "Egress policy")}
                     value={quickRuleOutbound} disabled={quickRuleLoading || quickRuleSaving}
-                    items={(quickRuleSnapshot.outbounds ?? []).map(({ id }) => ({ id, label: outboundLabel(id) }))}
+                    items={localOutbounds(quickRuleSnapshot.outbounds).map(({ id }) => ({ id, label: outboundLabel(id) }))}
                     onChange={changeQuickRuleOutbound} />
                   {quickRuleLoading ? (
                     <div className="quick-rule-status"><span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在检查规则", "Checking rule")}</span></div>
-                  ) : quickRulePreview?.conflict_count ? (
+                  ) : !quickRulePreview ? null : quickRulePreview.conflict_count ? (
                     <Notice intent="warning">
                       {text(
                         `已有相同${matchTypeLabel(quickRule.matchType)}规则指向${outboundLabel(quickRulePreview.items?.[0]?.existing_outbound ?? "")}；保存时只更新这一条。`,
@@ -906,12 +905,16 @@ export function ConnectionsPage({
               }}
                 variant="secondary"
                 size="sm">{text("取消", "Cancel")}</Button>
-              <Button
-                isDisabled={quickRuleLoading || quickRuleSaving || !quickRuleOutbound || Boolean(quickRulePreview?.invalid_count || quickRulePreview?.duplicate_count)}
+              {!quickRulePreview && quickRuleError ? (
+                <Button size="sm" onPress={() => changeQuickRuleOutbound(quickRuleOutbound)}>
+                  <RefreshCw size={17} />{text("重新检查", "Retry check")}
+                </Button>
+              ) : <Button
+                isDisabled={quickRuleLoading || quickRuleSaving || !quickRuleOutbound || !quickRulePreview || Boolean(quickRulePreview.invalid_count || quickRulePreview.duplicate_count)}
                 onPress={() => void saveQuickRule()}
                 size="sm">{quickRuleSaving ? <Spinner aria-hidden="true" size="sm" /> : <Plus size={17} />}
                 {quickRulePreview?.conflict_count ? text("更新规则", "Update rule") : text("添加规则", "Add rule")}
-              </Button>
+              </Button>}
             </Modal.Footer>
           </Modal.Dialog>
         </Modal.Container>

@@ -210,3 +210,37 @@ func TestProxyLiveTUNConfigAndRestart(t *testing.T) {
 	}
 	check()
 }
+
+func TestProxyHotPublishChecksDetectedProcess(t *testing.T) {
+	local := listenUpstreamTest(t)
+	p := routing.ProxyServer{ProxySpec: routing.ProxySpec{
+		ID: strings.Repeat("a", 24), Name: "local", Protocol: "socks5",
+		Address: "127.0.0.1", Port: local.Addr().(*net.TCPAddr).Port,
+	}}
+	_, h := testHotClient(t, p)
+	_, session := h.declared()
+	pub := rulepublish.New(t.TempDir(), nil)
+	exits := append([]string{"direct", routing.OutboundReject}, h.slots...)
+	if _, err := pub.WriteSession(h.network.rules, nil, exits, "auto", nil, "", []routing.ProxyServer{p}, session); err != nil {
+		t.Fatal(err)
+	}
+	// The running TUN keeps the pin even after the listener goes offline.
+	owner := proxyListenerName(local.Addr().(*net.TCPAddr).AddrPort())
+	local.Close()
+	rules := append(h.network.rules, routing.Rule{MatchType: routing.MatchProcess, Value: strings.ToUpper(owner), Outbound: routing.OutboundReject})
+	ok := func() error { return nil }
+	committed := false
+	published, err := pub.Commit(rules, nil, nil, ok, func() error { committed = true; return nil }, p)
+	if err == nil || !strings.Contains(err.Error(), rules[1].Value) || published || committed {
+		t.Fatal("conflicting process rule was accepted", err, published, committed)
+	}
+	rules[1].Disabled = true
+	if _, err := pub.Commit(rules, nil, nil, ok, ok, p); err != nil {
+		t.Fatal("disabled process rule should not conflict", err)
+	}
+	rules[1].Disabled = false
+	rules[1].Outbound = "direct"
+	if published, err := pub.Commit(rules, nil, nil, ok, ok, p); err != nil || !published {
+		t.Fatal("matching process rule should stay hot", err)
+	}
+}

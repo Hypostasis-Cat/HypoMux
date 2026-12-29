@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import ts from "typescript";
+import { parseSync, Visitor } from "vite";
 
 const controls = new Set("a button input textarea select label option fieldset form details summary progress meter table dialog menu kbd".split(" "));
 
@@ -44,24 +44,27 @@ export function inventory(source) {
       continue;
     }
 
-    const doc = ts.createSourceFile(path, code, ts.ScriptTarget.Latest);
+    const { program, errors } = parseSync(path, code);
+    if (errors.length) throw new SyntaxError(`${file}: ${errors[0].message}`);
     const imports = new Map();
-    for (const item of doc.statements) {
-      if (!ts.isImportDeclaration(item) || item.moduleSpecifier.text !== "@heroui/react") continue;
-      const bindings = item.importClause?.namedBindings;
-      if (bindings && ts.isNamespaceImport(bindings)) imports.set(bindings.name.text, "*");
-      for (const spec of bindings?.elements ?? []) imports.set(spec.name.text, (spec.propertyName ?? spec.name).text);
+    for (const item of program.body) {
+      if (item.type !== "ImportDeclaration" || item.source.value !== "@heroui/react") continue;
+      for (const spec of item.specifiers) {
+        if (spec.type === "ImportNamespaceSpecifier") imports.set(spec.local.name, "*");
+        if (spec.type === "ImportSpecifier") imports.set(spec.local.name, spec.imported.name ?? spec.imported.value);
+      }
     }
-    function visit(node) {
-      if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
-        const [tag, part] = node.tagName.getText(doc).split(".");
+    new Visitor({
+      JSXOpeningElement(node) {
+        const [tag, part] = code.slice(node.name.start, node.name.end).split(".");
         const imported = imports.get(tag);
         if (imported) components.add(imported === "*" ? part : imported);
-        if (controls.has(tag)) report(tag, doc.getLineAndCharacterOfPosition(node.getStart(doc)).line + 1, node.attributes.getText(doc));
-      }
-      ts.forEachChild(node, visit);
-    }
-    visit(doc);
+        if (controls.has(tag)) {
+          const line = code.slice(0, node.start).split(/\r\n?|\n/).length;
+          report(tag, line, code.slice(node.name.end, node.end));
+        }
+      },
+    }).visit(program);
   }
 
   return {root, components, native};
@@ -79,7 +82,13 @@ function printInventory(source) {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   printInventory(new URL("../src/", import.meta.url));
-  const website = new URL("../../../website/.vitepress/theme/", import.meta.url);
-  if (existsSync(website)) printInventory(website);
-  else console.warn("Website skipped. The optional website submodule is not present.");
+  const website = new URL("../../../website/", import.meta.url);
+  if (!existsSync(new URL(".vitepress/theme/", website))) {
+    console.warn("Website skipped. The optional website submodule is not present.");
+  } else {
+    for (const folder of [".vitepress/theme/", "docs/"]) {
+      const source = new URL(folder, website);
+      if (existsSync(source)) printInventory(source);
+    }
+  }
 }

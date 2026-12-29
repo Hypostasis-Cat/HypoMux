@@ -6,9 +6,9 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $module = 'github.com/sagernet/sing-box'
-$version = '1.14.11'
-$sourceSum = 'h1:B53RE6YlE/JDj0vIPJQOVgg/sHCg2pn0LvWb+BCNhsw='
-$goModSum = 'h1:rC3yK1Qvrkp2oJWVu2De8VAfbXF87Bdp+9hLEl4+Jl0='
+$version = '1.14.12'
+$sourceSum = 'h1:w0HdF9007DAy8ZQ1p4bpCtAWnkUuSJ+e/QfLMgpdWsQ='
+$goModSum = 'h1:t9XTOGlyRYQwSfOMy8UiPswKCT6CAl5fQoFb/uLBOME='
 $Output = [IO.Path]::GetFullPath($Output, $PWD.ProviderPath)
 
 # Keep the Windows release features and update the modules flagged by govulncheck.

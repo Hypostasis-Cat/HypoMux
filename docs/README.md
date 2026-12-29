@@ -4,6 +4,7 @@
 
 ## 发布与版本
 
+- [3.0 RC1 验收记录](validation/3.0-rc1-2026-12-29.md)汇总 Wails 与 sing-box 升级复验、IPv6、断线恢复、窗口重开、升级回滚及正式发布前的实机清单。
 - [版本与发布渠道](RELEASE_VERSIONING.md)：正式版、Beta / RC、版本同步命令与更新渠道选择。
 
 ## 功能说明

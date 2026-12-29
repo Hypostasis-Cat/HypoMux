@@ -1,6 +1,6 @@
 import "./routing/rules.css";
 import { ProxyServers } from "./routing/ProxyServers";
-import { allowsProxy, proxyEndpoint, proxyOutbound, proxyRoute, proxyType } from "./routing/proxies";
+import { allowsProxy, proxyEndpoint, proxyOutbound, proxyRoute, proxyRouteLabel, proxyType } from "./routing/proxies";
 import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
 import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { RuleTable, type DraftRule } from "./routing/RuleTable";
@@ -128,7 +128,7 @@ const browserRoutingFixture = (): RoutingSnapshot | null => {
 
 export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGateway?: (trigger: Element) => void; onBack?: () => void; gatewayExit?: GatewayExit }) {
   const [ruleView, setRuleView] = useState<"manual" | "sets" | "proxies">("manual");
-  const page = useTabReveal<HTMLElement>(ruleView === "manual" ? 0 : ruleView === "sets" ? 1 : 2, ":scope > :is(.routing-workspace, .routing-rulesets-surface, .upstream-panel)");
+  const page = useTabReveal<HTMLElement>(ruleView === "manual" ? 0 : ruleView === "proxies" ? 1 : 2, ":scope > :is(.routing-workspace, .upstream-panel, .routing-rulesets-surface)");
   const pageActive = usePageActive();
   const heading = useRef<HTMLHeadingElement>(null);
   const fromGateway = pageActive && !!onBack;
@@ -769,11 +769,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     return (outbounds ?? []).find((outbound) => outbound.id === id)?.label ?? id.replace(/^nic_/, "");
   }, [outbounds, t, text, targets, gateways]);
 
-  const fullOutboundLabel = (id: string) => {
-    const { base, proxy } = proxyRoute(id);
-    const name = proxies.find(p => p.id === proxy)?.name;
-    return name ? outboundLabel(base) + " → " + name : outboundLabel(base);
-  };
+  const fullOutboundLabel = (id: string) => proxyRouteLabel(id, proxies, outboundLabel, text);
 
   const egressOptions = useMemo(() => localOutbounds(outbounds).map(({ id }) => ({ id, label: outboundLabel(id) })), [outboundLabel, outbounds]);
   const manualOptions = useMemo(() => [
@@ -786,9 +782,9 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const proxyEgress = useMemo(() => egressOptions.filter(o => allowsProxy(o.id)).map(o =>
     o.id === "direct" ? { ...o, label: text("系统默认网卡", "System interface") } : o
   ), [egressOptions, text]);
-  const saveProxy = async (edit: ProxyEdit) => {
-    if (!backendRevision.current || localEdits.current) throw new Error(versionNotice);
-    const saved = await appServices.routing.saveProxy(edit, backendRevision.current);
+  const saveProxy = async (edit: ProxyEdit, revision: string) => {
+    if (!revision || localEdits.current) throw new Error(versionNotice);
+    const saved = await appServices.routing.saveProxy(edit, revision);
     if (!hasRevision(saved)) {
       setRevisionMissing(true);
       throw new Error(versionNotice);
@@ -1011,7 +1007,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
             setComposing(false);
             composeButtonRef.current?.focus();
           }}>
-          {composing && <div className="routing-add-row">
+          {composing && <div className={proxies.length ? "routing-add-row with-proxies" : "routing-add-row"}>
             <div className="hm-input-row">{typeIcons[activeType]}<Input
               aria-label={text("新规则匹配值", "New rule match value")}
               spellCheck={false}
@@ -1038,7 +1034,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                 variant="secondary"
                 size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
-            <Choice label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
+            <Choice className="routing-new-exit" label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
               selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
               icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
               items={newRoute.proxy ? proxyEgress : manualOptions}
@@ -1118,7 +1114,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
         <span>{text(`显示 ${activeRules.length} 条 · 共 ${rules.length} 条`, `${activeRules.length} shown · ${rules.length} total`)}</span>
       </footer>
       </> : ruleView === "proxies" ? (
-        <ProxyServers servers={proxies} rules={rules} save={saveProxy}
+        <ProxyServers servers={proxies} rules={rules} revision={backendRevision.current} save={saveProxy}
           disabled={loading || saving || pendingSave || batchApplying || revisionMissing} />
       ) : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()} onChanged={() => {
         void appServices.routing.snapshot().then((snapshot) => {
@@ -1178,7 +1174,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                 <Choice label={text("出口策略", "Egress policy")} caption={text("出口策略", "Egress policy")}
                   disabled={batchApplying} value={batchRoute.base} items={batchRoute.proxy ? proxyEgress : egressOptions}
                   onChange={id => { setBatchOutbound(proxyOutbound(id, batchRoute.proxy)); invalidateBatch(); }} />
-                {proxies.length > 0 && <Choice label={text("代理服务器", "Proxy server")} caption={text("代理服务器", "Proxy server")}
+                {proxies.length > 0 && <Choice className="routing-batch-proxy" label={text("代理服务器", "Proxy server")} caption={text("代理服务器", "Proxy server")}
                   disabled={batchApplying || !allowsProxy(batchRoute.base)} value={batchRoute.proxy || "none"} items={proxyOptions}
                   onChange={id => { setBatchOutbound(proxyOutbound(batchRoute.base, id)); invalidateBatch(); }} />}
               </div>

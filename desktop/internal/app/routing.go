@@ -148,7 +148,7 @@ func (s *Routing) PreviewBatch(matchType string, values []string, outbound strin
 	if err != nil {
 		return routing.BatchPreview{}, fmt.Errorf("读取可用网卡失败：%w", err)
 	}
-	return routing.PreviewBatch(inventory, matchType, values, outbound, existing)
+	return routing.PreviewBatch(inventory, matchType, values, outbound, existing, s.settings.Routing().Proxies...)
 }
 
 func (s *Routing) SaveOrderedChecked(rules []routing.Rule, order []string, revision string) (routing.Snapshot, error) {

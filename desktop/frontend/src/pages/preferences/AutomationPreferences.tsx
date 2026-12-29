@@ -1,10 +1,14 @@
+import { useId } from "react";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow, SettingSwitch } from "./Fields";
 
 type Props = Pick<Preferences["advanced"], "settings" | "text" | "loading" | "loadFailed" | "saving" | "patchAndSave">;
 
 export function AutomationPreferences({ settings, text, loading, loadFailed, saving, patchAndSave }: Props) {
-  const busy = loading || loadFailed || saving;
+  const heading = useId();
+  const hint = useId();
+  // Missing permission flags mean "allowed" only after a successful read.
+  const placeholder = loading || loadFailed ? <span aria-hidden="true">—</span> : null;
   const enabled = !settings.disable_external_control;
   const requests = [
     ["disable_cli_network", text("启停聚合", "Start and stop aggregation"),
@@ -22,18 +26,27 @@ export function AutomationPreferences({ settings, text, loading, loadFailed, sav
     <SettingGroup title={text("本地自动化", "Local automation")}>
       <SettingRow title={text("允许外部工具连接", "Allow external tools")}
         description={text(
-          "CLI 和独立 MCP 可读取脱敏状态。下列操作仅限 CLI 申请，每次都需要你在本机确认。修改权限会取消待确认请求和进行中的 CLI 探测。",
-          "CLI and MCP can read limited status. Only the CLI can request the actions below. Each needs local approval. Changing permissions cancels pending prompts and CLI probes.",
+          "CLI 和独立 MCP 可读取脱敏状态。更改权限会取消待确认的请求和进行中的 CLI 探测。",
+          "The CLI and MCP can read redacted status. Changing permissions cancels pending requests and active CLI probes.",
         )}>
-        <SettingSwitch checked={enabled} disabled={busy}
-          onChange={checked => void patchAndSave({ disable_external_control: !checked })} />
+        {placeholder ?? <SettingSwitch checked={enabled} disabled={saving}
+          onChange={checked => void patchAndSave({ disable_external_control: !checked })} />}
       </SettingRow>
-      {requests.map(([key, title, description]) =>
-        <SettingRow key={key} title={title} description={description}>
-          <SettingSwitch checked={enabled && !settings[key]} disabled={busy || !enabled}
-            onChange={checked => void patchAndSave({ [key]: !checked })} />
-        </SettingRow>
-      )}
+      <div className="pref-list automation-requests" role="group" aria-labelledby={heading} aria-describedby={hint}>
+        <header className="pref-copy">
+          <h3 id={heading}>{text("CLI 可申请的操作", "Actions the CLI can request")}</h3>
+          <p id={hint}>{loading ? text("正在读取权限…", "Loading permissions…")
+            : loadFailed ? text("无法读取权限，请在下方重试。", "Could not load permissions. Retry below.")
+            : !enabled ? text("重新允许外部工具连接后，将恢复之前的选择。", "Allow external tools again to restore your previous choices.")
+            : text("每次申请都需要你在本机确认。", "Each request needs your approval on this device.")}</p>
+        </header>
+        {requests.map(([key, title, description]) =>
+          <SettingRow key={key} title={title} description={description}>
+            {placeholder ?? <SettingSwitch checked={enabled && !settings[key]} disabled={saving || !enabled}
+              onChange={checked => void patchAndSave({ [key]: !checked })} />}
+          </SettingRow>
+        )}
+      </div>
     </SettingGroup>
   );
 }

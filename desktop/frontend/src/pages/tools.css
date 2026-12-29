@@ -159,6 +159,9 @@
 }
 .tools-page .tool-detail { gap: var(--tool-gap); }
 .tool-detail .page-heading-copy > .button:first-child { margin-inline-start: -6px; }
+.tool-retry .alert__content { flex-flow: row wrap; align-items: center; gap: 8px 14px; }
+.tool-retry .alert__content > :first-child { flex: 1 1 190px; min-width: 0; }
+.tool-retry .button { flex: none; }
 .hotspot-panel, .steam-cdn-panel, .hotspot-settings-content, .hotspot-fields, .hotspot-device-view,
 .tool-surface.card, .tool-details.card {
   display: grid;
@@ -337,8 +340,7 @@
 .hotspot-fields > *, .hotspot-fields .input { min-width: 0; }
 .hotspot-fields .description { font-size: 12px; color: var(--ink-muted); }
 .hotspot-wide-field, .hotspot-compatibility { grid-column: 1/-1; }
-.hotspot-fields .hm-input-row { gap: 2px; padding: 0 3px 0 9px; border: var(--field-border-width, 0) solid var(--field-border); }
-.hotspot-fields .hm-input-row .input { border: 0; box-shadow: none; }
+.hotspot-fields .hm-input-row { gap: 2px; padding: 0 3px 0 9px; }
 .hotspot-fields .button { color: var(--ink-secondary); }
 .hotspot-adapter { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
 .hotspot-adapter > .button { margin-top: 23px; }
@@ -361,8 +363,8 @@
 .hotspot-devices ul { margin-top: 10px; max-height: 180px; overflow: auto; }
 .hotspot-devices li { padding-block: 7px; border-top: 1px solid var(--hairline); font-size: 12px; overflow-wrap: anywhere; }
 .hotspot-devices code { display: block; color: var(--ink-muted); }
+.hotspot-feedback { display: grid; gap: 8px; overflow-wrap: anywhere; }
 .hotspot-feedback:empty { display: none; }
-.hotspot-error, .steam-feedback[role=alert] { color: var(--hm-danger); }
 .hotspot-notice, .steam-feedback[role=status] { color: var(--hm-success); }
 @container workspace (505px <= width < 885px) {
   .toolbox-tile-body:lang(en) .tool-title .chip {

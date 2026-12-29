@@ -13,7 +13,7 @@
   <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011-0078D4?style=flat-square&logo=windows" alt="Windows 10 and 11">
 </p>
 
-HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam 游戏或使用 IDM 时，它可以把多个连接分配到有线网络、Wi-Fi 和手机热点上，同时利用多条线路的带宽。单条 TCP 连接仍受所在链路的速度限制。
+HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam 游戏或使用 IDM 时，它可以把多个连接分配到有线网络、Wi-Fi 和手机热点上，同时利用多条线路的带宽。本地聚合按连接分配流量，每条 TCP 连接使用一条线路。
 
 [官网](https://hypomux.com/) · [使用文档](https://hypomux.com/docs/) · [常见问题](https://hypomux.com/faq/) · [Ko-fi 赞助](https://ko-fi.com/hypomux) · 商务合作 [business@hypomux.com](mailto:business@hypomux.com)
 
@@ -22,6 +22,8 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 **Windows 10 / 11**　[GitHub Releases](https://github.com/Hypostasis-Cat/HypoMux/releases/latest) · [腾讯 CNB 镜像](https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/latest)
 
 下载最新版 `HypoMux_Setup_*.exe`，安装前确认[数字签名](#赞助方)的发布者为 **SignPath Foundation**。
+
+**3.0 预览版**可在[所有发布版本](https://github.com/Hypostasis-Cat/HypoMux/releases)中查找。使用自托管的[云端网关](docs/architecture/multipath/deploy.md)时，一条 TCP 连接或一个 UDP 会话可以同时使用多条线路。请下载与 Windows 客户端完整版本号一致的 Linux 网关。下方的本机和局域网代理功能从 3.0 RC1 开始提供。
 
 ## 界面预览
 
@@ -52,7 +54,7 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 ## 使用须知
 
-- 多条线路仍各自使用原有的公网 IP。聚合不保证降低延迟，竞技游戏、语音和会议建议设为直连。
+- 本地聚合时，各条线路沿用原有公网 IP。经网关或代理转发时，目标服务看到相应的出口 IP。聚合不保证降低延迟，竞技游戏、语音和会议建议设为直连。
 - 避免多个程序同时接管系统代理或通过虚拟网卡接管默认路由。详见[兼容性说明](https://hypomux.com/docs/routing#第三方代理与加速器)。
 - 桌面界面无需常驻管理员权限，Core 服务在本机处理网络流量。停止聚合时，HypoMux 会尝试恢复接管的网络设置，保留其他程序对系统代理的更改。若恢复失败，可在首页或托盘重试。
 - HypoMux 不读取游戏内存、不注入 DLL，也不修改游戏私有协议数据包。使用时请遵守游戏平台和反作弊规则。
@@ -80,7 +82,7 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 使用 Windows 10/11、PowerShell 7 及指南列出的 Go、Node.js 和 pnpm 版本。浏览器回归使用 Edge，原生打包需要 Wails CLI 和 NSIS。
 
-当前随附 sing-box **1.14.11**（包含 gVisor 和依赖安全更新），来源与 SHA-256 校验信息见 [运行时说明](bin/README.md)。
+当前随附 sing-box **1.14.12**（包含 gVisor 和依赖安全更新），来源与 SHA-256 校验信息见 [运行时说明](bin/README.md)。
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1

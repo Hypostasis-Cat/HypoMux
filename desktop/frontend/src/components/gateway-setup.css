@@ -22,7 +22,7 @@
 .gw-flow span { display: grid; place-items: center; width: 52px; height: 52px; color: var(--focus-blue); background: color-mix(in srgb,currentColor 10%, var(--paper)); border-radius: calc(var(--field-radius) + 4px); }
 .gw-flow span svg { width: 26px; height: 26px; stroke-width: 1.65; }
 .gw-flow > div:first-child span { color: var(--symbol-violet); }
-.gw-flow > div:nth-child(3) span { color: var(--accent-foreground); background: var(--hm-accent); }
+.gw-flow > div:nth-child(3) span { color: var(--accent-foreground); background: var(--hm-primary, var(--accent)); }
 .gw-flow > div:last-child span { color: var(--symbol-teal); }
 .gw-flow .gw-tracks { gap: 9px; color: var(--focus-blue); padding-top: 21px; position: relative; }
 .gw-flow .gw-end { padding-top: 26px; color: var(--symbol-teal); white-space: nowrap; }

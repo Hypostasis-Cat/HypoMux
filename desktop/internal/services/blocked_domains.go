@@ -46,6 +46,9 @@ type BlockedDomainService struct {
 	now      func() time.Time
 	entries  map[string]map[string]float64
 	loadErr  error // immutable after construction, checked before any edit or runtime eviction
+	// Old string lists have no timestamps. Save their first deadlines once,
+	// otherwise every Agent restart grants another full quarantine period.
+	legacyDeadlines bool
 	// removals counts manual removals so a telemetry sample requested before
 	// one of them can be recognized and dropped instead of restoring the record.
 	removals uint64
@@ -80,7 +83,7 @@ func (s *BlockedDomainService) List() (BlockedDomainSnapshot, error) {
 	defer s.mu.Unlock()
 	preferences := s.settings.Observation()
 	changes := s.enforceExpiryLocked(preferences.BlockedDomainExpiry)
-	if len(changes) > 0 {
+	if len(changes) > 0 || (preferences.BlockedDomainExpiry && s.legacyDeadlines) {
 		if err := s.saveLocked(); err != nil {
 			s.restoreExpiryLocked(changes)
 			return BlockedDomainSnapshot{}, err
@@ -304,60 +307,63 @@ func (s *BlockedDomainService) load() error {
 	if err != nil {
 		return fmt.Errorf("读取域名隔离记录失败：%w", err)
 	}
-	records, err := decodeDomainRecords(data, s.now())
+	records, legacy, err := decodeDomainRecords(data, s.now())
 	if err != nil {
 		return fmt.Errorf("域名隔离记录格式无效，请备份并修复 %s 后重启后台：%w", path, err)
 	}
 	// List persists any expiry changes on first use. Limiting permanent
 	// records only in memory would reset their deadline on every restart.
 	s.entries = records
+	s.legacyDeadlines = legacy
 	return nil
 }
 
-func decodeDomainRecords(data []byte, now time.Time) (map[string]map[string]float64, error) {
+func decodeDomainRecords(data []byte, now time.Time) (map[string]map[string]float64, bool, error) {
 	raw, err := jsonobject.Fields(data)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	records := make(map[string]map[string]float64, len(raw))
+	hasLegacy := false
 	legacyExpiry := float64(now.Add(blockedDomainExpiryTTL).Unix())
 	for adapter, payload := range raw {
 		if strings.TrimSpace(adapter) == "" {
-			return nil, errors.New("隔离记录缺少网卡名称")
+			return nil, false, errors.New("隔离记录缺少网卡名称")
 		}
 		current := make(map[string]float64)
 		records[adapter] = current
 		if bytes.HasPrefix(bytes.TrimSpace(payload), []byte("[")) {
 			var legacy []string
 			if err := json.Unmarshal(payload, &legacy); err != nil {
-				return nil, err
+				return nil, false, err
 			}
 			for _, domain := range legacy {
 				if normalized := normalizeDomain(domain); normalized != "" {
 					current[normalized] = legacyExpiry
+					hasLegacy = true
 				} else {
-					return nil, errors.New("旧版隔离记录缺少域名")
+					return nil, false, errors.New("旧版隔离记录缺少域名")
 				}
 			}
 			continue
 		}
 		values, err := jsonobject.Fields(payload)
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for name, rawExpiry := range values {
 			domain := normalizeDomain(name)
 			if _, duplicate := current[domain]; domain == "" || duplicate {
-				return nil, errors.New("隔离记录中的域名为空或重复")
+				return nil, false, errors.New("隔离记录中的域名为空或重复")
 			}
 			var expiry *float64
 			if err := json.Unmarshal(rawExpiry, &expiry); err != nil || expiry == nil || *expiry < 0 || *expiry >= 253402300800 {
-				return nil, errors.New("隔离记录的到期时间无效")
+				return nil, false, errors.New("隔离记录的到期时间无效")
 			}
 			current[domain] = *expiry
 		}
 	}
-	return records, nil
+	return records, hasLegacy, nil
 }
 
 // enforceExpiryLocked applies automatic expiry to the stored records: past
@@ -408,6 +414,7 @@ func (s *BlockedDomainService) saveLocked() error {
 	if err := atomicWriteFile(s.path, data, 0o600); err != nil {
 		return fmt.Errorf("提交域名隔离记录失败：%w", err)
 	}
+	s.legacyDeadlines = false
 	return nil
 }
 

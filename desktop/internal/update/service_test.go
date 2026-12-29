@@ -285,8 +285,60 @@ func TestChannelChangeCancelsOldWorkWithoutTryingAnotherMirror(t *testing.T) {
 			if s.ready != nil || s.offer != nil || s.task != nil {
 				t.Fatal("old job survived")
 			}
+			if got := s.Progress(); got != (Progress{State: "idle"}) {
+				t.Fatal("old job changed progress on the new channel", got)
+			}
 			if phase == "download" && requests.Load() != 1 {
 				t.Fatal("retried stale download", requests.Load())
+			}
+		})
+	}
+}
+
+func TestChannelChangeDuringHandoffDiscardsStaleInstaller(t *testing.T) {
+	s := readyService(t, nil)
+	path := s.ready.path
+	s.launchInstaller = func(string, int, string, uint32) error {
+		t.Fatal("launched an installer from the old channel")
+		return nil
+	}
+	s.handoff = func(_ context.Context, launch func() error) error {
+		s.channel = func() (string, uint64) { return "preview", 1 }
+		s.ChannelChanged()
+		if _, err := os.Stat(path); err != nil {
+			t.Fatal("removed installer during handoff", err)
+		}
+		return launch()
+	}
+	if err := s.Install(t.Context(), "artifact", 45); !errors.Is(err, ErrStale) {
+		t.Fatalf("handoff error = %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatal("stale installer retained", err)
+	}
+	if s.offer != nil || s.ready != nil || s.Progress() != (Progress{State: "idle"}) {
+		t.Fatal("old installer state survived the channel switch")
+	}
+}
+
+func TestChannelChangeBeforeNotifyingWaitersInvalidatesResult(t *testing.T) {
+	for _, phase := range []string{"check", "download"} {
+		t.Run(phase, func(t *testing.T) {
+			s := readyService(t, nil)
+			s.mu.Lock()
+			job := s.beginLocked(phase, s.currentChannel())
+			if phase == "check" {
+				job.result = CheckResult{Available: true, Release: s.offer.release}
+			} else {
+				job.id = s.ready.id
+			}
+			s.mu.Unlock()
+			// The job committed its result, but the callers are still waiting.
+			s.channel = func() (string, uint64) { return "preview", 1 }
+			s.ChannelChanged()
+			s.finish(job)
+			if !errors.Is(job.err, ErrStale) || job.result.Available || job.id != "" {
+				t.Fatal("stale result delivered", job.err, job.result, job.id)
 			}
 		})
 	}

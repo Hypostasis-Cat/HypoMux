@@ -16,7 +16,7 @@ type Mutation =
 
 const sample: RuleSetSnapshot = {
   revision: "preview",
-  sets: [{ id: "preview-steam", name: "Steam · 示例", url: "https://rules.example.com/steam.yaml", outbound: "direct", entry_count: 3, format: "clash-provider" }],
+  sets: [{ id: "preview-steam", name: "Steam", url: "https://rules.example.com/steam.yaml", outbound: "direct", entry_count: 3, format: "clash-provider" }],
 };
 
 function isSnapshot(value: RuleSetSnapshot | null): value is RuleSetSnapshot {
@@ -228,7 +228,10 @@ export function RuleSetsPanel({
       </div>
       <p className="routing-rulesets-note">{t("rulesets_restart_hint")}</p>
       </Panel>
-      <div className="ruleset-list-heading"><h3>{text("已添加的订阅", "Your subscriptions")}</h3><span>{text(`${sets.length} 个订阅`, `${sets.length} subscriptions`)}</span></div>
+      <div className="ruleset-list-heading">
+        <h3>{text("已添加的订阅", "Your subscriptions")}</h3>
+        {!loading && !loadError && <span>{text(`${sets.length} 个订阅`, sets.length === 1 ? "1 subscription" : `${sets.length} subscriptions`)}</span>}
+      </div>
       {loading ? (
         <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("rulesets_loading")}</span>
       ) : loadError ? (

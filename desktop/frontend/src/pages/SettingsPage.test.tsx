@@ -466,6 +466,24 @@ describe("TUN settings", () => {
     expect(await screen.findByText("Off")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Back to toolbox" })).toBeNull();
   });
+  it("keeps a single Steam settings retry available in the error notice", async () => {
+    let finish!: (value: typeof initial) => void;
+    mocks.get.mockRejectedValueOnce(new Error("Service unavailable"))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    render(<ToolsPage />);
+    await screen.findByText("Settings unavailable");
+    fireEvent.click(screen.getByRole("button", { name: "View Steam download optimization details" }));
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toContain("Unable to load tool settings");
+    expect(alert.textContent).toContain("Service unavailable");
+    const retry = within(alert).getByRole("button", { name: "Retry" });
+    fireEvent.click(retry);
+    expect(retry).toHaveProperty("disabled", true);
+    await act(async () => { finish(initial); });
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: "Re-evaluate nodes" })).toBeTruthy();
+    expect(mocks.setSteamCDNEnabled).not.toHaveBeenCalled();
+  });
   it("toolbox defaults Steam CDN off and uses the runtime-aware toggle", async () => {
     render(<ToolsPage />);
     const toggle = await screen.findByRole("switch", { name: "Steam download optimization" });

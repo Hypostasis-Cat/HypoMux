@@ -179,13 +179,15 @@
   gap: 5px;
   align-items: center;
   min-width: 0;
-  padding: 1px 5px 1px 10px;
+  padding: 0 5px 0 10px;
+  height: var(--hm-control-height);
+  border: var(--field-border-width, 0) solid var(--field-border);
   border-radius: var(--field-radius);
   background: var(--field-background);
   box-shadow: var(--field-shadow);
   color: var(--symbol-indigo);
 }
-.hm-input-row .input { padding-inline: 4px; flex: 1; box-shadow: none; background: none; outline: 0; }
+.hm-input-row .input { padding-inline: 4px; height: 100%; flex: 1; border: 0; box-shadow: none; background: none; outline: 0; }
 .hm-input-row:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .hm-search .search-field__group {
   height: var(--hm-control-height);

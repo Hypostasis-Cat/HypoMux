@@ -615,6 +615,80 @@ async function checkRoutingAlignment(browser) {
   console.log("Multipath rule alignment and wrapping OK");
 }
 
+async function checkProxyServers(browser) {
+  for (const [width, height, en] of [[960, 640, true], [640, 480, false]]) {
+    const { page, first, visit, save, errors } = await preview(browser, { width, height, en, engine: "stopped", density: "standard" });
+    const button = (zh, english) => page.getByRole("button", { name: en ? english : zh, exact: true });
+    await visit("routing", ".routing-row");
+    await page.getByRole("tab", { name: en ? "Proxy servers" : "代理服务器" }).click();
+    await first(".upstream-empty").waitFor();
+    assert.ok(await first(".upstream-empty").evaluate(el => {
+      const center = node => { const r = node.getBoundingClientRect(); return r.left + r.width / 2; };
+      return Math.abs(center(el.querySelector("svg")) - center(el.querySelector("strong"))) < 1;
+    }), "proxy icon and empty-state label must align");
+    await save("proxy-empty");
+    const add = button("添加代理", "Add proxy");
+    await add.click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel(en ? "Name" : "名称", { exact: true }).fill("Office");
+    await dialog.getByText(en ? "Use authentication" : "需要用户名和密码").click();
+    await dialog.getByLabel(en ? "Username" : "用户名", { exact: true }).fill("demo");
+    await dialog.getByLabel(en ? "Password" : "密码", { exact: true }).fill("fixture");
+    await button("检测代理", "Test proxy").click();
+    await dialog.locator(".upstream-probe").waitFor();
+    assert.ok(await dialog.evaluate(el => {
+      const output = el.querySelector(".upstream-probe").getBoundingClientRect();
+      const footer = el.querySelector(".modal__footer").getBoundingClientRect();
+      return output.bottom < footer.top && output.top >= el.querySelector(".modal__body").getBoundingClientRect().bottom
+        && footer.bottom <= innerHeight && el.scrollWidth <= el.clientWidth + 1;
+    }), "probe results and actions must remain visible outside the scrolling fields");
+    await save("proxy-dialog");
+    await button("保存代理", "Save proxy").click();
+    await first(".upstream-row").waitFor();
+    await button("检测代理 Office", "Test proxy Office").click();
+    await first(".upstream-row .upstream-probe").waitFor();
+    await save("proxy-list");
+    await page.getByRole("tab", { name: en ? "Manual rules" : "手动规则" }).click();
+    await first(".routing-compose").click();
+    await first(".routing-add-row .hm-choice").waitFor();
+    const choices = page.locator(".routing-add-row .select__trigger");
+    assert.equal(await choices.count(), 2);
+    if (width === 640) {
+      const [exit, proxy] = await choices.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
+      assert.ok(Math.abs(exit - proxy) <= 1, "keep both routing selectors together");
+    }
+    await choices.last().click();
+    await page.getByRole("option", { name: /Office/ }).click();
+    await save("proxy-rules");
+    await button("更多规则操作", "More rule actions").click();
+    await page.getByRole("menuitem", { name: en ? "Batch add" : "批量添加" }).click();
+    await first(".routing-batch-dialog textarea:focus").waitFor();
+    await page.waitForFunction(() => {
+      const backdrop = document.querySelector(".routing-batch-dialog")?.closest(".modal__backdrop");
+      return backdrop && getComputedStyle(backdrop).opacity === "1" && getComputedStyle(backdrop.querySelector(".modal__container")).opacity === "1";
+    });
+    assert.equal((await first(".routing-batch-proxy .select__value").innerText()).trim(), "Office");
+    assert.ok(await first(".routing-batch-proxy").evaluate(el => Math.abs(el.clientWidth - el.parentElement.clientWidth) <= 1));
+    await save("proxy-batch");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await page.getByRole("tab", { name: en ? "Rule set subscriptions" : "规则集订阅" }).click();
+    await first(".routing-rulesets-row").waitFor();
+    assert.equal(await first(".ruleset-list-heading span").innerText(), en ? "1 subscription" : "1 个订阅");
+    await save("subscriptions");
+
+    await visit("settings&settingsCategory=advanced", ".automation-requests .switch");
+    const requests = first(".automation-requests");
+    await requests.evaluate(el => el.closest(".pref-section").scrollIntoView({ block: "start" }));
+    assert.equal(await requests.getByRole("switch").count(), 5);
+    assert.ok(await requests.evaluate(el => [...el.querySelectorAll(".preference")].every(row => row.scrollWidth <= row.clientWidth + 1)));
+    await save("automation");
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Proxy management, manual and batch rules, and CLI permissions OK");
+}
+
 async function smallWindow(browser) {
   const { page, first, visit, save, errors } = await preview(browser, {
     width: 640, height: 480, en: true, engine: "running", density: "comfortable", touch: true,
@@ -924,6 +998,13 @@ async function checkNight(browser) {
     await plot.press("Escape");
     await first(".plot-readout").waitFor({ state: "hidden" });
   }
+  await visit("gateway&mode=dark&preset=graphite", ".gw-welcome");
+  assert.ok(await first(".gw-welcome").evaluate(el => {
+    const icon = getComputedStyle(el.querySelector(".gw-flow > div:nth-child(3) span"));
+    const action = getComputedStyle(el.querySelector(".gw-buttons .button--primary"));
+    return icon.backgroundColor === action.backgroundColor && icon.color === action.color;
+  }), "gateway diagram must use the theme's contrasting primary color pair");
+  await save("gateway-graphite");
   assert.deepEqual(errors, []);
   await page.close();
   console.log("Graphite and wisteria black workspaces, dual curves and keyboard history OK");
@@ -1071,7 +1152,10 @@ try {
   });
   if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
   if (!process.argv.includes("--gateway")) {
-    if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkRoutingAlignment(browser);
+    if (offline && !appearanceOnly && !process.argv.includes("--motion")) {
+      await checkProxyServers(browser);
+      await checkRoutingAlignment(browser);
+    }
     if (offline && !appearanceOnly) await checkMotion(browser, preview);
     if (!process.argv.includes("--motion")) {
       await smallWindow(browser);

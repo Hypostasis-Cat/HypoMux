@@ -174,6 +174,44 @@ func TestProxyPasswordConfinedToOriginalEndpoint(t *testing.T) {
 	}
 }
 
+func TestProxyBatchChecksLocalBindingsBeforeSave(t *testing.T) {
+	s := proxyFixture(t)
+	start, err := s.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := ProxyEdit{ProxySpec: routing.ProxySpec{
+		Name: "local", Address: "127.0.0.1", Port: 1080, Protocol: "socks5", Process: "relay.exe",
+	}}
+	saved, err := s.SaveProxy(edit, start.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := "proxy_" + saved.Proxies[0].ID + "_"
+	direct, wired := prefix+"direct", prefix+"nic_lan"
+	existing := []routing.Rule{{MatchType: "domain", Value: "old.test", Outbound: direct}}
+	if _, err := s.PreviewBatch("process", []string{"RELAY.exe"}, direct, nil); err == nil {
+		t.Fatal("batch would route the proxy to itself")
+	}
+	if _, err := s.PreviewBatch("domain", []string{"new.test"}, wired, existing); err == nil {
+		t.Fatal("batch would bind one proxy to two exits")
+	}
+	if _, err := s.PreviewBatch("domain", []string{"new.test"}, "proxy_"+strings.Repeat("f", 24)+"_direct", nil); err == nil {
+		t.Fatal("batch accepted a missing proxy")
+	}
+	// Replacing the only old binding allows both domains to move together.
+	preview, err := s.PreviewBatch("domain", []string{"old.test", "new.test"}, wired, existing)
+	if err != nil || preview.ConflictCount != 1 || preview.AddCount != 1 {
+		t.Fatal("batch cannot replace the old binding", preview, err)
+	}
+	// Skipping an optional replacement still allows a valid addition.
+	current := append(existing, routing.Rule{MatchType: "process", Value: "relay.exe", Outbound: "direct"})
+	preview, err = s.PreviewBatch("process", []string{"relay.exe", "client.exe"}, direct, current)
+	if err != nil || preview.ConflictCount != 1 || preview.AddCount != 1 {
+		t.Fatal("batch cannot skip a conflicting replacement", preview, err)
+	}
+}
+
 func TestProxyPortCheckIsLocalAndTCPOnly(t *testing.T) {
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {

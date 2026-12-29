@@ -3,6 +3,7 @@ import { Button, Chip, Disclosure, Input, Table } from "@heroui/react";
 import { RefreshCw, RotateCcw, Server, Stethoscope } from "lucide-react";
 import { Panel } from "./ui/Surfaces";
 import { Choice } from "./ui/Choice";
+import { Notice } from "./ui/Notice";
 import { useEffect, useRef, useState } from "react";
 import { appServices, type SteamCDNStatus } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
@@ -118,7 +119,15 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
         <div><strong role="status">{saving ? (en ? "Saving settings…" : "正在保存设置…") : !status && !error ? (en ? "Loading optimization status…" : "正在读取优选状态…") : guidance.title}</strong><p>{guidance.body}</p></div>
         <Chip variant="soft" size="sm">{error ? (en ? "Stale" : "待刷新") : status?.enabled ? (en ? "Live" : "运行中") : (en ? "Standby" : "待机")}</Chip>
       </div>
-      {error && <div className="steam-feedback" role="alert"><strong>{en ? "Status refresh failed" : "状态刷新失败"}</strong><p>{en ? "Displayed values are from the last successful refresh." : "当前保留的是上次成功读取的数据。"} {error}</p><Button isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)} variant="secondary" size="sm">{en ? "Retry" : "重试"}</Button></div>}
+      {error && <Notice intent="error" className="tool-retry">
+        <div>
+          <strong>{en ? "Status refresh failed" : "状态刷新失败"}</strong>
+          <p>{status && (en ? "Displayed values are from the last successful refresh. " : "当前保留的是上次成功读取的数据。")}{error}</p>
+        </div>
+        <Button size="sm" variant="secondary" isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)}>
+          {en ? "Retry" : "重试"}
+        </Button>
+      </Notice>}
       {notice && <p className="steam-feedback" role="status">{notice}</p>}
       {!hasActivity && !enabled && !error && <ol className="tool-steps steam-steps">
         <li><div><strong>{en ? "Enable optimization" : "开启下载优选"}</strong>

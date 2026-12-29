@@ -47,8 +47,8 @@
 .routing-multipath[data-warning="true"] { color: var(--hm-danger); }
 .routing-multipath .button { color: var(--focus-blue); padding-inline: 8px; }
 .routing-multipath .button svg { color: inherit; }
-.routing-grid-surface { flex: 1; min-height: 116px; border-top: 1px solid var(--hairline); }
-.routing-workspace.card:has(.routing-empty) { flex-basis: auto; }
+.routing-grid-surface { flex: 1 0 116px; border-top: 1px solid var(--hairline); }
+.routing-workspace.card:has(.routing-empty, .routing-add-row) { flex-basis: auto; }
 .routing-grid-surface:has(.routing-empty) { display: flex; flex-basis: auto; }
 .routing-grid.table-root {
   --rule-check: 46px;
@@ -81,6 +81,10 @@
 .routing-grid .table__column:nth-child(2) { width: var(--rule-enabled); }
 .routing-grid .table__column:nth-child(4) { width: 29%; }
 .routing-grid .table__column:nth-child(5) { width: clamp(108px, 16cqi, 150px); }
+.routing-grid.with-proxies.table-root { --rule-min: 640px; }
+.routing-grid.with-proxies .table__column:nth-child(4) { width: max(176px, 22%); }
+.routing-grid.with-proxies .table__column:nth-child(5) { width: 20%; padding-left: 18px; }
+.routing-grid.with-proxies .table__column:nth-child(6) { width: clamp(104px, 12cqi, 128px); }
 .routing-grid .table__cell { padding: var(--rule-padding) 8px; border-radius: 0; height: var(--item); border-bottom: 1px solid var(--hairline); vertical-align: top; }
 .routing-grid :is(.table__cell, .table__column):is(:nth-child(3), :nth-child(4)) { padding-inline: var(--rule-gutter); }
 .routing-grid .routing-control, .routing-rule-status { display: flex; align-items: center; height: var(--rule-field); }
@@ -131,7 +135,8 @@
 .routing-order-control .select__trigger { min-width: 170px; width: max-content; max-width: 100%; }
 
 .routing-batch-dialog.modal__dialog, .process-dialog.modal__dialog { max-width: min(660px, 100%); }
-.routing-batch-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+.routing-batch-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }
+.routing-batch-proxy { grid-column: 1 / -1; }
 .routing-batch-editor { display: grid; gap: 6px; color: var(--ink); }
 .routing-batch-editor-heading .label { font: 550 13px/1.45 var(--ui-font); }
 .routing-batch-editor .field-error { color: var(--hm-danger); font-size: 12px; }
@@ -186,8 +191,11 @@
 .quick-rule-status { padding-block: 12px; }
 
 .routing-rulesets-surface, .ruleset-content, .routing-rulesets-list { display: grid; min-width: 0; gap: 14px; }
+.routing-rulesets-heading h2, .ruleset-add-title, .ruleset-list-heading h3 { font: var(--hm-section-font); }
+.routing-rulesets-heading p { margin-top: 4px; color: var(--ink-muted); font: 450 12px/1.6 var(--ui-font); }
+.routing-rulesets-name { font-weight: 600; }
 .routing-rulesets-add { display: grid; grid-template-columns: 1fr 1.8fr 1fr .65fr auto; gap: 12px; align-items: start; }
-.routing-rulesets-add .button { margin-top: 25px; }
+.routing-rulesets-add .button { margin-top: 23px; }
 .routing-rulesets-note, .routing-rulesets-meta, .ruleset-source, .ruleset-content-empty { font-size: 12px; line-height: 1.7; color: var(--ink-muted); }
 .routing-rulesets-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; border: 1px solid var(--hairline); border-radius: var(--hm-radius); padding: 15px 17px; }
 .routing-rulesets-main { min-width: 0; display: grid; gap: 4px; }
@@ -209,6 +217,14 @@
 }
 @container workspace (width < 700px) {
   .routing-type-bar { padding: 10px; }
+  .routing-add-row.with-proxies {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+    padding: 0 10px 10px;
+  }
+  .routing-add-row.with-proxies .hm-input-row { grid-column: 1 / -1; }
+  .routing-add-row.with-proxies:has(.routing-process-button) .hm-input-row { grid-column-end: -2; }
+  .routing-add-row.with-proxies .hm-choice { width: 100%; }
   .routing-multipath { margin: 0 10px 10px; }
   .routing-type-bar .tabs__tab { padding-inline: 6px; }
   .routing-actions { flex: 1 1 216px; min-width: 0; }
@@ -223,5 +239,11 @@
   .routing-grid .select__trigger { gap: 4px; }
   .routing-grid .table__column:is(:nth-child(3), :nth-child(4)) { padding-left: 11px; }
   .routing-grid .table__column:nth-child(5) { width: 100px; }
+  .routing-grid.with-proxies .table__column:nth-child(5) { padding-left: 13px; }
   .routing-grid .routing-cell-input, .routing-grid .select__trigger { padding-inline: 5px; }
+}
+@container workspace (width < 460px) {
+  .routing-rulesets-add { grid-template-columns: minmax(0, 1fr); }
+  .routing-add-row.with-proxies { grid-template-columns: minmax(0, 1fr) auto; }
+  .routing-add-row.with-proxies .routing-new-exit { grid-column: 1 / -1; }
 }

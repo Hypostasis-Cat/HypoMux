@@ -65,9 +65,18 @@ func (s *Service) beginLocked(kind string, key channelKey) *work {
 func (s *Service) finish(job *work) {
 	job.cancel(nil)
 	s.mu.Lock()
+	// A cancelled download can report its failure after ChannelChanged
+	// reset progress. A handoff keeps its installer until it returns.
+	var old *artifact
+	if !s.handedOff && s.currentChannel() != job.channelKey {
+		old = s.resetOfferLocked()
+		// The channel can change between committing a result and waking waiters.
+		job.result, job.id, job.err = CheckResult{}, "", ErrStale
+	}
 	s.task = nil
 	close(job.done)
 	s.mu.Unlock()
+	old.discard()
 }
 
 func copyCheck(result CheckResult) CheckResult {
@@ -251,12 +260,18 @@ func (s *Service) ChannelChanged() {
 	}
 	var old *artifact
 	if s.offer != nil && s.offer.channelKey != key {
-		old, s.ready = s.ready, nil
-		s.offer = nil
-		s.progress = Progress{State: "idle"}
+		old = s.resetOfferLocked()
 	}
 	s.mu.Unlock()
 	old.discard()
+}
+
+func (s *Service) resetOfferLocked() *artifact {
+	old := s.ready
+	s.ready = nil
+	s.offer = nil
+	s.progress = Progress{State: "idle"}
+	return old
 }
 
 // Install is the only explicit authority to start the helper. Download

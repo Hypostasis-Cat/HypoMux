@@ -12,34 +12,37 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(flag.CommandLine, os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
-	version := flag.String("version", "", "release version (defaults to desktop/VERSION)")
-	tag := flag.String("tag", "", "release tag, including the v prefix")
-	root := flag.String("root", ".", "desktop directory")
-	write := flag.Bool("write", false, "synchronize version metadata")
-	check := flag.Bool("check", false, "verify version metadata without changing files")
-	notes := flag.Bool("notes", false, "require nonempty versioned release notes")
-	output := flag.String("github-output", "", "append version/channel outputs to this file")
-	previous := flag.String("previous-manifest", "", "current update channel manifest")
-	candidate := flag.String("candidate-manifest", "", "new update channel manifest")
-	flag.Parse()
-	if flag.NArg() != 0 || (*write && *check) || (*tag != "" && *version != "") || (*previous == "") != (*candidate == "") {
+func run(flags *flag.FlagSet, args []string) error {
+	version := flags.String("version", "", "release version (defaults to desktop/VERSION)")
+	tag := flags.String("tag", "", "release tag, including the v prefix")
+	root := flags.String("root", ".", "desktop directory")
+	write := flags.Bool("write", false, "synchronize version metadata")
+	check := flags.Bool("check", false, "verify version metadata without changing files")
+	notes := flags.Bool("notes", false, "require nonempty versioned release notes")
+	output := flags.String("github-output", "", "append version/channel outputs to this file")
+	previous := flags.String("previous-manifest", "", "current update channel manifest")
+	candidate := flags.String("candidate-manifest", "", "new update channel manifest")
+	if err := flags.Parse(args); err != nil {
+		return err
+	}
+	provided := map[string]bool{}
+	flags.Visit(func(f *flag.Flag) { provided[f.Name] = true })
+	if flags.NArg() != 0 || (*write && *check) || (provided["tag"] && provided["version"]) || (*previous == "") != (*candidate == "") {
 		return fmt.Errorf("invalid or conflicting arguments")
 	}
 	value := *version
-	if *tag != "" {
+	if provided["tag"] {
 		if !strings.HasPrefix(*tag, "v") {
 			return fmt.Errorf("release tags must start with v")
 		}
 		value = strings.TrimPrefix(*tag, "v")
-	}
-	if value == "" {
+	} else if !provided["version"] {
 		data, err := os.ReadFile(filepath.Join(*root, "VERSION"))
 		if err != nil {
 			return err

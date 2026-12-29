@@ -132,7 +132,7 @@ func TestUpstreamAutomaticProcessAndConflict(t *testing.T) {
 		t.Fatal("failed open without owner")
 	}
 	plan, err := opts.upstreamOutbounds(rules[:1], eps, owner)
-	if err != nil || len(plan.outbounds) != 1 || len(plan.processes) != 1 || plan.processes[0].(map[string]any)["outbound"] != "nic_a" {
+	if err != nil || len(plan.outbounds) != 1 || len(plan.processes) != 1 || plan.processes.routeRules()[0].(map[string]any)["outbound"] != "nic_a" {
 		t.Fatal(err)
 	}
 	eps["nic_a"] = "127.0.0.1:7890"
