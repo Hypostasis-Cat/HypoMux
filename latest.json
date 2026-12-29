@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "3.0.0-beta.6",
-  "name": "HypoMux 3.0.0-beta.6",
-  "notes": "## v3.0.0-beta.6 更新日志\n\n在「网络运行 → 云端网关」配对自己的 Linux 服务器后，有线和 Wi-Fi 可以一起传输同一条 TCP 连接或同一个 UDP 会话。该功能需要自行部署网关，默认关闭。原有的本地聚合和分流设置可以继续使用。\n\n[English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-beta.6/.github/release-notes/v3.0.0-beta.6.en.md)\n\n### 云端网关\n\n- 可为应用、域名和网段选择网关，或把双栈网关设为 TUN 全局默认出口。明确指定的分流规则优先，DNS 沿用现有策略。网关不可用时，受该出口约束的连接会失败。\n- 在「连接策略」中选择自适应、速度优先、低延迟优先、冗余传输或主备切换。实时线路面板显示每条线路的上下行速率、往返延迟、连接数与实际网关。\n- 支持保存多台服务器。每个双栈出口最多加三台候选，可按顺序故障转移或智能选择。离线时也可以清空候选列表，解除服务器间的引用。\n- TCP 可在 QUIC 与 TLS/TCP 间自动选择。双栈网关的 UDP 使用 QUIC 数据报，支持多线路调度、去重和丢包恢复。\n\n### 开始测试\n\n1. 在 Windows 10 或 11 x64 上备份配置。使用其他 TUN 软件时，请先保留原来的网络设置，避免同时启用两套接管。\n2. 根据[部署指南](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-beta.6/docs/architecture/multipath/deploy.md)准备同版本 Linux 网关。Windows 安装器不包含服务端。参与的网卡通过 IPv4 连接服务器，访问 IPv6 目标还需服务器具备 IPv6 出口。\n3. 导入连接资料，在服务器上批准该设备，勾选网卡并验证保存。建议先用一条应用规则验证，再按需设置全局默认。启动或重启 HypoMux TUN 后生效。\n\n### 已知限制\n\n- 速度取决于两条线路的独立性、时延和网关容量。双线可能比最快单线慢。冗余传输会增加流量。\n- 同一网关内，存活线路可以接续传输，但可能短暂停顿或丢失 UDP 报文。切换网关后，新连接可以使用备用网关，已有会话需要应用重连。\n- 这轮公网验证保留了原有 TUN，使用独立入口。整机 TUN 下的物理断线、跨主机故障和安装升级仍待实机验证。\n",
+  "version": "3.0.0-rc.1",
+  "name": "HypoMux 3.0.0-rc.1",
+  "notes": "## v3.0.0-rc.1 更新日志\n\n现在可以让指定应用通过某张网卡连接本机或局域网代理。例如，让办公软件经有线网卡访问公司的 SOCKS5 服务器，同时保留其他应用的聚合策略。已有代理服务即可使用，无需部署云端网关。\n\n[English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-rc.1/.github/release-notes/v3.0.0-rc.1.en.md)\n\n### 为应用指定代理\n\n1. 在「分流规则 → 代理服务器」添加 SOCKS5 或 HTTP CONNECT 服务。先用「检测代理」查看端口和 HTTPS 结果。启用 SOCKS5 的 UDP 转发时，还会检查 UDP 回包。\n2. 在「手动规则」选择进程、域名或 IP 网段，分别指定出口和代理。启动虚拟网卡模式，按提示重启，再让应用重新连接。\n3. 修改已使用的代理后，新连接可按提示采用新设置。旧连接保持原路径。规则备份不含代理服务器配置和密码，换机前请另行保存连接资料。\n\n### 其他变化\n\n- 桌面框架升级至 Wails 3.2.0 稳定版，随附的 sing-box 升级至 1.14.12。使用虚拟网卡模式时，升级后请重新启动 TUN 以加载新内核。\n- 编辑或删除代理时，如果后台配置被其他操作更新，窗口会提示重新核对。活动连接里的快速分流会显示预检错误并允许重试。\n- 命令行新增离线命令目录。用 `hypomux-cli commands --json` 查看参数和权限，再用 `capabilities --json` 核对正在运行的后台支持哪些操作。\n- 云端网关提供与桌面版本对应的 Linux amd64、arm64 安装包及校验文件。新建网关时会检查版本，已有配对可继续使用。详见[网关部署指南](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0-rc.1/docs/architecture/multipath/deploy.md)。\n\n### 测试前请留意\n\n这是 3.0 的候选版。升级前请备份配置，避免同时启用两套 TUN。代理规则仅在虚拟网卡模式下生效。HTTP CONNECT 只转发 TCP，SOCKS5 转发 UDP 需要服务端支持。命中代理规则后，代理不可用或 UDP 转发关闭时，相关流量不会自动改走直连。\n",
   "installer": {
-    "name": "HypoMux_Setup_3.0.0-beta.6.exe",
-    "size": 54969048,
-    "sha256": "92946ef425bdfe1e05b8d792fa0da2a3931fcbb4a42b070fd22caef6f0c3e440",
+    "name": "HypoMux_Setup_3.0.0-rc.1.exe",
+    "size": 55691984,
+    "sha256": "0e9d6853da52ff20dc5447478bee5442887e0a886ca79f07b7b39c867cc45050",
     "urls": [
-      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0-beta.6/HypoMux_Setup_3.0.0-beta.6.exe",
-      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0-beta.6/HypoMux_Setup_3.0.0-beta.6.exe"
+      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0-rc.1/HypoMux_Setup_3.0.0-rc.1.exe",
+      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0-rc.1/HypoMux_Setup_3.0.0-rc.1.exe"
     ]
   }
 }
