@@ -77,6 +77,8 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 开发与 Agent 指引见 [SKILL.md](SKILL.md) 和 [GUIDE.md](GUIDE.md)。
 
+桌面端和 Core 只需普通的 `git clone`。请省略 `--recurse-submodules`，因为 [官网子模块](GUIDE.md#官网子模块) `website/` 使用私有仓库，未授权的递归克隆会在该步骤失败。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
+
 <details>
 <summary>开发环境与构建命令</summary>
 

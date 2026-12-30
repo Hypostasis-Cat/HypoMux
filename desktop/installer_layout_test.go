@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -279,6 +281,30 @@ func TestReleasePublishesLegacyUpdaterCompatibleInstallerName(t *testing.T) {
 	}
 }
 
+func TestWorkflowsPinActionsAndIsolateManifestKey(t *testing.T) {
+	files, err := filepath.Glob("../.github/workflows/*.yml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("missing workflows: %v", err)
+	}
+	pinned := regexp.MustCompile(`^[^@ ]+@[0-9a-f]{40}(\s+#.*)?$`)
+	for _, path := range files {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		workflow := string(data)
+		for line := range strings.Lines(workflow) {
+			ref, ok := strings.CutPrefix(strings.TrimPrefix(strings.TrimSpace(line), "- "), "uses: ")
+			if ok && !strings.HasPrefix(ref, "./") && !pinned.MatchString(ref) {
+				t.Errorf("%s: unpinned action %s", path, ref)
+			}
+		}
+		if strings.Contains(workflow, "secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY") {
+			t.Errorf("%s still uses the old repository signing secret", path)
+		}
+	}
+}
+
 func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T) {
 	data, err := os.ReadFile("../.github/workflows/build.yml")
 	if err != nil {
@@ -291,7 +317,8 @@ func TestReleasePublishesOneSignedInstallerThenUpdatesSignedChannel(t *testing.T
 		`urls: [$cnb_url, $github_url]`,
 		`artifacts/latest.json`,
 		`artifacts/latest.json.sig`,
-		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`,
+		"  release:\n    name: Publish signed installer and Linux gateways\n    environment: release-signing",
+		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.RELEASE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		`go -C desktop run ./cmd/update-manifest-sign`,
 		`docker.cnb.cool/looc/git-cnb@sha256:c254172bb9d6025733a0e2991b4a99af8c46aeedcadcb468788ef5a0dc00275c`,
 		`secrets.CNB_TOKEN`,
@@ -448,7 +475,8 @@ func TestReleaseTrustSmokeWorkflowIsReadOnly(t *testing.T) {
 	}
 	workflow := string(data)
 	for _, required := range []string{
-		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY`,
+		"    if: github.ref == 'refs/heads/main'\n    environment: release-signing",
+		`UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.RELEASE_MANIFEST_ED25519_PRIVATE_KEY }}`,
 		`-verify-public-key "${public_key}"`,
 		`git ls-remote "${repository}"`,
 		`github_commit`,

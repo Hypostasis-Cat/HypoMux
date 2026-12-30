@@ -71,7 +71,7 @@ Core 会先探测主机的 IPv6 UDP 回环，再运行依赖它的集成用例�
 
 ## 官网子模块
 
-`website/` 固定到独立仓库的提交。官网任务可用有权限的 Git 会话执行 `git submodule update --init -- website`。若远端返回 `Repository not found`，核对 [.gitmodules](.gitmodules) 中的地址和账户访问权限。桌面依赖安装和浏览器验收可直接从主仓库运行。
+`website/` 指向独立的私有仓库。开发桌面端、Core 或网关时直接运行 `git clone https://github.com/Hypostasis-Cat/HypoMux.git`，省略 `--recurse-submodules`。如果递归克隆只在官网步骤报 `Repository not found`，可保留已检出的主仓库并直接运行验证，`website/` 可以为空。只有官网开发者才需要在有权限的 Git 会话中运行 `git submodule update --init -- website`。
 
 ## 实机验收和发布
 

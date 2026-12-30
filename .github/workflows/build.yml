@@ -43,7 +43,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: Validate release options
         if: github.event_name == 'workflow_dispatch'
@@ -67,7 +67,7 @@ jobs:
 
       - name: Set up Go
         id: go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: engine/go.mod
           cache-dependency-path: |
@@ -75,7 +75,7 @@ jobs:
             desktop/go.sum
 
       - name: Set up Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version-file: .node-version
 
@@ -103,7 +103,7 @@ jobs:
 
       - name: Restore pnpm tool cache
         id: pnpm-tool
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/hypomux-pnpm
           key: pnpm-tool-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-v1
@@ -132,7 +132,7 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_OUTPUT -Value "store=$storePath" -Encoding utf8
 
       - name: Restore frontend dependency cache
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ steps.pnpm.outputs.store }}
           key: pnpm-store-${{ runner.os }}-${{ runner.arch }}-${{ env.PNPM_VERSION }}-${{ hashFiles('desktop/frontend/pnpm-lock.yaml') }}
@@ -143,7 +143,7 @@ jobs:
       - name: Restore Wails CLI cache
         if: github.event_name != 'workflow_dispatch'
         id: wails
-        uses: actions/cache@v4
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
         with:
           path: ${{ runner.temp }}/hypomux-wails/wails3.exe
           key: wails-cli-${{ runner.os }}-${{ runner.arch }}-${{ steps.go.outputs.go-version }}-${{ env.WAILS_VERSION }}-v1
@@ -236,7 +236,7 @@ jobs:
       - name: Upload desktop executable for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-desktop
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: signing-input/hypomux-unsigned.exe
           archive: false
@@ -244,7 +244,7 @@ jobs:
 
       - name: Sign desktop executable
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
@@ -260,7 +260,7 @@ jobs:
       - name: Upload UI executable for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-ui
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: signing-input/hypomux-ui-unsigned.exe
           archive: false
@@ -268,7 +268,7 @@ jobs:
 
       - name: Sign UI executable
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
@@ -284,7 +284,7 @@ jobs:
       - name: Upload CLI executable for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-cli
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: signing-input/hypomux-cli-unsigned.exe
           archive: false
@@ -292,7 +292,7 @@ jobs:
 
       - name: Sign CLI executable
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
@@ -308,7 +308,7 @@ jobs:
       - name: Upload Core executable for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-core
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: signing-input/hypomux-engine-unsigned.exe
           archive: false
@@ -316,7 +316,7 @@ jobs:
 
       - name: Sign Core executable
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
@@ -346,7 +346,7 @@ jobs:
       - name: Upload uninstaller for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-uninstaller
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: signing-input/HypoMux-uninstaller-unsigned.exe
           archive: false
@@ -354,7 +354,7 @@ jobs:
 
       - name: Sign uninstaller
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
@@ -387,7 +387,7 @@ jobs:
       - name: Upload installer for SignPath
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
         id: upload-installer
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           path: signing-input/HypoMux-amd64-installer-unsigned.exe
           archive: false
@@ -395,7 +395,7 @@ jobs:
 
       - name: Sign installer
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode != 'none'
-        uses: signpath/github-action-submit-signing-request@v2
+        uses: signpath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2
         with:
           api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
           organization-id: 4463263d-e740-4262-ae16-7eac788453ea
@@ -439,7 +439,7 @@ jobs:
           echo "version=$(tr -d '\r\n' < desktop/VERSION)" >> "${GITHUB_OUTPUT}"
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: ${{ steps.artifact_name.outputs.name }}
           path: |
@@ -459,7 +459,7 @@ jobs:
 
       - name: Upload isolated multipath lab
         if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'none'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: HypoMux-Multipath-Lab-${{ github.sha }}-${{ github.run_attempt }}
           path: multipath-lab/
@@ -467,6 +467,7 @@ jobs:
 
   release:
     name: Publish signed installer and Linux gateways
+    environment: release-signing
     needs: build
     if: github.event_name == 'workflow_dispatch' && inputs.signing_mode == 'publish' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -479,18 +480,18 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v5
+        uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           fetch-depth: 0
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: desktop/go.mod
           cache: false
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: ${{ needs.build.outputs.artifact_name }}
           path: artifacts
@@ -576,7 +577,7 @@ jobs:
       - name: Sign update manifest
         shell: bash
         env:
-          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.UPDATE_MANIFEST_ED25519_PRIVATE_KEY }}
+          UPDATE_MANIFEST_ED25519_PRIVATE_KEY: ${{ secrets.RELEASE_MANIFEST_ED25519_PRIVATE_KEY }}
         run: |
           go -C desktop run ./cmd/update-manifest-sign \
             -input ../artifacts/latest.json \
@@ -776,7 +777,7 @@ jobs:
 
       - name: Create or update GitHub Release metadata
         if: steps.github_assets.outputs.files == ''
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: HypoMux ${{ github.ref_name }}
           body_path: ${{ steps.release_notes.outputs.path }}
@@ -787,7 +788,7 @@ jobs:
 
       - name: Upload missing assets to GitHub Release
         if: steps.github_assets.outputs.files != ''
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3
         with:
           name: HypoMux ${{ github.ref_name }}
           body_path: ${{ steps.release_notes.outputs.path }}
@@ -948,11 +949,11 @@ jobs:
       contents: read
       statuses: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           persist-credentials: false
           sparse-checkout: .github
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: 22
       - name: Send bilingual notes once per tag

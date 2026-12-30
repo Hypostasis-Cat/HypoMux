@@ -77,6 +77,8 @@ Screenshots from earlier versions. Speeds vary with the network links, download 
 
 For agent onboarding and development, see [SKILL.md](SKILL.md) and [GUIDE.md](GUIDE.md).
 
+Use a plain `git clone` for the desktop app and Core. Omit `--recurse-submodules` because the optional [website submodule](GUIDE.md#官网子模块) is private and fails to clone without access. Please report security issues privately as described in [SECURITY.md](SECURITY.md).
+
 <details>
 <summary>Development and build instructions</summary>
 

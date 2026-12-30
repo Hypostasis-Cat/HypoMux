@@ -32,6 +32,17 @@ Windows 数字版本和产品展示版本分别生成。例如：
 
 这样安装包和 EXE 的版本资源保持纯数字，正式版排在同一基础版本的所有预发布版之后。不要手动修改生成的版本字段；重新生成 Wails build assets 后再执行版本同步命令。
 
+## 更新签名环境
+
+首次使用新版工作流前，由仓库管理员在 GitHub 的 **Settings → Environments** 设置 `release-signing`。单独在 YAML 中指定环境名不会启用审批。参见 [GitHub 环境保护说明](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)。
+
+1. 开启 **Required reviewers**，指定能够核对标签、提交和工作流的维护者。团队有独立审批人时启用 **Prevent self-review**，并按需禁用管理员绕过。将允许的部署来源限制为分支 `main` 和标签 `v*`。
+2. 从安全备份把现有更新签名私钥写入该环境的 `RELEASE_MANIFEST_ED25519_PRIVATE_KEY`。请勿在仓库级或组织级创建这个同名密钥。工作流只在签名步骤将其映射到签名工具的 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY` 环境变量。缺少密钥时签名会失败。
+3. 合入新工作流后，从 `main` 运行 **Release Trust Smoke Test** 并指定已发布的标签。确认审批生效，签名与内置公钥匹配，两端渠道检查通过，再删除旧的仓库级 `UPDATE_MANIFEST_ED25519_PRIVATE_KEY`。GitHub 无法导出已有密钥的明文，迁移前应先核对备份。旧标签引用旧工作流，请使用新标签发布。
+4. **Build Desktop** 的 `release` 任务也需审批。核对待发布标签指向经过审查的提交后再批准。普通 PR、未签名构建和版本校验不读取更新签名密钥。SignPath 的代码签名使用独立凭据。
+
+更新第三方 Action 时，在上游仓库核对目标版本的完整提交 SHA，修改 `uses` 并同步行尾的版本注释。运行 `actionlint` 和桌面测试核对工作流。
+
 ## 发布步骤
 
 1. 准备 `.github/release-notes/<完整标签>.md`，例如 `v2.8.0-beta.1.md`，内容不能为空；把代码和说明合入 main。
