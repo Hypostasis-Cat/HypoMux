@@ -1,5 +1,5 @@
 .tools-page {
-  --tool-inset: clamp(14px, 2.2cqw, 22px);
+  --tool-inset: var(--hm-panel-inset);
   --tool-gap: clamp(12px, 1.7cqw, 18px);
   padding: 0;
 }
@@ -18,7 +18,7 @@
 .tool-view > * { flex: none; }
 .toolbox-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: var(--tool-gap); }
 .toolbox-tile.card {
-  --tile: var(--symbol-blue);
+  --tile: var(--focus-blue);
   --inset: var(--tool-inset);
   --footer-height: 52px;
   display: grid;
@@ -28,15 +28,19 @@
   gap: 0 12px;
   padding: var(--inset) var(--inset) 0;
 }
-.toolbox-tile[data-tool="hotspot"] { --tile: var(--symbol-teal); }
 .toolbox-tile-body {
   grid-area: 1 / 1 / 2 / -1;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-content: start;
+  align-items: center;
   border-bottom: 1px solid var(--hairline);
   padding-bottom: var(--inset);
 }
-.toolbox-tile-body .tool-title { margin: 14px 0 6px; flex-wrap: wrap; gap: 5px 10px; }
+.toolbox-tile-body .tool-title { padding-inline-end: 52px; flex-wrap: wrap; gap: 4px 8px; }
 .toolbox-tile-body h2 { font: 620 17px/1.4 var(--display-font); }
-.toolbox-tile-body p { color: var(--ink-secondary); font-size: 13px; font-weight: 430; line-height: 1.6; text-wrap: balance; }
+.toolbox-tile-body p { grid-column: 1 / -1; color: var(--ink-secondary); font-size: 13px; font-weight: 430; line-height: 1.6; text-wrap: pretty; }
 /* Only the stretched Details button opens the tool. The switch, retry and
    status tooltip above it remain independent controls. */
 .toolbox-tile .toolbox-tile-open.button {
@@ -80,8 +84,9 @@
 .toolbox-tile-switch { grid-area: 1 / 2; justify-self: end; align-self: start; z-index: 1; }
 .toolbox-tile-switch .switch__content { min-height: 41px; padding-inline: 6px; margin-inline: -6px; }
 .tool-title > .chip {
-  background: color-mix(in srgb, var(--tile, var(--symbol-blue)) 9%, transparent);
-  color: color-mix(in srgb, var(--tile, var(--symbol-blue)) 72%, var(--ink));
+  background: var(--wash);
+  color: var(--ink-muted);
+  border-radius: 6px;
   font-weight: 500;
 }
 .toolbox-tile-status { grid-area: 2 / 1; display: flex; align-items: center; gap: 8px; min-width: 0; color: var(--ink-muted); font-size: 12px; }
@@ -105,12 +110,9 @@
 .toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
 .toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
 .toolbox-tile-status[role=alert] { color: var(--hm-danger); }
-.toolbox-section h2 { font: var(--hm-section-font); margin: 3px 4px 10px; }
+.toolbox-section h2 { font: var(--hm-section-font); margin: 4px 0 12px; }
 .toolbox-section .tool-list { display: grid; gap: 0; padding: 0; overflow: hidden; }
-.tool-list [data-diagnostic="transfer"] { --tile: var(--symbol-amber); }
-.tool-list [data-diagnostic="link"] { --tile: var(--symbol-teal); }
-.tool-list [data-diagnostic="nat"] { --tile: var(--symbol-cyan); }
-.tool-list [data-diagnostic="mtu"] { --tile: var(--symbol-indigo); }
+.tool-list { --tile: var(--focus-blue); }
 .tool-list .button.plain {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -133,12 +135,11 @@
 }
 .tool-list > .button[data-hovered] { background: color-mix(in srgb, var(--tile) 5%, transparent); }
 .tool-list > .button:is(:active, [data-pressed]) { background: color-mix(in srgb, var(--tile) 9%, transparent); }
-.tool-list .tool-icon { width: 38px; height: 38px; border-radius: clamp(8px, var(--field-radius), 12px); }
+.tool-list .tool-icon { width: 32px; height: 36px; background: transparent; color: var(--ink-secondary); }
 .tool-list .tool-icon svg { width: 19px; height: 19px; color: inherit; }
-.tool-list button[data-pressed] .tool-icon,
 .toolbox-tile:has(.toolbox-tile-open[data-pressed]) .tool-icon { background: color-mix(in srgb, currentColor 16%, transparent); }
 .tool-list .button > svg { color: var(--ink-muted); }
-.tool-list button small { display: block; margin-top: 2px; font: 425 12px/1.5 var(--ui-font); color: var(--ink-muted); text-wrap: pretty; }
+.tool-list button small { display: block; margin-top: 3px; font: 425 13px/1.55 var(--ui-font); color: var(--ink-muted); text-wrap: pretty; }
 .toolbox-tile-open.button .lucide { color: inherit; }
 .toolbox-tile-open svg, .tool-list button > svg { transition: transform var(--hm-transition-fast), color var(--hm-transition-fast); }
 .tool-list button:is([data-hovered], :focus-visible) > svg { color: var(--tile); }
@@ -367,11 +368,6 @@
 .hotspot-feedback:empty { display: none; }
 .hotspot-notice, .steam-feedback[role=status] { color: var(--hm-success); }
 @container workspace (505px <= width < 885px) {
-  .toolbox-tile-body:lang(en) .tool-title .chip {
-    position: absolute;
-    inset-inline-start: calc(var(--inset) + 52px);
-    inset-block-start: calc(var(--inset) + 10px);
-  }
   .toolbox-tile-body:lang(en) h2 { font-size: 16px; }
 }
 @container workspace (width < 780px) {
@@ -393,6 +389,6 @@
 }
 @media (height < 710px) {
   .toolbox-tile.card { --inset: 14px; --footer-height: 42px; }
-  .toolbox-tile-body .tool-title { margin-block: 8px 4px; }
+  .toolbox-tile-body { row-gap: 8px; }
   .tool-list .button.plain { padding-block: 10px; }
 }

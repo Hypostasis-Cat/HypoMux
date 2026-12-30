@@ -13,7 +13,6 @@
   padding: var(--about-inset);
   color: var(--ink);
 }
-.about-page .hm-card:not(.card--transparent) { outline: 1px solid var(--hairline); outline-offset: -1px; }
 .about-page .about-banner { padding: 0; gap: 0; }
 .about-identity {
   display: grid;
@@ -21,21 +20,12 @@
   gap: clamp(16px, 2.2cqw, 26px);
   align-items: center;
   padding: clamp(22px, min(3.4cqw, 4vh), 44px) var(--about-inset);
-  background:
-    radial-gradient(ellipse 44% 170% at 0% 0%, color-mix(in srgb, var(--symbol-cyan) 10%, transparent), transparent),
-    radial-gradient(ellipse 66% 160% at 56% -45%, color-mix(in srgb, var(--symbol-violet) 9%, transparent), transparent);
-  border-radius: inherit;
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
 }
 .about-logo {
   width: clamp(62px, 7.6cqw, 86px);
   height: auto;
-  filter: drop-shadow(0 8px 12px color-mix(in srgb, var(--symbol-blue) 15%, transparent));
-  transition: transform var(--hm-motion-page) var(--hm-spring-release);
 }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] .about-logo:hover { transform: rotate(-5deg) scale(1.06); }
   [data-motion="standard"] .project-link:hover .project-symbol { transform: scale(1.07); }
 }
 .about-brand { min-width: 0; }
@@ -66,7 +56,7 @@
   font: 530 13px/1.5 var(--ui-font);
   transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast);
 }
-.font-licenses .disclosure__trigger:is(:hover, [aria-expanded=true]) { color: var(--focus-blue); background: var(--wash); }
+.font-licenses .disclosure__trigger:is(:hover, [data-pressed], [aria-expanded=true]) { color: var(--focus-blue); }
 .font-licenses .disclosure__indicator { width: 15px; height: 15px; }
 .font-licenses .disclosure__body { padding: 8px 0 0; }
 .font-licenses pre {
@@ -82,8 +72,7 @@
   overflow-wrap: anywhere;
 }
 .about-links { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 10px 12px; border-top: 1px solid var(--hairline); }
-.project-website { --resource-color: var(--symbol-blue); }
-.project-source { --resource-color: var(--symbol-violet); }
+.about-links { --resource-color: var(--focus-blue); }
 .project-support { --resource-color: var(--symbol-coral); }
 .about-links .project-link {
   display: flex;
@@ -127,9 +116,8 @@
   margin: 0 0 3px;
 }
 .about-information h2 svg { flex: none; }
-.about-notice h2 svg { color: var(--symbol-teal); }
+.about-information h2 svg { color: var(--ink-secondary); }
 .about-notice p { white-space: pre-line; }
-.about-signing h2 svg { color: var(--symbol-indigo); }
 .about-signing .link { color: var(--focus-blue); font: inherit; display: inline; }
 .signing-heading {
   display: grid;

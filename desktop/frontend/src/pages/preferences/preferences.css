@@ -1,5 +1,5 @@
 .app-shell main.settings-page {
-  --inset: clamp(14px, 2.2cqw, 24px);
+  --inset: var(--hm-panel-inset);
   --panel-width: 1060px;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -32,7 +32,7 @@
 }
 .pref-section { min-width: 0; }
 .pref-section > h2 {
-  margin: 0 0 8px 6px;
+  margin: 0 0 10px;
   color: var(--ink);
   font: var(--hm-section-font);
   letter-spacing: -.01em;
@@ -49,14 +49,14 @@
   justify-content: space-between;
   gap: 24px;
   min-height: calc(64px * var(--hm-density-multiplier));
-  padding: clamp(10px, 1.6vh, 15px) var(--inset);
+  padding: calc(13px * var(--hm-density-multiplier)) var(--inset);
 }
 .pref-list > * + :not(.hm-card-light, .global-exit-note)::before, .settings-resolver-card + .settings-resolver-card::before {
   content: "";
   position: absolute;
   top: 0;
   left: var(--inset);
-  right: 0;
+  right: var(--inset);
   height: 1px;
   background: var(--hairline);
 }
@@ -67,14 +67,15 @@
   width: 34px;
   height: 34px;
   border-radius: var(--field-radius);
-  color: var(--symbol, var(--symbol-blue));
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--ink-secondary);
+  background: var(--wash);
 }
 .pref-icon .lucide { color: inherit; }
 .preference:has(.pref-icon) { gap: 13px; }
 .pref-copy { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.pref-copy strong { display: block; font: 545 14px/1.45 var(--ui-font); }
-.pref-copy p { margin: 3px 0 0; color: var(--ink-muted); font: 400 12px/1.52 var(--ui-font); }
+.pref-copy strong { display: block; font: 580 14px/1.45 var(--ui-font); }
+.pref-copy p { max-width: 46em; margin: 3px 0 0; color: var(--ink-muted); font: 420 13px/1.6 var(--ui-font); text-wrap: pretty; }
+.preference:has(:focus-visible) .pref-copy strong { color: var(--hm-selection-ink); }
 .pref-copy p:empty { display: none; }
 .automation-requests { position: relative; }
 .automation-requests > header {

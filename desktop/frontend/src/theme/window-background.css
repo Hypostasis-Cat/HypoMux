@@ -5,7 +5,7 @@
   --surface: var(--palette-paper);
 }
 :root[data-theme="light"][data-background-source="system"] {
-  --surface-shadow: 0 0 0 1px var(--hairline), 0 2px 5px rgb(23 31 52 / 4%), 0 5px 16px rgb(23 31 52 / 2%);
+  --surface-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgb(23 31 52 / 4%);
 }
 /* Keep the dark window black and its cards a step lighter. */
 :root[data-appearance="dark"][data-background-source="system"] .app-shell {
@@ -15,10 +15,8 @@
 :root[data-appearance="dark"] .launch-backdrop { background: var(--palette-window); }
 :root[data-appearance="dark"] .nav-lens { background: color-mix(in srgb, var(--focus-blue) 16%, transparent); }
 :root[data-appearance="dark"] .nav-destination[aria-current] { color: color-mix(in srgb, var(--focus-blue) 45%, var(--ink)); }
-:root[data-appearance="dark"] .session-idle::before { opacity: .4; }
 :root[data-appearance="dark"] .app-shell { --hairline: color-mix(in srgb, var(--ink) 11%, transparent); }
 :root[data-appearance="dark"] .hm-card { --hm-card-glow-border: color-mix(in srgb, var(--focus-blue) 44%, var(--rim)); }
-:root[data-appearance="dark"] .stack-port { box-shadow: 0 3px 9px rgb(0 0 0 / 22%); }
 .hypomux-provider { background: var(--chrome); }
 .app-shell { --hairline: color-mix(in srgb, var(--ink) 9%, transparent); }
 .wallpaper-layer, .wallpaper-layer > div {

@@ -20,14 +20,12 @@ export function useTabReveal<T extends HTMLElement = HTMLDivElement>(index: numb
 
     // Stay inside the scroll gutter, even on the smallest desktop window.
     // A fixed vertical origin avoids a large jump on long settings panels.
-    const offset = `calc(${direction} * min(14px, var(--scroll-gutter, 8px)))`;
+    const offset = `calc(${direction} * min(8px, var(--scroll-gutter, 8px)))`;
     const animation = mode === "standard" ? node.animate([
-      { opacity: .38, transformOrigin: "50% 36px", transform: `translate(${offset}, 8px) scale(.984)`,
-        easing: "cubic-bezier(.22,.65,.22,1)" },
-      { opacity: 1, transformOrigin: "50% 36px", transform: `translate(${direction * .5}px, -1px) scale(1)`,
-        offset: .64, easing: "ease-out" },
-      { opacity: 1, transformOrigin: "50% 36px", transform: "none" },
-    ], { duration: 285 }) : node.animate({ opacity: [.8, 1] }, { duration: motionTiming.fade });
+      { opacity: .64, transform: `translateX(${offset})` },
+      { opacity: 1, transform: "none" },
+    ], { duration: motionTiming.content, easing: "cubic-bezier(.22,.8,.22,1)" })
+      : node.animate({ opacity: [.8, 1] }, { duration: motionTiming.fade });
     return () => animation.cancel();
   }, [index, active, mode, panelSelector]);
 

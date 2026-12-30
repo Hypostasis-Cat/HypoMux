@@ -560,15 +560,15 @@ export function HealthPage({
                     `${adapter.selected ? "Deselect" : "Select"} ${adapter.name}`,
                   )}>
                 <Checkbox.Content className={`health-adapter-choice hm-card${adapter.selected ? " is-selected" : ""}`}>
-                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-                <span>
-                  <strong>{adapter.name}</strong>
-                  <small>{adapter.address || adapter.source_ipv6} · IF {adapter.address ? adapter.if_index : adapter.ipv6_if_index}</small>
-                </span>
-                {badge && (
-                  <Chip color={badge.color} variant="soft" size="sm">{badge.label}</Chip>
-                )}
-                <CardLight />
+                  <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                  <span className="health-adapter-info">
+                    <span className="health-adapter-name">
+                      <strong>{adapter.name}</strong>
+                      {badge && <Chip color={badge.color} variant="soft" size="sm">{badge.label}</Chip>}
+                    </span>
+                    <small>{adapter.address || adapter.source_ipv6} · IF {adapter.address ? adapter.if_index : adapter.ipv6_if_index}</small>
+                  </span>
+                  <CardLight />
                 </Checkbox.Content>
               </Checkbox>
             );
@@ -597,18 +597,18 @@ export function HealthPage({
           </ProgressBar>}
           {snapshot.state === "cancelled" && <Chip color="warning" variant="soft" size="sm">{text("体检已取消", "Diagnostics cancelled")}</Chip>}
         </div>
-        <div className="health-result-list">
+        <Panel className="health-result-list">
           {running && results.length === 0 ? (
-            <Panel key="health-running-empty" className="health-empty-result motion-state-content">
+            <div key="health-running-empty" className="health-empty-result motion-state-content">
               <Spinner size="md" />
               <strong>{text("正在建立第一条绑定探测", "Starting the first bound probe")}</strong>
               <span>{text(
                 "并行检测 ICMP 和多个绑定 TLS 目标；未通过时重试一次，IPv4 与 IPv6 分别验证。",
                 "ICMP and multiple bound TLS targets are probed concurrently. Failed verification is retried once, with IPv4 and IPv6 checked separately.",
               )}</span>
-            </Panel>
+            </div>
           ) : results.length === 0 ? (
-            <Panel key="health-idle-empty" className="health-empty-result motion-state-content">
+            <div key="health-idle-empty" className="health-empty-result motion-state-content">
               <Activity size={17} />
               <strong>{text("尚无体检结果", "No diagnostic results")}</strong>
               <span>{text(
@@ -616,7 +616,7 @@ export function HealthPage({
                 "Select adapters and start diagnostics. This report preserves probe evidence; live Home status comes from the running Core.",
               )}</span>
               {startButton}
-            </Panel>
+            </div>
           ) : results.map((result) => {
             const meta = statusFor(result);
             const paths = result.checks?.filter(isFamilyCheck) ?? [];
@@ -624,10 +624,11 @@ export function HealthPage({
               ? (paths[0].key === "ipv4_connectivity" ? "IPv6" : "IPv4")
               : undefined;
             return (
-              <Panel as="article" className="health-result-row" key={result.adapter_id}>
+              <article className="health-result-row" key={result.adapter_id} aria-label={result.name}>
                 <div className="health-result-identity">
+                  <strong>{result.name}</strong>
                   <Chip color={meta.color} variant="soft" size="sm">{meta.label}</Chip>
-                  <div><strong>{result.name}</strong><span>{result.address} → {result.target_ip}</span></div>
+                  <span>{result.address} → {result.target_ip}</span>
                 </div>
                 <div className="health-metrics">
                   <span><small>{text("ICMP 未回应", "ICMP non-response")}</small><strong>{result.sent > 0 && result.loss_rate >= 0 ? `${result.loss_rate}%` : "—"}</strong></span>
@@ -676,10 +677,10 @@ export function HealthPage({
                     </Accordion.Body></Accordion.Panel>
                   </Accordion.Item>
                 </Accordion>
-              </Panel>
+              </article>
             );
           })}
-        </div>
+        </Panel>
           </section>
         </div>
       </Tabs.Panel>

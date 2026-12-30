@@ -194,8 +194,8 @@ export function EngineHero(props: Controls) {
         </div>
         {props.summary}
       </header>
-      <div className="session-layout">
-        <Panel className="traffic-card" aria-label={en ? "Network overview" : "网络概览"}>
+      <Panel className="session-layout traffic-card" aria-label={en ? "Network overview" : "网络概览"}>
+        <div className="session-monitor">
           <Monitor live={live || !!stale}>
           {live || stale ? (
             <Tabs className="traffic" selectedKey={String(period)} onSelectionChange={key => setPeriod(Number(key))}>
@@ -256,8 +256,8 @@ export function EngineHero(props: Controls) {
             </div>
           )}
           </Monitor>
-        </Panel>
-        <Panel className="session-controls" aria-label={en ? "Aggregation controls" : "聚合控制"}>
+        </div>
+        <section className="session-controls" aria-label={en ? "Aggregation controls" : "聚合控制"}>
           {props.mode}
           {props.strategy}
           <Button className="power-control" variant={live ? "danger-soft" : "primary"}
@@ -268,8 +268,8 @@ export function EngineHero(props: Controls) {
             </span>
             <span key={buttonText} className="power-label">{buttonText}</span>
           </Button>
-        </Panel>
-      </div>
+        </section>
+      </Panel>
     </section>
   );
 }

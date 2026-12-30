@@ -42,7 +42,9 @@ export const SessionOptions = memo(function SessionOptions(props: Options) {
     return <div className="session-strategy" title={strategyHint}>
       <Choice label={en ? "Scheduling strategy" : "调度策略"} caption={en ? "Scheduling strategy" : "调度策略"} descriptionId={strategyId} icon={<SlidersHorizontal size={15} />}
         value={selected.id} disabled={transitioning}
-        items={schedulingStrategies.map(item => ({ id: item.id, label: item.label[en ? "en" : "zh"] }))}
+        items={schedulingStrategies.map(item => ({
+          id: item.id, label: item.label[en ? "en" : "zh"], description: item.summary[en ? "en" : "zh"],
+        }))}
         onChange={id => {
           const choice = schedulingStrategies.find(item => item.id === id);
           if (!choice) return;

@@ -18,7 +18,7 @@
 }
 .connection-view-toolbar { justify-content: space-between; padding: 11px 17px; gap: 9px; flex-wrap: wrap; color: var(--ink-secondary); font-size: 13px; }
 .connection-view-result { gap: 7px; }
-.connection-view-result > svg, .connection-group-chevron { color: var(--symbol-indigo); }
+.connection-view-result > svg, .connection-group-chevron { color: var(--ink-muted); }
 .connection-sort-summary { gap: 3px; padding-left: 9px; border-left: 1px solid var(--hairline); color: var(--ink-muted); font-size: 12px; }
 .connection-sort-summary svg { color: var(--symbol-blue); }
 .connection-view-controls { margin-inline-start: auto; gap: 10px 20px; flex-wrap: wrap; }
@@ -36,9 +36,9 @@
 }
 .connection-table-head {
   font-size: 12px;
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   background: var(--wash);
-  min-height: 38px;
+  min-height: var(--hm-table-head);
   /* Reserve exactly the same space as the scrollable rows, also on
      platforms with overlay scrollbars. */
   overflow: hidden;
@@ -46,13 +46,13 @@
 }
 .connection-table-head > span { min-width: 0; }
 .connection-short { display: none; }
-.connection-sort-button.button { justify-content: flex-start; gap: 5px; height: 30px; color: inherit; }
-.connection-sort-button:is(:hover, .is-active) { color: var(--focus-blue); }
-.connection-table-head > span:last-child .button { justify-content: flex-end; }
-.connection-sort-indicator { transition: opacity var(--hm-transition-fast), transform var(--hm-transition-normal); color: var(--symbol-blue); }
+.connection-sort-button.button { justify-content: flex-start; gap: 5px; height: 32px; color: inherit; font: 550 12px/1.5 var(--ui-font); }
+.connection-sort-button.button:is(:hover, :focus-visible, [data-pressed], .is-active) { color: var(--focus-blue); }
+.connection-table-head > span:nth-last-child(-n+2) .button { justify-content: flex-end; }
+.connection-sort-indicator { transition: opacity var(--hm-transition-fast), transform var(--hm-transition-normal); color: currentColor; }
 .connection-sort-indicator.is-descending { transform: rotate(180deg); }
 .connection-sort-indicator.is-idle { opacity: 0; }
-.connection-sort-button:is(:hover,:focus-visible) .connection-sort-indicator.is-idle { opacity: .75; }
+.connection-sort-button:is(:hover, :focus-visible, [data-pressed]) .connection-sort-indicator.is-idle { opacity: .75; }
 .connection-list { min-height: 0; overflow: auto; outline-offset: -3px; overscroll-behavior: contain; scrollbar-gutter: stable; }
 .connection-row {
   position: relative;
@@ -68,6 +68,7 @@
 }
 .connection-row:not(.button):has(.connection-process-action) { cursor: context-menu; }
 .connection-row:hover { background: var(--inset-panel); }
+.connection-group-toggle:is(:active, [data-pressed]) { background: color-mix(in srgb, var(--focus-blue) 9%, transparent); }
 .connection-row:focus-visible, .connection-row.is-context-active { outline-offset: -2px; background: color-mix(in srgb, var(--down) 7%, transparent); }
 .connection-row :is(strong, small, .connection-duration > span) {
   display: block;
@@ -76,7 +77,7 @@
   text-overflow: ellipsis;
 }
 .connection-row > *, .connection-row .connection-process > span:last-child, .connection-egress { min-width: 0; }
-.connection-row strong { font-weight: 570; }
+.connection-row strong { font-weight: 590; }
 .connection-row small { color: var(--ink-muted); font-size: 12px; }
 .connection-row > :not(.connection-process) { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; }
 .connection-process { gap: 10px; }
@@ -108,10 +109,11 @@
 .connection-duration { text-align: right; }
 .connection-egress, .connection-traffic span { gap: 6px; }
 .connection-traffic, .connection-duration { font-variant-numeric: tabular-nums; }
-.connection-traffic span { white-space: nowrap; }
+.connection-traffic span { justify-content: flex-end; white-space: nowrap; }
 .connection-traffic .lucide { width: 15px; height: 15px; }
-.egress-icon, .connection-traffic .lucide-arrow-down, .connection-summary .lucide-arrow-down, .connection-adapter-speed .lucide-arrow-down { flex: none; color: var(--symbol-blue); }
-.egress-icon[data-kind=adapter], .connection-traffic .lucide-arrow-up, .connection-summary .lucide-arrow-up, .connection-adapter-speed .lucide-arrow-up { color: var(--symbol-violet); }
+.egress-icon { flex: none; color: var(--ink-secondary); }
+.connection-traffic .lucide-arrow-down, .connection-summary .lucide-arrow-down, .connection-adapter-speed .lucide-arrow-down { flex: none; color: var(--down); }
+.connection-traffic .lucide-arrow-up, .connection-summary .lucide-arrow-up, .connection-adapter-speed .lucide-arrow-up { color: var(--up); }
 .egress-icon[data-kind=direct], .connection-summary .lucide-plug { color: var(--symbol-teal); }
 .egress-icon[data-kind=reject] { color: var(--symbol-coral); }
 .egress-icon[data-kind=mixed] { color: var(--symbol-indigo); }

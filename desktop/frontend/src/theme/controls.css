@@ -2,7 +2,7 @@
 :root {
   --field-radius: 12px;
   --hm-control-hover: color-mix(in srgb, var(--field-background), var(--focus-blue) 6%);
-  --field-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 8%, transparent);
+  --field-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink-muted) 12%, transparent);
 }
 :is(.button, .toggle-button) { gap: 7px; font: 520 13px/1.35 var(--ui-font); }
 .button:not(.plain, .power-control, .button--icon-only) { white-space: nowrap; }
@@ -17,6 +17,15 @@
   --button-bg-hover: color-mix(in srgb, var(--focus-blue) 15%, transparent);
   --button-bg-pressed: color-mix(in srgb, var(--focus-blue) 20%, transparent);
 }
+/* Use foreground feedback on unfilled actions. Chrome, rows and destructive
+   actions keep their own state colours, including when a menu stays open. */
+.button--ghost {
+  --button-bg-hover: transparent;
+  --button-bg-pressed: transparent;
+}
+.button--ghost:enabled:where(:not(.plain, .nav-destination, .titlebar *, [aria-disabled="true"], [data-pending], :has(.lucide-trash-2))) {
+  &:is(:hover, [data-hovered], :focus-visible, :active, [data-pressed]) { color: var(--hm-selection-ink); }
+}
 /* HeroUI supplies the pressed state for mouse, touch, pen and keyboard.
    A quick press should change colour immediately, then ease back on release. */
 .button {
@@ -30,7 +39,7 @@
 /* Retain the colour response without a single-frame size jump. */
 :is(.button, .toggle-button):is(:active, [data-pressed]) { transform: none; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] .button:where(:not(.plain, .power-control, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) { transform: scale(.985); }
+  [data-motion="standard"] .button:where(:not(.plain, .power-control, .button--icon-only, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) { transform: scale(.985); }
   /* Text actions hint at their destination. Pressing brings the icon back
      without moving the label, the button or its focus outline. */
   [data-motion="standard"] .button:where(:not(.plain, .button--icon-only, .nav-destination, .titlebar *)) {
@@ -66,9 +75,6 @@
 .button.power-control, .about-actions .button, .update-dialog .button {
   transform: none;
   will-change: auto;
-}
-.button.plain:is(:active, [data-pressed="true"]) {
-  background-color: color-mix(in srgb, var(--focus-blue) 9%, transparent);
 }
 .button[aria-disabled="true"] { pointer-events: none; }
 .button.inline-link { display: inline; height: auto; padding: 0; color: var(--focus-blue); font: inherit; text-decoration: underline; }
@@ -128,7 +134,7 @@
   background: color-mix(in srgb, var(--focus-blue) 10%, var(--field-background));
 }
 .checkbox:has(input:focus-visible) .checkbox__control { outline: 2px solid var(--focus-blue); outline-offset: 3px; }
-.switch__content { min-height: 26px; }
+.switch__content { min-height: var(--hm-control-height); }
 .switch__content:has(.visually-hidden) { gap: 0; }
 .switch {
   --hm-track-width: 2.5rem;
@@ -158,7 +164,7 @@
 @media (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .switch__thumb {
     --hm-thumb-stretch: calc(4 * var(--hm-thumb-position, 0) * (1 - var(--hm-thumb-position, 0)));
-    scale: calc(1 + .14 * var(--hm-thumb-stretch)) calc(1 - .06 * var(--hm-thumb-stretch));
+    scale: calc(1 + .10 * var(--hm-thumb-stretch)) calc(1 - .04 * var(--hm-thumb-stretch));
   }
   [data-motion="standard"] .switch:not([data-disabled], [data-readonly]):is([data-pressed], :active) .switch__thumb {
     transform: scale(1.08, .95);
@@ -210,17 +216,41 @@
 }
 .hm-search .search-field__group:focus-within .search-field__search-icon { color: var(--focus-blue); }
 .hm-search .search-field__search-icon { transition: color var(--hm-transition-fast); }
-.hm-search .search-field__clear-button { width: 24px; height: 24px; margin-inline-end: 6px; }
-.hm-search[data-empty="true"] .search-field__clear-button { position: absolute; inset-inline-end: 0; visibility: hidden; }
+/* Match the shortcut registered by useListShortcuts. Preserve the full
+   editing width once focused, and leave narrow filters to the placeholder. */
+@container workspace (width >= 880px) {
+  .hm-search[data-empty="true"]:not(:focus-within) .search-field__group:has([aria-keyshortcuts="Control+f"])::after {
+    content: "Ctrl+F";
+    flex: none;
+    margin-inline-end: 8px;
+    padding: 2px 5px;
+    color: var(--ink-muted);
+    font: 510 11px/1.2 var(--ui-font);
+    border: 1px solid var(--hairline);
+    border-radius: 5px;
+    pointer-events: none;
+  }
+}
+.hm-search .search-field__clear-button {
+  position: absolute;
+  inset-inline-end: 4px;
+  width: 24px;
+  height: 24px;
+  margin: 0;
+  transition: opacity var(--hm-transition-fast), scale var(--hm-transition-release), background-color var(--hm-transition-fast);
+}
+.hm-search[data-empty="true"] .search-field__clear-button { visibility: hidden; scale: .72; }
+.hm-search:not([data-empty="true"]) .search-field__input { padding-inline-end: 32px; }
 .hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
 .hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
-.hm-choice-popover .list-box-item { min-height: var(--hm-control-height); }
-.hm-choice-popover .list-box-item[data-selected] { color: var(--hm-selection-ink); font-weight: 580; }
-.hm-choice-popover .list-box-item .label { min-width: 0; overflow-wrap: anywhere; }
+.hm-choice-popover .list-box-item { min-height: var(--hm-control-height); border-radius: var(--hm-control-radius); }
+.hm-choice-popover .list-box-item:has(.description) { padding-block: 9px; }
+.hm-choice-popover .list-box-item[data-selected] { color: var(--hm-selection-ink); font-weight: 580; background: var(--hm-selection-fill); }
+.hm-choice-popover .list-box-item .label { min-width: 0; color: inherit; overflow-wrap: anywhere; line-height: 1.45; }
+.hm-choice-popover .list-box-item:is(:focus-visible, [data-focus-visible]) { outline-offset: -2px; }
 .hm-choice .select__trigger:where([data-hovered], [data-pressed]):not(:disabled, [data-disabled]) { background-color: var(--hm-control-hover); }
 .hm-choice .select__trigger[aria-expanded="true"] { outline: 2px solid var(--focus-blue); outline-offset: 1px; }
 .hm-choice-popover .list-box-item > div { min-width: 0; overflow-wrap: anywhere; }
-.hm-choice-popover .list-box-item .label { line-height: 1.45; }
 .hm-card .table-root .table__cell { background-color: transparent; }
 .hm-card .table-root .table__row { transition: background-color var(--hm-transition-fast); }
 .hm-card .table-root .table__row:is(:hover, [data-hovered="true"]) { background-color: color-mix(in srgb, var(--ink) 4%, transparent); }
@@ -228,7 +258,7 @@
 .hm-card .table-root .table__row.is-selected:hover { background-color: color-mix(in srgb, var(--focus-blue) 13%, transparent); }
 :where(.dropdown__menu, .menu-item, .list-box-item) { font-size: 13px; }
 .menu-item { gap: 9px; }
-.menu-item .lucide { width: 16px; height: 16px; color: var(--symbol, var(--symbol-blue)); }
+.menu-item .lucide { width: 16px; height: 16px; color: var(--symbol, currentColor); }
 
 .hm-segments {
   position: relative;
@@ -272,6 +302,10 @@
 .tabs .tabs__list-container { min-width: 0; max-width: 100%; scrollbar-width: none; }
 .tabs__list-container::-webkit-scrollbar { display: none; }
 .tabs__tab svg { flex: none; }
+:is(.tabs__tab, .hm-segment, .nav-theme):is(:focus-visible, [data-focus-visible]) {
+  outline: 2px solid var(--focus-blue);
+  outline-offset: -2px;
+}
 /* Retain HeroUI's measured indicator position and disclosure height. */
 .tabs__indicator:not([data-animation-ready="false"]) {
   transition-duration: var(--hm-motion-switch);

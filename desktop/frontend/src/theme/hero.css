@@ -90,9 +90,9 @@
      workspaces. Expanding a row must not shift any controls horizontally. */
   --scroll-gutter: max(5px, var(--window-gutter) - 10px);
   --radius: calc(var(--hm-radius, 14px) * .57);
-  --ink: #191c23;
-  --ink-secondary: #505968;
-  --ink-muted: #606b7d;
+  --ink: #1b1d22;
+  --ink-secondary: #444b58;
+  --ink-muted: #606875;
   --rim: rgb(255 255 255 / 80%);
   --focus-blue: color-mix(in srgb, var(--hm-accent), #003daa 12%);
   --down: var(--hm-accent);
@@ -119,7 +119,7 @@
 :root[data-appearance="dark"] {
   --ink: #f0f1f3;
   --ink-secondary: #c1c4cb;
-  --ink-muted: #9da1ab;
+  --ink-muted: #acb1bb;
   --rim: rgb(255 255 255 / 10%);
   --accent: var(--hm-primary, var(--hm-accent));
   --focus-blue: color-mix(in srgb, var(--hm-accent), white 43%);
@@ -132,10 +132,10 @@
 :root {
   --hm-base-chroma: 0;
   --palette-paper: #fff;
-  --palette-wash: #f4f6f9;
-  --palette-chrome: #f6f8fb;
-  --palette-fill: #eff2f6;
-  --palette-border: #e6eaf0;
+  --palette-wash: #f4f5f7;
+  --palette-chrome: #f7f8fa;
+  --palette-fill: #edeff2;
+  --palette-border: #e3e6eb;
 }
 :root[data-appearance="dark"] {
   --palette-window: #000;
@@ -144,7 +144,7 @@
   --palette-chrome: #0a0b0d;
   --palette-fill: #25272b;
   --palette-border: #303237;
-  --surface-shadow: 0 0 0 1px var(--hairline), 0 3px 12px rgb(0 0 0 / 14%);
+  --surface-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgb(0 0 0 / 10%);
   --overlay-shadow: 0 0 0 1px rgb(255 255 255 / 13%), 0 10px 36px rgb(0 0 0 / 42%);
   --overlay: var(--wash);
 }
@@ -193,7 +193,7 @@ button svg { flex-shrink: 0; }
 .hm-choice [data-slot="select-value"] { display: block; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
 .hm-choice-popover { width: max-content; min-width: min(90vw, max(160px, var(--trigger-width))); max-width: min(max(420px, var(--trigger-width)), 90vw); }
 .hm-choice-popover [data-slot="list-box-item"] { font-size: 13px; gap: 12px; justify-content: space-between; }
-.hm-choice-popover [data-slot="list-box-item"] .description { display: block; max-width: 42ch; overflow-wrap: anywhere; color: var(--ink-muted); font-size: 12px; line-height: 1.5; }
+.hm-choice-popover [data-slot="list-box-item"] .description { display: block; max-width: 42ch; margin-top: 2px; overflow-wrap: anywhere; color: var(--ink-muted); font-size: 12px; font-weight: 430; line-height: 1.5; }
 
 :where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) .lucide { stroke-width: 1.8; }
 

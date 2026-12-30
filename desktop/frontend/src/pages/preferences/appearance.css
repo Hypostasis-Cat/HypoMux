@@ -213,7 +213,7 @@
 }
 .color-control .palette-trigger .lucide { margin-left: auto; color: var(--symbol-violet); }
 .color-control .color-swatch { width: 19px; height: 19px; border-radius: 50%; }
-.color-control .palette-trigger:is(:hover, [data-pressed]) { background-color: var(--default); }
+.color-control .palette-trigger:is(:hover, [data-pressed]) { background-color: var(--hm-control-hover); }
 .palette-popover.color-picker__popover {
   display: grid;
   width: min(260px, 88vw);

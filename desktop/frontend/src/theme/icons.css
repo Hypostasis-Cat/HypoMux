@@ -23,32 +23,23 @@
 
 .titlebar .lucide, .nav-destination .lucide { color: inherit; }
 
-/* Keep HeroUI's selected indicators and filled buttons legible on custom accents. */
+/* Actions follow the label. Reserve colour for status, data series and identity. */
 :where(.button--secondary, .button--ghost, .button--tertiary, .hm-segment, .tabs__tab, .local-art,
   .hm-choice) .lucide {
-  color: var(--symbol, var(--symbol-blue));
+  color: var(--symbol, currentColor);
 }
 :where(.app-shell main:not(.home-page), [role="dialog"], [role="menu"]) {
-  & :is(.lucide-sun, .lucide-folder-open, .lucide-triangle-alert, .lucide-shield-alert) { --symbol: var(--symbol-amber); }
-  & :is(.lucide-moon, .lucide-terminal, .lucide-code-xml, .lucide-list-filter, .lucide-monitor) { --symbol: var(--symbol-indigo); }
-  & :is(.lucide-image-plus, .lucide-pipette, .lucide-gamepad-2, .lucide-list-tree, .lucide-rotate-ccw, .lucide-arrow-up) { --symbol: var(--symbol-violet); }
-  & :is(.lucide-activity, .lucide-wifi, .lucide-messages-square, .lucide-plug, .lucide-play) { --symbol: var(--symbol-teal); }
-  & :is(.lucide-cloud, .lucide-app-window, .lucide-refresh-cw, .lucide-rotate-cw) { --symbol: var(--symbol-cyan); }
-  & :is(.lucide-circle-check, .lucide-save) { --symbol: var(--symbol-green); }
-  & :is(.lucide-trash-2, .lucide-circle-alert, .lucide-square) { --symbol: var(--symbol-coral); }
+  & :is(.lucide-triangle-alert, .lucide-shield-alert) { --symbol: var(--hm-warning); }
+  & .lucide-circle-check { --symbol: var(--hm-success); }
+  & :is(.lucide-trash-2, .lucide-circle-alert) { --symbol: var(--hm-danger); }
 }
 
 .hotspot-section-heading .lucide-smartphone { color: var(--symbol-indigo); }
 .session-bar .lucide-info { color: var(--symbol-cyan); }
 .hm-choice .select__indicator, .hm-search .search-field__search-icon { color: var(--ink-muted); }
 .hm-choice .select__trigger[aria-expanded="true"] .select__indicator { color: var(--focus-blue); }
-.button--secondary > .lucide:where(:not(.lucide-trash-2, .lucide-circle-alert)) { color: currentColor; }
 .app-shell .connection-process-icon {
-  color: var(--symbol-blue);
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--ink-secondary);
+  background: var(--wash);
 }
-.connection-process-icon:has(.lucide-gamepad-2) { color: var(--symbol-violet); }
-.connection-process-icon:has(.lucide-messages-square) { color: var(--symbol-teal); }
-.connection-process-icon:has(.lucide-terminal) { color: var(--symbol-indigo); }
-.connection-process-icon:has(.lucide-cloud, .lucide-app-window) { color: var(--symbol-cyan); }
 .connection-process-icon .lucide { color: inherit; }

@@ -1,6 +1,6 @@
 /* Same scroll boundary and persistent action row as Settings. */
 .app-shell main.local-policy {
-  --inset: clamp(14px, 2.2cqw, 22px);
+  --inset: var(--hm-panel-inset);
   --panel-width: 1060px;
   padding: 0;
   gap: 0;
@@ -34,9 +34,7 @@
 }
 .policy-content .page-loading { min-height: 150px; }
 .policy-preferences .policy-heading { padding: calc(15px * var(--hm-density-multiplier)) var(--inset); }
-.policy-preferences .preference:has(.lucide-gamepad-2) { --symbol: var(--symbol-violet); }
-.policy-preferences .preference:has(.lucide-activity) { --symbol: var(--symbol-teal); }
-.policy-game-info .lucide { color: var(--symbol-blue); }
+.policy-game-info.button { color: var(--symbol-blue); }
 .policy-game-help { max-width: min(360px, 85vw); }
 .policy-game-help p { margin: 6px 0 0; color: var(--ink-secondary); font: 400 12px/1.55 var(--ui-font); }
 .policy-panel.card, .scheduling-status.card {
@@ -51,7 +49,7 @@
 }
 .policy-heading { justify-content: space-between; flex-wrap: wrap; row-gap: 6px; }
 .policy-heading h2 { font: var(--hm-section-font); }
-.policy-heading h2 > svg { color: var(--symbol-blue); }
+.policy-heading h2 > svg { color: var(--ink-secondary); }
 .policy-heading .chip { font-size: 12px; font-weight: 540; padding-inline: 9px; }
 .policy-heading > span:not(.chip), .policy-device small, .policy-usage, .policy-host-count,
 .policy-caption, .policy-guidance, .policy-lock, .scheduling-status p {
@@ -96,6 +94,7 @@
 }
 .policy-columns {
   position: sticky;
+  min-height: var(--hm-table-head);
   top: 0;
   z-index: 2;
   padding: 8px var(--inset);

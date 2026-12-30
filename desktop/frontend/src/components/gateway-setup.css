@@ -1,14 +1,13 @@
 .gateway-page .gw-setup { color: var(--ink-secondary); }
 .gw-setup .gateway-card { gap: var(--gateway-gap); }
 .gw-details svg, .gw-command > svg { color: var(--focus-blue); flex: none; }
-.gw-setup .gateway-card.gw-welcome { align-items: center; text-align: center; padding-block: clamp(24px,4.3cqw,52px); gap: 22px; }
-.gw-intro { display: grid; justify-items: center; gap: 7px; }
-.gw-welcome .gw-intro h2 { font-size: clamp(18px,2.1cqw,23px); line-height: 1.45; letter-spacing: -.025em; }
-.gw-intro p { max-width: 38em; line-height: 1.75; text-wrap: balance; }
+.gw-setup .gateway-card.gw-welcome { align-items: center; padding: clamp(20px,3.4cqw,44px); gap: 20px; text-align: center; }
+.gw-intro { display: grid; justify-items: center; gap: 10px; }
+.gw-welcome .gw-intro h2 { font-size: clamp(19px,2.3cqw,23px); line-height: 1.4; letter-spacing: -.02em; }
+.gw-intro p { max-width: 38em; line-height: 1.7; font-size: 14px; text-wrap: pretty; }
 .gw-modes, .gw-modes > div { display: flex; align-items: center; justify-content: center; gap: 9px; }
 .gw-modes { flex-wrap: wrap; gap: 10px 28px; }
-.gw-modes strong { color: var(--focus-blue); font-size: 12px; letter-spacing: .04em; }
-.gw-modes div + div strong { color: color-mix(in srgb, var(--symbol-teal) 73%, var(--ink)); }
+.gw-modes strong { color: var(--ink); font-size: 12px; letter-spacing: .03em; }
 .gw-flow {
   display: grid;
   width: min(100%, 720px);
@@ -16,16 +15,16 @@
   gap: 6px;
   padding: 24px clamp(7px,3cqw,36px);
   border-radius: var(--field-radius);
-  background: linear-gradient(110deg, color-mix(in srgb, var(--focus-blue) 5%, var(--wash)), var(--wash) 50%, color-mix(in srgb, var(--symbol-teal) 5%, var(--wash)));
+  background: var(--wash);
+  text-align: center;
 }
 .gw-flow > div { display: flex; flex-direction: column; align-items: center; gap: 7px; min-width: 0; }
 .gw-flow span { display: grid; place-items: center; width: 52px; height: 52px; color: var(--focus-blue); background: color-mix(in srgb,currentColor 10%, var(--paper)); border-radius: calc(var(--field-radius) + 4px); }
 .gw-flow span svg { width: 26px; height: 26px; stroke-width: 1.65; }
-.gw-flow > div:first-child span { color: var(--symbol-violet); }
+.gw-flow > div:is(:first-child, :last-child) span { color: var(--ink-secondary); background: var(--paper); box-shadow: var(--surface-shadow); }
 .gw-flow > div:nth-child(3) span { color: var(--accent-foreground); background: var(--hm-primary, var(--accent)); }
-.gw-flow > div:last-child span { color: var(--symbol-teal); }
 .gw-flow .gw-tracks { gap: 9px; color: var(--focus-blue); padding-top: 21px; position: relative; }
-.gw-flow .gw-end { padding-top: 26px; color: var(--symbol-teal); white-space: nowrap; }
+.gw-flow .gw-end { padding-top: 26px; white-space: nowrap; }
 .gw-tracks i { position: relative; width: 100%; height: 2px; background: linear-gradient(90deg, color-mix(in srgb,currentColor 20%,transparent), currentColor); border-radius: 2px; }
 .gw-tracks i::after { content: ""; position: absolute; top: -2px; right: 0; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
 .gw-tracks small { position: absolute; color: var(--ink-secondary); font-size: 12px; top: -1px; }
@@ -33,6 +32,29 @@
 .gw-buttons, .gw-stepbar, .gw-stepbar ol, .gw-stepbar li, .gw-details dt, .gw-nic-label, .gw-result strong { display: flex; align-items: center; gap: 8px; }
 .gw-buttons, .gw-stepbar { flex-wrap: wrap; }
 .gw-buttons { justify-content: center; }
+@container workspace (width >= 878px) {
+  .gw-setup .gateway-card.gw-welcome {
+    display: grid;
+    grid-template: "intro flow" auto "protocols flow" auto "actions flow" auto "note note" auto / minmax(352px, 1fr) minmax(0, 1.18fr);
+    gap: 20px clamp(18px, 3cqw, 40px);
+    text-align: start;
+  }
+  .gw-welcome .gw-intro { grid-area: intro; justify-items: start; }
+  .gw-welcome .gw-buttons { grid-area: actions; justify-content: start; }
+  .gw-welcome .gw-flow {
+    grid-area: flow;
+    justify-self: end;
+    align-self: stretch;
+    align-items: center;
+    grid-template-columns: 1fr 1fr 1.25fr 1fr 1fr;
+    padding-inline: 12px;
+    font-size: 12px;
+  }
+  .gw-welcome .gw-flow .gw-tracks { align-self: center; height: 78px; }
+  .gw-welcome .gw-flow strong { text-wrap: balance; }
+  .gw-welcome .gw-modes { grid-area: protocols; display: grid; justify-content: start; justify-items: start; gap: 6px; }
+  .gw-welcome > .mp-note { grid-area: note; padding-top: 16px; border-top: 1px solid var(--hairline); }
+}
 .gw-downloads { display: grid; gap: 8px; padding: 12px 16px; background: var(--wash); border-radius: var(--field-radius); }
 .gw-downloads > strong { color: var(--ink); font-weight: 600; }
 .gw-downloads > div { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: 16px; }

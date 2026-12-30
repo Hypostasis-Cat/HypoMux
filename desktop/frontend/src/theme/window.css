@@ -57,7 +57,7 @@
   [data-motion="standard"] .app-identity:hover .product-mark { transform: rotate(-5deg) scale(1.06); }
   [data-motion="standard"] .app-identity:active .product-mark { transform: scale(.95); }
 }
-.titlebar .sidebar-toggle { width: 30px; height: 30px; border-radius: 9px; color: var(--ink-secondary); }
+.titlebar .sidebar-toggle { width: 32px; height: 32px; border-radius: 8px; color: var(--ink-muted); }
 .titlebar-actions { display: flex; margin-left: auto; height: 100%; }
 .titlebar-actions .window-zoom svg { width: 13px; height: 13px; }
 .titlebar-actions button { width: 46px; height: 100%; cursor: default; }
@@ -92,7 +92,7 @@
 }
 /* Keep user wallpapers visible. Only the plain desktop gets a tinted rail. */
 :root[data-background-source="system"] .sidebar {
-  background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--focus-blue) 3%, transparent) 88px);
+  background: linear-gradient(to bottom, transparent, var(--chrome) 56px);
 }
 .sidebar[data-collapsed="true"] { width: 68px; }
 
@@ -102,10 +102,10 @@
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  gap: clamp(12px, 2.55vh, 30px);
+  gap: clamp(16px, 3vh, 32px);
   padding: clamp(14px, 2.3vh, 24px) var(--nav-inset) 17px;
 }
-.nav-track, .nav-utilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; }
+.nav-track, .nav-utilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
 .nav-track { position: relative; }
 .nav-track + .nav-track::before {
   content: "";
@@ -117,10 +117,10 @@
   transition: opacity var(--hm-transition-fast);
 }
 .nav-caption {
-  margin: 0 13px 3px;
+  margin: 0 13px 4px;
   color: var(--ink-muted);
-  font: 600 12px/18px var(--ui-font);
-  letter-spacing: .055em;
+  font: 540 12px/18px var(--ui-font);
+  letter-spacing: .025em;
   white-space: nowrap;
 }
 .nav-utilities {
@@ -135,14 +135,14 @@
   min-width: 0;
   position: relative;
   isolation: isolate;
-  height: clamp(42px, 5.75vh, 48px);
+  height: clamp(40px, 5.5vh, 48px);
   justify-content: start;
   padding-inline: 13px;
   gap: 11px;
   /* Clip at the rail edge so the highlight can travel between rows. */
   overflow: visible;
   scale: 1;
-  border-radius: clamp(8px, var(--hm-radius), 12px);
+  border-radius: var(--hm-control-radius);
   color: var(--ink-secondary);
   font-size: 14px;
   font-weight: 520;
@@ -155,8 +155,7 @@
   height: 20px;
   transform-origin: center;
   stroke-width: 1.85;
-  transition: stroke-width var(--hm-transition-fast), filter var(--hm-transition-fast),
-    scale var(--hm-transition-release), translate var(--hm-transition-normal);
+  transition: stroke-width var(--hm-transition-fast), scale var(--hm-transition-release);
 }
 .nav-lens {
   position: absolute;
@@ -165,33 +164,18 @@
   border-radius: inherit;
   pointer-events: none;
   background: var(--hm-selection-fill);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus-blue) 9%, transparent);
-}
-.nav-lens::before {
-  content: "";
-  position: absolute;
-  inset-inline-start: 0;
-  inset-block: 28%;
-  width: 3px;
-  border-radius: 3px;
-  background: var(--focus-blue);
 }
 .nav-destination[aria-current] {
   color: var(--hm-selection-ink);
-  font-weight: 660;
+  font-weight: 630;
 }
 .nav-destination[aria-current] .lucide { color: var(--focus-blue); stroke-width: 2.15; }
 .nav-destination:not([aria-current]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
-.nav-destination:hover .lucide { stroke-width: 2.15; filter: saturate(1.22); }
+.nav-destination:hover .lucide { stroke-width: 2.1; }
 .nav-destination:active .lucide { stroke-width: 2.35; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] .nav-destination:is([data-hovered], [data-focus-visible]):not([aria-current], [data-pressed]) .lucide {
-    translate: 0 -1px;
-    scale: 1.055;
-  }
   [data-motion="standard"] .nav-destination[data-pressed="true"] .lucide {
-    translate: 0;
-    scale: .91;
+    scale: .94;
     transition-duration: var(--hm-motion-instant);
   }
 }
@@ -271,8 +255,6 @@
 }
 .nav-theme .lucide { transition: transform var(--hm-motion-page) var(--hm-spring-release); }
 .nav-themes .nav-theme:is([data-selected], [data-hovered]) { color: var(--hm-selection-ink); }
-.compact-navigation .nav-theme[data-selected] .lucide-sun { color: var(--symbol-amber); }
-.compact-navigation .nav-theme[data-selected] .lucide-moon { color: var(--symbol-violet); }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .nav-theme:hover .lucide { transform: scale(1.09); }
   [data-motion="standard"] .nav-theme:hover .lucide-sun { transform: rotate(18deg) scale(1.09); }

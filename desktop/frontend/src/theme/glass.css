@@ -62,7 +62,7 @@
         backdrop-filter: blur(var(--glass-blur));
       }
       &[data-native-backdrop] .hm-card { backdrop-filter: none; }
-      & :is(.hm-segments, .tabs--primary .tabs__list, .page-tabs .tabs__list-container) {
+      & :is(.hm-segments, .tabs--primary .tabs__list:not(.page-tabs *, .history-range *)) {
         background-color: color-mix(in srgb, var(--ink) 5%, transparent);
       }
       & :is(.input, .select__trigger, .textarea, .palette-trigger) {

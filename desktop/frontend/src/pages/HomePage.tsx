@@ -133,6 +133,7 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
         strategy={<SessionOptions {...options} control="strategy" />}
         summary={
           <RuntimeStatusBar
+            idle={engine.phase === "stopped"}
             showNIC={showNIC}
             telemetryUnavailable={Boolean(engine.telemetryError)}
             sessionBytes={engine.sessionBytes}

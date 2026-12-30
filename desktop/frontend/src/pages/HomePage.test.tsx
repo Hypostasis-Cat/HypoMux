@@ -91,6 +91,24 @@ const engineState = () => ({
 });
 
 describe("HomePage adapter interactions", () => {
+  it("keeps the connections shortcut when idle and shows zeroes only for an actual session", () => {
+    const empty = { ...engineState(), totalConnections: 0, sessionBytes: 0 };
+    const onNavigate = vi.fn();
+    mocks.useEngineState.mockReturnValue(empty);
+    const { rerender } = renderPage(<HomePage onNavigate={onNavigate} />);
+    expect(screen.queryByText("Session traffic")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Active connections" }));
+    expect(onNavigate).toHaveBeenCalledWith("connections");
+
+    mocks.useEngineState.mockReturnValue({ ...empty, phase: "running" });
+    rerender(<HomePage onNavigate={onNavigate} />);
+    expect(screen.getByText("Session traffic").parentElement?.textContent).toContain("0 B");
+    expect(screen.getByRole("button", { name: "Active connections 0" })).toBeTruthy();
+    mocks.useEngineState.mockReturnValue({ ...empty, telemetryError: "Timed out" });
+    rerender(<HomePage onNavigate={onNavigate} />);
+    expect(screen.getByRole("button", { name: "Active connections —" })).toBeTruthy();
+  });
+
   it("keeps a zero Core reading until a manual change and never replaces missing TUN readings", () => {
     const tun = { download_bps: 8 * 1024 ** 2, upload_bps: 3072 };
     const total = { download_bps: 12 * 1024 ** 2, upload_bps: 4096 };
@@ -353,7 +371,7 @@ describe("HomePage adapter interactions", () => {
     expect(selector.textContent).toContain("Maximum speed first");
     expect(screen.queryByRole("textbox", { name: "Ethernet Weight" })).toBeNull();
     fireEvent.click(selector);
-    fireEvent.click(screen.getByRole("option", { name: "Schedule by weight" }));
+    fireEvent.click(screen.getByRole("option", { name: "Schedule by weight", description: "Split new connections by weight" }));
     expect(state.setWeighted).toHaveBeenLastCalledWith(true);
     mocks.useEngineState.mockReturnValue({ ...state, weighted: true });
     rerender(<HomePage />);

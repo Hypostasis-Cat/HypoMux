@@ -149,6 +149,7 @@ it("shows independent TLS verdicts even when the adapter passed overall", async 
   }];
   render(<HealthPage adapterRuntime={[adapter as any]} enginePhase="stopped" />);
   await waitFor(() => expect(screen.getAllByText("Mixed results")).toHaveLength(2));
+  expect(screen.getByRole("article", { name: "nic" }).textContent).toContain("Mixed results");
   expect(screen.queryByText("Probe passed")).toBeNull();
   expect(screen.getByText("TLS verified").textContent).toContain("IPv4");
   expect(screen.getByText("Local loopback also denied (10013)").textContent).toContain("IPv6");

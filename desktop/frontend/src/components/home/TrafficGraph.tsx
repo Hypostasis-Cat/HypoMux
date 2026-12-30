@@ -23,8 +23,8 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
           <g key={series} className={`trace is-${series}`}>
             <defs>
               <linearGradient id={id + series} x1="0" y1="0" x2="0" y2="1">
-                <stop stopColor="currentColor" stopOpacity=".24" />
-                <stop offset="1" stopColor="currentColor" stopOpacity=".015" />
+                <stop stopColor="currentColor" stopOpacity=".18" />
+                <stop offset="1" stopColor="currentColor" stopOpacity="0" />
               </linearGradient>
             </defs>
             {paths.map((path, i) => path && <g key={i}>
@@ -75,6 +75,7 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
   const value = reading && `${stamp} · ${en ? "Download" : "下载"} ${rateLabel(reading.down)} · ${en ? "Upload" : "上传"} ${rateLabel(reading.up)}`;
   const position = reading && `${reading.x / chartWidth * 100}%`;
 
+  const intervals = seconds === 15 ? 5 : 6;
   return (
     <div className="traffic-timeline">
       <div className="plot" role={reading ? "slider" : "img"} aria-label={en ? "Traffic history" : "网络速率历史"}
@@ -111,8 +112,8 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
             <div className="plot-guide" style={{ left: position }} />
             <div className="plot-readout" data-left={reading.x > chartWidth * .5} style={{ left: position }} aria-hidden="true">
               <time>{stamp}</time>
-              <span><ArrowDown size={14} /> {rateLabel(reading.down)}</span>
-              <span><ArrowUp size={14} /> {rateLabel(reading.up)}</span>
+              <span><ArrowDown size={14} />{en ? "Download" : "下载"}<strong>{rateLabel(reading.down)}</strong></span>
+              <span><ArrowUp size={14} />{en ? "Upload" : "上传"}<strong>{rateLabel(reading.up)}</strong></span>
             </div>
           </>}
           {(["down", "up"] as const).map(series => <i key={series} className={`plot-point is-${series}`} data-follow={hover < 0}
@@ -120,11 +121,12 @@ export function TrafficGraph({ samples, seconds }: { samples: TrafficPoint[]; se
         </>}
       </div>
       <div className="plot-scale" aria-hidden="true">
-        {Array.from({length: seconds === 15 ? 5 : 6}, (_, i) => {
-          const ago = seconds - i * (seconds === 15 ? 3 : seconds / 6);
-          return <span key={ago}>{en ? ago + "s ago" : ago + " 秒前"}</span>;
+        {Array.from({ length: intervals + 1 }, (_, i) => {
+          const ago = seconds - i * seconds / intervals;
+          return <span key={ago} style={{ left: `${100 * i / intervals}%` }}>
+            {ago ? (en ? ago + "s ago" : ago + " 秒前") : (en ? "Now" : "现在")}
+          </span>;
         })}
-        <span>{en ? "Now" : "现在"}</span>
       </div>
     </div>
   );

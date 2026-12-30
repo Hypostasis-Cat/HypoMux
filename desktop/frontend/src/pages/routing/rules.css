@@ -16,9 +16,10 @@
   overflow: hidden;
   gap: 0;
 }
-.routing-type-bar { gap: 10px; justify-content: space-between; padding: 13px 15px; flex-wrap: wrap; }
+.routing-type-bar { gap: 10px; justify-content: space-between; padding: 12px 16px; flex-wrap: wrap; }
 .routing-type-bar .tabs__list-container { background: var(--wash); }
-.routing-type-bar .tabs__tab { padding-inline: clamp(10px, 1.35cqw, 18px); }
+.routing-type-bar .tabs__list { padding: 3px; }
+.routing-type-bar .tabs__tab { height: 28px; padding-inline: clamp(10px, 1.35cqw, 18px); }
 .routing-type-bar .tabs__tab[data-selected] { font-weight: 610; }
 .routing-type-count { color: var(--ink-muted); font-size: 12px; }
 .routing-actions { flex: 1; justify-content: flex-end; }
@@ -55,7 +56,7 @@
   --rule-enabled: 76px;
   --rule-gutter: 10px;
   --rule-min: 516px;
-  --rule-field: 34px;
+  --rule-field: var(--hm-control-height);
   --rule-padding: max(7px, (var(--item) - var(--rule-field) - 1px) / 2);
   display: block;
   height: 100%;
@@ -68,13 +69,13 @@
 .routing-grid .table__content { width: 100%; min-width: var(--rule-min); table-layout: fixed; border-spacing: 0; border-collapse: separate; }
 .routing-grid .table__header { position: sticky; top: 0; z-index: 3; }
 .routing-grid .table__column {
-  height: 38px;
-  padding-inline: 8px;
+  height: var(--hm-table-head);
+  padding: 4px 8px;
   border-radius: 0;
   background: var(--wash);
-  color: var(--ink-muted);
+  color: var(--ink-secondary);
   white-space: nowrap;
-  font-weight: 520;
+  font-weight: 550;
   font-size: 12px;
 }
 .routing-grid :is(.table__column, .table__cell):first-child { width: var(--rule-check); padding-inline: 8px; }
@@ -123,8 +124,9 @@
 .routing-grid .routing-endpoint { font-variant-numeric: tabular-nums; color: var(--ink-secondary); }
 .routing-grid .has-error .routing-rule-help { color: var(--hm-danger); }
 .routing-grid .select__trigger { gap: 8px; }
-.routing-grid .routing-cell-input:is(:focus,:hover), .routing-grid .select__trigger:is(:hover, [aria-expanded=true]) {
-  background: var(--wash); box-shadow: var(--field-shadow);
+.routing-grid .routing-cell-input:is(:focus, :hover), .routing-grid .select__trigger:is(:hover, [data-pressed], [aria-expanded=true]) {
+  background: transparent;
+  box-shadow: var(--field-shadow);
 }
 .routing-grid .table__column:nth-child(3), .routing-grid .table__column:nth-child(4) { padding-left: 20px; }
 .routing-rule-status { gap: 6px; color: var(--ink-muted); font-size: 12px; line-height: 1.5; white-space: nowrap; }

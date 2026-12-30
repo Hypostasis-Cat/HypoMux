@@ -22,7 +22,7 @@ img, a { -webkit-user-drag: none; }
 :is([contenteditable="true"], [contenteditable="plaintext-only"], pre, code, [data-copyable]),
 :is(.global-notification-code, .alert--danger .alert__content, .routing-rulesets-error, .routing-rule-status.is-error),
 :is(.device-driver, .local-ports, .connection-row:not(.button) .connection-destination),
-:is(.health-result-identity > div, .health-check > span, .health-probe-note, .mtu-result-path, .nat-evidence-grid strong, .nat-evidence-grid small),
+:is(.health-result-identity > strong, .health-result-identity > span:last-child, .health-check > span, .health-probe-note, .mtu-result-path, .nat-evidence-grid strong, .nat-evidence-grid small),
 :is(.nat-attempts, .nat-detail, .tun-preflight-issue p, .steam-node-identity, .steam-node-evidence dl, .blocked-list .table__cell:nth-child(2)) {
   user-select: text;
   cursor: text;

@@ -111,22 +111,19 @@ function useRailHighlight(current: AppPage) {
     // same direction without sweeping through unrelated groups.
     const adjacent = Math.abs(delta) <= height * 1.5;
     const offset = adjacent ? delta : Math.sign(delta) * height * .32;
-    lens.style.transform = `translateY(${offset}px) scaleY(${adjacent ? 1 : .91})`;
+    lens.style.transform = `translateY(${offset}px)`;
     lens.style.opacity = adjacent ? "1" : ".35";
     const glide = animate(lens, {
       y: [offset, 0],
       opacity: [adjacent ? 1 : .35, 1],
-      scaleX: [1, .963, 1.012, 1],
-      scaleY: [adjacent ? 1 : .91, 1.13, .965, 1],
     }, {
-      duration: .29, times: [0, .25, .66, 1], ease: "easeInOut",
-      y: { type: "spring", visualDuration: .18, bounce: .2 },
+      y: { type: "spring", visualDuration: .17, bounce: .04 },
       opacity: { duration: .14, ease: "easeOut" },
     });
     const icon = to.querySelector("svg");
     const rebound = icon && animate(icon, {
-      transform: ["scale(1)", "scale(1.13)", "scale(.975)", "scale(1)"],
-    }, { duration: .31, times: [0, .38, .73, 1], ease: "easeInOut" });
+      transform: ["scale(1)", "scale(1.075)", "scale(1)"],
+    }, { duration: .22, ease: "easeInOut" });
     return () => {
       glide.cancel();
       rebound?.cancel();

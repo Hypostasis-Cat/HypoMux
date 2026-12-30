@@ -1,13 +1,14 @@
 .gateway-page {
-  --gateway-inset: clamp(14px, 2.2cqw, 22px);
+  --gateway-inset: var(--hm-panel-inset);
   --gateway-gap: clamp(12px, 1.7cqw, 18px);
 }
 .gateway-page .gateway-tabs { flex: none; min-width: 0; gap: var(--page-gap); }
 .gateway-tabs > .tabs__panel { margin: 0; padding: 0; min-width: 0; outline-offset: -3px; }
 .gateway-page .page-tabs .tabs__tab { white-space: nowrap; }
+.gateway-page > .page-heading > .button--secondary { margin-inline-start: auto; }
 .gateway-page .gateway-beta, .mp-classification .chip {
-  color: color-mix(in srgb, var(--symbol-violet) 74%, var(--ink));
-  background: color-mix(in srgb, currentColor 10%, transparent);
+  color: var(--ink-secondary);
+  background: var(--wash);
 }
 .gateway-overview, .multipath-panel, .gateway-tasks {
   display: grid;

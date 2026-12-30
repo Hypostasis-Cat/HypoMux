@@ -36,7 +36,7 @@ export function Choice({ label, items, value, onChange, className = "", disabled
       <Select.Popover className="hm-choice-popover">
         <ListBox>
           {items.map(({ id, label, description, disabled }) => (
-            <ListBox.Item key={id} id={id} textValue={label} isDisabled={disabled}>
+            <ListBox.Item key={id} id={id} textValue={label} aria-label={description ? label : undefined} isDisabled={disabled}>
               <div>
                 <Label>{label}</Label>
                 {description && <Description>{description}</Description>}

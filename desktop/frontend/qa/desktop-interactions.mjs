@@ -142,6 +142,31 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
 async function exercise(browser, settings) {
   const { width, height, en, engine, density } = settings;
   const { page, first, visit, save, errors } = await preview(browser, settings);
+  // Check the held state, before releasing the pointer or key clears it.
+  const checkUnfilledPress = async (selector, keyboard = false) => {
+    const action = first(selector);
+    const fill = () => action.evaluate(node => getComputedStyle(node).backgroundColor);
+    const idle = await fill();
+    if (keyboard) {
+      await action.focus();
+      await page.keyboard.down("Space");
+    } else {
+      await action.hover();
+      await page.mouse.down();
+    }
+    try {
+      await first(selector + "[data-pressed=true]").waitFor();
+      await action.evaluate(node => Promise.allSettled(node.getAnimations()
+        .filter(animation => animation.transitionProperty === "background-color").map(animation => animation.finished)));
+      assert.equal(await fill(), idle, selector + " gained a background on press");
+    } finally {
+      if (keyboard) await page.keyboard.up("Space");
+      else {
+        await page.mouse.move(3, 3);
+        await page.mouse.up();
+      }
+    }
+  };
   const selection = () => page.evaluate(() => getSelection().toString());
   const drag = async selector => {
     const element = first(selector);
@@ -155,6 +180,9 @@ async function exercise(browser, settings) {
   };
 
   await visit("home", ".link-toggle");
+  await checkUnfilledPress(".nav-destination[aria-current]");
+  await checkUnfilledPress(".link-expand-all");
+  if (engine === "running") await checkUnfilledPress(".history-toggle");
   const toggle = first(".link-toggle .switch__control");
   await toggle.scrollIntoViewIfNeeded();
   const positions = () => page.locator(".link-row, .link-toggle .switch__control, .route-core, .link-select-all")
@@ -237,6 +265,8 @@ async function exercise(browser, settings) {
   for (const workspace of ["connections", "routing"]) {
     const input = first(".hm-search input");
     await visit(workspace, ".hm-search input");
+    await checkUnfilledPress(".workspace-hint", true);
+    await checkUnfilledPress(workspace === "connections" ? ".connection-sort-button" : ".routing-reload");
     await page.keyboard.press("Control+f");
     await page.waitForFunction(() => document.activeElement.matches(".hm-search input"));
     assert.equal(await input.evaluate(el => getComputedStyle(el).outlineStyle), "none");
@@ -407,14 +437,23 @@ async function exercise(browser, settings) {
     await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
     assert(await first(".toolbox-grid").isVisible(), "a disabled switch opened its card");
   }
-  for (const selector of [".toolbox-tile-open", "[data-tool=transfer]", ".diagnostic-list .button"]) {
-    const item = first(selector);
+  const shortcuts = await page.locator(".diagnostic-list button[data-diagnostic]").all();
+  assert.equal(shortcuts.length, 4);
+  for (const item of [first(".toolbox-tile-open"), ...shortcuts]) {
+    const diagnostic = await item.getAttribute("data-diagnostic");
+    const iconFill = () => item.locator(".tool-icon").evaluate(icon => getComputedStyle(icon).backgroundColor);
+    const idleFill = diagnostic && await iconFill();
     await item.hover();
     const before = await item.boundingBox();
     await page.mouse.down();
     // Sample the sustained pressed state after the default button animation.
     await page.waitForTimeout(230);
     assert.deepEqual(await item.boundingBox(), before, "pressed action resized");
+    if (diagnostic) {
+      assert.ok(await item.evaluate(node => node.hasAttribute("data-pressed")), diagnostic + " did not enter its pressed state");
+      assert.equal(await iconFill(), idleFill, diagnostic + " added a background behind the icon on press");
+      if (diagnostic === "mtu") await save("mtu-pressed");
+    }
     await page.mouse.move(width - 12, height - 12);
     await page.mouse.up();
   }
@@ -452,6 +491,7 @@ async function exercise(browser, settings) {
   await save("hotspot");
 
   await visit("about&update=available", ".about-notice");
+  await checkUnfilledPress(".about-history");
   const license = first(".font-licenses .disclosure__trigger");
   await license.focus();
   await page.keyboard.press("Enter");
@@ -991,6 +1031,45 @@ async function checkWindow(browser) {
   console.log("Rail reflow & reversal, glass surfaces, palettes, fallbacks and motion preferences OK");
 }
 
+async function checkOverview(browser) {
+  for (const [width, height, en] of [[1120, 800, false], [960, 680, true]]) {
+    const { page, first, visit, save, errors } = await preview(browser, {
+      width, height, en, engine: "running", density: "standard",
+    });
+    await visit("home&preset=hypomux", ".traffic-curves .throughput-line");
+    await page.mouse.move(3, 3);
+    const positions = () => page.locator(".power-control, .links-panel").evaluateAll(nodes =>
+      nodes.map(node => Math.round(node.getBoundingClientRect().top)));
+    const live = await positions();
+    assert.equal(live.length, 2);
+    await save("overview");
+    await first(".power-control").click();
+    await first('.control-deck[data-phase="stopped"] .route-preview').waitFor();
+    await first(".monitor-view[inert]").waitFor({ state: "detached" });
+    await page.mouse.move(3, 3);
+    assert.deepEqual(await positions(), live, width + "px: stopping moved the power button or link list");
+    await save("idle");
+    await first(".power-control").click();
+    await first('.control-deck[data-phase="running"] .plot').waitFor();
+    await first(".monitor-view[inert]").waitFor({ state: "detached" });
+    assert.deepEqual(await positions(), live, width + "px: restarting moved the power button or link list");
+    await visit("health&preset=hypomux", ".health-result-row");
+    const addresses = page.locator(".health-adapter-info small");
+    assert.equal(await addresses.count(), 3);
+    const singleLine = await addresses.evaluateAll(nodes => nodes.every(node => {
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      const lines = new Set(Array.from(text.getClientRects(), rect => rect.top));
+      return lines.size === 1 && node.scrollWidth <= node.clientWidth;
+    }));
+    assert.ok(singleLine, width + "px: the badge should leave each sample IPv4 address and interface number on one line");
+    await save("diagnostics");
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("Stable aggregation controls and link list in both desktop window sizes OK");
+}
+
 async function checkNight(browser) {
   const { page, first, visit, save, errors } = await preview(browser, {
     width: 1248, height: 830, en: false, engine: "running", density: "standard", adapters: 2,
@@ -1167,6 +1246,7 @@ try {
   if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
   if (!process.argv.includes("--gateway")) {
     if (offline && !appearanceOnly && !process.argv.includes("--motion")) {
+      await checkOverview(browser);
       await checkProxyServers(browser);
       await checkRoutingAlignment(browser);
     }

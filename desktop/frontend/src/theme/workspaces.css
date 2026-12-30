@@ -31,10 +31,28 @@
 .page-heading-copy > .button:first-child { margin-left: -9px; }
 .page-heading .workspace-hint { width: 28px; height: 28px; margin-inline: -3px; }
 .page-heading .workspace-hint .lucide { width: 15px; height: 15px; color: var(--ink-muted); }
-.workspace-hint:is([data-hovered], [data-focus-visible]) .lucide { color: var(--focus-blue); }
+.workspace-hint:is([data-hovered], [data-focus-visible], [data-pressed]) .lucide { color: var(--focus-blue); }
 .page-heading .page-tabs { min-width: 0; max-width: 100%; }
-.page-tabs .tabs__tab { height: 29px; padding-inline: clamp(10px, 1.45cqw, 18px); }
-.page-tabs .tabs__list-container { background: var(--wash); }
+/* Section navigation has a sliding baseline. Filled segments are reserved
+   for in-place filters, such as the rule type and speed source. */
+.page-tabs .tabs__list-container { background: transparent; }
+.page-tabs .tabs__list { padding: 0; gap: 2px; }
+.page-tabs .tabs__tab {
+  height: 36px;
+  padding-inline: clamp(10px, 1.45cqw, 18px);
+  border-radius: 7px;
+  color: var(--ink-secondary);
+}
+.page-tabs .tabs__tab .tabs__indicator {
+  top: auto;
+  bottom: 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--focus-blue);
+  box-shadow: none;
+}
+.page-tabs .tabs__tab:not([data-selected], [data-disabled]):is(:hover, [data-pressed]) { color: var(--hm-selection-ink); }
+.page-tabs .tabs__tab[data-selected] { color: var(--focus-blue); }
 .page-heading .button { flex: none; }
 :is(.settings-tabs, .policy-tabs) > .page-heading {
   width: min(100% - var(--window-gutter) * 2, var(--panel-width));
