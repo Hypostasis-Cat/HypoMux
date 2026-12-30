@@ -7,7 +7,6 @@ import "./app.css";
 import "./theme/controls.css";
 import "./theme/window.css";
 import "./theme/workspaces.css";
-import "./pages/preferences/preferences.css";
 import "./components/home/home.css";
 import "./theme/icons.css";
 import "./theme/window-background.css";

@@ -1,3 +1,4 @@
+import "../theme/table.css";
 import { Panel } from "../components/ui/Surfaces";
 import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { Notice } from "../components/ui/Notice";

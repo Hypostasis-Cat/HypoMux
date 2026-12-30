@@ -2,7 +2,7 @@
 // it actually renders HeroUI. Report intrinsic controls even when intentional.
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseSync, Visitor } from "vite";
 
@@ -11,6 +11,7 @@ const controls = new Set("a button input textarea select label option fieldset f
 export function inventory(source) {
   const root = fileURLToPath(source);
   const components = new Set();
+  const views = new Map();
   const native = [];
   const files = readdirSync(root, { recursive: true }).filter(name =>
     /\.(tsx|jsx|vue)$/.test(name) && !/\.(test|spec)\.[jt]sx$/.test(name));
@@ -47,7 +48,12 @@ export function inventory(source) {
     const { program, errors } = parseSync(path, code);
     if (errors.length) throw new SyntaxError(`${file}: ${errors[0].message}`);
     const imports = new Map();
+    const view = { components: new Set(), imports: [] };
+    views.set(file, view);
     for (const item of program.body) {
+      if (item.source?.value?.startsWith(".") && item.importKind !== "type" && item.exportKind !== "type") {
+        view.imports.push(join(dirname(file), item.source.value));
+      }
       if (item.type !== "ImportDeclaration" || item.source.value !== "@heroui/react") continue;
       for (const spec of item.specifiers) {
         if (spec.type === "ImportNamespaceSpecifier") imports.set(spec.local.name, "*");
@@ -58,16 +64,17 @@ export function inventory(source) {
       JSXOpeningElement(node) {
         const [tag, part] = code.slice(node.name.start, node.name.end).split(".");
         const imported = imports.get(tag);
-        if (imported) components.add(imported === "*" ? part : imported);
+        if (imported) view.components.add(imported === "*" ? part : imported);
         if (controls.has(tag)) {
           const line = code.slice(0, node.start).split(/\r\n?|\n/).length;
           report(tag, line, code.slice(node.name.end, node.end));
         }
       },
     }).visit(program);
+    for (const component of view.components) components.add(component);
   }
 
-  return {root, components, native};
+  return {root, components, native, views};
 }
 
 function printInventory(source) {

@@ -1,4 +1,5 @@
 import "./connections.css";
+import "../theme/search-menu.css";
 import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
 import { Button, Chip, Dropdown, Modal, SearchField, Spinner, Tooltip } from "@heroui/react";
 import { Toggle } from "../components/ui/Toggle";

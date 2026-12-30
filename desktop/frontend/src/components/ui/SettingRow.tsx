@@ -1,3 +1,4 @@
+import "../../pages/preferences/preferences.css";
 import { Choice } from "./Choice";
 import { Toggle } from "./Toggle";
 import { createContext, useContext, useId, type ReactNode } from "react";

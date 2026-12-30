@@ -1,3 +1,15 @@
+@import "@heroui/styles/components/color-area.css" layer(components);
+@import "@heroui/styles/components/color-picker.css" layer(components);
+@import "@heroui/styles/components/color-slider.css" layer(components);
+@import "@heroui/styles/components/color-swatch.css" layer(components);
+@import "@heroui/styles/components/color-swatch-picker.css" layer(components);
+@import "@heroui/styles/components/color-input-group.css" layer(components);
+@import "@heroui/styles/components/color-field.css" layer(components);
+@import "@heroui/styles/components/slider.css" layer(components);
+@import "@heroui/styles/components/radio-group.css" layer(components);
+@import "@heroui/styles/components/radio.css" layer(components);
+@import "../../theme/hero.css" reference;
+
 .theme-builder {
   --builder-gap: clamp(12px, 1.9vh, 22px);
   display: grid;

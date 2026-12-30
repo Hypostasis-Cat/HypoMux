@@ -1,5 +1,5 @@
 import { useSyncExternalStore, type ReactNode } from "react";
-import { LazyMotion, MotionConfig, domMax } from "motion/react";
+import { LazyMotion, MotionConfig, domLayout } from "motion/react";
 import { useAppearance } from "./appearance.store";
 import { effectiveMotion, MotionModeContext, springs, subscribeToMotionPreference, systemReducesMotion } from "./motion";
 
@@ -11,7 +11,7 @@ export function MotionProvider({ children }: { children: ReactNode }) {
   // only short opacity cues in CSS, with no spatial or layout animations.
   return (
     <MotionModeContext.Provider value={mode}>
-      <LazyMotion features={domMax} strict>
+      <LazyMotion features={domLayout} strict>
         <MotionConfig skipAnimations={mode !== "standard"} reducedMotion={mode === "standard" ? "never" : "always"} transition={springs.smooth}>
           {children}
         </MotionConfig>

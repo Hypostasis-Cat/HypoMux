@@ -1,3 +1,7 @@
+@import "@heroui/styles/components/accordion.css" layer(components);
+@import "@heroui/styles/components/disclosure-group.css" layer(components);
+@import "../theme/hero.css" reference;
+
 .health-page { position: relative; }
 .health-page .health-tabs { flex: none; min-width: 0; gap: var(--page-gap); }
 .health-tabs > .page-heading { column-gap: clamp(10px, 1.35cqw, 20px); }

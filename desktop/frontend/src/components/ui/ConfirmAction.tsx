@@ -1,7 +1,7 @@
+import "./confirm-action.css";
 import { AlertDialog, Button, Spinner } from "@heroui/react";
 import { memo, useId, type ReactNode } from "react";
 import { Notice } from "./Notice";
-import { ConfirmationBackdrop } from "./Surfaces";
 
 type Props = {
   isOpen: boolean;
@@ -30,7 +30,7 @@ export function ConfirmAction({
 }: Props) {
   const description = useId();
   return (
-    <ConfirmationBackdrop isOpen={isOpen} isKeyboardDismissDisabled={pending}
+    <AlertDialog.Backdrop variant="blur" isOpen={isOpen} isKeyboardDismissDisabled={pending}
       onOpenChange={open => { if (!open && !pending) onCancel(); }}>
       <AlertDialog.Container placement="center">
         <AlertDialog.Dialog aria-describedby={description}>
@@ -56,6 +56,6 @@ export function ConfirmAction({
           </AlertDialog.Footer>
         </AlertDialog.Dialog>
       </AlertDialog.Container>
-    </ConfirmationBackdrop>
+    </AlertDialog.Backdrop>
   );
 }

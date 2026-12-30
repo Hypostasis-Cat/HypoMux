@@ -1,0 +1,2 @@
+@import "@heroui/styles/components/table.css" layer(components);
+@import "./hero.css" reference;

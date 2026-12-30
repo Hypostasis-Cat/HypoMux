@@ -1,3 +1,5 @@
+import "../theme/search-menu.css";
+import "../theme/table.css";
 import "./routing/rules.css";
 import { ProxyServers } from "./routing/ProxyServers";
 import { allowsProxy, proxyEndpoint, proxyOutbound, proxyRoute, proxyRouteLabel, proxyType } from "./routing/proxies";

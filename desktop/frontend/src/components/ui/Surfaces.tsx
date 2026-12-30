@@ -1,4 +1,4 @@
-import { AlertDialog, Card, Modal } from "@heroui/react";
+import { Card, Modal } from "@heroui/react";
 import type { ComponentProps, HTMLAttributes } from "react";
 
 export function CardLight() {
@@ -19,8 +19,4 @@ export function Panel({ as: Element = "section", className = "", children, ...pr
 
 export function DialogBackdrop(props: ComponentProps<typeof Modal.Backdrop>) {
   return <Modal.Backdrop variant="blur" {...props} />;
-}
-
-export function ConfirmationBackdrop(props: ComponentProps<typeof AlertDialog.Backdrop>) {
-  return <AlertDialog.Backdrop variant="blur" {...props} />;
 }

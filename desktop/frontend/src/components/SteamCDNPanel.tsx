@@ -1,4 +1,5 @@
 import { usePageActiveRef } from "./shell/PageActivity";
+import "../theme/table.css";
 import { Button, Chip, Disclosure, Input, Table } from "@heroui/react";
 import { RefreshCw, RotateCcw, Server, Stethoscope } from "lucide-react";
 import { Panel } from "./ui/Surfaces";

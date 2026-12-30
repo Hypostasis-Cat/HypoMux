@@ -20,6 +20,24 @@ export default defineConfig({
   // Only curated resources ship with the UI. Never include legacy or
   // user-created files from the old public/skins directory.
   publicDir: "static",
+  build: {
+    rolldownOptions: {
+      output: {
+        // Only group the startup graph. A package may also export controls
+        // (tables, color pickers, etc.) needed exclusively on lazy pages.
+        codeSplitting: {
+          groups: [
+            { name: "react", tags: ["$initial"], test: /[/\\]node_modules[/\\](?:react|react-dom|scheduler)[/\\]/, priority: 3 },
+            { name: "motion", tags: ["$initial"], test: /[/\\]node_modules[/\\](?:framer-motion|motion|motion-dom|motion-utils)[/\\]/, priority: 2 },
+            { name: "vendor", tags: ["$initial"], test: /[/\\]node_modules[/\\]/, priority: 1 },
+            // main.tsx awaits the preview, which imports shared shell modules.
+            // Keep the entry outside that group so neither waits on itself.
+            { name: "shell", tags: ["$initial"], test: /[/\\]src[/\\](?!main\.tsx$)/ },
+          ],
+        },
+      },
+    },
+  },
   server: {
     host: "127.0.0.1",
     port: Number(process.env.WAILS_VITE_PORT) || 9245,

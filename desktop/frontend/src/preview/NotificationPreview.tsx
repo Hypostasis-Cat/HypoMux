@@ -1,3 +1,4 @@
+import "./notification.css";
 import { Toast } from "@heroui/react";
 import { Network } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
