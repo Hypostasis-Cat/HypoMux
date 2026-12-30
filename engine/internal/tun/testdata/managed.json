@@ -1,0 +1,36 @@
+{
+  "log": {"level": "warn", "timestamp": true},
+  "dns": {
+    "servers": [
+      {"type": "https", "tag": "dns-local", "server": "192.0.2.53", "server_port": 443, "path": "/dns-query", "tls": {"enabled": true, "server_name": "resolver.example"}},
+      {"type": "fakeip", "tag": "dns-fakeip", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"}
+    ],
+    "rules": [{"type": "logical", "mode": "and", "rules": [{"query_type": ["A", "AAAA"]}, {"domain": ["lancache.steamcontent.com"], "invert": true}], "server": "dns-fakeip"}],
+    "final": "dns-local",
+    "reverse_mapping": true
+  },
+  "inbounds": [
+    {"type": "tun", "tag": "tun-in", "interface_name": "HypoMux-Tun", "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"], "mtu": 1492, "auto_route": true, "strict_route": false, "stack": "system", "dns_mode": "hijack", "route_exclude_address": ["169.254.0.0/16"]}
+  ],
+  "outbounds": [
+    {"type": "socks", "tag": "aggregation", "server": "127.0.0.1", "server_port": 19103, "version": "5"},
+    {"type": "direct", "tag": "system-direct"}
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "find_process": true,
+    "default_domain_resolver": "dns-local",
+    "final": "aggregation",
+    "rules": [
+      {"action": "sniff", "timeout": "300ms"},
+      {"process_name": ["HypoMux.exe", "hypomux-engine.exe", "sing-box.exe"], "outbound": "system-direct"},
+      {"action": "hijack-dns", "port": [53]},
+      {"action": "resolve", "server": "dns-local", "strategy": "prefer_ipv4"}
+    ],
+    "rule_set": []
+  },
+  "experimental": {
+    "cache_file": {"enabled": true, "store_fakeip": true},
+    "clash_api": {"external_controller": "127.0.0.1:19098", "secret": "00112233445566778899aabbccddeeff0011223344556677"}
+  }
+}

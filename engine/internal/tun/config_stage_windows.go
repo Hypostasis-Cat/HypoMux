@@ -3,8 +3,10 @@
 package tun
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -17,10 +19,35 @@ import (
 
 const trustedConfigDirectorySDDL = "O:BAD:P(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)"
 
-func stageTrustedConfig(config Config) (string, func(), error) {
-	if strings.TrimSpace(config.ConfigSHA256) == "" {
-		return config.ConfigPath, func() {}, nil
+func checkLocalConfigPath(path string) error {
+	volume := filepath.VolumeName(path)
+	if len(volume) != 2 || volume[1] != ':' || !filepath.IsAbs(path) || !filepath.IsLocal(path[3:]) {
+		return errors.New("TUN input requires a local drive path")
 	}
+	root, err := windows.UTF16PtrFromString(path[:3])
+	if err != nil || windows.GetDriveType(root) != windows.DRIVE_FIXED {
+		return errors.New("TUN input requires a fixed local volume")
+	}
+	current := path[:3]
+	for _, part := range strings.Split(path[3:], "\\") {
+		if strings.TrimRight(part, " .") != part {
+			return errors.New("ambiguous TUN input path")
+		}
+		current = filepath.Join(current, part)
+		name, err := windows.UTF16PtrFromString(current)
+		if err != nil {
+			return errors.New("invalid TUN input path")
+		}
+		attr, err := windows.GetFileAttributes(name)
+		if err != nil || attr&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+			(current == path && attr&windows.FILE_ATTRIBUTE_DIRECTORY != 0) {
+			return errors.New("TUN input must be a regular file without reparse points")
+		}
+	}
+	return nil
+}
+
+func stageTrustedConfig(config *Config) (string, func(), error) {
 	if !currentProcessElevated() {
 		if config.RequireProtectedConfig {
 			return "", nil, errors.New("protected TUN config staging requires an elevated Core")
@@ -29,6 +56,9 @@ func stageTrustedConfig(config Config) (string, func(), error) {
 		// directory and does not cross a privilege boundary.
 		return config.ConfigPath, func() {}, nil
 	}
+	if !config.RequireProtectedConfig || config.protected == nil {
+		return "", nil, errors.New("elevated Core requires an authorized TUN configuration")
+	}
 	directory, err := trustedConfigDirectory()
 	if err != nil {
 		return "", nil, err
@@ -36,14 +66,70 @@ func stageTrustedConfig(config Config) (string, func(), error) {
 	if err := ensureTrustedConfigDirectory(directory); err != nil {
 		return "", nil, err
 	}
-	return copyPinnedConfig(config.ConfigPath, directory, config.ConfigSHA256)
+	return stageProtectedConfig(config, directory)
 }
 
-func copyPinnedConfig(sourcePath string, directory string, expectedDigest string) (string, func(), error) {
-	data, err := os.ReadFile(sourcePath)
-	if err != nil {
-		return "", nil, fmt.Errorf("read requested sing-box config: %w", err)
+// The service supplies the pipe client's SID. For UAC fallback use the
+// elevated process token. Never share cached domains between Windows users.
+func stageProtectedConfig(config *Config, directory string) (string, func(), error) {
+	owner := config.protected.owner
+	if owner == "" {
+		user, err := windows.GetCurrentProcessToken().GetTokenUser()
+		if err != nil {
+			return "", nil, fmt.Errorf("identify TUN cache owner: %w", err)
+		}
+		owner = user.User.Sid.String()
+		if owner == "" {
+			return "", nil, errors.New("missing TUN cache owner SID")
+		}
 	}
+	cachePath := filepath.Join(directory, "sing-box-"+fileintegrity.SHA256Bytes([]byte(owner))[:32]+".db")
+	if err := checkManagedCache(cachePath); err != nil {
+		return "", nil, err
+	}
+	// Keep the source plan immutable across retries. Only the Core can
+	// supply a filesystem output, even for the binary's check command.
+	doc := maps.Clone(config.protected.document)
+	experimental := maps.Clone(doc["experimental"].(configObject))
+	cache := maps.Clone(experimental["cache_file"].(configObject))
+	cache["path"] = cachePath
+	experimental["cache_file"] = cache
+	doc["experimental"] = experimental
+	data, err := json.Marshal(doc)
+	if err != nil {
+		return "", nil, fmt.Errorf("encode managed TUN configuration: %w", err)
+	}
+	// inspectStagedConfig checks this Core-issued digest again before check/run.
+	config.ConfigSHA256 = fileintegrity.SHA256Bytes(data)
+	return writePinnedConfig(data, directory, config.ConfigSHA256)
+}
+
+func checkManagedCache(path string) error {
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return err
+	}
+	handle, err := windows.CreateFile(name, windows.FILE_READ_ATTRIBUTES,
+		windows.FILE_SHARE_READ|windows.FILE_SHARE_WRITE, nil, windows.OPEN_EXISTING,
+		windows.FILE_FLAG_OPEN_REPARSE_POINT|windows.FILE_FLAG_BACKUP_SEMANTICS, 0)
+	if errors.Is(err, windows.ERROR_FILE_NOT_FOUND) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("open managed TUN cache: %w", err)
+	}
+	defer windows.CloseHandle(handle)
+	var info windows.ByHandleFileInformation
+	if err := windows.GetFileInformationByHandle(handle, &info); err != nil {
+		return fmt.Errorf("inspect managed TUN cache: %w", err)
+	}
+	if info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || info.NumberOfLinks != 1 {
+		return errors.New("managed TUN cache must be a regular file with one link")
+	}
+	return nil
+}
+
+func writePinnedConfig(data []byte, directory string, expectedDigest string) (string, func(), error) {
 	temporary, err := os.CreateTemp(directory, "tun-config-*.json")
 	if err != nil {
 		return "", nil, fmt.Errorf("create protected sing-box config: %w", err)
@@ -64,13 +150,6 @@ func copyPinnedConfig(sourcePath string, directory string, expectedDigest string
 	if err := temporary.Close(); err != nil {
 		remove()
 		return "", nil, fmt.Errorf("close protected sing-box config: %w", err)
-	}
-	// The staged bytes, rather than a second open of the user-writable source,
-	// are the security decision. This closes a source-file swap between ReadFile
-	// and digest verification.
-	if !strings.EqualFold(fileintegrity.SHA256Bytes(data), strings.TrimSpace(expectedDigest)) {
-		remove()
-		return "", nil, errors.New("requested sing-box config SHA-256 digest mismatch")
 	}
 	if err := fileintegrity.VerifySHA256(path, expectedDigest); err != nil {
 		remove()
@@ -143,7 +222,8 @@ func ensureTrustedConfigDirectory(path string) error {
 	if err := windows.GetFileInformationByHandle(handle, &information); err != nil {
 		return fmt.Errorf("inspect protected TUN config directory: %w", err)
 	}
-	if information.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+	if information.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 ||
+		information.FileAttributes&windows.FILE_ATTRIBUTE_DIRECTORY == 0 {
 		return errors.New("protected TUN config directory must not be a reparse point")
 	}
 

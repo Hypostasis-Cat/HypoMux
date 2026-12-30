@@ -185,13 +185,21 @@ on an already stopped Core succeeds with `accepted: false`. A failed
 `host.shutdown` returns the stop error and leaves the control channel open
 for retry. It acknowledges shutdown only after cleanup succeeds.
 
-For a privileged Core, `tun.activate.executable` is only a compatibility
-assertion: the Core launches the sing-box path pinned by installation policy
-and rejects any different path. The desktop also sends `config_sha256` and,
-when present, `ipv4_fallback_sha256`. The Core verifies those digests and
-stages the exact bytes under a SYSTEM/Administrators-only directory before
-sing-box reads them. Installed service policy failures use the additive
-`security_policy_rejected` error code.
+The installed service always uses its pinned sing-box path and digest. An
+asserted `tun.activate.executable` may identify the application-local copy
+used for UAC fallback. A Core without an installed digest requires the path
+to match its bundled executable.
+
+Before activation, a privileged Core verifies `config_sha256` and, when
+present, `ipv4_fallback_sha256` against bounded snapshots of the desktop's
+`runtime/sing-box.json` and `runtime/sing-box-ipv4.json`. Both must match
+the Core's field allowlist. The desktop supplies cache flags only. Core
+selects the per-account cache in protected storage, encodes the validated
+plan and verifies the resulting digest before sing-box checks or runs it.
+Live rule sets are local source files under `runtime/rule-sets/` with
+compiler-generated tags and filenames. Authorization failures return
+`security_policy_rejected` before changing the prepared pool or WFP.
+Upgrade the desktop and Core together. These checks add no RPC fields.
 
 `dns.resolve` and `dns.status` are available while either `proxy` or
 `tun_tcp_pool` is running. In TUN mode they are the authoritative

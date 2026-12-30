@@ -158,7 +158,7 @@ func TestSupervisorRedactsOnlyStagedRemoteCredentials(t *testing.T) {
 			}
 			// The original path has no secrets. Only the staged copy is
 			// relevant to the process and its diagnostics.
-			s.stageConfig = func(Config) (string, func(), error) {
+			s.stageConfig = func(*Config) (string, func(), error) {
 				return staged.ConfigPath, func() {}, nil
 			}
 			logs, failed := make(chan string, 16), make(chan Status, 1)
@@ -335,7 +335,7 @@ func testSupervisor(
 	}
 	supervisor.configure = func(*exec.Cmd) {}
 	supervisor.interrupt = func(context.Context, *os.Process) error { return fmt.Errorf("helper has no console") }
-	supervisor.stageConfig = func(config Config) (string, func(), error) {
+	supervisor.stageConfig = func(config *Config) (string, func(), error) {
 		return config.ConfigPath, func() {}, nil
 	}
 	if mode == "stable" {

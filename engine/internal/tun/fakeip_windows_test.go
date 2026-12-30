@@ -87,7 +87,7 @@ func TestSupervisorPreservesBundledFakeIPAcrossImmediateAndCachedRestarts(t *tes
 	// Process creation, private console, job containment, interrupt and wait are
 	// the production implementation. No host TUN/DNS/routes are modified.
 	supervisor.cleanup = func(context.Context) error { return nil }
-	supervisor.stageConfig = func(c Config) (string, func(), error) { return c.ConfigPath, func() {}, nil }
+	supervisor.stageConfig = func(c *Config) (string, func(), error) { return c.ConfigPath, func() {}, nil }
 	supervisor.command = func(ctx context.Context, exe string, args ...string) *exec.Cmd {
 		for i := 0; i < len(args)-1; i++ {
 			if args[i] == "-c" {

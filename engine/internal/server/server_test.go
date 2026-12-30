@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"sync"
@@ -15,6 +17,7 @@ import (
 	"time"
 
 	api "github.com/Hypostasis-Cat/HypoMux/engine/internal/api/v1"
+	"github.com/Hypostasis-Cat/HypoMux/engine/internal/fileintegrity"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/protocol"
 	engineRuntime "github.com/Hypostasis-Cat/HypoMux/engine/internal/runtime"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/tun"
@@ -157,6 +160,12 @@ func testTunMetadata() Metadata {
 	return Metadata{Name: "test", TunExecutable: testTunExecutable}
 }
 
+func newUnprivilegedTunServer(output io.Writer) *Server {
+	s := New(strings.NewReader(""), output, testTunMetadata())
+	s.identity.Elevated = false
+	return s
+}
+
 func testPinnedTunMetadata() Metadata {
 	return Metadata{
 		Name:                "test",
@@ -229,11 +238,7 @@ func (f *fakeTunController) SetHandlers(
 
 func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 	var output bytes.Buffer
-	engineServer := New(
-		strings.NewReader(""),
-		&output,
-		testTunMetadata(),
-	)
+	engineServer := newUnprivilegedTunServer(&output)
 	controller := &fakeTunController{
 		status: tun.Status{State: tun.StateStopped},
 	}
@@ -287,11 +292,7 @@ func TestManagedTunLifecycleRequiresPreparedPoolAndStopsInOrder(t *testing.T) {
 }
 
 func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
-	engineServer := New(
-		strings.NewReader(""),
-		&bytes.Buffer{},
-		testTunMetadata(),
-	)
+	engineServer := newUnprivilegedTunServer(&bytes.Buffer{})
 	controller := &fakeTunController{
 		status:      tun.Status{State: tun.StateStopped},
 		activateErr: errors.New("synthetic activation failure"),
@@ -325,11 +326,7 @@ func TestManagedTunActivationFailureRollsBackPreparedPool(t *testing.T) {
 }
 
 func TestTunActivateRejectsExecutableOutsideCorePolicy(t *testing.T) {
-	engineServer := New(
-		strings.NewReader(""),
-		&bytes.Buffer{},
-		testTunMetadata(),
-	)
+	engineServer := newUnprivilegedTunServer(&bytes.Buffer{})
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
 	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
@@ -389,6 +386,62 @@ func TestTunActivateRequiresConfigDigestForInstalledServicePolicy(t *testing.T) 
 	_ = engineServer.stopProxy("clear-config-pin-rejection")
 }
 
+func managedTunFile(t *testing.T, name string, invalid bool) (string, string) {
+	t.Helper()
+	data, err := os.ReadFile(filepath.Join("..", "tun", "testdata", "managed.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if invalid {
+		data = bytes.Replace(data, []byte(`"cache_file": {`), []byte(`"cache_file": {"path":"client.db",`), 1)
+	}
+	dir := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	return path, fileintegrity.SHA256Bytes(data)
+}
+
+func TestTunPolicyRejectsUnsafePlansBeforeActivation(t *testing.T) {
+	for _, test := range []struct {
+		name               string
+		fallback, elevated bool
+	}{
+		{"service-primary", false, false}, {"service-fallback", true, false}, {"uac", false, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			metadata := testPinnedTunMetadata()
+			if test.elevated {
+				metadata = testTunMetadata()
+			}
+			s := New(strings.NewReader(""), io.Discard, metadata)
+			controller := &fakeTunController{}
+			s.core = s.newController(controller)
+			startTUNPoolForLifecycleTest(t, s)
+			defer s.stopProxy("stop")
+			s.identity.Elevated = test.elevated
+			params := api.TunActivateParams{StrictRoute: true}
+			params.ConfigPath, params.ConfigSHA256 = managedTunFile(t, "sing-box.json", !test.fallback)
+			if test.fallback {
+				params.IPv4FallbackConfigPath, params.IPv4FallbackSHA256 = managedTunFile(t, "sing-box-ipv4.json", true)
+			}
+			raw, err := json.Marshal(params)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp := s.activateTun(t.Context(), protocol.Request{ID: "policy", Params: raw})
+			if resp.Error == nil || resp.Error.Code != "security_policy_rejected" ||
+				len(controller.activateConfigs) != 0 || !s.core.ReadyForTun() {
+				t.Fatalf("policy did not reject the plan before activation: %#v", resp)
+			}
+		})
+	}
+}
+
 func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
 	engineServer := New(
 		strings.NewReader(""),
@@ -398,17 +451,17 @@ func TestTunActivatePinsConfigDigestForInstalledServicePolicy(t *testing.T) {
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
 	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
-	digest := strings.Repeat("b", 64)
+	path, digest := managedTunFile(t, "sing-box.json", false)
 	request := fmt.Sprintf(`{
 		"protocol":1,
 		"id":"tun-config-pinned",
 		"method":"tun.activate",
 		"params":{
 			"executable":"C:\\HypoMux\\bin\\sing-box.exe",
-			"config_path":"C:\\Users\\Example\\sing-box.json",
+			"config_path":%q,
 			"config_sha256":"%s"
 		}
-	}`, digest)
+	}`, path, digest)
 	response, _ := engineServer.handle(context.Background(), []byte(request))
 	if response.Error != nil {
 		t.Fatalf("pinned configuration was rejected: %#v", response.Error)
@@ -429,17 +482,17 @@ func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *te
 	controller := &fakeTunController{status: tun.Status{State: tun.StateStopped}}
 	engineServer.core = engineServer.newController(controller)
 	startTUNPoolForLifecycleTest(t, engineServer)
-	digest := strings.Repeat("b", 64)
+	path, digest := managedTunFile(t, "sing-box.json", false)
 	request := fmt.Sprintf(`{
 		"protocol":1,
 		"id":"tun-protected-copy",
 		"method":"tun.activate",
 		"params":{
 			"executable":"D:\\Apps\\HypoMux\\bin\\sing-box.exe",
-			"config_path":"C:\\Users\\Example\\sing-box.json",
+			"config_path":%q,
 			"config_sha256":"%s"
 		}
-	}`, digest)
+	}`, path, digest)
 	response, _ := engineServer.handle(context.Background(), []byte(request))
 	if response.Error != nil {
 		t.Fatalf("protected executable override was rejected: %#v", response.Error)
@@ -453,11 +506,7 @@ func TestTunActivateUsesProtectedPinnedExecutableWhenDesktopAssertsAppCopy(t *te
 }
 
 func TestTunActivateRetriesWithIPv4OnlyConfigAfterIPv6SetupFailure(t *testing.T) {
-	engineServer := New(
-		strings.NewReader(""),
-		&bytes.Buffer{},
-		testTunMetadata(),
-	)
+	engineServer := newUnprivilegedTunServer(&bytes.Buffer{})
 	controller := &fakeTunController{
 		status:       tun.Status{State: tun.StateStopped},
 		activateErrs: []error{errors.New("set ipv6 address: Element not found"), nil},
@@ -498,11 +547,7 @@ func TestTunActivateRetriesWithIPv4OnlyConfigAfterIPv6SetupFailure(t *testing.T)
 }
 
 func TestTunActivateRecoversStaleWintunAdapterOnce(t *testing.T) {
-	engineServer := New(
-		strings.NewReader(""),
-		&bytes.Buffer{},
-		testTunMetadata(),
-	)
+	engineServer := newUnprivilegedTunServer(&bytes.Buffer{})
 	controller := &fakeTunController{
 		status: tun.Status{State: tun.StateStopped},
 		activateErrs: []error{

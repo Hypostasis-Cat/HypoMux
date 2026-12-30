@@ -67,6 +67,60 @@ func TestCoreServiceStopIsBoundedWhenPipeShutdownStalls(t *testing.T) {
 	}
 }
 
+func TestServiceClientCacheIdentityComesFromProcessToken(t *testing.T) {
+	user, err := windows.GetCurrentProcessToken().GetTokenUser()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid, err := serviceClientSID(windows.CurrentProcess())
+	if err != nil || sid == "" || sid != user.User.Sid.String() {
+		t.Fatalf("cache identity differs from the process token: %v", err)
+	}
+	if _, err := serviceClientSID(0); err == nil {
+		t.Fatal("missing token must not use a shared cache")
+	}
+}
+
+func TestServicePipeWaitsForNameAndHonorsStop(t *testing.T) {
+	name := fmt.Sprintf(`\\.\pipe\HypoMux-Core-Retry-Test-%d-%d`, os.Getpid(), time.Now().UnixNano())
+	first, err := createServicePipeNamed(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if first != 0 {
+			windows.CloseHandle(first)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(t.Context(), 150*time.Millisecond)
+	defer cancel()
+	if handle, err := createServicePipe(ctx, name); !errors.Is(err, context.DeadlineExceeded) || handle != 0 {
+		t.Fatalf("retry did not stop cleanly while name was occupied: %v, %v", handle, err)
+	}
+	ctx, cancel = context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	released := make(chan error, 1)
+	timer := time.AfterFunc(50*time.Millisecond, func() { released <- windows.CloseHandle(first) })
+	defer timer.Stop()
+	handle, err := createServicePipe(ctx, name)
+	if closeErr := <-released; closeErr != nil {
+		t.Fatal(closeErr)
+	}
+	first = 0
+	if err != nil {
+		t.Fatalf("service did not recover the pipe after release: %v", err)
+	}
+	defer windows.CloseHandle(handle)
+}
+
+func TestServicePipeDoesNotRetryInvalidName(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := createServicePipe(ctx, "invalid\x00name"); err == nil || ctx.Err() != nil {
+		t.Fatalf("invalid pipe name must fail immediately: %v", err)
+	}
+}
+
 func TestConnectServicePipeCancellationDoesNotBlockServiceStop(t *testing.T) {
 	pipeName := fmt.Sprintf(`\\.\pipe\HypoMux-Core-Cancel-Test-%d-%d`, os.Getpid(), time.Now().UnixNano())
 	handle, err := createServicePipeNamed(pipeName)

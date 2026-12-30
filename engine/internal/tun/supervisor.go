@@ -47,6 +47,7 @@ type Config struct {
 	ConfigSHA256           string
 	RequireProtectedConfig bool
 	StartupTimeout         time.Duration
+	protected              *protectedConfig
 }
 
 type Status struct {
@@ -102,7 +103,7 @@ type Supervisor struct {
 	configure      func(*exec.Cmd)
 	interrupt      func(context.Context, *os.Process) error
 	stopGrace      time.Duration
-	stageConfig    func(Config) (string, func(), error)
+	stageConfig    func(*Config) (string, func(), error)
 	onLog          func(string)
 	onUnexpected   func(Status)
 	startupReady   func(string) bool
@@ -157,7 +158,7 @@ func (s *Supervisor) Activate(ctx context.Context, config Config) (Status, error
 	}
 	s.mu.Unlock()
 
-	stagedConfigPath, removeStagedConfig, err := s.stageConfig(normalized)
+	stagedConfigPath, removeStagedConfig, err := s.stageConfig(&normalized)
 	if err != nil {
 		return s.Status(), err
 	}
@@ -690,7 +691,11 @@ func normalizeConfig(config Config) (Config, error) {
 	if err := requireRegularFile(executable, "sing-box executable"); err != nil {
 		return Config{}, err
 	}
-	if err := requireRegularFile(configPath, "sing-box config"); err != nil {
+	if config.RequireProtectedConfig {
+		if config.protected == nil {
+			return Config{}, errors.New("missing authorized TUN configuration")
+		}
+	} else if err := requireRegularFile(configPath, "sing-box config"); err != nil {
 		return Config{}, err
 	}
 	executableDigest := strings.TrimSpace(config.ExecutableSHA256)
@@ -700,7 +705,7 @@ func normalizeConfig(config Config) (Config, error) {
 		}
 	}
 	configDigest := strings.TrimSpace(config.ConfigSHA256)
-	if configDigest != "" {
+	if configDigest != "" && !config.RequireProtectedConfig {
 		if err := fileintegrity.VerifySHA256(configPath, configDigest); err != nil {
 			return Config{}, fmt.Errorf("verify requested sing-box config: %w", err)
 		}
@@ -718,6 +723,7 @@ func normalizeConfig(config Config) (Config, error) {
 		ConfigPath:             filepath.Clean(configPath),
 		ConfigSHA256:           configDigest,
 		RequireProtectedConfig: config.RequireProtectedConfig,
+		protected:              config.protected,
 		StartupTimeout:         timeout,
 	}, nil
 }

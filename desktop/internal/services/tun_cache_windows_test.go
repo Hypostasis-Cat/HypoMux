@@ -24,7 +24,6 @@ func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
 		"nic_wifi":     "127.0.0.1:19102",
 		"aggregation":  "127.0.0.1:19103",
 	}
-	wantCache := filepath.Join(settingsDirectory(), "cache", "sing-box.db")
 	for _, stack := range []string{"", "system", "mixed", "gvisor"} {
 		for _, policy := range []string{"auto", "off", "system"} {
 			for _, ipv6 := range []bool{true, false} {
@@ -58,7 +57,7 @@ func TestTUNStacksAndPersistentCacheConfig(t *testing.T) {
 					t.Fatalf("stack = %v, want %s", document.Inbounds[0]["stack"], wantStack)
 				}
 				cache := document.Experimental.Cache
-				if !cache.Enabled || cache.Path != wantCache || !filepath.IsAbs(cache.Path) || cache.StoreFakeIP != (policy == "auto") {
+				if !cache.Enabled || cache.Path != "" || cache.StoreFakeIP != (policy == "auto") {
 					t.Fatalf("unexpected cache for %s/%s/ipv6=%v: %#v", stack, policy, ipv6, cache)
 				}
 				if _, exists := document.Inbounds[0]["endpoint_independent_nat"]; exists {
@@ -116,6 +115,8 @@ func checkFakeIPAfterForcedTermination(t *testing.T, family string) {
 	config["outbounds"] = []any{map[string]any{"type": "direct", "tag": "direct"}}
 	config["route"] = map[string]any{"rules": []any{map[string]any{"action": "hijack-dns"}}, "final": "direct", "default_domain_resolver": "dns-local"}
 	delete(config["experimental"].(map[string]any), "clash_api")
+	// This unprivileged fixture launches sing-box directly without Core staging.
+	config["experimental"].(map[string]any)["cache_file"].(map[string]any)["path"] = filepath.Join(t.TempDir(), "cache.db")
 	data, err = json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)

@@ -19,7 +19,7 @@ func TestStopRetriesOnlyUnfinishedRunCleanup(t *testing.T) {
 		}
 		return nil
 	}
-	s.stageConfig = func(cfg Config) (string, func(), error) {
+	s.stageConfig = func(cfg *Config) (string, func(), error) {
 		return cfg.ConfigPath, func() { removed.Add(1) }, nil
 	}
 	cfg := testConfig(t)

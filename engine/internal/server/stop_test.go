@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -63,7 +64,6 @@ func TestStopOnHostDisconnectReportsCleanupFailure(t *testing.T) {
 
 func TestFailedActivationDoesNotAbandonRollbackOrAllowMaintenance(t *testing.T) {
 	s := New(strings.NewReader(""), io.Discard, testTunMetadata())
-	s.identity.Elevated = true
 	s.inspectWFP = func(bool) (platform.WFPStatus, error) {
 		t.Fatal("WFP operation reached the platform while rollback was pending")
 		return platform.WFPStatus{}, nil
@@ -72,7 +72,9 @@ func TestFailedActivationDoesNotAbandonRollbackOrAllowMaintenance(t *testing.T) 
 	s.core = s.newController(controller)
 	startTUNPoolForLifecycleTest(t, s)
 	defer s.stopProxy("deferred")
-	response, _ := s.handle(context.Background(), []byte(`{"protocol":1,"method":"tun.activate","params":{"config_path":"test"},"id":"activate"}`))
+	s.identity.Elevated = true
+	path, digest := managedTunFile(t, "sing-box.json", false)
+	response, _ := s.handle(context.Background(), fmt.Appendf(nil, `{"protocol":1,"method":"tun.activate","params":{"config_path":%q,"config_sha256":%q},"id":"activate"}`, path, digest))
 	if response.Error == nil || response.Error.Code != "tun_failed" || s.core.Idle() || s.core.Proxy() != nil {
 		t.Fatalf("rollback lost resources or retained the pool: %+v", response)
 	}

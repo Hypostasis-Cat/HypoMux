@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -172,6 +173,9 @@ func TestProxyLiveTUNConfigAndRestart(t *testing.T) {
 	exe, path, _, err := writeSingBoxConfigWithOptions(channels, AdapterView{}, dnsResolveResult{}, nil, compatibilityPlan{}, true, opts)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if filepath.Join(filepath.Dir(path), "rule-sets") != pub.Directory() {
+		t.Fatal("runtime config must use the active rule publisher's profile")
 	}
 	check := func() {
 		t.Helper()

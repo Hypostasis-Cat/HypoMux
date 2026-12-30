@@ -212,10 +212,11 @@ UDP 可用表示这次检测收到了匹配的回包。若显示「未收到回�
 `tun_stack`，下次启动 TUN 生效；IPv4 回退配置保留同一选择。旧设置缺少该字段时
 仍使用 `system`，不额外修改 endpoint-independent NAT 参数。
 
-sing-box 默认启用 `experimental.cache_file`；使用 FakeIP 时同时启用
-`store_fakeip`。缓存固定保存在 HypoMux 数据目录下的 `cache/sing-box.db`
-（默认 `%USERPROFILE%\.hypomux\cache\sing-box.db`，支持 `HYPOMUX_DATA_DIR`），
-不会因运行配置重新生成、IPv4 回退或 TUN 重启而清除。该文件包含域名映射，属于本地隐私数据。
+sing-box 默认启用 `experimental.cache_file`，使用 FakeIP 时同时启用
+`store_fakeip`。高权限 Core 在受保护的 `%ProgramData%\HypoMuxCoreRuntime` 中按 Windows 账户分开保存
+`sing-box-<账户摘要>.db`，IPv4 回退和 TUN 重启会复用同一份映射。
+`HYPOMUX_DATA_DIR` 仍可指定用户配置和本地规则目录，需要使用本机固定磁盘上的普通目录。
+升级后首次启动会建立新缓存，旧版用户目录中的 `cache/sing-box.db` 保持原样。缓存包含域名映射，请勿随诊断报告上传。
 外部规则集由 Agent 下载并校验，源文件与 sing-box 监听的编译文件分别管理。订阅地址改变后不会沿用旧地址的内容。手动规则和订阅带各自的编辑版本，写入监听文件后仍需要运行实例的采用证据才能确认生效。
 
 Windows 测试覆盖三种栈的内置 sing-box 配置检查，以及仅绑定本机 UDP、无 TUN/系统 DNS

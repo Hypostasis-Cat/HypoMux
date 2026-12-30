@@ -277,7 +277,7 @@ func serveCoreServicePipe(ctx context.Context, metadata server.Metadata) error {
 		if err != nil {
 			return fmt.Errorf("load Core Service security policy: %w", err)
 		}
-		connection, err := acceptServicePipe(ctx, policy)
+		connection, clientSID, err := acceptServicePipe(ctx, policy)
 		if err != nil {
 			if errors.Is(err, errServiceClientRejected) {
 				fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -288,6 +288,7 @@ func serveCoreServicePipe(ctx context.Context, metadata server.Metadata) error {
 		sessionMetadata := metadata
 		sessionMetadata.TunExecutable = policy.TunExecutable
 		sessionMetadata.TunExecutableSHA256 = policy.TunExecutableSHA256
+		sessionMetadata.TunClientSID = clientSID
 		engineServer := server.New(connection, connection, sessionMetadata)
 		sessionDone := make(chan error, 1)
 		go func() {
@@ -325,21 +326,23 @@ func interruptServicePipeConnection(connection pipeFile) {
 	_ = connection.Close()
 }
 
-func acceptServicePipe(ctx context.Context, policy coreServicePolicy) (pipeFile, error) {
-	handle, err := createServicePipe()
+func acceptServicePipe(ctx context.Context, policy coreServicePolicy) (pipeFile, string, error) {
+	handle, err := createServicePipe(ctx, coreServicePipeName)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if err := connectServicePipe(ctx, handle); err != nil {
 		_ = windows.CloseHandle(handle)
-		return nil, err
+		return nil, "", err
 	}
-	if err := validateServicePipeClient(handle, policy); err != nil {
+	clientSID, err := validateServicePipeClient(handle, policy)
+	if err != nil {
 		_ = windows.DisconnectNamedPipe(handle)
 		_ = windows.CloseHandle(handle)
-		return nil, fmt.Errorf("%w: %v", errServiceClientRejected, err)
+		return nil, "", fmt.Errorf("%w: %v", errServiceClientRejected, err)
 	}
-	return newPipeFile(handle)
+	connection, err := newPipeFile(handle)
+	return connection, clientSID, err
 }
 
 func connectServicePipe(ctx context.Context, handle windows.Handle) error {
@@ -385,8 +388,23 @@ func connectServicePipe(ctx context.Context, handle windows.Handle) error {
 	}
 }
 
-func createServicePipe() (windows.Handle, error) {
-	return createServicePipeNamed(coreServicePipeName)
+func createServicePipe(ctx context.Context, name string) (windows.Handle, error) {
+	// FIRST_PIPE_INSTANCE reports ACCESS_DENIED while another instance
+	// owns the name. Never join it or consume the SCM restart budget.
+	for delay := 100 * time.Millisecond; ; delay = min(2*time.Second, delay*2) {
+		if err := ctx.Err(); err != nil {
+			return 0, err
+		}
+		handle, err := createServicePipeNamed(name)
+		if !errors.Is(err, windows.ERROR_ACCESS_DENIED) && !errors.Is(err, windows.ERROR_PIPE_BUSY) {
+			return handle, err
+		}
+		select {
+		case <-ctx.Done():
+			return 0, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
 }
 
 func createServicePipeNamed(pipeName string) (windows.Handle, error) {
@@ -424,35 +442,59 @@ func createServicePipeNamedWithSDDL(pipeName string, sddl string) (windows.Handl
 	return handle, nil
 }
 
-func validateServicePipeClient(handle windows.Handle, policy coreServicePolicy) error {
+func validateServicePipeClient(handle windows.Handle, policy coreServicePolicy) (string, error) {
 	var clientPID uint32
 	if err := windows.GetNamedPipeClientProcessId(handle, &clientPID); err != nil {
-		return fmt.Errorf("read Core Service client PID: %w", err)
+		return "", fmt.Errorf("read Core Service client PID: %w", err)
 	}
 	if clientPID == 0 {
-		return errors.New("reject Core Service client without process identity")
+		return "", errors.New("reject Core Service client without process identity")
 	}
+	// Keep a handle to the same process across the image, session and
+	// account checks. The caller cannot choose the cache partition via RPC.
+	process, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, clientPID)
+	if err != nil {
+		return "", fmt.Errorf("open Core Service client for token query: %w", err)
+	}
+	defer windows.CloseHandle(process)
 	// Authenticate the exact installed desktop binary before evaluating session
 	// compatibility. Session state broadens console-only support to active RDP
 	// users, but never replaces the pinned path and digest security boundary.
 	if err := validateServiceClientExecutable(clientPID, policy); err != nil {
-		return err
+		return "", err
 	}
 	var clientSession uint32
 	if err := windows.ProcessIdToSessionId(clientPID, &clientSession); err != nil {
-		return fmt.Errorf("read Core Service client session: %w", err)
+		return "", fmt.Errorf("read Core Service client session: %w", err)
 	}
 	state, err := queryServiceSessionState(clientSession)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if !serviceSessionIsActive(state) {
-		return fmt.Errorf(
+		return "", fmt.Errorf(
 			"reject Core Service client outside an active interactive session (PID %d, session %d, state %s)",
 			clientPID,
 			clientSession,
 			state,
 		)
 	}
-	return nil
+	return serviceClientSID(process)
+}
+
+func serviceClientSID(process windows.Handle) (string, error) {
+	var token windows.Token
+	if err := windows.OpenProcessToken(process, windows.TOKEN_QUERY, &token); err != nil {
+		return "", fmt.Errorf("query Core Service client token: %w", err)
+	}
+	defer token.Close()
+	user, err := token.GetTokenUser()
+	if err != nil {
+		return "", fmt.Errorf("identify Core Service client account: %w", err)
+	}
+	sid := user.User.Sid.String()
+	if sid == "" {
+		return "", errors.New("Core Service client has no account SID")
+	}
+	return sid, nil
 }

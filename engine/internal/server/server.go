@@ -29,6 +29,7 @@ type Metadata struct {
 	Commit              string
 	TunExecutable       string
 	TunExecutableSHA256 string
+	TunClientSID        string // From the authenticated Windows process token, never the RPC.
 }
 
 type Server struct {
@@ -515,7 +516,7 @@ func (s *Server) activateTun(
 		return protocol.Failure(
 			request.ID,
 			"security_policy_rejected",
-			"TUN executable is not authorized by the Core security policy",
+			"TUN configuration is not authorized by the Core security policy",
 			map[string]any{"message": err.Error()},
 		)
 	}
@@ -526,7 +527,7 @@ func (s *Server) activateTun(
 			return protocol.Failure(
 				request.ID,
 				"security_policy_rejected",
-				"TUN fallback executable is not authorized by the Core security policy",
+				"TUN fallback configuration is not authorized by the Core security policy",
 				map[string]any{"message": err.Error()},
 			)
 		}
@@ -577,9 +578,9 @@ func (s *Server) authorizeTunConfig(config tun.Config) (tun.Config, error) {
 	// Never execute that asserted path: the service policy path and digest win.
 	config.Executable = filepath.Clean(trusted)
 	config.ExecutableSHA256 = pinnedDigest
-	config.RequireProtectedConfig = config.ExecutableSHA256 != ""
-	if config.ExecutableSHA256 != "" && strings.TrimSpace(config.ConfigSHA256) == "" {
-		return tun.Config{}, errors.New("pinned sing-box requires a pinned configuration digest")
+	config.RequireProtectedConfig = pinnedDigest != "" || s.identity.Elevated
+	if config.RequireProtectedConfig {
+		return tun.AuthorizeProtectedConfig(config, s.metadata.TunClientSID)
 	}
 	return config, nil
 }

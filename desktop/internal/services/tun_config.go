@@ -360,15 +360,9 @@ func writeSingBoxConfigWithOptions(
 		return "", "", clashAPIConfig{}, err
 	}
 	tunInbound["route_exclude_address"] = exclusions
-	// Keep the database outside runtime: config staging, IPv4 fallback and
-	// sidecar restarts must all reuse the same persistent FakeIP/rule-set store.
-	cacheDirectory := filepath.Join(settingsDirectory(), "cache")
-	if err := os.MkdirAll(cacheDirectory, 0o700); err != nil {
-		return "", "", clashAPIConfig{}, fmt.Errorf("创建 sing-box 缓存目录失败：%w", err)
-	}
-	cacheConfig := map[string]any{
-		"enabled": true, "path": filepath.Join(cacheDirectory, "sing-box.db"),
-	}
+	// The elevated Core chooses the per-user database in protected storage.
+	// Neither the primary nor the fallback plan may supply an output path.
+	cacheConfig := map[string]any{"enabled": true}
 	if usesFakeIP {
 		cacheConfig["store_fakeip"] = true
 	}
@@ -404,6 +398,11 @@ func writeSingBoxConfigWithOptions(
 		*options.ConfigSHA256 = hex.EncodeToString(digest[:])
 	}
 	directory := filepath.Join(settingsDirectory(), "runtime")
+	// Core accepts watch targets only in the plan's sibling rule-sets
+	// directory. Honor an explicit profile even if the default changes.
+	if plan := options.Rules; plan != nil && plan.publisher != nil {
+		directory = filepath.Dir(plan.publisher.Directory())
+	}
 	if err := os.MkdirAll(directory, 0o755); err != nil {
 		return "", "", clashAPIConfig{}, fmt.Errorf("创建 TUN 运行目录失败：%w", err)
 	}

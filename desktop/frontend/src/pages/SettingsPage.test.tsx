@@ -535,7 +535,7 @@ describe("TUN settings", () => {
     await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({
       message: "TUN stack saved; applies the next time TUN starts",
     })));
-    expect(screen.getByText(/cache\/sing-box.db/)).toBeTruthy();
+    expect(screen.getByText(/%ProgramData%\\HypoMuxCoreRuntime/)).toBeTruthy();
   });
 
   it("shows the saved stack and Chinese labels", async () => {

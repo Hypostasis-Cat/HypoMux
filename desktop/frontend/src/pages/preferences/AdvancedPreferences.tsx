@@ -142,8 +142,8 @@ export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">)
         <SettingRow
           title={text("FakeIP 与规则集缓存", "FakeIP and rule-set cache")}
           description={text(
-            "已自动启用持久化缓存，保留 FakeIP 映射；远程规则集接入后也可复用。缓存位于配置目录下的 cache/sing-box.db，不随 TUN 重启清除。",
-            "Persistent caching is enabled automatically for FakeIP mappings and future remote rule sets. Stored at cache/sing-box.db inside the configuration directory and retained across TUN restarts.",
+            "Core 在 %ProgramData%\\HypoMuxCoreRuntime 中为每个 Windows 用户单独保存 FakeIP 映射。重启 TUN 后仍可使用。",
+            "Core stores FakeIP mappings separately for each Windows user in %ProgramData%\\HypoMuxCoreRuntime. They persist across TUN restarts.",
           )}
         >
           <span>{text("已启用", "Enabled")}</span>
