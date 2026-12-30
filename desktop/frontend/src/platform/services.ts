@@ -161,6 +161,7 @@ export const appServices = {
     entries: (id: string, query: string, offset: number, limit: number) =>
       invoke<T.RuleSetEntries>("rulesets.entries", id, query, offset, limit),
     list: () => invoke<T.RuleSetSnapshot>("rulesets.snapshot"),
+    lookup: (target: string, revision: string) => invoke<T.RuleSetLookup>("rulesets.lookup", target, revision),
     save: (sets: T.RuleSet[], revision: string) => invoke<T.RuleSetSnapshot>("rulesets.save", sets, revision),
     update: (id: string, revision: string) => invoke<T.RuleSetSnapshot>("rulesets.refresh", id, revision),
   },

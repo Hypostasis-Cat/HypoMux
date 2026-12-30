@@ -191,6 +191,26 @@
 .quick-rule-status { padding-block: 12px; }
 
 .routing-rulesets-surface, .ruleset-content, .routing-rulesets-list { display: grid; min-width: 0; gap: 14px; }
+.ruleset-editor-title, .ruleset-tools, .ruleset-options-fields, .ruleset-lookup-form {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; min-width: 0;
+}
+.ruleset-editor-title { justify-content: space-between; }
+.ruleset-tools, .ruleset-options-fields, .ruleset-lookup-result { font: 480 12px/1.55 var(--ui-font); }
+.ruleset-tools > .hm-choice { width: auto; min-width: 130px; max-width: 220px; }
+.ruleset-tools > [role="status"] { overflow-wrap: anywhere; }
+.ruleset-options-fields { padding-block: 8px; align-items: flex-end; }
+.ruleset-options-fields > :is(.hm-choice, .text-field) { width: 158px; max-width: 100%; }
+.ruleset-options-fields .checkbox { align-self: center; }
+.ruleset-lookup { min-width: 0; padding: 12px 16px; border: 1px solid var(--hairline); border-radius: var(--hm-radius); }
+.ruleset-lookup .disclosure__trigger, .ruleset-options .disclosure__trigger { display: flex; align-items: center; gap: 7px; justify-content: flex-start; width: 100%; color: var(--ink); font: 570 13px/1.55 var(--ui-font); }
+.ruleset-lookup .disclosure__indicator { margin-left: auto; }
+.ruleset-lookup .disclosure__body { padding-top: 6px; }
+.ruleset-lookup-form { flex-direction: row; align-items: flex-end; padding-block: 10px 3px; }
+.ruleset-lookup-form > :first-child { min-width: 0; flex: 1 1 185px; }
+.ruleset-lookup-result { display: grid; gap: 4px; padding: 10px 0 0; overflow-wrap: anywhere; }
+.ruleset-priority-warning { color: var(--hm-warning); font: 530 12px/1.6 var(--ui-font); }
+.routing-rulesets-main .routing-rulesets-meta:empty { display: none; }
+.routing-rulesets-add > * { min-width: 0; }
 .routing-rulesets-heading h2, .ruleset-add-title, .ruleset-list-heading h3 { font: var(--hm-section-font); }
 .routing-rulesets-heading p { margin-top: 4px; color: var(--ink-muted); font: 450 12px/1.6 var(--ui-font); }
 .routing-rulesets-name { font-weight: 600; }
@@ -201,6 +221,11 @@
 .routing-rulesets-main { min-width: 0; display: grid; gap: 4px; }
 .routing-rulesets-name, .routing-rulesets-error { overflow-wrap: anywhere; }
 .routing-rulesets-actions { display: flex; gap: 5px; flex-wrap: wrap; }
+@container workspace (width < 1010px) {
+  .routing-rulesets-row { grid-template-columns: minmax(0, 1fr); }
+  .routing-rulesets-add { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .routing-rulesets-add .button { margin: 0; justify-self: start; }
+}
 .ruleset-content { grid-column: 1/-1; border-top: 1px solid var(--hairline); padding-top: 12px; }
 .ruleset-entry-scroll { max-height: 42vh; overflow: auto; }
 .ruleset-entry-table { width: 100%; font-size: 13px; overflow-wrap: anywhere; }
@@ -211,9 +236,6 @@
   .routing-type-bar .tabs__tab { padding-inline: 9px; }
   .routing-actions { gap: 5px; }
   .routing-add-row .routing-process-button span { display: none; }
-  .routing-rulesets-add { grid-template-columns: 1fr 1fr; }
-  .routing-rulesets-add .button { margin: 0; }
-  .routing-rulesets-row { grid-template-columns: minmax(0, 1fr); }
 }
 @container workspace (width < 700px) {
   .routing-type-bar { padding: 10px; }

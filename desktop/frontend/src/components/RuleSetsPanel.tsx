@@ -1,18 +1,20 @@
-import { Panel } from "./ui/Surfaces";
+import { RuleSetEditor, emptyDraft, type DraftRuleSet } from "./RuleSetEditor";
+import { RuleSetLookupPanel } from "./RuleSetLookupPanel";
 import { ConfirmAction } from "./ui/ConfirmAction";
-import { Button, Chip, FieldError, Input, Label, SearchField, Spinner, Table, TextField } from "@heroui/react";
+import { Button, Checkbox, Chip, SearchField, Spinner, Table } from "@heroui/react";
 import { Notice } from "./ui/Notice";
 import { Choice } from "./ui/Choice";
-import { ChevronDown, ChevronRight, Plus, RotateCw, Trash2 } from "lucide-react";
-import { useCallback, useEffect, useId, useRef, useState } from "react";
+import { ChevronDown, ChevronRight, Pencil, RotateCw, Trash2 } from "lucide-react";
+import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { appServices, type RuleSet, type RuleSetEntries, type RuleSetSnapshot } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
 
 export type RuleSetOutboundOption = { id: string; label: string };
 
 type Mutation =
-  | { kind: "add" }
-  | { kind: "update" | "toggle" | "remove"; set: RuleSet };
+  | { kind: "add" | "edit" }
+  | { kind: "update" | "toggle"; set: RuleSet }
+  | { kind: "remove" | "enable" | "disable" | "rebind" | "refresh"; rows: RuleSet[] };
 
 const sample: RuleSetSnapshot = {
   revision: "preview",
@@ -23,14 +25,22 @@ function isSnapshot(value: RuleSetSnapshot | null): value is RuleSetSnapshot {
   return typeof value?.revision === "string" && value.revision.length > 0 && Array.isArray(value.sets);
 }
 
-type DraftRuleSet = {
-  name: string;
-  url: string;
-  outbound: string;
-  priority: string;
-};
+const editDraft = (set: RuleSet): DraftRuleSet => ({
+  name: set.name, url: set.url, outbound: set.outbound, priority: String(set.priority ?? 0),
+  manualFirst: !!set.manual_first, interval: String(set.interval_hours ?? 0),
+});
 
-const emptyDraft: DraftRuleSet = { name: "", url: "", outbound: "direct", priority: "0" };
+// Carry across only fields the user actually edited. A stale name change must
+// never silently restore an older URL or exit from the original snapshot.
+function mergeDraft(draft: DraftRuleSet, original: RuleSet, current: RuleSet) {
+  const before = editDraft(original);
+  const next = editDraft(current);
+  const keep = <K extends keyof DraftRuleSet>(key: K) => {
+    if (draft[key] !== before[key]) next[key] = draft[key];
+  };
+  (Object.keys(next) as (keyof DraftRuleSet)[]).forEach(keep);
+  return next;
+}
 
 const formatTime = (seconds: number | undefined, locale: string) => {
   if (!seconds) return "";
@@ -47,9 +57,19 @@ const formatTime = (seconds: number | undefined, locale: string) => {
 export function RuleSetsPanel({
   outbounds,
   preview = false,
+  active: pageActive = true,
+  matchOrder,
+  running = false,
+  deferred = false,
+  outboundLabel,
   onChanged,
 }: {
   preview?: boolean;
+  active?: boolean;
+  running?: boolean;
+  deferred?: boolean;
+  matchOrder?: string[];
+  outboundLabel?: (id: string) => string;
   onChanged?: () => void;
   outbounds: RuleSetOutboundOption[];
 }) {
@@ -63,7 +83,13 @@ export function RuleSetsPanel({
   const [content, setContent] = useState<RuleSetEntries | null>(null);
   const [contentError, setContentError] = useState("");
   const [contentLoading, setContentLoading] = useState(false);
-  const [deleteTarget, setDeleteTarget] = useState<RuleSet | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<RuleSet[] | null>(null);
+  const [editing, setEditing] = useState<RuleSet | undefined>();
+  const [checked, setChecked] = useState<string[]>([]);
+  const [batchOutbound, setBatchOutbound] = useState("direct");
+  const [progress, setProgress] = useState("");
+  const stopQueue = useRef(false);
+  const [stopping, setStopping] = useState(false);
   const [deleteError, setDeleteError] = useState("");
   const [snapshot, setSnapshot] = useState<RuleSetSnapshot | null>(null);
   const sets = snapshot?.sets ?? [];
@@ -72,12 +98,35 @@ export function RuleSetsPanel({
   const [pending, setPending] = useState<Mutation | null>(null);
   const writing = useRef(false);
   const generation = useRef(0);
-  const [draft, setDraft] = useState<DraftRuleSet>(emptyDraft);
+  const [draft, setDraft] = useState(emptyDraft);
   const [notice, setNotice] = useState<{ intent: "success" | "error"; message: string } | null>(null);
   const invalidResponse = text("规则集版本缺失，请重新读取或重启后台。", "Missing rule set revision. Reload or restart the agent.");
   const locked = preview || loading || !snapshot || pending !== null;
   const active = (kind: Mutation["kind"], id: string) =>
-    pending && pending.kind !== "add" && pending.kind === kind && pending.set.id === id;
+    pending && "set" in pending && pending.kind === kind && pending.set.id === id;
+  const labelFor = outboundLabel ?? ((id: string) => outbounds.find(item => item.id === id)?.label ?? id.replace(/^nic_/, ""));
+  const unavailable = (set: RuleSet) => outbounds.length > 0 && !outbounds.some(item => item.id === set.outbound);
+  const problem = (set: RuleSet) => !!snapshot?.cache_issues?.[set.id] || unavailable(set);
+  const broken = sets.filter(set => !set.disabled && problem(set));
+  const repairs = sets.filter(set => snapshot?.cache_issues?.[set.id]);
+  const chosen = sets.filter(set => checked.includes(set.id));
+  const resetEditor = () => { setEditing(undefined); setDraft(emptyDraft); };
+  const startEdit = (set: RuleSet) => {
+    setEditing(set);
+    setDraft(editDraft(set));
+  };
+  const awaitingRepairs = broken.some(row => snapshot?.cache_issues?.[row.id]);
+  const needsRestart = (set: RuleSet) => running && (deferred || snapshot?.pending_restart?.includes(set.id));
+  const status = (set: RuleSet) => {
+    if (set.disabled) return t("rulesets_disabled");
+    if (snapshot?.cache_issues?.[set.id]) return text("需要修复", "Needs repair");
+    if (unavailable(set)) return text("出口离线", "Exit offline");
+    if (set.pending_download || !set.entry_count) return text("待下载", "Pending download");
+    if (needsRestart(set)) return text("待重启 TUN", "Restart TUN");
+    if (set.last_error) return text("沿用旧缓存", "Cached version");
+    if (awaitingRepairs) return text("待修复后应用", "Awaiting repairs");
+    return running ? text("已发布", "Published") : text("已下载", "Downloaded");
+  };
 
   const load = useCallback(async () => {
     const request = ++generation.current;
@@ -103,6 +152,41 @@ export function RuleSetsPanel({
     return () => { generation.current++; };
   }, [load]);
 
+  // After an explicit reload keep the local changes, including when a stale
+  // row was removed elsewhere. Saving again always requires a new click.
+  useEffect(() => {
+    if (!editing || !snapshot || pending) return;
+    const current = snapshot.sets.find(row => row.id === editing.id);
+    if (editing === current || (current && JSON.stringify(editDraft(editing)) === JSON.stringify(editDraft(current)))) return;
+    setEditing(current);
+    if (current) setDraft(draft => mergeDraft(draft, editing, current));
+    setNotice({ intent: "error", message: current
+      ? text("订阅已在其他位置更改。已保留你修改的字段，请核对后重新保存。", "This subscription changed elsewhere. Review your edits before saving again.")
+      : text("订阅已在其他位置删除。草稿已保留，可重新添加。", "This subscription was removed elsewhere. You can add it again from the draft.") });
+  }, [editing, snapshot, pending, locale]);
+
+  const reportBackgroundChange = useEffectEvent(() => onChanged?.());
+  // Background checks update status without advancing the edit revision.
+  useEffect(() => {
+    if (preview || !pageActive || !snapshot || locked || deleteTarget || editing) return;
+    let cancelled = false;
+    const refresh = async () => {
+      if (document.hidden || writing.current) return;
+      const request = generation.current;
+      try {
+        const next = await appServices.ruleSets.list();
+        if (cancelled || request !== generation.current || !isSnapshot(next)) return;
+        if (JSON.stringify(next) === JSON.stringify(snapshot)) return;
+        if (next.revision !== snapshot.revision) setChecked([]);
+        setSnapshot(next);
+        reportBackgroundChange();
+      } catch { /* A background read must not discard an edit. */ }
+    };
+    const timer = sets.some(set => !set.disabled && set.interval_hours) ? window.setInterval(refresh, 60000) : undefined;
+    window.addEventListener("focus", refresh);
+    return () => { cancelled = true; window.clearInterval(timer); window.removeEventListener("focus", refresh); };
+  }, [preview, pageActive, snapshot, locked, editing, deleteTarget]);
+
   const selected = sets.find((set) => set.id === selectedID);
   useEffect(() => {
     if (selectedID) contentPanel.current?.scrollIntoView?.({ block: "nearest" });
@@ -127,65 +211,120 @@ export function RuleSetsPanel({
   const chooseSet = (id: string) => { setSelectedID(current => current === id ? "" : id); setQuery(""); setPage(0); };
   const kindLabel = (kind: string) => ({ domain: text("完整域名", "Domain"), domain_suffix: text("域名后缀", "Domain suffix"), domain_keyword: text("域名关键词", "Domain keyword"), domain_regex: text("域名正则", "Domain regex"), ip_cidr: "IP / CIDR" }[kind] ?? kind);
 
-  const priorityValid = /^\d+$/.test(draft.priority) && Number(draft.priority) <= 999;
-  const canAdd = priorityValid && !!draft.name.trim() && !!draft.url.trim();
-
   const mutate = async (action: Mutation) => {
-    if (locked || writing.current || !snapshot || (action.kind === "add" && !canAdd)) return;
+    if (locked || writing.current || !snapshot) return;
     writing.current = true;
     const request = ++generation.current;
     const revision = snapshot.revision;
     setPending(action);
     setNotice(null);
     setDeleteError("");
+    let downloaded = false;
+    let committed = false;
+    let message = t("rulesets_save_success");
     try {
-      let saved: RuleSetSnapshot;
-      if (action.kind === "update") {
+      let saved = snapshot;
+      if (action.kind === "refresh") {
+        stopQueue.current = false;
+        setStopping(false);
+        const failed: string[] = [];
+        let completed = 0;
+        for (const row of action.rows) {
+          if (request !== generation.current || stopQueue.current) break;
+          setProgress(`${completed + 1} / ${action.rows.length} · ${row.name}`);
+          try {
+            saved = await appServices.ruleSets.update(row.id, revision);
+            if (!isSnapshot(saved)) throw new Error(invalidResponse);
+          } catch (error) {
+            failed.push(row.name + " · " + String(error));
+            saved = await appServices.ruleSets.list();
+            if (!isSnapshot(saved)) throw new Error(invalidResponse);
+          }
+          if (request !== generation.current) return;
+          setSnapshot(saved);
+          completed++;
+          if (saved.revision !== revision) throw new Error(text("订阅已在其他位置修改，已停止后续更新。", "Subscriptions changed elsewhere. Queue stopped."));
+        }
+        if (request !== generation.current) return;
+        message = text(`已检查 ${completed} / ${action.rows.length} 个订阅`, `Checked ${completed} of ${action.rows.length} subscriptions`);
+        if (failed.length > 0) {
+          setNotice({ intent: "error", message: message + " · " + failed.join(" · ") });
+          onChanged?.();
+          return;
+        }
+      } else if (action.kind === "update") {
         saved = await appServices.ruleSets.update(action.set.id, revision);
+        if (!isSnapshot(saved)) throw new Error(invalidResponse);
+        const updated = saved.sets.find(row => row.id === action.set.id);
+        message = updated?.content_sha256 && updated.content_sha256 === action.set.content_sha256 && !snapshot.cache_issues?.[action.set.id]
+          ? text("已检查，内容没有变化。", "Checked. Content unchanged.") : t("rulesets_update_success");
       } else {
-        const next = action.kind === "add"
-          ? [...sets, {
-              id: "", // The agent assigns the persistent ID.
-              name: draft.name.trim(),
-              url: draft.url.trim(),
-              outbound: draft.outbound,
-              priority: Number(draft.priority),
-            }]
-          : action.kind === "remove"
-            ? sets.filter(row => row.id !== action.set.id)
-            : sets.map(row => row.id === action.set.id ? { ...row, disabled: !row.disabled } : row);
+        const row = {
+          id: editing?.id ?? "", name: draft.name.trim(), url: draft.url.trim(),
+          outbound: draft.outbound, priority: Number(draft.priority),
+          manual_first: draft.manualFirst, interval_hours: Number(draft.interval),
+        };
+        const affected = new Set("rows" in action ? action.rows.map(item => item.id) : []);
+        let next: RuleSet[];
+        switch (action.kind) {
+          case "add": next = [...sets, row]; break;
+          case "edit": next = sets.map(item => item.id === editing?.id ? { ...item, ...row } : item); break;
+          case "toggle": next = sets.map(item => item.id === action.set.id ? { ...item, disabled: !item.disabled } : item); break;
+          case "remove": next = sets.filter(item => !affected.has(item.id)); break;
+          case "enable": case "disable":
+            next = sets.map(item => affected.has(item.id) ? { ...item, disabled: action.kind === "disable" } : item); break;
+          case "rebind": next = sets.map(item => affected.has(item.id) ? { ...item, outbound: batchOutbound } : item); break;
+        }
         saved = await appServices.ruleSets.save(next, revision);
+        if (!isSnapshot(saved)) throw new Error(invalidResponse);
+        committed = true;
+        if (request !== generation.current) return;
+        setSnapshot(saved);
+        setChecked([]);
+        if (action.kind === "remove") {
+          setDeleteTarget(null);
+          if (affected.has(selectedID)) chooseSet(selectedID);
+        }
+        if (action.kind === "add" || action.kind === "edit") {
+          const fetch = !editing || editing.url !== row.url;
+          const target = editing?.id ?? saved.sets.find(item => !sets.some(old => old.id === item.id))?.id;
+          setEditing(undefined);
+          setDraft(current => current === draft ? emptyDraft : current);
+          if (fetch && target) {
+            downloaded = true;
+            saved = await appServices.ruleSets.update(target, saved.revision);
+            message = text("已保存并下载规则集。", "Saved and downloaded the rule set.");
+          }
+        }
       }
       if (request !== generation.current) return;
       if (!isSnapshot(saved)) throw new Error(invalidResponse);
       setSnapshot(saved);
-      if (action.kind === "add") setDraft(current => current === draft ? emptyDraft : current);
-      if (action.kind === "remove") {
-        setDeleteTarget(null);
-        if (selectedID === action.set.id) chooseSet(action.set.id);
-      }
       if (action.kind === "update") {
         setSelectedID(action.set.id);
         setQuery("");
         setPage(0);
       }
-      setNotice({ intent: "success", message: t(action.kind === "update" ? "rulesets_update_success" : "rulesets_save_success") });
+      setNotice({ intent: "success", message });
     } catch (reason) {
       if (request !== generation.current) return;
-      // A write may have reached the agent even when its response was lost.
-      // Re-read once, preserving the draft. Never replay a mutation.
       const current = await load();
+      if (current?.revision !== revision) setChecked([]);
       if (action.kind === "remove" && current?.revision === revision) {
         setDeleteError(String(reason));
       } else {
         setDeleteTarget(null);
-        const label = action.kind === "update" ? "rulesets_update_failed" : "rulesets_save_failed";
-        setNotice({ intent: "error", message: t(label).replace("{error}", String(reason)) });
+        const label = action.kind === "update" || action.kind === "refresh" ? "rulesets_update_failed" : "rulesets_save_failed";
+        setNotice({ intent: "error", message: downloaded
+          ? text("订阅已保存，下载失败。可点击「立即更新」重试。", "Subscription saved. Download failed. Choose Update now to retry. ") + String(reason)
+          : t(label).replace("{error}", String(reason)) });
       }
+      if (committed || current?.revision !== revision) onChanged?.();
       return;
     } finally {
       writing.current = false;
       setPending(null);
+      setProgress("");
     }
     onChanged?.();
   };
@@ -202,36 +341,44 @@ export function RuleSetsPanel({
           {notice.message}
         </Notice>
       )}
-      <Panel className="ruleset-add-section">
-      <h3 className="ruleset-add-title">{text("添加订阅", "Add subscription")}</h3>
-      <div className="routing-rulesets-add">
-        <TextField value={draft.name} onChange={name => setDraft({ ...draft, name })}>
-          <Label>{t("rulesets_col_name")}</Label>
-          <Input placeholder={t("rulesets_name_placeholder")} />
-        </TextField>
-        <TextField className="routing-rulesets-url" type="url" value={draft.url} onChange={url => setDraft({ ...draft, url })}>
-          <Label>{t("rulesets_col_url")}</Label>
-          <Input placeholder={t("rulesets_url_placeholder")} />
-        </TextField>
-        <Choice label={t("rulesets_col_outbound")} caption={t("rulesets_col_outbound")}
-          items={outbounds} value={draft.outbound} onChange={outbound => setDraft({ ...draft, outbound })} />
-        <TextField value={draft.priority} inputMode="numeric" isInvalid={!priorityValid}
-          onChange={priority => setDraft({ ...draft, priority })}>
-          <Label>{text("优先级", "Priority")}</Label>
-          <Input placeholder={t("rulesets_priority").replace("{priority}", "0–999")} />
-          <FieldError>{text("请输入 0–999 的整数", "Enter an integer from 0 to 999")}</FieldError>
-        </TextField>
-        <Button
-          isDisabled={locked || !canAdd}
-          onPress={() => void mutate({ kind: "add" })}
-          size="sm">{pending?.kind === "add" ? <Spinner aria-hidden="true" size="sm" /> : <Plus size={17} />}{t("rulesets_add")}</Button>
-      </div>
-      <p className="routing-rulesets-note">{t("rulesets_restart_hint")}</p>
-      </Panel>
+      <RuleSetEditor key={editing?.id ?? "new"} editing={editing} draft={draft} setDraft={setDraft} outbounds={outbounds}
+        order={matchOrder ?? [text("进程", "Process"), text("域名", "Domain"), "IP"]} locked={locked}
+        busy={pending?.kind === "add" || pending?.kind === "edit"} full={sets.length >= 16}
+        cancel={resetEditor} save={() => void mutate({ kind: editing ? "edit" : "add" })} />
+      {snapshot && <RuleSetLookupPanel snapshot={snapshot} outboundLabel={labelFor} disabled={locked} />}
+      {(repairs.length > 0 || broken.length > 0) && <Notice intent="warning">
+        {text("部分订阅的缓存或出口不可用。请修复缓存、修改出口或停用失效的订阅。", "Some caches or exits are unavailable. Repair the caches, change exits or disable affected subscriptions.")}
+        <div className="ruleset-tools">
+          {repairs.length > 0 && <Button size="sm" variant="secondary" isDisabled={locked || !!editing} onPress={() => void mutate({ kind: "refresh", rows: repairs })}>{text("修复缓存", "Repair caches")}</Button>}
+          {broken.length > 0 && <Button size="sm" variant="secondary" isDisabled={locked || !!editing} onPress={() => void mutate({ kind: "disable", rows: broken })}>{text("停用失效订阅", "Disable unavailable")}</Button>}
+        </div>
+      </Notice>}
       <div className="ruleset-list-heading">
         <h3>{text("已添加的订阅", "Your subscriptions")}</h3>
         {!loading && !loadError && <span>{text(`${sets.length} 个订阅`, sets.length === 1 ? "1 subscription" : `${sets.length} subscriptions`)}</span>}
       </div>
+      {!!sets.length && !loading && <div className="ruleset-tools">
+        <Checkbox aria-label={text("全选订阅", "Select all subscriptions")} isDisabled={locked || !!editing}
+          isSelected={chosen.length === sets.length} isIndeterminate={chosen.length > 0 && chosen.length < sets.length}
+          onChange={all => setChecked(all ? sets.map(item => item.id) : [])}>
+          <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+            <span>{chosen.length ? text(`已选 ${chosen.length} 项`, `${chosen.length} selected`) : text("全选", "Select all")}</span>
+          </Checkbox.Content>
+        </Checkbox>
+        <Button size="sm" variant="secondary" isDisabled={locked || !!editing}
+          onPress={() => void mutate({ kind: "refresh", rows: chosen.length ? chosen : sets })}>
+          <RotateCw size={15} />{chosen.length ? text("更新所选", "Update selected") : text("全部更新", "Update all")}
+        </Button>
+        {chosen.length > 0 && <>
+          <Button size="sm" variant="secondary" isDisabled={locked || !chosen.some(item => item.disabled)} onPress={() => void mutate({ kind: "enable", rows: chosen })}>{text("批量启用", "Enable selected")}</Button>
+          <Button size="sm" variant="secondary" isDisabled={locked || !chosen.some(item => !item.disabled)} onPress={() => void mutate({ kind: "disable", rows: chosen })}>{text("批量禁用", "Disable selected")}</Button>
+          <Choice label={text("所选订阅的出口", "Exit for selection")} value={batchOutbound} items={outbounds} disabled={locked} onChange={setBatchOutbound} />
+          <Button size="sm" variant="secondary" isDisabled={locked || !outbounds.some(item => item.id === batchOutbound)} onPress={() => void mutate({ kind: "rebind", rows: chosen })}>{text("更换出口", "Change exit")}</Button>
+          <Button size="sm" variant="ghost" isDisabled={locked} onPress={() => { setDeleteError(""); setDeleteTarget(chosen); }}>{text("批量删除", "Delete selected")}</Button>
+        </>}
+        {progress && <><span role="status">{progress}</span><Button size="sm" variant="ghost" isDisabled={stopping}
+          onPress={() => { stopQueue.current = true; setStopping(true); }}>{stopping ? text("正在停止…", "Stopping…") : text("当前项结束后停止", "Stop after current")}</Button></>}
+      </div>}
       {loading ? (
         <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("rulesets_loading")}</span>
       ) : loadError ? (
@@ -243,22 +390,42 @@ export function RuleSetsPanel({
           {sets.map((set) => (
             <li key={set.id} className={`routing-rulesets-row${set.disabled ? " is-disabled" : ""}`}>
               <div className="routing-rulesets-main">
-                <div className="ruleset-title-line"><span className="routing-rulesets-name">{set.name}</span><Chip color={set.disabled ? "default" : "success"} variant="soft" size="sm">{set.disabled ? t("rulesets_disabled") : text("已启用", "Enabled")}</Chip></div>
+                <div className="ruleset-title-line">
+                  <Checkbox aria-label={text("选择订阅 ", "Select subscription ") + set.name} isDisabled={locked || !!editing}
+                    isSelected={checked.includes(set.id)} onChange={yes => setChecked(current => yes ? [...current, set.id] : current.filter(id => id !== set.id))}>
+                    <Checkbox.Content><Checkbox.Control><Checkbox.Indicator /></Checkbox.Control></Checkbox.Content>
+                  </Checkbox>
+                  <span className="routing-rulesets-name">{set.name}</span>
+                  <Chip color={set.disabled || !set.entry_count ? "default" : problem(set) || needsRestart(set) || awaitingRepairs || set.last_error ? "warning" : "success"} variant="soft" size="sm">{status(set)}</Chip>
+                </div>
                 <span className="ruleset-source">{set.url}</span>
                 <span className="routing-rulesets-meta">
-                  {(outbounds.find((option) => option.id === set.outbound)?.label) ?? set.outbound.replace(/^nic_/, "")}
+                  {labelFor(set.outbound)}
                   {" · "}
                   {t("rulesets_priority").replace("{priority}", String(set.priority ?? 0))}
                   {set.entry_count !== undefined
                     ? ` · ${t("rulesets_entries").replace("{count}", String(set.entry_count)).replace("{format}", set.format ?? "")}${set.ignored_count ? ` · ${t("rulesets_ignored").replace("{count}", String(set.ignored_count))}` : ""}`
                     : ` · ${t("rulesets_never_fetched")}`}
-                  {set.updated_at ? ` · ${formatTime(set.updated_at, locale)}` : ""}
+                  {set.manual_first && text(" · 手动优先", " · Manual first")}
+                  {set.interval_hours === 24 ? text(" · 每天", " · Daily") : set.interval_hours === 168 ? text(" · 每周", " · Weekly")
+                    : set.interval_hours ? text(` · 每 ${set.interval_hours} 小时`, ` · Every ${set.interval_hours}h`) : ""}
+                </span>
+                <span className="routing-rulesets-meta">
+                  {set.updated_at ? text("内容更新 ", "Changed ") + formatTime(set.updated_at, locale) : ""}
+                  {set.last_error && set.last_success_at && set.last_success_at !== set.updated_at
+                    ? " · " + text("上次成功 ", "Last success ") + formatTime(set.last_success_at, locale) : ""}
+                  {set.checked_at && set.checked_at !== set.updated_at
+                    ? (set.updated_at ? " · " : "") + text("最近检查 ", "Checked ") + formatTime(set.checked_at, locale) : ""}
                 </span>
                 {set.last_error && (
                   <span className="routing-rulesets-error" title={set.last_error}>{set.last_error}</span>
                 )}
               </div>
               <div className="routing-rulesets-actions">
+                <Button size="sm" variant="ghost" isDisabled={locked || !!editing}
+                  onPress={() => { setChecked([]); startEdit(set); }}>
+                  <Pencil size={15} />{text("编辑", "Edit")}
+                </Button>
                 <Button
                   size="sm"
                   aria-expanded={selected?.id === set.id}
@@ -267,23 +434,23 @@ export function RuleSetsPanel({
                   variant="ghost">{selected?.id === set.id ? <ChevronDown size={15} /> : <ChevronRight size={15} />}{selected?.id === set.id ? text("收起内容", "Hide contents") : text("查看内容", "View contents")}</Button>
                 <Button
                   size="sm"
-                  isDisabled={locked}
+                  isDisabled={locked || !!editing}
                   onPress={() => void mutate({ kind: "update", set })}
                   variant="secondary">{active("update", set.id) ? <Spinner aria-hidden="true" size="sm" /> : <RotateCw size={17} />}{t("rulesets_update_now")}</Button>
                 <Button
                   size="sm"
-                  isDisabled={locked}
+                  isDisabled={locked || !!editing}
                   onPress={() => void mutate({ kind: "toggle", set })}
                   variant="secondary">{active("toggle", set.id) && <Spinner aria-hidden="true" size="sm" />}{set.disabled ? t("rulesets_enable") : t("rulesets_disable")}</Button>
                 <Button
                   size="sm"
-                  isDisabled={locked}
-                  onPress={() => { setDeleteError(""); setDeleteTarget(set); }}
+                  isDisabled={locked || !!editing}
+                  onPress={() => { setDeleteError(""); setDeleteTarget([set]); }}
                   variant="ghost"><Trash2 size={15} />{t("rulesets_delete")}</Button>
               </div>
       {selected?.id === set.id && <section id={contentID} ref={contentPanel} className="ruleset-content" aria-label={text("规则集内容", "Rule set contents")}>
         <div className="ruleset-content-heading"><div><p>{text("已下载并解析的条目；实际出口还受手动规则和优先级影响。", "Downloaded entries; manual rules and priorities also affect routing.")}</p></div>
-          <Chip color={selected.disabled ? "default" : "success"} variant="soft" size="sm">{selected.disabled ? t("rulesets_disabled") : text("已启用", "Enabled")}</Chip>
+          <Chip color={selected.disabled ? "default" : "success"} variant="soft" size="sm">{status(selected)}</Chip>
         </div>
         <div className="ruleset-content-tools">
           <SearchField className="hm-search"
@@ -333,9 +500,9 @@ export function RuleSetsPanel({
       <ConfirmAction isOpen={deleteTarget !== null} title={text("删除规则集？", "Delete rule set?")}
         cancelLabel={text("取消", "Cancel")} confirmLabel={text("确认删除", "Delete subscription")}
         onCancel={() => setDeleteTarget(null)}
-        onConfirm={() => { if (deleteTarget) void mutate({ kind: "remove", set: deleteTarget }); }}
+        onConfirm={() => { if (deleteTarget) void mutate({ kind: "remove", rows: deleteTarget }); }}
         pending={pending?.kind === "remove"} disabled={locked} error={deleteError}>
-        {t("rulesets_delete_confirm").replace("{name}", deleteTarget?.name ?? "")}
+        {t("rulesets_delete_confirm").replace("{name}", deleteTarget?.map(row => row.name).join("、") ?? "")}
       </ConfirmAction>
     </div>
   );

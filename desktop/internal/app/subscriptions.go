@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -33,15 +34,17 @@ func NewRuleSets(settings *config.Store, adapters Inventory, publisher *rulepubl
 }
 
 type RuleSetSnapshot struct {
-	Revision string            `json:"revision"`
-	Sets     []routing.RuleSet `json:"sets"`
+	Revision       string            `json:"revision"`
+	Sets           []routing.RuleSet `json:"sets"`
+	CacheIssues    map[string]string `json:"cache_issues,omitempty"`
+	PendingRestart []string          `json:"pending_restart,omitempty"`
 }
 
 func subscriptions(sets []routing.RuleSet, revision uint64) RuleSetSnapshot {
 	// Status, timestamps and cache metadata are not editable fields.
 	editable := make([]routing.RuleSet, len(sets))
 	for i, set := range sets {
-		editable[i] = routing.RuleSet{ID: set.ID, Name: set.Name, URL: set.URL, Disabled: set.Disabled, Priority: set.Priority, Outbound: set.Outbound}
+		editable[i] = set.Editable()
 	}
 	if sets == nil {
 		sets = []routing.RuleSet{}
@@ -51,7 +54,13 @@ func subscriptions(sets []routing.RuleSet, revision uint64) RuleSetSnapshot {
 
 func (s *RuleSets) Snapshot() RuleSetSnapshot {
 	state := s.settings.Subscriptions()
-	return subscriptions(state.Sets, state.Revision)
+	return s.snapshot(state.Sets, state.Revision)
+}
+
+func (s *RuleSets) snapshot(sets []routing.RuleSet, rev uint64) RuleSetSnapshot {
+	snap := subscriptions(sets, rev)
+	snap.CacheIssues, snap.PendingRestart = s.publisher.Inspect(sets)
+	return snap
 }
 
 type RuleSetEntry struct {
@@ -92,8 +101,18 @@ func (s *RuleSets) Entries(id, query string, offset, limit int) (RuleSetEntries,
 	kinds := routing.EntryKinds()
 	for _, rule := range rules {
 		for _, kind := range kinds {
-			for _, value := range rule[kind] {
-				if query != "" && !strings.Contains(strings.ToLower(value), query) {
+			values := rule[kind]
+			if query == "" {
+				start := min(len(values), max(0, offset-result.Total))
+				end := min(len(values), start+limit-len(result.Entries))
+				for _, v := range values[start:end] {
+					result.Entries = append(result.Entries, RuleSetEntry{Kind: kind, Value: v})
+				}
+				result.Total += len(values)
+				continue
+			}
+			for _, value := range values {
+				if !strings.Contains(strings.ToLower(value), query) {
 					continue
 				}
 				if result.Total >= offset && len(result.Entries) < limit {
@@ -111,7 +130,7 @@ func (s *RuleSets) SaveChecked(sets []routing.RuleSet, revision string) (RuleSet
 	if revision == "" || subscriptions(state.Sets, state.Subscriptions).Revision != revision {
 		return RuleSetSnapshot{}, config.ErrRoutingChanged
 	}
-	normalized, err := s.normalize(sets)
+	normalized, err := s.normalize(sets, state.Sets)
 	if err != nil {
 		return RuleSetSnapshot{}, err
 	}
@@ -126,6 +145,7 @@ func (s *RuleSets) SaveChecked(sets []routing.RuleSet, revision string) (RuleSet
 		}
 		status.ID, status.Name, status.URL = requested.ID, requested.Name, requested.URL
 		status.Outbound, status.Priority, status.Disabled = requested.Outbound, requested.Priority, requested.Disabled
+		status.IntervalHours, status.ManualFirst = requested.IntervalHours, requested.ManualFirst
 		normalized[i] = status
 	}
 
@@ -133,7 +153,7 @@ func (s *RuleSets) SaveChecked(sets []routing.RuleSet, revision string) (RuleSet
 	if _, err := publish(context.Background(), s.settings, s.publisher, &state, nil); err != nil {
 		return RuleSetSnapshot{}, fmt.Errorf("保存外部规则集失败：%w", err)
 	}
-	return subscriptions(state.Sets, state.Subscriptions), nil
+	return s.snapshot(state.Sets, state.Subscriptions), nil
 }
 
 func (s *RuleSets) Pause() {
@@ -190,12 +210,21 @@ func (s *RuleSets) refresh(parent context.Context, id, revision string) error {
 		return config.ErrRoutingChanged
 	}
 	// Never use a validator when the corresponding local payload was lost.
-	if _, err := s.publisher.ReadSource(set); err != nil {
+	cacheErr := s.publisher.CheckSource(set)
+	// A legacy Clash cache may contain fields from outside payload. Reparse
+	// the upstream document once even when its validator hasn't changed.
+	if cacheErr != nil || (set.Format == routing.RuleSetFormatClashProvider && set.LastSuccessAt == 0) {
 		set.ETag, set.LastModified = "", ""
 	}
 	fetched, err := s.fetch(ctx, set)
-	if ctx.Err() != nil {
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	if errors.Is(ctx.Err(), context.Canceled) {
 		return ctx.Err()
+	}
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = ctx.Err()
 	}
 	if err != nil {
 		return s.ingestionFailed(id, epoch, fmt.Errorf("更新外部规则集 %s 失败：%w", set.Name, err))
@@ -224,18 +253,24 @@ func (s *RuleSets) refresh(parent context.Context, id, revision string) error {
 		return err
 	}
 	current := &state.Sets[index]
+	now := s.now().Unix()
 	if !fetched.NotModified {
+		digest := routing.Digest(payload)
+		if digest != current.ContentSHA256 || current.UpdatedAt == 0 {
+			current.UpdatedAt = now
+		}
 		current.PendingDownload = false
-		current.ContentSHA256 = routing.Digest(payload)
+		current.ContentSHA256 = digest
 		current.ETag = fetched.ETag
 		current.LastModified = fetched.LastModified
 		current.Format = parsed.Format
 		current.EntryCount = count
 		current.IgnoredCount = parsed.Ignored
 	}
-	current.UpdatedAt = s.now().Unix()
+	current.CheckedAt, current.LastSuccessAt = now, now
 	current.LastError = ""
-	source := &rulepublish.Source{Set: *current, Data: payload, NotModified: fetched.NotModified}
+	source := &rulepublish.Source{Set: *current, Data: payload, NotModified: fetched.NotModified,
+		Repair: cacheErr != nil && !set.PendingDownload && (set.ContentSHA256 != "" || set.EntryCount > 0)}
 	_, err = publish(ctx, s.settings, s.publisher, &state, source)
 	return err
 }
@@ -245,7 +280,7 @@ func (s *RuleSets) ingestionFailed(id string, epoch uint64, failure error) error
 	if err != nil {
 		return errors.Join(failure, err)
 	}
-	state.Sets[index].UpdatedAt = s.now().Unix()
+	state.Sets[index].CheckedAt = s.now().Unix()
 	state.Sets[index].LastError = failure.Error()
 	if err := s.settings.CommitRouting(&state); err != nil {
 		return errors.Join(failure, fmt.Errorf("写入订阅错误状态失败：%w", err))
@@ -253,7 +288,7 @@ func (s *RuleSets) ingestionFailed(id string, epoch uint64, failure error) error
 	return failure
 }
 
-func (s *RuleSets) normalize(sets []routing.RuleSet) ([]routing.RuleSet, error) {
+func (s *RuleSets) normalize(sets, previous []routing.RuleSet) ([]routing.RuleSet, error) {
 	normalized := make([]routing.RuleSet, 0, len(sets))
 	for _, set := range sets {
 		set.ID = strings.TrimSpace(set.ID)
@@ -272,8 +307,66 @@ func (s *RuleSets) normalize(sets []routing.RuleSet) ([]routing.RuleSet, error) 
 	if err != nil {
 		return nil, fmt.Errorf("读取可用网卡失败：%w", err)
 	}
-	if err := routing.ValidateRuleSetOutbounds(normalized, adapters); err != nil {
-		return nil, err
+	// TUN startup validates every active binding. During editing allow an
+	// unchanged offline binding so it cannot prevent retiring its siblings.
+	for _, next := range normalized {
+		if next.Disabled || slices.ContainsFunc(previous, func(old routing.RuleSet) bool {
+			return old.ID == next.ID && !old.Disabled && old.Outbound == next.Outbound
+		}) {
+			continue
+		}
+		if err := routing.ValidateRuleSetOutbounds([]routing.RuleSet{next}, adapters); err != nil {
+			return nil, fmt.Errorf("%s：%w", next.Name, err)
+		}
 	}
 	return normalized, nil
+}
+
+// RefreshDue uses the same cancellation, epoch and commit guards as a manual
+// update. Re-read each row after waiting for a previous network operation.
+func (s *RuleSets) RefreshDue(ctx context.Context) {
+	for _, item := range s.settings.Subscriptions().Sets {
+		if ctx.Err() != nil {
+			return
+		}
+		if item.Disabled || item.IntervalHours <= 0 {
+			continue
+		}
+		state := s.settings.Subscriptions()
+		set, _, ok := state.Lookup(item.ID)
+		if !ok || set.Disabled || set.IntervalHours <= 0 {
+			continue
+		}
+		last := max(set.CheckedAt, set.UpdatedAt)
+		if last > 0 && s.now().Unix()-last < int64(set.IntervalHours)*3600 {
+			continue
+		}
+		// A fetch/parse failure records its own check time. A concurrent
+		// edit or busy publisher is retried on a later tick.
+		_ = s.refresh(ctx, set.ID, subscriptions(state.Sets, state.Revision).Revision)
+	}
+}
+
+func (s *RuleSets) Lookup(target, revision string) (routing.Lookup, error) {
+	state := s.settings.Routing()
+	if revision == "" || subscriptions(state.Sets, state.Subscriptions).Revision != revision {
+		return routing.Lookup{}, config.ErrRoutingChanged
+	}
+	profile, version := s.settings.Read()
+	if !state.Version.SameRouting(version) {
+		return routing.Lookup{}, config.ErrRoutingChanged
+	}
+	fallback, err := config.NormalizeDefaultOutbound(profile.DefaultOutbound)
+	if err != nil {
+		return routing.Lookup{}, err
+	}
+	rules := state.Rules
+	if routing.ValidMatchOrder(state.Order) {
+		rules = routing.WithMatchOrder(rules, state.Order)
+	}
+	result, err := s.publisher.Lookup(target, rules, state.Sets, fallback)
+	if !state.Version.SameRouting(s.settings.Revisions()) {
+		return routing.Lookup{}, config.ErrRoutingChanged
+	}
+	return result, err
 }

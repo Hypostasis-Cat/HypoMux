@@ -22,6 +22,8 @@ import (
 // supplied commit must reject a changed profile revision.
 type Publisher struct {
 	proxies   *ProxySession
+	cache     sourceCache
+	plan      planReceipt
 	mu        sync.RWMutex
 	directory string
 	replace   func(string, []byte, os.FileMode) error
@@ -108,6 +110,12 @@ func (p *Publisher) WriteSession(rules []routing.Rule, sets []routing.RuleSet, o
 			return routing.Plan{}, errors.Join(err, rollback())
 		}
 	}
+	p.plan = planReceipt{}
+	if len(live) > 0 {
+		if manifest, err := p.readManifest(); err == nil {
+			p.plan = receipt(planKey(rules, live, manifest), files, live)
+		}
+	}
 	p.proxies = session
 	if session != nil {
 		context.AfterFunc(session.Context, func() {
@@ -133,26 +141,25 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 	}
 	var files []routing.File
 	var verified routing.Sources
+	var nextPlan planReceipt
 	if source != nil {
 		if source.Set.PendingDownload || !slices.Contains(sets, source.Set) {
 			return false, errors.New("订阅缓存与当前配置不一致")
 		}
 		path := routing.SourcePath(p.directory, source.Set)
-		data := source.Data
 		if source.NotModified {
-			var err error
-			data, err = os.ReadFile(path)
-			if err != nil {
+			if err := p.checkSource(source.Set); err != nil {
 				return false, fmt.Errorf("订阅未修改，但本地缓存不可用：%w", err)
 			}
 		} else {
-			files = append(files, routing.File{Path: path, Data: data, Mode: 0600})
+			items, err := decodeSource(source.Set, source.Data)
+			if err != nil {
+				return false, err
+			}
+			p.cache.add(source.Set.ContentSHA256, len(source.Data), items)
+			files = append(files, routing.File{Path: path, Data: source.Data, Mode: 0600})
+			verified = routing.Sources{source.Set.ID: items}
 		}
-		items, err := decodeSource(source.Set, data)
-		if err != nil {
-			return false, err
-		}
-		verified = routing.Sources{source.Set.ID: items}
 	}
 	manifest, err := p.readManifest()
 	var apply func()
@@ -175,8 +182,19 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 		// Store the next profile and any source update, keeping all watched
 		// files from this session together until a complete TUN restart.
 	default:
+		// Validate the receipt before loading decoded payloads. Large sources
+		// can be evicted from memory even while their plan is still current.
+		if !changed && p.canReusePlan(rules, sets, manifest, source) {
+			nextPlan = p.plan
+			break
+		}
 		live, payloads, err := p.loadSources(sets, &manifest, verified)
 		if err != nil {
+			// Staging only a verified repair makes multi-source recovery
+			// possible. Keep every running route intact until the last repair.
+			if source != nil && source.Repair && !source.NotModified {
+				break
+			}
 			return false, err
 		}
 		if changed {
@@ -200,9 +218,22 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 			files = append(files, routing.File{Path: p.ManifestPath(), Data: append(next, '\n'), Mode: 0600})
 			apply = adopt
 		}
+		key := planKey(rules, live, manifest)
+		if !changed && source != nil && !source.NotModified && p.plan.canPatch(rules, live, manifest, source.Set.ID) {
+			delta, err := routing.CompileSourceChange(p.directory, rules, live, payloads, manifest, source.Set.ID)
+			if err != nil {
+				return false, err
+			}
+			files = append(files, delta...)
+			nextPlan = p.plan.patched(key, delta, live)
+			break
+		}
 		_, watched, err := routing.Compile(p.directory, rules, live, payloads, manifest.Outbounds, manifest.UsesFakeIP, &manifest)
 		if err != nil {
 			return false, err
+		}
+		if len(live) > 0 {
+			nextPlan = receipt(key, watched, live)
 		}
 		files = append(files, watched...)
 	}
@@ -210,7 +241,11 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 		return false, err
 	}
 	if len(files) == 0 {
-		return false, commit()
+		if err := commit(); err != nil {
+			return false, err
+		}
+		p.plan = nextPlan
+		return false, nil
 	}
 	if err := os.MkdirAll(p.directory, 0700); err != nil {
 		return false, err
@@ -228,6 +263,7 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 	if err := commit(); err != nil {
 		return false, errors.Join(err, rollback())
 	}
+	p.plan = nextPlan
 	if apply != nil {
 		apply()
 	}
@@ -247,7 +283,22 @@ func (p *Publisher) RestartRequirement(rules []routing.Rule, sets []routing.Rule
 	if p.planChanged(manifest.PlanDigest) {
 		return true, "remote_exit"
 	}
-	return routing.RestartRequirement(rules, Live(p.directory, sets), manifest, proxies...)
+	live := Live(p.directory, sets)
+	if restart, reason := routing.RestartRequirement(rules, live, manifest, proxies...); restart {
+		return true, reason
+	}
+	// A removal is hot only after the old payload has actually been emptied.
+	declared := routing.Declarations(live)
+	for _, old := range manifest.ExternalSets {
+		if slices.ContainsFunc(declared, func(d routing.Declaration) bool { return d.Tag == old.Tag }) {
+			continue
+		}
+		path := routing.RetiredPath(p.directory, old.Tag)
+		if path == "" || !sameFileContent(path, routing.Digest(routing.EmptyPayload())) {
+			return true, "external_ruleset_changed"
+		}
+	}
+	return false, ""
 }
 
 type ruleSetFileSnapshot struct {

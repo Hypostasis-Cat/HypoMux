@@ -135,3 +135,53 @@ func TestPublicationRejectsDamagedAndMissingConditionalSources(t *testing.T) {
 		}
 	}
 }
+
+func TestRuleSetNotModifiedWithEvictedSources(t *testing.T) {
+	p := New(t.TempDir(), nil)
+	ok := func() error { return nil }
+	sets := []routing.RuleSet{}
+	for _, id := range []string{"one", "two"} {
+		data, _, err := routing.EncodeSource([]routing.SourceRule{{"domain": {id + ".example"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		set := routing.RuleSet{ID: id, Name: id, Outbound: "direct", ContentSHA256: routing.Digest(data)}
+		sets = append(sets, set)
+		if _, err := p.Commit(nil, sets, &Source{Set: set, Data: data}, ok, ok); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := p.WritePlan(nil, sets, []string{"direct"}, "auto", nil); err != nil {
+		t.Fatal(err)
+	}
+	p.cache = sourceCache{}
+	if issues, _ := p.Inspect(sets); len(issues) != 0 {
+		t.Fatal(issues)
+	}
+	unchanged := &Source{Set: sets[0], NotModified: true}
+	if changed, err := p.Commit(nil, sets, unchanged, ok, ok); changed || err != nil {
+		t.Fatal(changed, err)
+	}
+	if len(p.cache.entries) != 0 {
+		t.Fatal("reparsed unchanged sources")
+	}
+	// A substituted sibling with the same size and timestamp invalidates the receipt.
+	path := routing.SourcePath(p.Directory(), sets[1])
+	st, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(routing.SourcePath(p.Directory(), sets[0]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(path, st.ModTime(), st.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Commit(nil, sets, unchanged, ok, func() error { t.Fatal("invalid source committed"); return nil }); err == nil {
+		t.Fatal("unverified sibling accepted")
+	}
+}

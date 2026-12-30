@@ -143,6 +143,18 @@ func TestRuleSetChangesRequireTheObservedRevision(t *testing.T) {
 			t.Fatal("stale write accepted", bad.Method)
 		}
 	}
+	lookup := reqFor(a, "rulesets.lookup", "example.org", saved.Revision)
+	if out := ask(a, control.Desktop, lookup); out.Error != nil {
+		t.Fatal(out.Error)
+	}
+	for _, role := range []control.Role{control.CLI, control.MCP, control.Launcher} {
+		if out := ask(a, role, reqFor(a, "rulesets.lookup", "example.org", saved.Revision)); out.Error == nil {
+			t.Fatal("non-desktop lookup", role)
+		}
+	}
+	if out := ask(a, control.Desktop, reqFor(a, "rulesets.lookup", "example.org", initial.Revision)); out.Error == nil {
+		t.Fatal("accepted stale lookup")
+	}
 	if after := query("rulesets.snapshot"); !reflect.DeepEqual(after, saved) {
 		t.Fatal("rejected edit affected the latest snapshot")
 	}

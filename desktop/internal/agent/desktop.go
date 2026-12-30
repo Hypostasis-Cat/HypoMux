@@ -148,6 +148,7 @@ func (a *Agent) registerDesktop(dependencies desktopServices) {
 	on("domains.remove", two(func(adapter, domain string) (any, error) { return nil, blocked.Remove(adapter, domain) }))
 	on("domains.clear", zero(func() (any, error) { return nil, blocked.Clear() }))
 	on("rulesets.entries", four(sets.Entries))
+	on("rulesets.lookup", two(sets.Lookup))
 	on("rulesets.snapshot", get(sets.Snapshot))
 	on("rulesets.save", withRuleReferences(two(sets.SaveChecked)))
 	on("rulesets.refresh", func(ctx context.Context, _ control.Peer, r control.Request) (any, error) {

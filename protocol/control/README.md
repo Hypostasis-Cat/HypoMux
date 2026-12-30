@@ -32,6 +32,13 @@
 
 停用外部控制时 CLI 和 MCP 无法握手或调用后台方法。[状态投影](../../desktop/internal/agent/automation_observe.go)使用当前 Agent 实例内有效的临时网卡标识，省略原始故障描述、地址和凭据。`status.sequence` 与 `session_bytes` 为十进制字符串。遇到 `cleanup_pending: true` 时先重试停止，等待网络清理完成。
 
+### 桌面规则集订阅
+
+仅 desktop 可用。新增方法通过握手的 `methods` 公告，协议版本仍为 1。旧版订阅没有 `interval_hours` 时关闭定时检查，缺省 `manual_first` 时沿用原优先级。
+
+- `rulesets.snapshot`、`rulesets.save` 和 `rulesets.refresh` 返回可编辑版本、订阅数组以及可选的 `cache_issues` 和 `pending_restart`。后两项由后台按缓存和当前清单计算。保存时只采纳可编辑字段。检查时间 `checked_at`、成功时间 `last_success_at` 与内容变更时间 `updated_at` 分开记录，不参与编辑版本。
+- `rulesets.lookup` 接收 `[target, revision]`，按已保存配置离线预览单个域名或 IP 的分流。结果包含目标、预计出口、命中的订阅及可选的手动匹配值和胜出订阅 ID。不会发出 DNS 或流量探测，不预测进程规则、DNS 解析结果或未重启的运行配置。
+
 ### CLI 会话保护
 
 握手可选字段 `session_stop=true` 表示 CLI 可用 `network.stop` 的单参数形式 `[session_id]`。原来的 `[]` 参数形式保留。参数仅限 CLI，其他角色的调用约定不变。旧后台没有声明此能力时，CLI 拒绝带会话约束的停止请求。

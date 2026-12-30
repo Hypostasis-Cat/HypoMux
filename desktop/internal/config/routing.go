@@ -91,7 +91,7 @@ func (s *Store) advanceEdits(nextProfile Profile, version uint64) {
 	}
 	next := nextProfile.RuleSets
 	if !slices.EqualFunc(next, s.settings.RuleSets, func(a, b routing.RuleSet) bool {
-		return a.ID == b.ID && a.Name == b.Name && a.URL == b.URL && a.Outbound == b.Outbound && a.Priority == b.Priority && a.Disabled == b.Disabled
+		return a.Editable() == b.Editable()
 	}) {
 		s.subscriptionRevision = version
 	}

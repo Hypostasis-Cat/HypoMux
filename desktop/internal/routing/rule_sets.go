@@ -32,27 +32,37 @@ const (
 
 // RuleSet is one external domain category list bound to a single outbound. It
 // stays one row in the UI: its entries never expand into RoutingRule values.
-// Fields below UpdatedAt are ingestion status, not user intent, and are kept in
+// Fields beginning at PendingDownload are ingestion status, not user intent, and are kept in
 // settings so a restart can show them without a second persistence path.
 type RuleSet struct {
-	ID       string `json:"id"`
-	Name     string `json:"name"`
-	URL      string `json:"url"`
-	Outbound string `json:"outbound"`
-	Priority int    `json:"priority,omitempty"`
-	Disabled bool   `json:"disabled,omitempty"`
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	URL           string `json:"url"`
+	Outbound      string `json:"outbound"`
+	Priority      int    `json:"priority,omitempty"`
+	ManualFirst   bool   `json:"manual_first,omitempty"`
+	IntervalHours int    `json:"interval_hours,omitempty"`
+	Disabled      bool   `json:"disabled,omitempty"`
 
 	// PendingDownload distinguishes a new or changed URL from a legacy
 	// profile that may legitimately have a source without a stored digest.
-	PendingDownload bool   `json:"pending_download,omitempty"`
-	UpdatedAt       int64  `json:"updated_at,omitempty"`
-	ETag            string `json:"etag,omitempty"`
-	LastModified    string `json:"last_modified,omitempty"`
-	ContentSHA256   string `json:"content_sha256,omitempty"`
-	Format          string `json:"format,omitempty"`
-	EntryCount      int    `json:"entry_count,omitempty"`
-	IgnoredCount    int    `json:"ignored_count,omitempty"`
-	LastError       string `json:"last_error,omitempty"`
+	PendingDownload bool `json:"pending_download,omitempty"`
+	// UpdatedAt is the last content change. CheckedAt also records errors and 304s.
+	CheckedAt     int64  `json:"checked_at,omitempty"`
+	LastSuccessAt int64  `json:"last_success_at,omitempty"`
+	UpdatedAt     int64  `json:"updated_at,omitempty"`
+	ETag          string `json:"etag,omitempty"`
+	LastModified  string `json:"last_modified,omitempty"`
+	ContentSHA256 string `json:"content_sha256,omitempty"`
+	Format        string `json:"format,omitempty"`
+	EntryCount    int    `json:"entry_count,omitempty"`
+	IgnoredCount  int    `json:"ignored_count,omitempty"`
+	LastError     string `json:"last_error,omitempty"`
+}
+
+// Editable excludes cache metadata and job timestamps from edit revisions.
+func (s RuleSet) Editable() RuleSet {
+	return RuleSet{ID: s.ID, Name: s.Name, URL: s.URL, Outbound: s.Outbound, Priority: s.Priority, Disabled: s.Disabled, ManualFirst: s.ManualFirst, IntervalHours: s.IntervalHours}
 }
 
 func ValidateRuleSets(sets []RuleSet) error {
@@ -80,6 +90,9 @@ func ValidateRuleSets(sets []RuleSet) error {
 		}
 		if !ValidOutbound(set.Outbound) {
 			return fmt.Errorf("外部规则集 %s 引用了未知出口通道", name)
+		}
+		if set.IntervalHours < 0 || set.IntervalHours > 8760 {
+			return fmt.Errorf("外部规则集 %s 的更新间隔必须为 0–8760 小时", name)
 		}
 		if set.Priority < ruleSetPriorityMin || set.Priority > ruleSetPriorityMax {
 			return fmt.Errorf("外部规则集 %s 的优先级必须是 %d–%d 的整数", name, ruleSetPriorityMin, ruleSetPriorityMax)

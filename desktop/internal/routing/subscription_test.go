@@ -6,6 +6,35 @@ import (
 	"testing"
 )
 
+func TestClashPayloadBoundariesAndNetworks(t *testing.T) {
+	r, err := ParseSubscription([]byte("\ufeffpayload: # rules\n  - 'one.example' # note\n  - 203.0.113.7\n  - 2001:db8::/32\n  - '192.0.2.0/24'\n  - DOMAIN,extra.example,UNSUPPORTED\n  - IP-CIDR,192.0.2.1/32,other\nother:\n  - outside.example\n"))
+	if err != nil || r.Ignored != 2 || r.Entries != 4 {
+		t.Fatal(r, err)
+	}
+	body, _, err := EncodeSource(r.Rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := DecodeSource(body)
+	want := []SourceRule{{"domain": {"one.example"}}, {"ip_cidr": {"192.0.2.0/24", "2001:db8::/32", "203.0.113.7/32"}}}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal(got, err)
+	}
+	for _, bad := range []string{
+		"payload: [one.example]\npayload: [two.example]",
+		"payload: [one.example]\n---\npayload: [two.example]",
+		"payload: [one.example, {bad: rule}]",
+		"payload: [one.example, [two.example]]",
+		"foo: &list [outside.example]\npayload: *list",
+		"payload: [one.example]\nmalformed: [",
+		"payload: [one.example, true]",
+	} {
+		if _, err := ParseSubscription([]byte(bad)); err == nil {
+			t.Errorf("accepted malformed source %q", bad)
+		}
+	}
+}
+
 func TestParseSingBoxSourceSubscription(t *testing.T) {
 	body := []byte(`{
 		"version": 3,

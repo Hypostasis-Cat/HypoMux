@@ -448,7 +448,20 @@ export type MTUResult = MTUInfo & { target: string; recommended: number; at_limi
 
 // One subscribed domain-category list (issue #62): a whole category routed to a
 // single outbound instead of typing its domains one by one.
-export type RuleSetSnapshot = { revision: string; sets: RuleSet[] };
+export type RuleSetSnapshot = {
+  revision: string;
+  sets: RuleSet[];
+  cache_issues?: Record<string, string>;
+  pending_restart?: string[];
+};
+
+export type RuleSetLookup = {
+  target: string;
+  outbound: string;
+  manual?: string;
+  winner?: string;
+  matches: {id: string; name: string; kind: string; value: string; outbound: string; priority: number}[];
+};
 
 export type RuleSetEntries = { entries: { kind: string; value: string }[]; total: number; downloaded: boolean };
 
@@ -460,6 +473,10 @@ export type RuleSet = {
   priority?: number;
   disabled?: boolean;
   pending_download?: boolean;
+  manual_first?: boolean;
+  interval_hours?: number;
+  checked_at?: number;
+  last_success_at?: number;
   updated_at?: number;
   etag?: string;
   last_modified?: string;

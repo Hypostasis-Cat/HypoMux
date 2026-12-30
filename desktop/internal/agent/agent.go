@@ -94,6 +94,23 @@ func New(host Host) (*Agent, error) {
 	a.router.cliRestrictions = func() config.CLIRestrictions { return settings.Observation().CLIRestrictions }
 	a.updater = update.New(settings.UpdateChannel, a.handoff)
 	a.ruleSets = app.NewRuleSets(settings, adapters, engine.RulePublisher())
+	a.workers.Go(func() {
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				// Join the normal admission barrier so shutdown waits for
+				// any publication already in progress.
+				if finish, ok := a.admit("rulesets.refresh"); ok {
+					a.ruleSets.RefreshDue(ctx)
+					finish()
+				}
+			}
+		}
+	})
 	a.registerControl()
 	a.registerDesktop(desktopServices{
 		diagnostics: d, mtu: mtu, blocked: blocked,

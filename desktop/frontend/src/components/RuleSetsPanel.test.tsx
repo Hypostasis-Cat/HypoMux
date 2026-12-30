@@ -14,6 +14,7 @@ vi.mock("../platform/services", async (importOriginal) => {
       ruleSets: {
         list: vi.fn(),
         entries: vi.fn(),
+        lookup: vi.fn(),
         save: vi.fn(),
         update: vi.fn(),
       },
@@ -209,6 +210,118 @@ describe("RuleSetsPanel", () => {
     expect(screen.getByRole("button", { name: "删除" }).querySelector('[data-slot="spinner"]')).toBeNull();
     finish(snapshot([sample]));
     await waitFor(() => expect(button.hasAttribute("disabled")).toBe(false));
+  });
+
+  it("saves before downloading and keeps a retryable row when the first download fails", async () => {
+    const pending = { ...sample, pending_download: true, entry_count: undefined };
+    vi.mocked(appServices.ruleSets.save).mockResolvedValue(snapshot([pending], "assigned"));
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(snapshot([])).mockResolvedValue(snapshot([pending], "assigned"));
+    vi.mocked(appServices.ruleSets.update).mockRejectedValueOnce(new Error("offline"));
+    renderPanel();
+    await screen.findByText("还没有规则集。在上方添加订阅地址即可按类别分流。");
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: sample.name } });
+    fireEvent.change(screen.getByLabelText("订阅地址"), { target: { value: sample.url } });
+    fireEvent.click(screen.getByRole("button", { name: "添加规则集" }));
+    await screen.findByText(/订阅已保存，下载失败/);
+    expect(appServices.ruleSets.update).toHaveBeenCalledWith(sample.id, "assigned");
+    expect(screen.getByText("待下载")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "立即更新" })).toBeTruthy();
+    expect(appServices.ruleSets.save).toHaveBeenCalledOnce();
+  });
+
+  it("edits in place and preserves the cache for a priority or schedule change", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([{ ...sample, interval_hours: 12 }]));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    expect(screen.getByText(/高于按当前顺序保存的全部手动规则/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "Games" } });
+    fireEvent.change(screen.getByLabelText("间隔（小时）"), { target: { value: "8" } });
+    fireEvent.click(screen.getByRole("checkbox", { name: "手动规则优先于此订阅" }));
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await screen.findByText("Games");
+    expect(appServices.ruleSets.save).toHaveBeenCalledWith([{ ...sample, name: "Games", interval_hours: 8, manual_first: true }], "initial");
+    expect(appServices.ruleSets.update).not.toHaveBeenCalled();
+  });
+
+  it("keeps local edits after a conflict without reverting another client's URL", async () => {
+    const newer = { ...sample, url: "https://example.test/new.yaml" };
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(snapshot([sample])).mockResolvedValue(snapshot([newer], "newer"));
+    vi.mocked(appServices.ruleSets.save).mockRejectedValueOnce(new Error("stale revision"));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("名称"), { target: { value: "My edit" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await screen.findByText(/已保留你修改的字段/);
+    expect(screen.getByDisplayValue("My edit")).toBeTruthy();
+    expect(screen.getByDisplayValue(newer.url)).toBeTruthy();
+    expect(appServices.ruleSets.save).toHaveBeenCalledOnce();
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await screen.findByText("My edit");
+    expect(appServices.ruleSets.save).toHaveBeenLastCalledWith([expect.objectContaining({ name: "My edit", url: newer.url })], "newer");
+    expect(appServices.ruleSets.update).not.toHaveBeenCalled();
+  });
+
+  it("downloads after changing a URL using the new edit revision", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "编辑" }));
+    fireEvent.change(screen.getByLabelText("订阅地址"), { target: { value: "https://example.test/replaced" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存修改" }));
+    await waitFor(() => expect(appServices.ruleSets.update).toHaveBeenCalledWith(sample.id, "saved"));
+  });
+
+  it("submits a single edit for a batch and asks before deleting it", async () => {
+    const rows = [sample, { ...sample, id: "two", name: "Two" }];
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot(rows));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "全选订阅" }));
+    fireEvent.click(screen.getByRole("button", { name: "批量禁用" }));
+    await waitFor(() => expect(appServices.ruleSets.save).toHaveBeenCalledWith(rows.map(item => ({ ...item, disabled: true })), "initial"));
+    fireEvent.click(screen.getByRole("checkbox", { name: "全选订阅" }));
+    fireEvent.click(screen.getByRole("button", { name: "批量删除" }));
+    expect(appServices.ruleSets.save).toHaveBeenCalledOnce();
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog.textContent).toContain("Steam、Two");
+    fireEvent.click(within(dialog).getByRole("button", { name: "确认删除" }));
+    await waitFor(() => expect(appServices.ruleSets.save).toHaveBeenLastCalledWith([], "saved"));
+  });
+
+  it("continues the update queue after a failed row without silently replaying it", async () => {
+    const rows = [sample, { ...sample, id: "two", name: "Two" }];
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot(rows));
+    vi.mocked(appServices.ruleSets.update).mockRejectedValueOnce(new Error("test HTTP 500")).mockResolvedValueOnce(snapshot(rows));
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "全部更新" }));
+    await screen.findByText(/已检查 2 \/ 2 个订阅/);
+    expect(vi.mocked(appServices.ruleSets.update).mock.calls).toEqual([[sample.id, "initial"], ["two", "initial"]]);
+    expect(screen.getByText(/test HTTP 500/)).toBeTruthy();
+  });
+
+  it("distinguishes an unchanged refresh and a pending restart", async () => {
+    const row = { ...sample, content_sha256: "same" };
+    const saved = { ...snapshot([row]), pending_restart: [sample.id] };
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(saved);
+    vi.mocked(appServices.ruleSets.update).mockResolvedValue(saved);
+    render(<LanguageProvider><RuleSetsPanel running outbounds={outbounds} /></LanguageProvider>);
+    await screen.findByText("待重启 TUN");
+    fireEvent.click(screen.getByRole("button", { name: "立即更新" }));
+    await screen.findByText("已检查，内容没有变化。");
+  });
+
+  it("explains a saved rule decision and clears it for a new destination", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    vi.mocked(appServices.ruleSets.lookup).mockResolvedValue({ target: "login.example", outbound: "direct", manual: "login.example",
+      winner: sample.id, matches: [{ id: sample.id, name: "Steam", kind: "domain_suffix", value: ".example", outbound: "direct", priority: 20 }] });
+    renderPanel();
+    fireEvent.click(await screen.findByText("查询规则命中"));
+    const input = screen.getByLabelText("域名或 IP");
+    fireEvent.change(input, { target: { value: "login.example" } });
+    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+    await screen.findByText("login.example → 直连");
+    expect(screen.getByText(/被覆盖的手动规则/)).toBeTruthy();
+    expect(appServices.ruleSets.lookup).toHaveBeenCalledWith("login.example", "initial");
+    fireEvent.change(input, { target: { value: "other.example" } });
+    expect(screen.queryByText("login.example → 直连")).toBeNull();
   });
 
   it("notifies the parent after a subscription change", async () => {

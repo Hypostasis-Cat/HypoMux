@@ -20,7 +20,7 @@ const (
 	// Subscriptions are category lists, not backups; 16 MiB comfortably covers
 	// every published domain list while keeping a hostile endpoint from pinning
 	// memory with an endless body.
-	ruleSetMaxBodyBytes = 16 << 20
+	ruleSetMaxBodyBytes = routing.MaxSubscriptionBytes
 	ruleSetMaxRedirects = 3
 )
 

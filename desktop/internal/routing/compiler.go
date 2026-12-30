@@ -38,6 +38,9 @@ type Manifest struct {
 	// declares route rules for. A refresh may only recompose these, because the
 	// main configuration is not rewritten while the engine runs.
 	ExternalSets []Declaration `json:"external_sets,omitempty"`
+	// Older manifests have only tag-sorted declarations. Without the actual
+	// first-match order a refresh must still materialize all higher sets.
+	ExternalOrder []string `json:"external_order,omitempty"`
 }
 
 type File struct {
@@ -67,6 +70,73 @@ type Plan struct {
 	PinnedScopes map[string]map[string]any
 }
 
+func externalRanks(external []RuleSet, pinned *Manifest) ([]string, map[string]int) {
+	order := make([]string, 0, len(external))
+	ids := make(map[string]string, len(external))
+	for _, set := range external {
+		tag, _ := BindingPath("", set)
+		order = append(order, tag)
+		ids[tag] = set.ID
+	}
+	if pinned != nil {
+		order = pinned.ExternalOrder
+	}
+	ranks := make(map[string]int, len(order))
+	for i, tag := range order {
+		if id, ok := ids[tag]; ok {
+			ranks[id] = i
+		}
+	}
+
+	return order, ranks
+}
+
+func copiesHigher(set, other RuleSet, pinnedRank map[string]int) bool {
+	// The main configuration already tests earlier references first.
+	// Only a hot reordering needs concrete copies. A manual-first set
+	// also protects its exceptions from lower, non-manual-first lists.
+	if !other.ManualFirst || set.ManualFirst {
+		if other.Outbound == set.Outbound && other.ManualFirst == set.ManualFirst {
+			return false
+		}
+		if a, ok := pinnedRank[other.ID]; ok {
+			if b, known := pinnedRank[set.ID]; known && a < b {
+				return false
+			}
+		}
+	}
+
+	return true
+}
+
+// CompileSourceChange is used only with a verified receipt for identical
+// declarations, manual rules, proxies and all other sources. A changed list
+// also affects every watch file that materializes an exclusion from it.
+func CompileSourceChange(directory string, rules []Rule, live []RuleSet, payloads Sources, pinned Manifest, id string) ([]File, error) {
+	external := sortedExternalRuleSets(live)
+	index := slices.IndexFunc(external, func(s RuleSet) bool { return s.ID == id })
+	if index < 0 {
+		return nil, fmt.Errorf("更新的订阅未加载")
+	}
+	_, ranks := externalRanks(external, &pinned)
+	manual := manualRoutingCandidates(rules)
+	sortCandidates(manual)
+	files := []File{}
+	for i := index; i < len(external); i++ {
+		set := external[i]
+		if i != index && !copiesHigher(set, external[index], ranks) {
+			continue
+		}
+		data, err := composeExternalRuleSetFile(set, external[:i], manual, payloads, ranks)
+		if err != nil {
+			return nil, err
+		}
+		_, path := BindingPath(directory, set)
+		files = append(files, File{Path: path, Data: data, Mode: 0600})
+	}
+	return files, nil
+}
+
 // composeExternalRuleSetFile merges the ingested subscription entries with the
 // concrete matches that outrank the set: manual rules of other outbounds that
 // sort ahead of it, and the entries of higher-ranked subscribed lists. The first
@@ -77,6 +147,7 @@ func composeExternalRuleSetFile(
 	higherRanked []RuleSet,
 	manual []routingCandidate,
 	payloads Sources,
+	pinnedRank map[string]int,
 ) ([]byte, error) {
 	var manualExclusions []Rule
 	for _, candidate := range manual {
@@ -88,18 +159,14 @@ func composeExternalRuleSetFile(
 		// exclude on a strictly higher priority: at equal priority the domain
 		// scope already ranks ahead, and an equal-priority CIDR rule inverted
 		// into a domain list would swallow fake-IP destinations wholesale.
-		ranksAhead := candidate.Priority >= set.Priority
-		if candidate.MatchType == MatchIP {
-			ranksAhead = candidate.Priority > set.Priority
-		}
-		if !ranksAhead {
+		if !manualAhead(candidate.Rule, set) {
 			continue
 		}
 		manualExclusions = append(manualExclusions, candidate.Rule)
 	}
 	exclusions := headlessMatches(manualExclusions)
 	for _, other := range higherRanked {
-		if other.Outbound == set.Outbound {
+		if !copiesHigher(set, other, pinnedRank) {
 			continue
 		}
 		for _, rule := range payloads[other.ID] {
@@ -111,14 +178,18 @@ func composeExternalRuleSetFile(
 		sourceRules = append(sourceRules, rule)
 	}
 	sourceRules = excluding(sourceRules, exclusions)
-	payload, err := json.MarshalIndent(map[string]any{
+	payload, err := json.Marshal(map[string]any{
 		"version": RuleSetVersion,
 		"rules":   sourceRules,
-	}, "", "  ")
+	})
 	if err != nil {
 		return nil, fmt.Errorf("编码外部规则集失败：%w", err)
 	}
 	return append(payload, '\n'), nil
+}
+
+func manualAhead(rule Rule, set RuleSet) bool {
+	return set.ManualFirst || rule.Priority > set.Priority || (rule.Priority == set.Priority && rule.MatchType != MatchIP)
 }
 
 // sortedExternalRuleSets orders the live sets the way the plan references them:
@@ -346,9 +417,10 @@ func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sou
 	// reference another rule-set (sing-box rejects the recursion), which is why
 	// the carve-outs are materialized as concrete headless rules and the
 	// rule_set references live only in the pinned main configuration.
+	order, ranks := externalRanks(external, pinned)
 	for index, set := range external {
 		tag, path := BindingPath(directory, set)
-		payload, err := composeExternalRuleSetFile(set, external[:index], candidates, payloads)
+		payload, err := composeExternalRuleSetFile(set, external[:index], candidates, payloads, ranks)
 		if err != nil {
 			return Plan{}, nil, err
 		}
@@ -371,7 +443,7 @@ func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sou
 	if pinned == nil {
 		manifest, err := json.MarshalIndent(Manifest{
 			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP, PlanDigest: digest,
-			CustomPriority: true, ExternalSets: Declarations(external),
+			CustomPriority: true, ExternalSets: Declarations(external), ExternalOrder: order,
 			RemoteRules: remoteRules(rules), ProxyDigest: proxyDigest, ProxySession: session, ProxySlots: slots,
 		}, "", "  ")
 		if err != nil {
@@ -393,18 +465,25 @@ func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sou
 			if active[record.Tag] {
 				continue
 			}
-			if !strings.HasPrefix(record.Tag, "hypomux-ext-") {
-				continue
+			if path := RetiredPath(directory, record.Tag); path != "" {
+				files = append(files, File{Path: path, Data: EmptyPayload(), Mode: 0600})
 			}
-			suffix := strings.TrimPrefix(record.Tag, "hypomux-ext-")
-			if len(suffix) != 16 || strings.Trim(suffix, "0123456789abcdef") != "" {
-				continue
-			}
-			payload, _ := json.Marshal(map[string]any{"version": RuleSetVersion, "rules": []any{}})
-			files = append(files, File{Path: filepath.Join(directory, "ext-"+suffix+".json"), Data: payload, Mode: 0o600})
 		}
 	}
 	return plan, files, nil
+}
+
+func RetiredPath(directory, tag string) string {
+	suffix, ok := strings.CutPrefix(tag, "hypomux-ext-")
+	if !ok || len(suffix) != 16 || strings.Trim(suffix, "0123456789abcdef") != "" {
+		return ""
+	}
+	return filepath.Join(directory, "ext-"+suffix+".json")
+}
+
+func EmptyPayload() []byte {
+	payload, _ := json.Marshal(map[string]any{"version": RuleSetVersion, "rules": []any{}})
+	return payload
 }
 
 // NeedsFakeIP uses only subscriptions whose local sources were actually
@@ -437,6 +516,16 @@ func RemoteChanged(rules []Rule, manifest Manifest) bool {
 	return !slices.Equal(remoteRules(rules), manifest.RemoteRules)
 }
 
+// A retired reference can remain in the pinned file with an empty payload.
+func supportsDeclarations(pinned, desired []Declaration) bool {
+	for _, d := range desired {
+		if !slices.ContainsFunc(pinned, func(p Declaration) bool { return p.Tag == d.Tag && p.Outbound == d.Outbound }) {
+			return false
+		}
+	}
+	return true
+}
+
 // RestartRequirement reports whether the currently declared references can
 // express this policy. It is independent of the file publisher and OS.
 func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest, proxies ...ProxyServer) (bool, string) {
@@ -450,7 +539,7 @@ func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest, proxies
 	// change we cannot prove is already in the running configuration. Priority
 	// edits alone stay hot — they only reorder content-level carve-outs — while
 	// membership and outbound bindings change the pinned route rules.
-	if !SameDeclarations(manifest.ExternalSets, Declarations(live)) {
+	if !supportsDeclarations(manifest.ExternalSets, Declarations(live)) {
 		return true, "external_ruleset_changed"
 	}
 	available := make(map[string]struct{}, len(manifest.Outbounds))

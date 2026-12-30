@@ -10,6 +10,7 @@ require (
 	github.com/sagernet/sing v0.9.6-0.20260922013354-87c33f17688f
 	github.com/tc-hib/winres v0.3.1
 	github.com/wailsapp/wails/v3 v3.2.0
+	go.yaml.in/yaml/v3 v3.0.5
 	golang.org/x/image v0.49.0
 	golang.org/x/net v0.65.0
 	golang.org/x/sys v0.51.0

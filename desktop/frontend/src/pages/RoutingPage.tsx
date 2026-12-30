@@ -1116,7 +1116,13 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
       </> : ruleView === "proxies" ? (
         <ProxyServers servers={proxies} rules={rules} revision={backendRevision.current} save={saveProxy}
           disabled={loading || saving || pendingSave || batchApplying || revisionMissing} />
-      ) : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()} onChanged={() => {
+      ) : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()}
+        active={pageActive}
+        deferred={restartRequirement.required && restartRequirement.reason !== "external_ruleset_changed"}
+        running={engineRuntime.mode === "tun" && ["running", "degraded"].includes(engineRuntime.phase)}
+        matchOrder={matchOrder.split(",").map(typeName)}
+        outboundLabel={fullOutboundLabel}
+        onChanged={() => {
         void appServices.routing.snapshot().then((snapshot) => {
           setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
         }).catch((error) => notify(text("无法刷新生效状态", "Unable to refresh apply status"), String(error), "warning"));
