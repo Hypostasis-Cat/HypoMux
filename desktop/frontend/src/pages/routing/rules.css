@@ -218,7 +218,13 @@
 .routing-rulesets-add .button { margin-top: 23px; }
 .routing-rulesets-note, .routing-rulesets-meta, .ruleset-source, .ruleset-content-empty { font-size: 12px; line-height: 1.7; color: var(--ink-muted); }
 .routing-rulesets-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: center; border: 1px solid var(--hairline); border-radius: var(--hm-radius); padding: 15px 17px; }
-.routing-rulesets-main { min-width: 0; display: grid; gap: 4px; }
+.routing-rulesets-main { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.ruleset-identity { display: flex; align-items: center; min-width: 0; max-width: 100%; gap: 9px; }
+.ruleset-identity .checkbox { flex: none; }
+.ruleset-title-line .ruleset-row-exit { width: fit-content; min-width: min(200px, 100%); max-width: min(320px, 100%); }
+.ruleset-exit-label { flex: none; margin-inline-end: 8px; padding-inline-end: 8px; border-inline-end: 1px solid var(--hairline); color: var(--ink-muted); font-size: 12px; }
+.ruleset-exit-hint { color: var(--ink-muted); }
+.routing-rulesets-main .ruleset-priority-warning { overflow-wrap: anywhere; }
 .routing-rulesets-name, .routing-rulesets-error { overflow-wrap: anywhere; }
 .routing-rulesets-actions { display: flex; gap: 5px; flex-wrap: wrap; }
 @container workspace (width < 1010px) {

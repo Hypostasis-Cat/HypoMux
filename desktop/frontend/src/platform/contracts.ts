@@ -453,6 +453,7 @@ export type RuleSetSnapshot = {
   sets: RuleSet[];
   cache_issues?: Record<string, string>;
   pending_restart?: string[];
+  pinned_outbounds?: Record<string, string>;
 };
 
 export type RuleSetLookup = {

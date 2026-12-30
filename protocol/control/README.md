@@ -36,7 +36,8 @@
 
 仅 desktop 可用。新增方法通过握手的 `methods` 公告，协议版本仍为 1。旧版订阅没有 `interval_hours` 时关闭定时检查，缺省 `manual_first` 时沿用原优先级。
 
-- `rulesets.snapshot`、`rulesets.save` 和 `rulesets.refresh` 返回可编辑版本、订阅数组以及可选的 `cache_issues` 和 `pending_restart`。后两项由后台按缓存和当前清单计算。保存时只采纳可编辑字段。检查时间 `checked_at`、成功时间 `last_success_at` 与内容变更时间 `updated_at` 分开记录，不参与编辑版本。
+- `rulesets.snapshot`、`rulesets.save` 和 `rulesets.refresh` 返回可编辑版本、订阅数组以及可选的 `cache_issues`、`pending_restart` 和 `pinned_outbounds`。后台按缓存和启动清单计算这些状态。`pinned_outbounds` 按订阅 ID 返回清单中与已保存值不同的原出口，仅在 TUN 运行时展示。新订阅尚无绑定，旧版后台可省略该字段。
+- 保存时只采纳可编辑字段。检查时间 `checked_at`、成功时间 `last_success_at` 与内容变更时间 `updated_at` 分开记录，不参与编辑版本。
 - `rulesets.lookup` 接收 `[target, revision]`，按已保存配置离线预览单个域名或 IP 的分流。结果包含目标、预计出口、命中的订阅及可选的手动匹配值和胜出订阅 ID。不会发出 DNS 或流量探测，不预测进程规则、DNS 解析结果或未重启的运行配置。
 
 ### CLI 会话保护

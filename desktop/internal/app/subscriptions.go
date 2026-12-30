@@ -34,10 +34,11 @@ func NewRuleSets(settings *config.Store, adapters Inventory, publisher *rulepubl
 }
 
 type RuleSetSnapshot struct {
-	Revision       string            `json:"revision"`
-	Sets           []routing.RuleSet `json:"sets"`
-	CacheIssues    map[string]string `json:"cache_issues,omitempty"`
-	PendingRestart []string          `json:"pending_restart,omitempty"`
+	Revision        string            `json:"revision"`
+	Sets            []routing.RuleSet `json:"sets"`
+	CacheIssues     map[string]string `json:"cache_issues,omitempty"`
+	PendingRestart  []string          `json:"pending_restart,omitempty"`
+	PinnedOutbounds map[string]string `json:"pinned_outbounds,omitempty"`
 }
 
 func subscriptions(sets []routing.RuleSet, revision uint64) RuleSetSnapshot {
@@ -59,7 +60,7 @@ func (s *RuleSets) Snapshot() RuleSetSnapshot {
 
 func (s *RuleSets) snapshot(sets []routing.RuleSet, rev uint64) RuleSetSnapshot {
 	snap := subscriptions(sets, rev)
-	snap.CacheIssues, snap.PendingRestart = s.publisher.Inspect(sets)
+	snap.CacheIssues, snap.PendingRestart, snap.PinnedOutbounds = s.publisher.Inspect(sets)
 	return snap
 }
 

@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { RuleSetsPanel } from "./RuleSetsPanel";
 import { appServices, type RuleSet, type RuleSetSnapshot } from "../platform/services";
 import { LanguageProvider } from "../i18n/i18n";
@@ -48,6 +48,11 @@ const renderPanel = () =>
     </LanguageProvider>,
   );
 
+async function chooseExit(name: RegExp, label: string) {
+  fireEvent.click(await screen.findByRole("button", { name }));
+  fireEvent.click(await screen.findByRole("option", { name: label }));
+}
+
 describe("RuleSetsPanel", () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -77,6 +82,151 @@ describe("RuleSetsPanel", () => {
     renderPanel();
     await waitFor(() => expect(screen.getAllByText("Steam")[0]).toBeTruthy());
     expect(screen.getByText(/128 条 · clash-provider/).textContent).toBeTruthy();
+  });
+
+  it("changes only one exit while preserving selection, download metadata and open contents", async () => {
+    const row = { ...sample, interval_hours: 24, manual_first: true, content_sha256: "hash", etag: "latest" };
+    const other = { ...sample, id: "two", name: "Two", outbound: "aggregation" };
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([row, other]));
+    vi.mocked(appServices.ruleSets.entries).mockResolvedValue({ downloaded: true, total: 1, entries: [{ kind: "domain", value: "steam.test" }] });
+    const onChanged = vi.fn();
+    render(<LanguageProvider><RuleSetsPanel outbounds={outbounds} onChanged={onChanged} /></LanguageProvider>);
+    fireEvent.click(await screen.findByRole("checkbox", { name: "选择订阅 Two" }));
+    fireEvent.click(screen.getAllByRole("button", { name: "查看内容" })[0]);
+    await screen.findByText("steam.test");
+    await chooseExit(/Steam 的出口$/, "WLAN");
+    await screen.findByText("出口已保存，下次启动 TUN 时生效。");
+    expect(appServices.ruleSets.save).toHaveBeenCalledWith([{ ...row, outbound: "nic_WLAN" }, other], "initial");
+    expect(appServices.ruleSets.update).not.toHaveBeenCalled();
+    expect(onChanged).toHaveBeenCalledOnce();
+    expect(screen.getByRole("button", { name: /Steam 的出口$/ }).textContent).toContain("WLAN");
+    expect((screen.getByRole("checkbox", { name: "选择订阅 Two" }) as HTMLInputElement).checked).toBe(true);
+    expect(screen.getByText("steam.test")).toBeTruthy();
+    expect(appServices.ruleSets.entries).toHaveBeenCalledOnce();
+  });
+
+  it("displays the launch binding until TUN starts with the new saved exit", async () => {
+    const updated = snapshot([{ ...sample, outbound: "nic_WLAN" }], "next");
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(snapshot([sample])).mockResolvedValue(updated);
+    vi.mocked(appServices.ruleSets.save).mockResolvedValueOnce({ ...updated, pending_restart: [sample.id], pinned_outbounds: { [sample.id]: "direct" } });
+    const panel = (running: boolean) => <LanguageProvider><RuleSetsPanel running={running} outbounds={outbounds} /></LanguageProvider>;
+    const view = render(panel(true));
+    await chooseExit(/Steam 的出口$/, "WLAN");
+    await screen.findByText("当前 TUN 绑定「直连」，重启 TUN 后切换到「WLAN」。");
+    expect(screen.getByText("待重启 TUN")).toBeTruthy();
+    view.rerender(panel(false));
+    expect(screen.queryByText(/当前 TUN 绑定/)).toBeNull();
+    view.rerender(panel(true));
+    await screen.findByText("已发布");
+    expect(screen.queryByText(/当前 TUN 绑定/)).toBeNull();
+    expect(screen.queryByText("待重启 TUN")).toBeNull();
+  });
+
+  it("rechecks the launch binding after returning from another page without an observed stop", async () => {
+    const saved = snapshot([{ ...sample, outbound: "nic_WLAN" }]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce({ ...saved, pending_restart: [sample.id], pinned_outbounds: { [sample.id]: "direct" } })
+      .mockResolvedValue(saved);
+    const panel = (active: boolean) => <LanguageProvider><RuleSetsPanel active={active} running outbounds={outbounds} /></LanguageProvider>;
+    const view = render(panel(true));
+    await screen.findByText(/当前 TUN 绑定/);
+    view.rerender(panel(false));
+    view.rerender(panel(true));
+    await screen.findByText("已发布");
+    expect(screen.queryByText(/当前 TUN 绑定/)).toBeNull();
+    expect(appServices.ruleSets.list).toHaveBeenCalledTimes(2);
+  });
+
+  it("ignores an older background read while the current launch binding is still loading", async () => {
+    let finishOld!: (next: RuleSetSnapshot) => void;
+    let finishNew!: (next: RuleSetSnapshot) => void;
+    const saved = snapshot([{ ...sample, outbound: "nic_WLAN" }]);
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(saved)
+      .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve; }))
+      .mockImplementationOnce(() => new Promise(resolve => { finishNew = resolve; }));
+    render(<LanguageProvider><RuleSetsPanel running outbounds={outbounds} /></LanguageProvider>);
+    await screen.findByText("已发布");
+    fireEvent.focus(window);
+    fireEvent.focus(window);
+    await act(async () => finishOld({ ...saved, pending_restart: [sample.id], pinned_outbounds: { [sample.id]: "direct" } }));
+    expect(screen.queryByText(/当前 TUN 绑定/)).toBeNull();
+    await act(async () => finishNew(snapshot([sample], "newer")));
+    expect(screen.getByRole("button", { name: /Steam 的出口$/ }).textContent).toContain("直连");
+  });
+
+  it("locks inline choices while editing or saving, and keeps the old exit until save completes", async () => {
+    let finish!: (result: RuleSetSnapshot) => void;
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    vi.mocked(appServices.ruleSets.save).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderPanel();
+    const picker = await screen.findByRole("button", { name: /Steam 的出口$/ }) as HTMLButtonElement;
+    fireEvent.click(screen.getByRole("button", { name: "编辑" }));
+    expect(picker.disabled).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "取消编辑" }));
+    await chooseExit(/Steam 的出口$/, "WLAN");
+    expect(picker.disabled).toBe(true);
+    expect(picker.textContent).toContain("直连");
+    expect(appServices.ruleSets.save).toHaveBeenCalledOnce();
+    finish(snapshot([{ ...sample, outbound: "nic_WLAN" }], "saved"));
+    await waitFor(() => expect(picker.disabled).toBe(false));
+    expect(picker.textContent).toContain("WLAN");
+    expect(document.activeElement).toBe(picker);
+  });
+
+  it("leaves the user's new focus intact when a slow exit change completes", async () => {
+    let finish!: (result: RuleSetSnapshot) => void;
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    vi.mocked(appServices.ruleSets.save).mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+    renderPanel();
+    await chooseExit(/Steam 的出口$/, "WLAN");
+    const contents = screen.getByRole("button", { name: "查看内容" });
+    act(() => contents.focus());
+    await act(async () => finish(snapshot([{ ...sample, outbound: "nic_WLAN" }], "saved")));
+    expect(document.activeElement).toBe(contents);
+  });
+
+  it("lets a disabled subscription leave an offline exit without enabling or downloading it", async () => {
+    const offline = { ...sample, outbound: "nic_Offline", disabled: true };
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([offline]));
+    renderPanel();
+    const picker = await screen.findByRole("button", { name: /Steam 的出口$/ });
+    expect(picker.textContent).toContain("Offline");
+    fireEvent.click(picker);
+    expect((await screen.findByRole("option", { name: /Offline/ })).getAttribute("aria-disabled")).toBe("true");
+    fireEvent.click(screen.getByRole("option", { name: "直连" }));
+    await screen.findByText("出口已保存，订阅仍处于禁用状态。");
+    expect(appServices.ruleSets.save).toHaveBeenCalledWith([{ ...offline, outbound: "direct" }], "initial");
+    expect(appServices.ruleSets.update).not.toHaveBeenCalled();
+  });
+
+  it("reloads the authoritative exit on conflict and never replays the selection", async () => {
+    const newer = { ...sample, outbound: "aggregation" };
+    vi.mocked(appServices.ruleSets.list).mockResolvedValueOnce(snapshot([sample])).mockResolvedValue(snapshot([newer], "newer"));
+    vi.mocked(appServices.ruleSets.save).mockRejectedValueOnce(new Error("订阅版本冲突"));
+    renderPanel();
+    await chooseExit(/Steam 的出口$/, "WLAN");
+    await screen.findByText(/订阅版本冲突/);
+    expect(screen.getByRole("button", { name: /Steam 的出口$/ }).textContent).toContain("多卡聚合叠加");
+    expect(appServices.ruleSets.save).toHaveBeenCalledOnce();
+    await chooseExit(/Steam 的出口$/, "WLAN");
+    await screen.findByText("出口已保存，下次启动 TUN 时生效。");
+    expect(appServices.ruleSets.save).toHaveBeenLastCalledWith([{ ...sample, outbound: "nic_WLAN" }], "newer");
+    expect(appServices.ruleSets.update).not.toHaveBeenCalled();
+  });
+
+  it("skips redundant changes and keeps batch exit selection explicit", async () => {
+    const rows = [sample, { ...sample, name: "Two", id: "two" }];
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot(rows));
+    renderPanel();
+    await chooseExit(/Steam 的出口$/, "直连");
+    fireEvent.click(screen.getByRole("checkbox", { name: "全选订阅" }));
+    const apply = screen.getByRole("button", { name: "更换出口" }) as HTMLButtonElement;
+    expect(apply.disabled).toBe(true);
+    await chooseExit(/所选订阅的出口$/, "WLAN");
+    expect(appServices.ruleSets.save).not.toHaveBeenCalled();
+    fireEvent.click(apply);
+    await screen.findByText("出口已保存。");
+    expect(appServices.ruleSets.save).toHaveBeenCalledOnce();
+    expect(appServices.ruleSets.save).toHaveBeenCalledWith(rows.map(row => ({ ...row, outbound: "nic_WLAN" })), "initial");
   });
 
   it("adds a rule set through the service and clears the draft", async () => {

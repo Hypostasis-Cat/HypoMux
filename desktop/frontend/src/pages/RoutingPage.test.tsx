@@ -4,10 +4,12 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { RoutingPage, reconcileSavedDrafts } from "./RoutingPage";
 
-const mocks = vi.hoisted(() => ({ snapshot: vi.fn(), save: vi.fn(), saveProxy: vi.fn(), probeProxy: vi.fn(), checkProxyPort: vi.fn(), validate: vi.fn(), listProcesses: vi.fn(), importRules: vi.fn(), previewBatch: vi.fn(), notify: vi.fn(), translate: (key: string) => key }));
+const mocks = vi.hoisted(() => ({ engine: vi.fn(async () => ({ phase: "stopped", mode: "tun" })), snapshot: vi.fn(), save: vi.fn(), saveProxy: vi.fn(), probeProxy: vi.fn(), checkProxyPort: vi.fn(), validate: vi.fn(), listProcesses: vi.fn(), importRules: vi.fn(), previewBatch: vi.fn(), notify: vi.fn(), translate: (key: string) => key }));
+const subscriptions = vi.hoisted(() => ({ list: vi.fn(), save: vi.fn() }));
 vi.mock("../platform/services", () => ({ appServices: {
+  ruleSets: subscriptions,
   routing: { snapshot: mocks.snapshot, saveProxy: mocks.saveProxy, probeProxy: mocks.probeProxy, checkProxyPort: mocks.checkProxyPort, save: mocks.save, validate: mocks.validate, listProcessChoices: mocks.listProcesses, importRules: mocks.importRules, previewBatch: mocks.previewBatch },
-  engine: { snapshot: async () => ({ phase: "stopped", mode: "tun" }) },
+  engine: { snapshot: mocks.engine },
 } }));
 vi.mock("../components/notifications/AppNotifications", () => ({ useAppNotifications: () => ({ notify: mocks.notify }) }));
 vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "en", t: mocks.translate }) }));
@@ -35,6 +37,64 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 const office = { id: "a".repeat(24), protocol: "http", name: "Office", address: "192.168.0.10", port: 8118 };
 const proxied = `proxy_${office.id}_nic_lan`;
 const exits = [...outbounds, { id: "nic_lan", label: "Ethernet" }];
+
+it.each([
+  ["running", "Restart TUN to apply the changes."],
+  ["stopped", "The changes apply next time TUN starts."],
+])("explains when a saved subscription exit takes effect with TUN %s", async (phase, hint) => {
+  mocks.engine.mockResolvedValueOnce({ phase, mode: "tun" });
+  mocks.snapshot.mockResolvedValue({ revision: "r1", rules: [], outbounds, restart_required: true, restart_reason: "external_ruleset_changed" });
+  renderPage();
+  expect(await screen.findByText("Rule set subscriptions saved. " + hint)).toBeTruthy();
+});
+
+it("refreshes TUN and restart status on window focus without replacing manual drafts", async () => {
+  const pending = { revision: "r1", rules: [], outbounds, restart_required: true, restart_reason: "external_ruleset_changed" };
+  mocks.snapshot.mockResolvedValue(pending);
+  mocks.engine.mockResolvedValueOnce({ phase: "running", mode: "tun" });
+  renderPage();
+  await screen.findByText(/Restart TUN to apply the changes/);
+  compose();
+  const field = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(field, { target: { value: "unfinished.exe" } });
+  fireEvent.focus(window);
+  await screen.findByText(/next time TUN starts/);
+  mocks.snapshot.mockResolvedValue({ ...pending, restart_required: false });
+  mocks.engine.mockResolvedValueOnce({ phase: "running", mode: "tun" });
+  fireEvent.focus(window);
+  await screen.findByText(/TUN watches the rule files/);
+  expect(field).toHaveProperty("value", "unfinished.exe");
+  expect(mocks.save).not.toHaveBeenCalled();
+});
+
+it("does not restore a stale restart banner after switching a subscription back", async () => {
+  vi.stubGlobal("chrome", { webview: { postMessage: vi.fn() } });
+  const row = { id: "steam", name: "Steam", url: "https://example.test/steam", outbound: "direct", entry_count: 8 };
+  const current = { revision: "r1", rules: [], outbounds, restart_required: false };
+  mocks.engine.mockResolvedValueOnce({ phase: "running", mode: "tun" });
+  mocks.snapshot.mockResolvedValue(current);
+  subscriptions.list.mockResolvedValue({ revision: "s1", sets: [row] });
+  subscriptions.save.mockResolvedValueOnce({ revision: "s2", sets: [{ ...row, outbound: "aggregation" }],
+    pending_restart: [row.id], pinned_outbounds: { [row.id]: "direct" } })
+    .mockResolvedValueOnce({ revision: "s3", sets: [row] });
+  renderPage();
+  await screen.findByText(/TUN watches the rule files/);
+  fireEvent.click(screen.getByRole("tab", { name: "Rule set subscriptions" }));
+  const picker = await screen.findByRole("button", { name: /Exit for Steam$/ });
+  let finish!: () => void;
+  mocks.snapshot.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ ...current, restart_required: true, restart_reason: "external_ruleset_changed" });
+  }));
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: "routing_outbound_aggregation" }));
+  await screen.findByText(/TUN is bound to/);
+  fireEvent.click(picker);
+  fireEvent.click(await screen.findByRole("option", { name: "routing_outbound_direct" }));
+  await screen.findByText("Exit saved.");
+  await act(async () => finish());
+  expect(screen.queryByText(/Restart TUN to apply the changes|TUN is bound to/)).toBeNull();
+  expect(screen.getByText(/TUN watches the rule files/)).toBeTruthy();
+});
 
 it.each(["Edit", "Delete"])("blocks a stale proxy %s after the Agent refreshes the configuration", async action => {
   const state = { revision: "p1", rules: [], proxies: [office], outbounds: exits };

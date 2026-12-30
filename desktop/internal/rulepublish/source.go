@@ -105,7 +105,7 @@ func (p *Publisher) loadSources(sets []routing.RuleSet, pinned *routing.Manifest
 
 // Inspect differentiates pending, broken and not-yet-declared subscriptions
 // without persisting runtime status or accepting client-supplied health data.
-func (p *Publisher) Inspect(sets []routing.RuleSet) (map[string]string, []string) {
+func (p *Publisher) Inspect(sets []routing.RuleSet) (issues map[string]string, restart []string, pinnedOutbounds map[string]string) {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
 	manifest, manifestErr := p.readManifest()
@@ -113,8 +113,6 @@ func (p *Publisher) Inspect(sets []routing.RuleSet) (map[string]string, []string
 	for _, d := range manifest.ExternalSets {
 		pinned[d.Tag] = d.Outbound
 	}
-	var issues map[string]string
-	var restart []string
 	for _, set := range sets {
 		if set.PendingDownload {
 			continue
@@ -130,11 +128,18 @@ func (p *Publisher) Inspect(sets []routing.RuleSet) (map[string]string, []string
 			continue
 		}
 		tag, _ := routing.BindingPath(p.directory, set)
-		if !set.Disabled && manifestErr == nil && pinned[tag] != set.Outbound {
+		if old := pinned[tag]; !set.Disabled && manifestErr == nil && old != set.Outbound {
 			restart = append(restart, set.ID)
+			// Newly added subscriptions have no binding in the launch plan.
+			if old != "" {
+				if pinnedOutbounds == nil {
+					pinnedOutbounds = make(map[string]string)
+				}
+				pinnedOutbounds[set.ID] = old
+			}
 		}
 	}
-	return issues, restart
+	return issues, restart, pinnedOutbounds
 }
 
 func (p *Publisher) Lookup(target string, rules []routing.Rule, sets []routing.RuleSet, fallback string) (routing.Lookup, error) {

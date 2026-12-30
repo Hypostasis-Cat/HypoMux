@@ -1,5 +1,5 @@
 import { Description, Label, ListBox, Select } from "@heroui/react";
-import type { ReactNode } from "react";
+import type { ReactNode, Ref } from "react";
 
 export type ChoiceItem = { id: string; label: string; description?: string; disabled?: boolean };
 type Props = {
@@ -16,17 +16,18 @@ type Props = {
   caption?: string;
   hint?: string;
   selectedText?: string;
+  triggerRef?: Ref<HTMLButtonElement>;
 };
 
 /** A single-selection list. Keep stable IDs separate from localized display text. */
-export function Choice({ label, items, value, onChange, className = "", disabled, invalid, icon, placeholder, descriptionId, caption, hint, selectedText }: Props) {
+export function Choice({ label, items, value, onChange, className = "", disabled, invalid, icon, placeholder, descriptionId, caption, hint, selectedText, triggerRef }: Props) {
   const current = items.find(item => item.id === value);
   return (
     <Select className={"hm-choice " + className} aria-label={caption === label ? undefined : label} aria-describedby={descriptionId}
       value={current?.id ?? null} isDisabled={disabled} isInvalid={invalid} placeholder={placeholder}
       onChange={key => { if (key != null) onChange(String(key)); }}>
       {caption && <Label>{caption}</Label>}
-      <Select.Trigger>
+      <Select.Trigger ref={triggerRef}>
         {icon}
         <Select.Value>{({ isPlaceholder }) => isPlaceholder ? placeholder : selectedText ?? current?.label}</Select.Value>
         <Select.Indicator />

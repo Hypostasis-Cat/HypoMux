@@ -676,6 +676,20 @@ async function checkProxyServers(browser) {
     await first(".routing-rulesets-row").waitFor();
     assert.equal(await first(".ruleset-list-heading span").innerText(), en ? "1 subscription" : "1 个订阅");
     await save("subscriptions");
+    const exit = first(".routing-rulesets-row .ruleset-row-exit .select__trigger");
+    await exit.scrollIntoViewIfNeeded();
+    assert.ok(await exit.isDisabled());
+    assert.ok((await exit.innerText()).includes(en ? "Exit" : "出口"));
+    assert.ok(await first(".routing-rulesets-row").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await save("subscription-exit");
+    // Probe worst-case unbroken text without changing the shared preview.
+    assert.ok(await first(".routing-rulesets-row").evaluate(row => {
+      row.querySelector(".routing-rulesets-name").textContent = "W".repeat(64);
+      row.querySelector(".ruleset-source").textContent = "https://example.test/" + "a".repeat(1800);
+      row.querySelector(".ruleset-row-exit .select__value").textContent = "Ethernet".repeat(12);
+      return [row, ...row.querySelectorAll(".routing-rulesets-main, .ruleset-title-line, .ruleset-row-exit")]
+        .every(node => node.scrollWidth <= node.clientWidth + 1);
+    }), "a long subscription name, URL or exit must fit in its row");
 
     await visit("settings&settingsCategory=advanced", ".automation-requests .switch");
     const requests = first(".automation-requests");

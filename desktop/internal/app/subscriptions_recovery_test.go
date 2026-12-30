@@ -41,6 +41,60 @@ func TestRuleSetOfflineCleanup(t *testing.T) {
 	}
 }
 
+func TestRuleSetChangeOutboundKeepsSourceAndReportsLaunchBinding(t *testing.T) {
+	s, set := auditRuleSetService(t)
+	launch := func(sets []routing.RuleSet) {
+		t.Helper()
+		if _, err := s.publisher.WritePlan(nil, sets, []string{"direct", "aggregation"}, "auto", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launch(s.Snapshot().Sets)
+	if _, err := s.Update(set.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.fetch = func(context.Context, routing.RuleSet) (subscription.Result, error) {
+		t.Fatal("changing an exit must not download the subscription")
+		return subscription.Result{}, nil
+	}
+	start := s.Snapshot()
+	if len(start.PendingRestart) != 1 || len(start.PinnedOutbounds) != 0 {
+		t.Fatal("new subscription should have no launch binding", start)
+	}
+	launch(start.Sets)
+	save := func(outbound string, revision string) RuleSetSnapshot {
+		t.Helper()
+		edit := set
+		edit.Outbound = outbound
+		saved, err := s.SaveChecked([]routing.RuleSet{edit}, revision)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := start.Sets[0]
+		want.Outbound = outbound
+		if !reflect.DeepEqual(saved.Sets, []routing.RuleSet{want}) || len(saved.CacheIssues) != 0 {
+			t.Fatal("subscription metadata changed", saved)
+		}
+		return saved
+	}
+	changed := save("aggregation", start.Revision)
+	if !reflect.DeepEqual(changed.PendingRestart, []string{set.ID}) || changed.PinnedOutbounds[set.ID] != "direct" {
+		t.Fatal("missing original exit", changed)
+	}
+	if got, err := s.Lookup("old.example", changed.Revision); err != nil || got.Winner != set.ID || got.Outbound != "aggregation" {
+		t.Fatal("lookup should use the saved exit", got, err)
+	}
+	reverted := save("direct", changed.Revision)
+	if len(reverted.PendingRestart) != 0 || len(reverted.PinnedOutbounds) != 0 {
+		t.Fatal("reverting the exit should clear the restart hint", reverted)
+	}
+	again := save("aggregation", reverted.Revision)
+	launch(again.Sets)
+	if current := s.Snapshot(); len(current.PendingRestart) != 0 || len(current.PinnedOutbounds) != 0 || current.Revision != again.Revision {
+		t.Fatal("launch should adopt the saved exit without editing subscriptions", current)
+	}
+}
+
 func TestRuleSetRecoverTwoLostCaches(t *testing.T) {
 	s, a := auditRuleSetService(t)
 	b := a

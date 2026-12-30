@@ -182,6 +182,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const [savedAt, setSavedAt] = useState("");
   const [pendingSave, setPendingSave] = useState(false);
   const [engineRuntime, setEngineRuntime] = useState({ phase: "stopped", mode: "tun" });
+  const tunRunning = engineRuntime.mode === "tun" && ["running", "degraded"].includes(engineRuntime.phase);
   const [restartRequirement, setRestartRequirement] = useState({ required: false, reason: "" });
   const [reloadOpen, setReloadOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -202,6 +203,8 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const batchValueCount = useMemo(() => parseRoutingBatchValues(batchText, batchType).length, [batchText, batchType]);
   const loaded = useRef(false);
   const loadRequest = useRef(0);
+  const catalogRevision = useRef(0);
+  const runtimeRequest = useRef(0);
   const backendRevision = useRef("");
   const [revisionMissing, setRevisionMissing] = useState(false);
   const versionNotice = text("没有收到有效的规则版本。请先导出需要保留的编辑，再重新载入。", "Missing rule version. Export any edits you want to keep, then reload.");
@@ -265,6 +268,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   }, [pushNotification]);
 
   const applyResult = useCallback((snapshot: RoutingSnapshot) => {
+    ++catalogRevision.current;
     setRestartRequirement({
       required: snapshot.restart_required,
       reason: snapshot.restart_reason ?? "",
@@ -272,15 +276,34 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     return routingFeedback(snapshot, engineRuntime.phase, engineRuntime.mode, text);
   }, [engineRuntime.mode, engineRuntime.phase, text]);
 
+  const refreshRuntime = useCallback(() => {
+    const request = ++runtimeRequest.current;
+    void appServices.engine.snapshot().then(engine => {
+      if (request === runtimeRequest.current) setEngineRuntime({ phase: engine.phase, mode: engine.mode });
+    }).catch(() => undefined);
+  }, []);
+
+  // A slow read for an earlier exit must not restore its restart banner
+  // after a later save, including when the user switches back to the original.
+  const refreshCatalog = useCallback((reportError = false) => {
+    const request = ++catalogRevision.current;
+    void appServices.routing.snapshot().then(snapshot => {
+      if (request !== catalogRevision.current || !hasRevision(snapshot)) return;
+      setOutbounds(snapshot.outbounds ?? []);
+      setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
+    }).catch(error => {
+      if (reportError && request === catalogRevision.current) {
+        notify(text("无法刷新生效状态", "Unable to refresh apply status"), String(error), "warning");
+      }
+    });
+  }, [notify, text]);
+
   const load = useCallback(async (quiet = false) => {
     const request = ++loadRequest.current;
+    const catalog = ++catalogRevision.current;
     const revision = editRevision.current;
     if (!quiet) setLoading(true);
-    const engineTask = appServices.engine.snapshot()
-      .then((engine) => {
-        if (request === loadRequest.current) setEngineRuntime({ phase: engine.phase, mode: engine.mode });
-      })
-      .catch(() => undefined);
+    refreshRuntime();
     try {
       const snapshot = await appServices.routing.snapshot();
       if (request !== loadRequest.current || revision !== editRevision.current) return;
@@ -308,8 +331,10 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
           });
       rulesRef.current = nextRules;
       setRules(nextRules);
-      setOutbounds(snapshot.outbounds ?? []);
-      setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
+      if (catalog === catalogRevision.current) {
+        setOutbounds(snapshot.outbounds ?? []);
+        setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
+      }
       setPendingSave(false);
       setSavedAt(new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }));
       loaded.current = true;
@@ -331,8 +356,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     } finally {
       if (!quiet && request === loadRequest.current) setLoading(false);
     }
-    void engineTask;
-  }, [clearValidation, notify, text]);
+  }, [clearValidation, notify, refreshRuntime, text]);
 
   const localEdits = useRef(false);
   localEdits.current = pendingSave || saving;
@@ -340,18 +364,13 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     if (pageActive && !localEdits.current) void load(loaded.current);
   }, [load, pageActive]);
 
-  // The pairing file can be edited outside the app. Recheck only the
-  // catalog when returning to this window, preserving local rule drafts.
-  const catalogRevision = useRef(0);
-  // A newer save or full reload also publishes the current exit catalog.
-  useEffect(() => { catalogRevision.current++; }, [outbounds]);
+  // TUN and the available exits can change while the window is in the
+  // background. Keep local rule drafts intact when refreshing both.
   useEffect(() => {
     if (!pageActive) return;
     const refresh = () => {
-      const request = ++catalogRevision.current;
-      void appServices.routing.snapshot().then(snapshot => {
-        if (catalogRevision.current === request && hasRevision(snapshot)) setOutbounds(snapshot.outbounds ?? []);
-      }).catch(() => undefined);
+      refreshRuntime();
+      refreshCatalog();
     };
     const changed = () => { if (localEdits.current) refresh(); };
     // A new gateway exit may have been paired while the editor was hidden.
@@ -361,10 +380,11 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     window.addEventListener("hypomux:config-changed", changed);
     return () => {
       catalogRevision.current++;
+      runtimeRequest.current++;
       window.removeEventListener("focus", refresh);
       window.removeEventListener("hypomux:config-changed", changed);
     };
-  }, [pageActive]);
+  }, [pageActive, refreshCatalog, refreshRuntime]);
 
   useEffect(() => {
     const changed = () => {
@@ -794,7 +814,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     setProxies(saved.proxies ?? []);
     setOutbounds(saved.outbounds ?? []);
     if (edit.delete && newRoute.proxy === edit.id) setNewExit({ id: newRoute.base });
-    if (saved.published && !saved.restart_required && engineRuntime.mode === "tun" && ["running", "degraded"].includes(engineRuntime.phase)) {
+    if (saved.published && !saved.restart_required && tunRunning) {
       notify(text("代理已更新", "Proxy updated"), text("新连接将使用新配置，已有连接保持不变。", "New connections will use these settings. Existing connections stay open."), "success");
     }
     applyResult(saved);
@@ -890,7 +910,11 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
               "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
             )}
           </Notice>
-        ) : (engineRuntime.phase === "running" || engineRuntime.phase === "degraded") ? (
+        ) : restartRequirement.required && restartRequirement.reason === "external_ruleset_changed" ? (
+          <Notice intent={tunRunning ? "warning" : "info"}>{tunRunning
+            ? text("规则集订阅已保存，重启 TUN 后生效。", "Rule set subscriptions saved. Restart TUN to apply the changes.")
+            : text("规则集订阅已保存，下次启动 TUN 时生效。", "Rule set subscriptions saved. The changes apply next time TUN starts.")}</Notice>
+        ) : tunRunning ? (
           <Notice intent={restartRequirement.required ? "warning" : "info"}>
             {restartRequirement.required
               ? restartRequirement.reason === "enable_fakeip"
@@ -1119,14 +1143,10 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
       ) : <RuleSetsPanel preview={import.meta.env.DEV && !isDesktopRuntime()}
         active={pageActive}
         deferred={restartRequirement.required && restartRequirement.reason !== "external_ruleset_changed"}
-        running={engineRuntime.mode === "tun" && ["running", "degraded"].includes(engineRuntime.phase)}
+        running={tunRunning}
         matchOrder={matchOrder.split(",").map(typeName)}
         outboundLabel={fullOutboundLabel}
-        onChanged={() => {
-        void appServices.routing.snapshot().then((snapshot) => {
-          setRestartRequirement({ required: snapshot.restart_required, reason: snapshot.restart_reason ?? "" });
-        }).catch((error) => notify(text("无法刷新生效状态", "Unable to refresh apply status"), String(error), "warning"));
-      }} outbounds={egressOptions} />}
+        onChanged={() => refreshCatalog(true)} outbounds={egressOptions} />}
 
       <ConfirmAction isOpen={reloadOpen} title={text("放弃未保存的编辑？", "Discard unsaved edits?")}
         cancelLabel={t("routing_dialog_cancel")} confirmLabel={text("重新载入", "Reload")}

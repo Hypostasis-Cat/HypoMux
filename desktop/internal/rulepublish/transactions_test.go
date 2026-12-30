@@ -155,7 +155,7 @@ func TestRuleSetNotModifiedWithEvictedSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	p.cache = sourceCache{}
-	if issues, _ := p.Inspect(sets); len(issues) != 0 {
+	if issues, _, _ := p.Inspect(sets); len(issues) != 0 {
 		t.Fatal(issues)
 	}
 	unchanged := &Source{Set: sets[0], NotModified: true}
