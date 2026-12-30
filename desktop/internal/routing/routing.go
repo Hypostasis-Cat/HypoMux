@@ -41,6 +41,11 @@ type Rule struct {
 	// Persist the endpoint the user selected. A pairing plan may be replaced
 	// outside the application and an exit ID alone does not pin a service.
 	RemoteTarget string `json:"remote_target,omitempty"`
+	// DNSServer optionally overrides the resolver used for domains matched by
+	// this rule. It applies to domain and process rules in TUN mode.
+	DNSServer string `json:"dns_server,omitempty"`
+	// DNSQueryType optionally selects A, AAAA or both for domain resolution.
+	DNSQueryType string `json:"dns_query_type,omitempty"`
 }
 
 func (r *Rule) UnmarshalJSON(data []byte) error {
@@ -72,9 +77,15 @@ func expandRoutingRule(data []byte) ([]Rule, error) {
 			return nil, fmt.Errorf("规则 priority 必须是整数")
 		}
 	}
-	var matchType, outbound, remoteTarget string
+	var matchType, outbound, remoteTarget, dnsServer, dnsQueryType string
 	if payload := raw["remote_target"]; payload != nil && (json.Unmarshal(payload, &remoteTarget) != nil || remoteTarget == "") {
 		return nil, fmt.Errorf("多路径目标必须是固定 IPv4 地址和端口或已授权的公网出口")
+	}
+	if payload := raw["dns_server"]; payload != nil && (json.Unmarshal(payload, &dnsServer) != nil || string(payload) == "null") {
+		return nil, fmt.Errorf("规则 dns_server 必须是字符串")
+	}
+	if payload := raw["dns_query_type"]; payload != nil && (json.Unmarshal(payload, &dnsQueryType) != nil || string(payload) == "null") {
+		return nil, fmt.Errorf("规则 dns_query_type 必须是字符串")
 	}
 	if payload := raw["match_type"]; payload != nil && (json.Unmarshal(payload, &matchType) != nil || string(payload) == "null") {
 		return nil, fmt.Errorf("规则 match_type 必须是字符串")
@@ -144,6 +155,8 @@ func expandRoutingRule(data []byte) ([]Rule, error) {
 			Value:        value,
 			Outbound:     strings.TrimSpace(outbound),
 			RemoteTarget: remoteTarget,
+			DNSServer:    dnsServer,
+			DNSQueryType: dnsQueryType,
 		})
 	}
 	return rules, nil
@@ -281,6 +294,8 @@ func PreviewBatch(
 			// or its saved priority.
 			item.Rule.Disabled = current.Disabled
 			item.Rule.Priority = current.Priority
+			item.Rule.DNSServer = current.DNSServer
+			item.Rule.DNSQueryType = current.DNSQueryType
 			item.ExistingOutbound = current.Outbound
 			if current.Outbound == rule.Outbound {
 				item.Status = RoutingBatchDuplicate
@@ -371,7 +386,7 @@ func NormalizeStrict(rules []Rule) ([]Rule, error) {
 		identity := ruleIdentity(rule)
 		if previous, duplicate := seen[identity]; duplicate {
 			first := result[previous]
-			if first.Outbound != rule.Outbound || first.Priority != rule.Priority || first.Disabled != rule.Disabled || first.RemoteTarget != rule.RemoteTarget {
+			if first.Outbound != rule.Outbound || first.Priority != rule.Priority || first.Disabled != rule.Disabled || first.RemoteTarget != rule.RemoteTarget || first.DNSServer != rule.DNSServer || first.DNSQueryType != rule.DNSQueryType {
 				return nil, fmt.Errorf("第 %d 条规则与已有的 %s 匹配项 %q 冲突", index+1, rule.MatchType, rule.Value)
 			}
 			continue
@@ -488,6 +503,21 @@ func normalizeRule(rule Rule) (Rule, error) {
 		}
 	}
 	rule.Value = value
+	if server, err := NormalizeDNSServer(rule.DNSServer); err != nil {
+		return Rule{}, err
+	} else if server != "" && rule.MatchType == MatchIP {
+		return Rule{}, fmt.Errorf("IP 规则不支持指定 DNS 服务器")
+	} else {
+		rule.DNSServer = server
+	}
+	queryType, err := NormalizeDNSQueryType(rule.DNSQueryType)
+	if err != nil {
+		return Rule{}, err
+	}
+	if queryType != "" && rule.MatchType == MatchIP {
+		return Rule{}, fmt.Errorf("IP 规则不支持指定 DNS 查询类型")
+	}
+	rule.DNSQueryType = queryType
 	if rule.RemoteTarget != "" {
 		if !Remote(rule.Outbound) || !rule.matchesService(rule.RemoteTarget) {
 			return Rule{}, fmt.Errorf("多路径目标与出口不符或地址、端口无效")

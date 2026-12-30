@@ -310,6 +310,10 @@ export function installDesignPreview() {
         if (multipathPreview) {
           routes.restart_required = rules.some(rule => rule.outbound === "remote_ab" && !rule.disabled);
           routes.restart_reason = routes.restart_required ? "remote_exit" : undefined;
+        } else {
+          const dns = rules.some(rule => !rule.disabled && (rule.dns_server || (rule.dns_query_type && rule.dns_query_type !== "both")));
+          routes.restart_required = dns;
+          routes.restart_reason = dns ? "dns_server_changed" : undefined;
         }
         routes.published = tunPreview && read().snapshot.phase === "running" && !routes.restart_required;
         return routes;

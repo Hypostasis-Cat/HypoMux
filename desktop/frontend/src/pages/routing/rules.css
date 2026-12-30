@@ -31,6 +31,8 @@
 .routing-add-row { flex-wrap: wrap; padding: 0 15px 14px; animation: motion-content-rise var(--hm-transition-normal); }
 .routing-add-row .hm-input-row { flex: 1 1 190px; }
 .routing-add-row .hm-choice { width: clamp(140px, 19cqw, 240px); }
+.routing-add-row .routing-add-dns { width: clamp(140px, 20cqw, 220px); }
+.routing-add-row .routing-add-dns-type { width: clamp(116px, 16cqw, 176px); }
 .routing-multipath {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto;
@@ -86,6 +88,17 @@
 .routing-grid.with-proxies .table__column:nth-child(4) { width: max(176px, 22%); }
 .routing-grid.with-proxies .table__column:nth-child(5) { width: 20%; padding-left: 18px; }
 .routing-grid.with-proxies .table__column:nth-child(6) { width: clamp(104px, 12cqi, 128px); }
+.routing-grid.with-dns.table-root { --rule-min: 700px; }
+.routing-grid.with-dns:not(.with-proxies) .table__column:nth-child(4) { width: 24%; }
+.routing-grid.with-dns:not(.with-proxies) .table__column:nth-child(5) { width: clamp(120px, 15cqi, 170px); padding-left: 18px; }
+.routing-grid.with-dns:not(.with-proxies) .table__column:nth-child(6) { width: clamp(104px, 12cqi, 140px); padding-left: 14px; }
+.routing-grid.with-dns:not(.with-proxies) .table__column:nth-child(7) { width: clamp(104px, 12cqi, 128px); }
+.routing-grid.with-proxies.with-dns.table-root { --rule-min: 840px; }
+.routing-grid.with-proxies.with-dns .table__column:nth-child(4) { width: max(136px, 16%); }
+.routing-grid.with-proxies.with-dns .table__column:nth-child(5) { width: 14%; padding-left: 18px; }
+.routing-grid.with-proxies.with-dns .table__column:nth-child(6) { width: clamp(112px, 14cqi, 160px); padding-left: 18px; }
+.routing-grid.with-proxies.with-dns .table__column:nth-child(7) { width: clamp(104px, 12cqi, 140px); padding-left: 14px; }
+.routing-grid.with-proxies.with-dns .table__column:nth-child(8) { width: clamp(104px, 12cqi, 128px); }
 .routing-grid .table__cell { padding: var(--rule-padding) 8px; border-radius: 0; height: var(--item); border-bottom: 1px solid var(--hairline); vertical-align: top; }
 .routing-grid :is(.table__cell, .table__column):is(:nth-child(3), :nth-child(4)) { padding-inline: var(--rule-gutter); }
 .routing-grid .routing-control, .routing-rule-status { display: flex; align-items: center; height: var(--rule-field); }

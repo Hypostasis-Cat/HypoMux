@@ -329,6 +329,8 @@ export interface RoutingRule {
   value: string;
   outbound: string;
   remote_target?: string;
+  dns_server?: string;
+  dns_query_type?: string;
 }
 
 export interface RoutingDraft {
