@@ -9,7 +9,7 @@ import (
 )
 
 // CurrentVersion is shared by offline CLI builds, the Agent and the updater.
-const CurrentVersion = "3.0.0-rc.1"
+const CurrentVersion = "3.0.0"
 
 var releasePattern = regexp.MustCompile(`^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-(beta|rc)\.([1-9][0-9]*))?$`)
 var legacyPattern = regexp.MustCompile(`^[0-9]+(?:\.[0-9]+){1,3}$`)

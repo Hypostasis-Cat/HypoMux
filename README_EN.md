@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-2.8.2-0078d4?style=flat-square" alt="Version 2.8.2">
+  <img src="https://img.shields.io/badge/Version-3.0.0-0078d4?style=flat-square" alt="Version 3.0.0">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Desktop-Wails%20v3-CB3837?style=flat-square" alt="Wails v3">
   <img src="https://img.shields.io/badge/UI-React%20%2B%20HeroUI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and HeroUI">
@@ -23,7 +23,7 @@ HypoMux is an open-source Windows tool that distributes connections across netwo
 
 Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature](#sponsors) lists **SignPath Foundation** as the publisher.
 
-Find **3.0 previews** on the [releases page](https://github.com/Hypostasis-Cat/HypoMux/releases). A self-hosted [Cloud Gateway](https://hypomux.com/en/docs/gateway) lets one TCP connection or UDP session use multiple links. Match the Linux gateway to the full Windows client version. The local and LAN proxy feature below requires 3.0 RC1 or later.
+**[3.0.0 stable release notes](.github/release-notes/v3.0.0.en.md)** · Upgrading from 2.x, Beta or RC? Back up your settings and stop aggregation before running the full installer. Local aggregation works without a server. To carry one TCP connection or UDP session over multiple links, deploy a [Linux Cloud Gateway](https://hypomux.com/en/docs/gateway) with the same full version as the Windows client.
 
 ## UI preview
 
