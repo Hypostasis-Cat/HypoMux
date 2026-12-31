@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"sync"
 	"time"
 
@@ -135,25 +136,56 @@ func Listen(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("-egress6-interface %q: %w", name, err)
 		}
 	}
-	addr := cfg.Listen
 	var err error
-	if cfg.Transport != carrier.TCP {
-		s.listener, err = carrier.ListenWithBudget(addr, cfg.Identity, cfg.UDPSendBudget)
-		if err != nil {
-			return nil, err
-		}
-		addr = s.Addr()
+	switch cfg.Transport {
+	case carrier.TCP:
+		s.tcp, err = carrier.ListenTCP(cfg.Listen, cfg.Identity)
+	case carrier.Auto:
+		s.listener, s.tcp, err = listenAuto(cfg, carrier.ListenTCP)
+	default:
+		s.listener, err = carrier.ListenWithBudget(cfg.Listen, cfg.Identity, cfg.UDPSendBudget)
 	}
-	if cfg.Transport == carrier.TCP || cfg.Transport == carrier.Auto {
-		s.tcp, err = carrier.ListenTCP(addr, cfg.Identity)
-		if err != nil {
-			if s.listener != nil {
-				_ = s.listener.Close()
-			}
-			return nil, err
-		}
+	if err != nil {
+		return nil, err
 	}
 	return s, nil
+}
+
+// TCP and UDP can have different excluded port ranges on Windows. For port
+// zero, alternate which socket picks the port and keep it open until the
+// other one has bound. An explicitly configured port must never move.
+func listenAuto(cfg Config, listenTCP func(netip.AddrPort, *tls.Config) (net.Listener, error)) (*carrier.Listener, net.Listener, error) {
+	var err error
+	for attempt := range 16 {
+		var udp *carrier.Listener
+		var tcp net.Listener
+		if attempt%2 == 0 {
+			udp, err = carrier.ListenWithBudget(cfg.Listen, cfg.Identity, cfg.UDPSendBudget)
+			if err != nil {
+				return nil, nil, err
+			}
+			tcp, err = listenTCP(udp.Addr().(*net.UDPAddr).AddrPort(), cfg.Identity)
+			if err == nil {
+				return udp, tcp, nil
+			}
+			_ = udp.Close()
+		} else {
+			tcp, err = listenTCP(cfg.Listen, cfg.Identity)
+			if err != nil {
+				return nil, nil, err
+			}
+			udp, err = carrier.ListenWithBudget(tcp.Addr().(*net.TCPAddr).AddrPort(), cfg.Identity, cfg.UDPSendBudget)
+			if err == nil {
+				return udp, tcp, nil
+			}
+			_ = tcp.Close()
+		}
+		var op *os.SyscallError
+		if cfg.Listen.Port() != 0 || !errors.As(err, &op) || op.Syscall != "bind" {
+			break
+		}
+	}
+	return nil, nil, err
 }
 
 func (s *Server) Addr() netip.AddrPort {
