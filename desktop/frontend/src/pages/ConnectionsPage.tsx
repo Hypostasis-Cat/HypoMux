@@ -298,6 +298,12 @@ export function ConnectionsPage({
   }), []);
 
   const policyName = useCallback((connection: ConnectionView) => {
+    if (connection.proxy_name) {
+      const base = connection.outbound === "direct" ? text("系统默认网卡", "System interface")
+        : connection.outbound === "adapter" ? connection.outbound_detail || connection.adapter || "—"
+        : text("多网卡聚合", "Aggregated");
+      return `${base} → ${connection.proxy_name}`;
+    }
     if (connection.outbound === "direct") {
       return text("直连", "Direct");
     }
@@ -563,7 +569,7 @@ export function ConnectionsPage({
           <small title={connection.adapter}>
             {connection.adapter
             ? <><span className="connection-actual-label">{text("实际出口：", "Actual egress: ")}</span>{connection.adapter}</>
-            : text("出口待建立", "Egress pending")}</small>
+            : connection.proxy_name ? text("代理转发", "Via proxy") : text("出口待建立", "Egress pending")}</small>
         </div>
         <div className="connection-traffic">
           <span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(connection.bytes_up)}</span>
@@ -622,7 +628,7 @@ export function ConnectionsPage({
               <span className="connection-policy">
                 <span className="connection-egress">
                   <EgressIcon outbound={policies === 1 ? group.summary.outbound : "mixed"} />
-                  <strong>{policies === 1 ? outbound : text(`${policies} 种出口策略`, `${policies} egress policies`)}</strong>
+                  <strong title={policies === 1 ? outbound : undefined}>{policies === 1 ? outbound : text(`${policies} 种出口策略`, `${policies} egress policies`)}</strong>
                 </span>
                 <small title={adapters}>{adapters || text("出口待建立", "Egress pending")}</small>
               </span>
@@ -743,6 +749,7 @@ export function ConnectionsPage({
                   { id: "all", label: text("全部出口", "All egress") },
                   { id: "aggregation", label: text("多网卡聚合", "Aggregated") },
                   { id: "direct", label: text("直连", "Direct") },
+                  { id: "proxy", label: text("经代理转发", "Via proxy") },
                   ...(hasSingleAdapterRouting ? [{ id: "adapter", label: text("单网卡分流", "Single-NIC routing") }] : []),
                 ]} />
             </div>

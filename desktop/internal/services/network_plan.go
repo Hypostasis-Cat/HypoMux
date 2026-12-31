@@ -20,6 +20,7 @@ type networkPlan struct {
 	remote        map[string]string
 	approvedSlots map[string]string
 	cloudDefault  bool
+	defaultProxy  string
 	remoteDigest  string
 	dns, bypass   tunDNSEgressDecision
 }
@@ -110,7 +111,13 @@ func compileWithTargets(settings config.Profile, inventory []AdapterView, tun bo
 		result.cloudDefault = true
 		result.remote = map[string]string{settings.DefaultOutbound: routing.DualTarget}
 	}
-	if err = routing.ValidateProxies(result.rules, settings.ProxyServers); err != nil {
+	if routing.ProxyID(settings.DefaultOutbound) != "" {
+		if err := settings.Local.Validate(settings.DefaultOutbound); err != nil {
+			return networkPlan{}, err
+		}
+		result.defaultProxy = settings.DefaultOutbound
+	}
+	if err = routing.ValidateProxies(routing.ProxyBindings(result.rules, result.defaultProxy), settings.ProxyServers); err != nil {
 		return networkPlan{}, err
 	}
 	if err = routing.ValidateOutbounds(result.rules, result.bindings, targets); err != nil {

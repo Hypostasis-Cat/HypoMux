@@ -135,7 +135,8 @@ func (s *Routing) Validate(rule routing.Rule, existing []routing.Rule) routing.V
 	}
 	result := routing.Validate(rule, existing, inventory, s.targets(inventory))
 	if result.Valid {
-		if err := routing.ValidateProxies(append(slices.Clone(existing), result.Rule), s.settings.Routing().Proxies); err != nil {
+		state := s.settings.Routing()
+		if err := routing.ValidateProxies(routing.ProxyBindings(append(slices.Clone(existing), result.Rule), state.DefaultOutbound), state.Proxies); err != nil {
 			result.Valid = false
 			result.Message = err.Error()
 		}
@@ -148,7 +149,8 @@ func (s *Routing) PreviewBatch(matchType string, values []string, outbound strin
 	if err != nil {
 		return routing.BatchPreview{}, fmt.Errorf("读取可用网卡失败：%w", err)
 	}
-	return routing.PreviewBatch(inventory, matchType, values, outbound, existing, s.settings.Routing().Proxies...)
+	state := s.settings.Routing()
+	return routing.PreviewBatch(inventory, matchType, values, outbound, existing, state.DefaultOutbound, state.Proxies)
 }
 
 func (s *Routing) SaveOrderedChecked(rules []routing.Rule, order []string, revision string) (routing.Snapshot, error) {
@@ -175,7 +177,7 @@ func (s *Routing) save(state config.RoutingState, rules []routing.Rule) (routing
 	if err := routing.ValidateOutbounds(normalized, inventory, s.targets(inventory)); err != nil {
 		return routing.Snapshot{}, err
 	}
-	if err := routing.ValidateProxies(normalized, state.Proxies); err != nil {
+	if err := routing.ValidateProxies(routing.ProxyBindings(normalized, state.DefaultOutbound), state.Proxies); err != nil {
 		return routing.Snapshot{}, err
 	}
 	state.Rules = normalized
@@ -200,7 +202,8 @@ func (s *Routing) ImportContent(content string) (routing.Snapshot, error) {
 	if err != nil {
 		return routing.Snapshot{}, err
 	}
-	if err := routing.ValidateProxies(backup.Rules, s.settings.Routing().Proxies); err != nil {
+	state := s.settings.Routing()
+	if err := routing.ValidateProxies(routing.ProxyBindings(backup.Rules, state.DefaultOutbound), state.Proxies); err != nil {
 		return routing.Snapshot{}, err
 	}
 	return routing.Snapshot{Rules: backup.Rules, Outbounds: s.choices(inventory), MatchOrder: backup.MatchOrder}, nil

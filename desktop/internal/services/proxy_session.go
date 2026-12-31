@@ -9,6 +9,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,10 +32,12 @@ type liveProxies struct {
 	endpoints map[string]string
 	system    AdapterView
 	current   atomic.Pointer[proxyTable]
+	legs      sync.Map // proxySocket -> live slot, for hiding Core transport legs
 }
 
 type proxyTable struct {
 	bindings map[string]string
+	routes   map[string]proxyRouteInfo
 	clients  map[string]upstreamClient
 	pins     proxyProcessPins
 }
@@ -57,7 +60,7 @@ func startLiveProxies(routes *tunRoutes, network networkPlan, servers []routing.
 	}
 	h := &liveProxies{ctx: ctx, password: sessionToken(), listener: ln, network: network, endpoints: maps.Clone(endpoints), system: system}
 	keys := map[string]bool{}
-	for _, r := range network.rules {
+	for _, r := range routing.ProxyBindings(network.rules, network.defaultProxy) {
 		if !r.Disabled && routing.ProxyID(r.Outbound) != "" {
 			keys[r.Outbound] = true
 		}
@@ -76,6 +79,7 @@ func startLiveProxies(routes *tunRoutes, network networkPlan, servers []routing.
 		return nil, err
 	}
 	apply()
+	routes.proxies = h
 	previous := routes.cancel
 	routes.cancel = func() { cancel(); previous() }
 	routes.workers.Go(func() {
@@ -113,7 +117,7 @@ func (h *liveProxies) declared() (upstreamPlan, *rulepublish.ProxySession) {
 		plan.udp[slot] = slot
 	}
 	return plan, &rulepublish.ProxySession{
-		Context: h.ctx, ID: sessionToken(), Initial: current.bindings,
+		Context: h.ctx, ID: sessionToken(), Initial: current.bindings, DefaultProxy: h.network.defaultProxy,
 		Prepare: h.prepare, CheckProcesses: current.pins.validate,
 	}
 }
@@ -124,6 +128,13 @@ func (h *liveProxies) prepare(rules []routing.Rule, servers []routing.ProxyServe
 	}
 	old := h.current.Load()
 	p := h.network
+	// route.final stays pinned until restart, even if its saved preference
+	// changes. Deleting the previous server must not unbind its live slot.
+	if id := routing.ProxyID(p.defaultProxy); old != nil && id != "" &&
+		!slices.ContainsFunc(servers, func(s routing.ProxyServer) bool { return s.ID == id }) {
+		return nil, nil, nil
+	}
+	rules = routing.ProxyBindings(rules, p.defaultProxy)
 	p.rules = rules
 	options := tunConfigOptions{Proxies: servers, ProxyUDPDetours: p.proxyUDPDetours(servers, readNetworkRoutes)}
 	for _, r := range rules {
@@ -142,9 +153,11 @@ func (h *liveProxies) prepare(rules []routing.Rule, servers []routing.ProxyServe
 	if old != nil && !maps.Equal(old.pins, plan.processes) {
 		return nil, nil, nil
 	}
-	next := &proxyTable{bindings: map[string]string{}, clients: map[string]upstreamClient{}, pins: plan.processes}
+	next := &proxyTable{bindings: map[string]string{}, routes: map[string]proxyRouteInfo{}, clients: map[string]upstreamClient{}, pins: plan.processes}
 	if old != nil {
 		next.bindings = maps.Clone(old.bindings)
+		// Already open sockets may outlive their rule. Slots are never reused.
+		next.routes = maps.Clone(old.routes)
 	}
 	available := slices.Clone(h.slots)
 	for _, tag := range next.bindings {
@@ -181,6 +194,7 @@ func (h *liveProxies) prepare(rules []routing.Rule, servers []routing.ProxyServe
 			udp = h.transport(nic)
 		}
 		next.clients[slot] = upstreamClient{spec: srv.ProxySpec, password: password, tcp: tcp, udp: udp}
+		next.routes[slot] = h.proxyRouteInfo(id, srv.Name, routing.BaseOutbound(target))
 	}
 	return next.bindings, func() { h.current.Store(next) }, nil
 }

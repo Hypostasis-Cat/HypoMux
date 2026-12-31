@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/netip"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -32,6 +33,16 @@ func BaseOutbound(outbound string) string {
 		return strings.TrimPrefix(outbound, "proxy_"+id+"_")
 	}
 	return outbound
+}
+
+// ProxyBindings adds the fallback to the set of transports that must be
+// validated and kept alive. It has no match and must never enter a rule set.
+func ProxyBindings(rules []Rule, fallback string) []Rule {
+	fallback = strings.TrimSpace(fallback)
+	if ProxyID(fallback) == "" {
+		return rules
+	}
+	return append(slices.Clip(rules), Rule{Value: "全局默认规则", Outbound: fallback})
 }
 
 type ProxySpec struct {

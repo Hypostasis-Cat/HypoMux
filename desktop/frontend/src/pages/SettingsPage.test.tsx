@@ -279,6 +279,32 @@ describe("TUN settings", () => {
     }
   });
 
+  it("keeps the selected proxy across default adapter changes and permits explicit removal", async () => {
+    const id = "a".repeat(24);
+    mocks.routing.mockResolvedValue({ proxies: [{ id, name: "Office", address: "127.0.0.1", port: 7890, protocol: "socks5" }] });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await screen.findByText("Settings synced");
+    await openCategory("Advanced Network");
+    const proxy = screen.getByRole("button", { name: /Default proxy server$/ }) as HTMLButtonElement;
+    const exit = screen.getByRole("button", { name: /Global default rule$/ }) as HTMLButtonElement;
+    const choose = async (control: HTMLButtonElement, name: string, value: string) => {
+      await waitFor(() => expect(control.disabled).toBe(false));
+      fireEvent.click(control);
+      if (control === exit) {
+        expect((await screen.findByRole("option", { name: "Reject connections" })).getAttribute("aria-disabled")).toBe("true");
+      }
+      fireEvent.click(await screen.findByRole("option", { name }));
+      await waitFor(() => expect(mocks.update).toHaveBeenLastCalledWith(
+        expect.objectContaining({ default_outbound: value }), ["default_outbound"],
+      ));
+    };
+    await choose(proxy, "Office", `proxy_${id}_aggregation`);
+    await choose(exit, "System interface", `proxy_${id}_direct`);
+    expect(proxy.textContent).toContain("Office");
+    await choose(proxy, "No proxy", "direct");
+    expect(exit.textContent).toContain("Direct");
+  });
+
   it("keeps unavailable cloud exits out of the default options", async () => {
     mocks.get.mockResolvedValue({ ...initial, default_outbound: "remote_ab" });
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
@@ -329,13 +355,17 @@ describe("TUN settings", () => {
     ));
   });
 
-  it("keeps cloud defaults out of app-list-only routing", async () => {
+  it("keeps cloud and proxy defaults out of app-list-only routing", async () => {
     mocks.get.mockResolvedValue({ ...initial, local_policy: { only_apps: true } });
-    mocks.routing.mockResolvedValue({ outbounds: [{ id: "remote_ab", target: "dual", label: "East" }] });
+    mocks.routing.mockResolvedValue({
+      outbounds: [{ id: "remote_ab", target: "dual", label: "East" }],
+      proxies: [{ id: "a".repeat(24), name: "Office", address: "127.0.0.1", port: 7890, protocol: "socks5" }],
+    });
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await screen.findByText("Settings synced");
     await openCategory("Advanced Network");
     await screen.findByText(/Disable app-list-only routing/);
+    expect((screen.getByRole("button", { name: /Default proxy server$/ }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: /Global default rule$/ }));
     expect(screen.queryByRole("option", { name: "Cloud · East" })).toBeNull();
   });

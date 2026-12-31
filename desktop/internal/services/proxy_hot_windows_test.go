@@ -15,6 +15,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/networkplan"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/usersecret"
@@ -150,6 +153,136 @@ func TestProxyHotPublish(t *testing.T) {
 		t.Fatal("offline proxy leaked to direct")
 	}
 	echo(original)
+}
+
+// Start Core's loopback SOCKS channels only. No tun.activate or OS proxy.
+func startProxyActivityCore(t *testing.T, source string) (*EngineService, string) {
+	t.Helper()
+	s := &EngineService{client: engineclient.New(), settings: config.New(), runtimeBindingMode: "tun"}
+	t.Cleanup(func() { s.client.Close() })
+	if _, err := s.client.Ensure(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	var started engineStartResult
+	if err := s.client.Request(t.Context(), "engine.start", map[string]any{
+		"mode": "tun_tcp_pool", "sparse_nic_channels": true,
+		"adapters": []map[string]any{{"name": "loopback", "source_ip": source}},
+		"channels": []networkplan.Channel{
+			{Name: "aggregation", Adapters: []string{"loopback"}},
+			{Name: "nic_a", Adapters: []string{"loopback"}},
+		},
+	}, &started); err != nil {
+		t.Fatal(err)
+	}
+	return s, started.Endpoints.Channels["nic_a"]
+}
+
+// The app reaches sing-box through a loopback SOCKS input. Core sees either
+// no connections or the private proxy hop, never the original app target.
+func TestProxyActivityWithLiveCore(t *testing.T) {
+	ensureRuntimeBindingTestCore(t)
+	for _, name := range []string{"process", "default", "nic"} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+			pub := rulepublish.New(t.TempDir(), nil)
+			upstream, target := listenUpstreamTest(t), listenUpstreamTest(t)
+			proxied := serveHotTest(upstream, serveTestSOCKS5)
+			serveHotTest(target, func(c net.Conn) { defer c.Close(); io.Copy(c, c) })
+			p := routing.ProxyServer{ProxySpec: routing.ProxySpec{ID: strings.Repeat("d", 24), Name: "Office",
+				Address: "192.168.0.12", Port: upstream.Addr().(*net.TCPAddr).Port, Protocol: "socks5"}}
+			if name == "default" {
+				p.Address = "127.0.0.1"
+			}
+			s, transport := startProxyActivityCore(t, "127.0.0.1")
+			route := upstreamTestRoute{via: "direct", hot: pub,
+				match: routing.MatchProcess, asDefault: name == "default", observe: &s.activeTUN}
+			if name == "nic" {
+				route.via, route.transport = "nic_a", transport
+			}
+			entry := startUpstreamRouter(t, p, route)
+			dialer, err := proxy.SOCKS5("tcp", entry, nil, &net.Dialer{Timeout: 2 * time.Second})
+			if err != nil {
+				t.Fatal(err)
+			}
+			open := func() (net.Conn, error) {
+				c, err := dialer.(proxy.ContextDialer).DialContext(t.Context(), "tcp", target.Addr().String())
+				if err != nil {
+					return nil, err
+				}
+				c.SetDeadline(time.Now().Add(2 * time.Second))
+				_, err = c.Write([]byte("echo"))
+				var buf [4]byte
+				if err == nil {
+					_, err = io.ReadFull(c, buf[:])
+				}
+				if err != nil {
+					c.Close()
+					return nil, err
+				}
+				return c, nil
+			}
+			c, err := open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if proxied.Load() != 1 {
+				t.Fatal("connection bypassed proxy")
+			}
+			var previous uint64
+			for range 2 {
+				snapshot, err := s.Connections()
+				if err != nil {
+					t.Fatal(err)
+				}
+				views := snapshot.Connections
+				if len(views) != 1 || views[0].ProxyName != "Office" || views[0].Target != target.Addr().String() ||
+					!strings.EqualFold(views[0].Process, filepath.Base(os.Args[0])) || views[0].BytesDown < 4 ||
+					views[0].ID == 0 || (previous != 0 && previous != views[0].ID) {
+					t.Fatalf("missing proxied application: %+v", views)
+				}
+				if name == "nic" && (views[0].Adapter != "loopback" || views[0].Outbound != "adapter") {
+					t.Fatal("missing actual Core egress", views)
+				}
+				previous = views[0].ID
+			}
+			if name != "default" {
+				return
+			}
+			// A default-only server still participates in hot edits.
+			second := listenUpstreamTest(t)
+			next := serveHotTest(second, serveTestSOCKS5)
+			p.Port = second.Addr().(*net.TCPAddr).Port
+			ok := func() error { return nil }
+			if published, err := pub.Commit(nil, nil, nil, ok, ok, p); err != nil || !published {
+				t.Fatal("default-only server did not update", err)
+			}
+			fresh, err := open()
+			if err != nil {
+				t.Fatal(err)
+			}
+			fresh.Close()
+			if next.Load() != 1 || proxied.Load() != 1 {
+				t.Fatal("wrong default after editing server")
+			}
+			rules := []routing.Rule{{MatchType: routing.MatchIP, Value: "127.0.0.1/32", Outbound: "reject"}}
+			if published, err := pub.Commit(rules, nil, nil, ok, ok, p); err != nil || !published {
+				t.Fatal("could not publish manual override", err)
+			}
+			until := time.Now().Add(3 * time.Second)
+			for {
+				if attempt, err := open(); err != nil {
+					break
+				} else {
+					attempt.Close()
+				}
+				if time.Now().After(until) {
+					t.Fatal("manual reject did not precede default proxy")
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+		})
+	}
 }
 
 func TestProxyLiveTUNConfigAndRestart(t *testing.T) {

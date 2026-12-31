@@ -53,6 +53,27 @@ func TestNetworkPlanBindsDedicatedWithoutPoolingIt(t *testing.T) {
 	}
 }
 
+func TestDefaultProxyNetworkPlan(t *testing.T) {
+	x, available := testLinkPlan()
+	server := routing.ProxyServer{ProxySpec: routing.ProxySpec{ID: strings.Repeat("a", 24), Name: "Office", Address: "192.168.0.1", Port: 1080, Protocol: "socks5"}}
+	x.DefaultOutbound = "proxy_" + server.ID + "_nic_{B}"
+	if _, err := compileNetwork(x, available, true, "Pool", nil); err == nil {
+		t.Fatal("missing default proxy accepted")
+	}
+	x.ProxyServers = []routing.ProxyServer{server}
+	p, err := compileNetwork(x, available, true, "Pool", nil)
+	if err != nil || !slices.Equal(p.Bindings, []string{"{A}", "{B}"}) || len(p.rules) != 0 || p.defaultProxy != x.DefaultOutbound {
+		t.Fatal("default must bind the dedicated NIC without adding manual rules", p, err)
+	}
+	if guard, err := p.remoteIPv6Guard(nil); err != nil || !guard {
+		t.Fatal("default proxy did not guard IPv6", err)
+	}
+	available[1].Allowed = false
+	if _, err := compileNetwork(x, available, true, "Pool", nil); err == nil {
+		t.Fatal("unauthorized NIC accepted")
+	}
+}
+
 func TestNetworkPlanAllowsOnlyRealGroups(t *testing.T) {
 	x, available := testLinkPlan()
 	x.DefaultOutbound = "aggregation"

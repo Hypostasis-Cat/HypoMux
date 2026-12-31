@@ -262,7 +262,8 @@ export function installDesignPreview() {
         if (revision !== routes.revision) throw new Error(en ? "Reload routing rules." : "请重新加载规则。");
         const proxies = [...(routes.proxies ?? [])];
         const index = proxies.findIndex(p => p.id === edit.id);
-        const bound = !!edit.id && routes.rules?.some(r => r.outbound.startsWith("proxy_" + edit.id + "_"));
+        const prefix = "proxy_" + edit.id + "_";
+        const bound = !!edit.id && (settings.default_outbound?.startsWith(prefix) || routes.rules?.some(r => r.outbound.startsWith(prefix)));
         if (edit.delete) {
           if (bound || index < 0) throw new Error(en ? "Proxy still in use." : "代理仍被规则引用。");
           proxies.splice(index, 1);

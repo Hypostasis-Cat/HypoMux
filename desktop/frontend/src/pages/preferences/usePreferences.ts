@@ -12,6 +12,7 @@ import { useAppearance } from "../../theme/appearance.store";
 import { useI18n } from "../../i18n/i18n";
 import { useSettingsCategory } from "../SettingsNavigation";
 import { validDNSAddress, validDoHAddress, validDoTAddress } from "../dnsSettings";
+import { proxyRoute } from "../routing/proxies";
 
 export const emptySettings: CompleteAppSettings = {
   default_outbound: "aggregation",
@@ -110,12 +111,12 @@ export function usePreferences({
   useEffect(() => {
     if (!saving && (!removalAvailable || !pageActive || category !== "advanced")) setPendingRemoval(undefined);
   }, [removalAvailable, pageActive, category, saving]);
-  const defaultOutbound = settings.default_outbound || "aggregation";
+  const { base: defaultOutbound, proxy: defaultProxy } = proxyRoute(settings.default_outbound || "aggregation");
   const { catalog, refresh: refreshGatewayExits } = useGatewayExits(pageActive && category === "advanced");
   const exits = adapters.filter(adapter => (adapter.selected || adapter.allowed) && adapter.operational);
   const defaultOutboundOptions = [
     { value: "aggregation", label: text("多网卡聚合（默认）", "Multi-adapter aggregation (default)") },
-    { value: "direct", label: text("直连", "Direct") },
+    { value: "direct", label: defaultProxy ? text("系统默认网卡", "System interface") : text("直连", "Direct") },
     { value: "reject", label: text("拒绝连接", "Reject connections") },
     ...exits.map(adapter => ({
       value: `nic_${adapter.id}`, label: text(`指定网卡 · ${adapter.name}`, `Adapter · ${adapter.name}`),
@@ -486,7 +487,7 @@ export function usePreferences({
     },
     advanced: {
       settings, pendingRemoval, setPendingRemoval, loading, loadFailed, saving, wfpStatus,
-      text, unavailableLinks, defaultOutbound, defaultOutboundOptions,
+      text, unavailableLinks, defaultOutbound, defaultProxy, defaultOutboundOptions,
       defaultOutboundUnavailable, gatewayCatalog: catalog, refreshGatewayExits, patchAndSave, inspectWfp, forgetLink, t,
       onOpenBlockedDomains,
     },

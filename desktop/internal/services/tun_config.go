@@ -208,13 +208,23 @@ func writeSingBoxConfigWithOptions(
 	if routing.Remote(defaultOutbound) && (!options.GuardRemoteIPv6 || options.Local.OnlyApps) {
 		return "", "", clashAPIConfig{}, fmt.Errorf("全局云端出口需要同时接管 IPv4 和 IPv6，且不能启用仅应用聚合")
 	}
-	options.ProxyActive = options.liveProxies != nil || routing.HasProxy(rules)
+	if routing.ProxyID(defaultOutbound) != "" && (!options.GuardRemoteIPv6 || options.Local.OnlyApps) {
+		return "", "", clashAPIConfig{}, fmt.Errorf("全局默认代理需要同时接管 IPv4 和 IPv6，且不能启用仅应用聚合")
+	}
+	proxyBindings := routing.ProxyBindings(rules, defaultOutbound)
+	options.ProxyActive = options.liveProxies != nil || routing.HasProxy(proxyBindings)
 	var proxies upstreamPlan
 	if h := options.liveProxies; h != nil {
 		proxies, options.Rules.session = h.declared()
 		ruleSetOutbounds = append(ruleSetOutbounds, h.slots...)
+		if routing.ProxyID(defaultOutbound) != "" {
+			if options.Rules.session.DefaultProxy != defaultOutbound || options.Rules.session.Initial[defaultOutbound] == "" {
+				return "", "", clashAPIConfig{}, fmt.Errorf("全局默认代理出口未绑定，请检查代理配置")
+			}
+			defaultOutbound = options.Rules.session.Initial[defaultOutbound]
+		}
 	} else {
-		proxies, err = options.upstreamOutbounds(rules, endpoints, proxyListenerName)
+		proxies, err = options.upstreamOutbounds(proxyBindings, endpoints, proxyListenerName)
 		if err != nil {
 			return "", "", clashAPIConfig{}, err
 		}
@@ -274,14 +284,23 @@ func writeSingBoxConfigWithOptions(
 	if options.Local.OnlyApps {
 		defaultOutbound = "direct"
 	}
-	if routing.Remote(defaultOutbound) {
-		if dnsPolicy == "system" {
-			// No DNS hijacking in system mode. Preserve only recognized
-			// unmatched DNS requests. Gateways do not accept port 53.
-			routeRules = append(routeRules, map[string]any{
-				"protocol": "dns", "port": 53, "outbound": "system-direct",
-			})
+	if dnsPolicy == "system" && (routing.Remote(defaultOutbound) || routing.ProxyID(defaultOutbound) != "") {
+		// No DNS hijacking in system mode. Keep recognized, unmatched
+		// resolver traffic working even with a TCP-only default proxy.
+		routeRules = append(routeRules, map[string]any{
+			"protocol": "dns", "port": 53, "outbound": "system-direct",
+		})
+	}
+	if routing.ProxyID(defaultOutbound) != "" {
+		// Explicit routes, including rejects and the proxy process pin, win.
+		// Never let unsupported UDP or a failed proxy fall back to direct.
+		routeRules = append(routeRules, map[string]any{"network": "tcp", "outbound": defaultOutbound})
+		if udp := proxies.udp[defaultOutbound]; udp != "" {
+			routeRules = append(routeRules, map[string]any{"network": "udp", "outbound": udp, "udp_connect": true})
 		}
+		routeRules = append(routeRules, map[string]any{"action": "reject"})
+	}
+	if routing.Remote(defaultOutbound) {
 		// Unlike route.final alone, a terminal rule can pin each UDP
 		// association to one resolved peer. Never fall back to a local
 		// outbound for a non-IP destination or unsupported transport.

@@ -49,7 +49,7 @@ func Validate(value Profile) error {
 	if len(value.RoutingMatchOrder) > 0 && !routing.ValidMatchOrder(value.RoutingMatchOrder) {
 		return errors.New("无效的分流匹配顺序")
 	}
-	if err := routing.ValidateProxies(value.RoutingRules, value.ProxyServers); err != nil {
+	if err := routing.ValidateProxies(routing.ProxyBindings(value.RoutingRules, value.DefaultOutbound), value.ProxyServers); err != nil {
 		return err
 	}
 	if err := routing.ValidateRuleSets(value.RuleSets); err != nil {

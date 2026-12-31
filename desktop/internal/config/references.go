@@ -15,7 +15,7 @@ func ExitReferences(settings Profile) []networkplan.Reference {
 			refs = append(refs, networkplan.Reference{Target: target, Label: label})
 		}
 	}
-	add(settings.DefaultOutbound, "全局默认规则")
+	add(routing.BaseOutbound(settings.DefaultOutbound), "全局默认规则")
 	for i, r := range settings.RoutingRules {
 		if !r.Disabled {
 			add(routing.BaseOutbound(r.Outbound), fmt.Sprintf("第 %d 条分流规则", i+1))

@@ -585,6 +585,7 @@ export type ConnectionView = {
   adapter?: string;
   outbound: string;
   outbound_detail?: string;
+  proxy_name?: string;
   started_at: string;
   bytes_up: number;
   bytes_down: number;

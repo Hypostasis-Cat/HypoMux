@@ -27,7 +27,7 @@ import (
 // every socket on loopback. NIC and pool cases require a Core SOCKS hop.
 // Only the authenticated upstream can send from 127.0.0.3.
 func TestUpstreamSOCKS5QUIC(t *testing.T) {
-	for _, name := range []string{"local", "direct", "nic_a", "aggregation"} {
+	for _, name := range []string{"local", "direct", "nic_a", "aggregation", "default"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 			cert := httptest.NewTLSServer(nil)
@@ -49,13 +49,17 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 				Address: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Username: "test", Process: "sing-box.exe"}}
 			source, transport := "127.0.0.1", ""
 			via := name
-			if name == "local" {
+			if name == "local" || name == "default" {
 				via = "direct"
 			} else {
 				p.Address, p.Process = "192.168.1.10", ""
 				source = "127.0.0.2"
 			}
-			if via != "direct" {
+			var activity *EngineService
+			if via == "nic_a" {
+				ensureRuntimeBindingTestCore(t)
+				activity, transport = startProxyActivityCore(t, source)
+			} else if via != "direct" {
 				adapters := []AdapterView{{ID: "a", Name: "a", Address: source, Selected: true, Operational: true, Weight: 1}}
 				s, _ := startLoopbackProxy(t, &adapters)
 				transport = net.JoinHostPort("127.0.0.1", strconv.Itoa(s.settings.Get().SOCKSPort))
@@ -77,7 +81,10 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 					map[string]any{"action": "reject"},
 				}},
 			})
-			path := upstreamTestRoute{via: via, transport: transport, udpTarget: dest, hot: rulepublish.New(t.TempDir(), nil)}
+			path := upstreamTestRoute{via: via, transport: transport, udpTarget: dest, hot: rulepublish.New(t.TempDir(), nil), asDefault: name == "default"}
+			if activity != nil {
+				path.observe = &activity.activeTUN
+			}
 			switch name {
 			case "direct":
 				path.match = routing.MatchProcess
@@ -135,6 +142,14 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 			receive(in, request)
 			send(in, reply)
 			receive(stream, reply)
+			if activity != nil {
+				snapshot, err := activity.Connections()
+				views := snapshot.Connections
+				if err != nil || len(views) != 1 || views[0].Protocol != "udp" || views[0].ProxyName != p.Name ||
+					views[0].RemotePort != strconv.Itoa(dest) || views[0].Adapter != "loopback" {
+					t.Fatal("expected a single application flow without UDP relay or control sockets", views, err)
+				}
+			}
 		})
 	}
 }
@@ -142,7 +157,7 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 // The target is listening and route.final is direct. A missing guard or
 // retry around the failed SOCKS handshake would deliver the probe to it.
 func TestUpstreamUDPFailureDoesNotGoDirect(t *testing.T) {
-	for _, kind := range []string{"http", "tcp-only", "command-refused", "offline"} {
+	for _, kind := range []string{"http", "default-http", "tcp-only", "command-refused", "offline"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 			target, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -153,10 +168,13 @@ func TestUpstreamUDPFailureDoesNotGoDirect(t *testing.T) {
 			l := listenUpstreamTest(t).(*net.TCPListener)
 			p := routing.ProxyServer{ProxySpec: routing.ProxySpec{ID: strings.Repeat("f", 24), Name: "fixture",
 				Protocol: "socks5", TCPOnly: kind == "tcp-only", Address: "192.168.1.10", Port: l.Addr().(*net.TCPAddr).Port}}
-			if kind == "http" {
+			if kind == "http" || kind == "default-http" {
 				p.Protocol = "http"
 			}
-			entry := startUpstreamRouter(t, p, upstreamTestRoute{via: "direct", udpTarget: target.LocalAddr().(*net.UDPAddr).Port, hot: rulepublish.New(t.TempDir(), nil)})
+			entry := startUpstreamRouter(t, p, upstreamTestRoute{
+				via: "direct", udpTarget: target.LocalAddr().(*net.UDPAddr).Port,
+				hot: rulepublish.New(t.TempDir(), nil), asDefault: kind == "default-http",
+			})
 			if kind == "offline" {
 				l.Close()
 			}
@@ -200,7 +218,7 @@ func TestUpstreamUDPFailureDoesNotGoDirect(t *testing.T) {
 				if _, err := c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
 					t.Fatal(err)
 				}
-			case "http", "tcp-only":
+			case "http", "default-http", "tcp-only":
 				l.SetDeadline(time.Now().Add(450 * time.Millisecond))
 				if c, err := l.Accept(); err == nil {
 					c.Close()

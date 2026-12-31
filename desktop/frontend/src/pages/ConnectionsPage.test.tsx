@@ -346,6 +346,22 @@ describe("ConnectionsPage interactions", () => {
     expect(subscribe).toHaveBeenCalledOnce();
   });
 
+  it("shows proxy names alongside the original app and filters on the proxy", async () => {
+    mocks.connections.mockResolvedValue({ ...snapshot, connections: [
+      connection({ outbound: "adapter", proxy_name: "Office SOCKS" }), connections[1],
+    ] });
+    renderPage(<ConnectionsPage />);
+    await screen.findByText("Ethernet → Office SOCKS");
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "office" } });
+    expect(screen.getByText("Zulu.exe")).toBeTruthy();
+    expect(screen.queryByText("wifi.example")).toBeNull();
+    fireEvent.change(screen.getByRole("searchbox"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: /Filter by egress policy$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "Via proxy" }));
+    expect(screen.queryByText("wifi.example")).toBeNull();
+    expect(screen.getByText("ethernet.example")).toBeTruthy();
+  });
+
   it("shows and clears the adapter filter without clearing search", async () => {
     renderPage(<ConnectionsPage initialAdapter="Ethernet" adapterRuntime={adapterRuntime} />);
     await screen.findByText("ethernet.example");

@@ -130,6 +130,8 @@ type upstreamTestRoute struct {
 	udpTarget      int
 	match          string
 	hot            *rulepublish.Publisher
+	asDefault      bool
+	observe        *tunRuntime
 }
 
 // Use an unprivileged loopback input instead of TUN. For datagrams, the
@@ -158,10 +160,20 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		rule.MatchType, rule.Value = test.match, "example.com"
 	}
 	rules := []routing.Rule{rule}
+	if test.asDefault {
+		opts.DefaultOutbound, opts.GuardRemoteIPv6 = tag, true
+		rules = nil
+	}
 	if test.hot != nil {
 		lease := &tunRoutes{cancel: func() {}, failed: make(chan struct{})}
 		t.Cleanup(lease.close)
 		n := networkPlan{rules: rules}
+		if test.asDefault {
+			n.defaultProxy = tag
+		}
+		if test.observe != nil {
+			test.observe.routes = lease
+		}
 		if test.via == "aggregation" {
 			n.Channels = []networkplan.Channel{{Name: "aggregation", Adapters: []string{"A", "B"}}}
 			n.bindings = []AdapterView{{ID: "a", Name: "A", Address: "127.0.0.2", IfIndex: 99991}}
@@ -177,7 +189,7 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		opts.liveProxies = h
 		opts.Rules = &tunRulePlan{publisher: test.hot}
 	}
-	exe, path, _, err := writeSingBoxConfigWithOptions(channels, AdapterView{}, dnsResolveResult{}, rules, compatibilityPlan{}, true, opts)
+	exe, path, clash, err := writeSingBoxConfigWithOptions(channels, AdapterView{}, dnsResolveResult{}, rules, compatibilityPlan{}, true, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,7 +213,13 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		})
 	}
 	doc["inbounds"] = inputs
-	delete(doc, "experimental")
+	if test.observe == nil {
+		delete(doc, "experimental")
+	} else {
+		checkSingBoxConfig(t, exe, path)
+		test.observe.clash = clash
+		delete(doc["experimental"].(map[string]any), "cache_file")
+	}
 	route := doc["route"].(map[string]any)
 	// The client runs in the desktop test executable. Remove the
 	// self-bypass and local proxy process pin, retaining compiled rules.
@@ -213,7 +231,7 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		}
 	}
 	route["rules"] = userRules
-	route["find_process"] = test.match == routing.MatchProcess
+	route["find_process"] = test.match == routing.MatchProcess || test.observe != nil
 	for _, raw := range doc["outbounds"].([]any) {
 		obj := raw.(map[string]any)
 		if obj["tag"] == tag || obj["tag"] == "udp-"+tag {

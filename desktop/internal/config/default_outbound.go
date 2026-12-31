@@ -14,7 +14,7 @@ func NormalizeDefaultOutbound(value string) (string, error) {
 	if value == "" {
 		return "aggregation", nil
 	}
-	if !routing.ValidOutbound(value) && !routing.Remote(value) {
+	if !routing.ValidOutbound(value) && !routing.Remote(value) && routing.ProxyID(value) == "" {
 		return "", fmt.Errorf("全局默认规则的出口无效：%q", value)
 	}
 	return value, nil
@@ -33,6 +33,7 @@ func ValidateDefaultOutbound(value string, adapters []adapters.View, targets ...
 		}
 		return nil
 	}
+	outbound = routing.BaseOutbound(outbound)
 	if _, ok := routing.AvailableOutbounds(adapters)[outbound]; !ok {
 		return fmt.Errorf("全局默认规则引用了未启用或不可用的网卡出口：%s；请在设置 → 高级网络中重新选择", outbound)
 	}

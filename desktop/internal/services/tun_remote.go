@@ -21,6 +21,7 @@ import (
 // The start attempt owns these workers until the TUN session commits.
 // Worker exit does not revoke any other exit or change sing-box routing.
 type tunRoutes struct {
+	proxies  *liveProxies
 	cancel   context.CancelFunc
 	workers  sync.WaitGroup
 	failed   chan struct{}

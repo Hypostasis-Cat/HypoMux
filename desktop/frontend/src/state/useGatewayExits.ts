@@ -14,6 +14,7 @@ function summarizeExits(snapshot: RoutingSnapshot) {
     else matches.set(rule.outbound, (matches.get(rule.outbound) ?? 0) + 1);
   }
   return {
+    proxies: snapshot.proxies ?? [],
     exits: Array.from(targets, ([id, target]) => ({ id, target: target.address, count: matches.get(id) ?? 0,
       label: snapshot.outbounds?.find(o => o.id === id)?.label })),
     changed, restart: snapshot.restart_required && snapshot.restart_reason === "remote_exit",

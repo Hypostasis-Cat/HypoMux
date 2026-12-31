@@ -117,7 +117,7 @@ func resolveAutomaticTUNDNSEgress(
 	if members := poolMembers(selected); len(members) > 0 {
 		selected = members
 		if ipv4 == "" && ipv6 == "" {
-			if d, ok := dnsForDefaultChannel(members, defaultOutbound, systemDefaultID, "global_default_rule"); ok {
+			if d, ok := dnsForDefaultChannel(members, routing.BaseOutbound(defaultOutbound), systemDefaultID, "global_default_rule"); ok {
 				return d
 			}
 		}
