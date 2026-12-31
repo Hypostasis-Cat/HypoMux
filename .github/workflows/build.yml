@@ -194,6 +194,9 @@ jobs:
           Add-Content -LiteralPath $env:GITHUB_PATH -Value $nsisDirectory -Encoding utf8
           Add-Content -LiteralPath $env:GITHUB_ENV -Value "MAKENSIS=$makensis" -Encoding utf8
 
+      - name: Test website release dispatch without sending
+        run: node --test .github/scripts/dispatch-website.test.mjs
+
       - name: Verify source, offline desktop interactions, and installer
         shell: pwsh
         run: ./Verify.ps1 -Scope All
@@ -930,6 +933,17 @@ jobs:
             -input ../channel-verify/cnb-latest.json \
             -output ../channel-verify/cnb-latest.json.sig \
             -verify-public-key "${public_key}"
+
+      # Stay inside the already approved release job. The site has its own
+      # fallback schedule and must not invalidate a published update.
+      - name: Trigger website sync for the verified release
+        if: success() && github.repository == 'Hypostasis-Cat/HypoMux'
+        continue-on-error: true
+        timeout-minutes: 2
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+          WEBSITE_ACTIONS_TOKEN: ${{ secrets.WEBSITE_ACTIONS_TOKEN }}
+        run: node .github/scripts/dispatch-website.mjs
 
   discord:
     name: Announce verified release on Discord
