@@ -59,7 +59,6 @@ function HypoMuxWindow() {
     if (import.meta.env.DEV) return pageOrder.find(id => id === requested) ?? "home";
     return "home";
   });
-  const [pageDirection, setPageDirection] = useState<"forward" | "backward">("forward");
   const [navigationRevision, setNavigationRevision] = useState(0);
   const [diagnostic, setDiagnostic] = useState<{ view: DiagnosticView }>();
   const [generalRequest, setGeneralRequest] = useState(0);
@@ -79,9 +78,6 @@ function HypoMuxWindow() {
     }
     if (nextPage === page) return;
     setOrigin(from);
-    const currentIndex = pageOrder.indexOf(page);
-    const nextIndex = pageOrder.indexOf(nextPage);
-    setPageDirection(nextIndex >= currentIndex ? "forward" : "backward");
     setNavigationRevision((current) => current + 1);
     setPage(nextPage);
   };
@@ -169,7 +165,6 @@ function HypoMuxWindow() {
           page={page}
           enginePhase={engine?.telemetryUnavailable ? undefined : engine?.phase}
           onPageChange={navigate}
-          pageDirection={pageDirection}
           animatePage={navigationRevision > 0 || launchEntered}
           loading={loading}
           persistentPage="home"

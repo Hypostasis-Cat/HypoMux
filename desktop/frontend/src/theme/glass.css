@@ -101,7 +101,7 @@
         backdrop-filter: blur(var(--glass-blur)) saturate(140%);
       }
       &[data-native-backdrop] :is(.hm-card, .style-options .radio__content) { backdrop-filter: none; }
-      & :is(.hm-segments, .tabs--primary .tabs__list:not(.page-tabs *, .history-range *)) {
+      & :is(.nav-themes.toggle-button-group, .hm-segments, .tabs--primary .tabs__list:not(.page-tabs *, .history-range *)) {
         background-color: color-mix(in srgb, var(--ink) 5%, transparent);
       }
       & :is(.input, .select__trigger, .textarea, .palette-trigger) {

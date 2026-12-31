@@ -72,8 +72,8 @@ export async function checkMotion(browser, preview) {
         const parent = content.parentElement;
         overflow ||= parent.scrollWidth > parent.clientWidth + 1;
         const style = getComputedStyle(content);
-        frames.push([Number(new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform).m41.toFixed(2)),
-          Number(style.opacity)]);
+        const matrix = new DOMMatrixReadOnly(style.transform === "none" ? undefined : style.transform);
+        frames.push([Number(matrix.m41.toFixed(2)), Number(style.opacity), matrix.m42, matrix.a, matrix.d]);
       } while (performance.now() - begin < 440);
       return { frames, overflow, selected: tab.ariaSelected, focus: document.activeElement === tab };
     }, target);
@@ -82,7 +82,8 @@ export async function checkMotion(browser, preview) {
       assert.equal(selected, "true");
       assert.ok(focus, "tab lost focus");
       assert.equal(overflow, false, "tab transition added a horizontal scrollbar");
-      assert.deepEqual(frames.at(-1), [0, 1]);
+      assert.deepEqual(frames.at(-1), [0, 1, 0, 1, 1]);
+      assert.ok(frames.every(([, , y, sx, sy]) => y === 0 && sx === 1 && sy === 1), "tab text shifted vertically or scaled");
       if (direction) {
         assert.ok(frames.some(([x]) => x * direction > .1), JSON.stringify(frames));
         assert.ok(frames.every(([x]) => x * direction >= -.1), "tab content overshot its resting position");
@@ -100,8 +101,27 @@ export async function checkMotion(browser, preview) {
     await visit("gateway&multipath=1", ".gw-setup");
     await first(".gateway-page .page-heading .button--secondary").click();
     await first(".gateway-list").waitFor();
-    await page.keyboard.press("Control+1");
-    await first(".traffic-card").waitFor();
+    // Returning to a cached page restarts CSS animations on previously hidden
+    // children. Measure the text itself, including shifts inherited from cards.
+    const textFrames = await page.evaluate(async () => {
+      document.querySelector('[aria-keyshortcuts="Control+1"]').click();
+      const frames = [];
+      const start = performance.now();
+      do {
+        await new Promise(requestAnimationFrame);
+        const home = document.querySelector('.app-shell[data-page="home"] .home-page');
+        if (!home) continue;
+        frames.push(["h1", ".session-idle h2", ".device-title strong", ".power-label"].flatMap(selector => {
+          const range = document.createRange();
+          range.selectNodeContents(home.querySelector(selector));
+          const { y, height } = range.getBoundingClientRect();
+          return [y, height];
+        }));
+      } while (performance.now() - start < 520);
+      return frames;
+    });
+    assert.ok(textFrames.length > 1, "no frames of the returning home page");
+    for (const frame of textFrames) assert.deepEqual(frame, textFrames.at(-1), "home text moved or resized during navigation");
     const enterGateway = () => page.evaluate(async () => {
       document.querySelector('[aria-keyshortcuts="Control+8"]').click();
       // Let the navigation commit queue its rail update before our first
@@ -121,25 +141,27 @@ export async function checkMotion(browser, preview) {
           const transform = getComputedStyle(gateway.querySelector(selector)).transform;
           return new DOMMatrixReadOnly(transform === "none" ? undefined : transform);
         };
+        const opacity = selector => Number(getComputedStyle(gateway.querySelector(selector)).opacity);
         frames.push({
-          top: matrix(top).m42,
-          bottom: matrix(bottom).m42,
+          top: opacity(top),
+          bottom: opacity(bottom),
+          stationary: [".page-transition-layer:not([hidden])", top, bottom].every(selector => matrix(selector).isIdentity),
           rail: matrix(".nav-lens").m42,
           icon: matrix(".nav-destination[aria-current] svg").a,
         });
         // A busy compositor can skip the short interval between card starts.
-        // Sample both real transform effects at the same point in that interval,
+        // Sample both opacity effects at the same point in that interval,
         // then restore their clocks before paint. Keep the live frames above.
         if (!stagger) {
           effects = [top, bottom].map(selector => gateway.querySelector(selector).getAnimations()
-            .find(a => a.effect?.getKeyframes().some(key => key.transform)));
+            .find(a => a.effect?.getKeyframes().some(key => key.opacity !== undefined)));
           if (effects.every(a => a?.currentTime != null)) {
             const times = effects.map(a => a.currentTime);
             const delays = effects.map(a => a.effect.getTiming().delay);
             const midpoint = (delays[0] + delays[1]) / 2;
             try {
               for (const a of effects) a.currentTime = midpoint;
-              stagger = { delays, midpoint, gap: matrix(bottom).m42 - matrix(top).m42, sampled: false };
+              stagger = { delays, midpoint, gap: opacity(top) - opacity(bottom), sampled: false };
             } finally {
               effects.forEach((a, index) => { a.currentTime = times[index]; });
             }
@@ -151,13 +173,14 @@ export async function checkMotion(browser, preview) {
       } while (performance.now() - start < 620);
       return { frames, stagger };
     });
-    const atRest = { top: 0, bottom: 0, rail: 0, icon: 1 };
+    const atRest = { top: 1, bottom: 1, stationary: true, rail: 0, icon: 1 };
     const { frames: entries, stagger } = await enterGateway();
-    assert.ok(entries[0].top > 0 && entries[0].rail < 0, `first frame appeared at rest: ${JSON.stringify(entries[0])}`);
-    assert.ok(stagger && stagger.delays[1] > stagger.delays[0] && stagger.gap > 3,
+    assert.ok(entries.every(frame => frame.stationary), "gateway content shifted or scaled");
+    assert.ok(entries[0].top < 1 && entries[0].rail < 0, `first frame appeared at rest: ${JSON.stringify(entries[0])}`);
+    assert.ok(stagger && stagger.delays[1] > stagger.delays[0] && stagger.gap > .01,
       `no stagger between gateway cards: ${JSON.stringify(stagger)}`);
-    const observedGap = Math.max(...entries.map(frame => frame.bottom - frame.top));
-    if (stagger.sampled) assert.ok(observedGap > 3, `no visible stagger between gateway cards: ${observedGap}`);
+    const observedGap = Math.max(...entries.map(frame => frame.top - frame.bottom));
+    if (stagger.sampled) assert.ok(observedGap > .01, `no visible stagger between gateway cards: ${observedGap}`);
     assert.ok(entries.some(frame => frame.icon > 1.05), "selection icon did not respond");
     assert.deepEqual(entries.at(-1), atRest);
     await first(".gateway-page [role=tab]").press("ArrowRight");

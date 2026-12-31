@@ -18,12 +18,12 @@ export function useTabReveal<T extends HTMLElement = HTMLDivElement>(index: numb
     const node = panelSelector ? content.current?.querySelector<HTMLElement>(panelSelector) : content.current;
     if (!node?.animate) return;
 
-    // Stay inside the scroll gutter even on compact desktop windows.
-    const offset = `calc(${direction} * min(14px, var(--scroll-gutter, 14px)))`;
+    // Scaling a long panel around its centre also moves the first line vertically.
+    const offset = `calc(${direction} * min(8px, var(--scroll-gutter, 8px)))`;
     const animation = mode === "standard" ? node.animate([
-      { opacity: .52, transform: `translateX(${offset}) scale(.993)` },
+      { opacity: .65, transform: `translateX(${offset})` },
       { opacity: 1, transform: "none" },
-    ], { duration: motionTiming.content + 20, easing: "cubic-bezier(.19, 1.06, .32, 1)" })
+    ], { duration: motionTiming.content, easing: "cubic-bezier(.2, .8, .3, 1)" })
       : node.animate({ opacity: [.8, 1] }, { duration: motionTiming.fade });
     return () => animation.cancel();
   }, [index, active, mode, panelSelector]);

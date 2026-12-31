@@ -261,9 +261,6 @@
   [data-motion="standard"] .sidebar[data-collapsed="true"] .nav-destination:not([aria-current]):hover .lucide {
     transform: scale(1.1);
   }
-  [data-motion="standard"] .sidebar[data-collapsed="false"] .nav-destination:not([aria-current]):hover .nav-name {
-    transform: translateX(1.5px);
-  }
   [data-motion="standard"] .nav-destination:not([aria-current]):hover .lucide-settings-2 {
     transform: translateX(1px) rotate(14deg) scale(1.07);
   }

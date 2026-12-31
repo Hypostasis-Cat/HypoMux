@@ -26,14 +26,6 @@
   62% { opacity: 1; transform: scale(1.06); }
   100% { opacity: 1; transform: scale(1); }
 }
-@keyframes motion-content-rise {
-  0% { opacity: .35; transform: translateY(7px) scale(.99); }
-  100% { opacity: 1; transform: none; }
-}
-@keyframes update-value {
-  0% { opacity: .42; transform: translateY(3px); }
-  100% { opacity: 1; transform: none; }
-}
 @keyframes hm-fade { from { opacity: .55; } }
 @keyframes hm-status-sonar {
   0% { transform: scale(1); opacity: .62; }
@@ -69,8 +61,7 @@
   z-index: 2;
 }
 
-.motion-state-content, .nat-state-enter { animation: motion-content-rise var(--hm-motion-page) var(--hm-spring-smooth); }
-.motion-inline-swap { animation: update-value var(--hm-transition-normal); }
+.motion-state-content, .nat-state-enter, .motion-inline-swap { animation: hm-fade var(--hm-transition-fast); }
 
 /* A nonzero transition-duration on * would animate even unstyled layout
    properties (the default transition-property is all). Only opt in to fades. */

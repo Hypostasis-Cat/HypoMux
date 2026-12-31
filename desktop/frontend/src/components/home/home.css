@@ -222,10 +222,10 @@
 .monitor-viewport { position: relative; overflow: clip; overflow-clip-margin: 6px; }
 .monitor-view[inert] { position: absolute; inset: 0; pointer-events: none; }
 .monitor-view .traffic-content > .route-preview, .monitor-view .traffic-unavailable {
-  animation: motion-content-rise var(--hm-transition-normal);
+  animation: hm-fade var(--hm-transition-fast);
 }
 .power-label, .session-elapsed, .link-standby, .link-off, .link-model, .link-speed, .link-weight {
-  animation: update-value var(--hm-transition-normal);
+  animation: hm-fade var(--hm-transition-fast);
 }
 .power-label { display: inline-block; }
 .traffic-card .traffic {
@@ -706,7 +706,6 @@
   12% { opacity: .9; }
   47%, 100% { stroke-dashoffset: -100; opacity: 0; }
 }
-@keyframes hm-rise { from { opacity: 0; transform: translateY(7px); } }
 @keyframes hm-chart-in { from { opacity: .3; clip-path: inset(-8px 94% -8px -8px); } to { opacity: 1; clip-path: inset(-8px); } }
 
 /* Route view also fits inside the chart when the graph is collapsed. */
@@ -720,7 +719,7 @@
   text-align: center;
   isolation: isolate;
 }
-.session-idle h2 { margin: 0; font: 600 18px/1.4 var(--ui-font); text-wrap: balance; animation: hm-rise var(--hm-motion-normal) var(--hm-spring-smooth); }
+.session-idle h2 { margin: 0; font: 600 18px/1.4 var(--ui-font); text-wrap: balance; animation: hm-fade var(--hm-transition-fast); }
 .session-idle[data-ready="false"] h2 { color: var(--ink-secondary); }
 .session-idle .recovery-symbol {
   align-self: center;

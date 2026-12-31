@@ -30,7 +30,7 @@ function DraftPage({ page }: { page: AppPage }) {
 
 it("keeps the caption, rail and focused page in the same HeroUI surface when its wallpaper changes", () => {
   const shell = (image: string) => (
-    <AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false}
+    <AppShell page="routing" onPageChange={vi.fn()} animatePage={false}
       wallpaper={<div data-testid="wallpaper" data-image={image} />} renderPage={item => <DraftPage page={item} />} />
   );
   const { container, rerender } = render(shell("default"));
@@ -53,7 +53,7 @@ it("keeps the caption, rail and focused page in the same HeroUI surface when its
 });
 
 it("mounts pages on demand and preserves drafts, scroll and DOM identity across navigation", () => {
-  const shell = (page: AppPage) => <AppShell page={page} onPageChange={() => {}} pageDirection="forward" animatePage renderPage={item => <DraftPage page={item} />} />;
+  const shell = (page: AppPage) => <AppShell page={page} onPageChange={() => {}} animatePage renderPage={item => <DraftPage page={item} />} />;
   const view = render(shell("routing"));
   expect(screen.queryByTestId("settings")).toBeNull();
   const draft = screen.getByRole("textbox", { name: "routing draft" });
@@ -79,7 +79,7 @@ it.each([true, false])("keeps cold navigation interruptible without exposing a l
     return { default: () => <DraftPage page="policy" /> };
   });
   const shell = (page: AppPage) => (
-    <AppShell page={page} onPageChange={() => {}} pageDirection="forward" animatePage
+    <AppShell page={page} onPageChange={() => {}} animatePage
       loading={<div>Loading workspace</div>} persistentPage="home" persistentChildren={<DraftPage page="home" />}
       renderPage={item => item === "policy" ? <Policy /> : <DraftPage page={item} />} />
   );
@@ -102,7 +102,7 @@ it.each([true, false])("keeps cold navigation interruptible without exposing a l
 });
 
 it("keeps Select All in a copyable surface and leaves native editing alone", () => {
-  render(<AppShell page="about" onPageChange={() => {}} pageDirection="forward" animatePage={false}>
+  render(<AppShell page="about" onPageChange={() => {}} animatePage={false}>
     <p>Navigation and help</p>
     <div tabIndex={0} data-copyable>Read <b>this log</b></div>
     <input aria-label="Search" />
@@ -120,7 +120,7 @@ it("keeps Select All in a copyable surface and leaves native editing alone", () 
 
 it("keeps navigation keyboard accessible without stealing modal shortcuts", () => {
   const jump = vi.fn();
-  render(<AppShell page="home" onPageChange={jump} pageDirection="forward" animatePage={false} />);
+  render(<AppShell page="home" onPageChange={jump} animatePage={false} />);
   const home = screen.getByRole("button", { name: "Aggregate" });
   expect(home.getAttribute("aria-current")).toBe("page");
   home.focus();
@@ -149,7 +149,7 @@ it("keeps navigation keyboard accessible without stealing modal shortcuts", () =
 it("retains each desktop navigation button and does not rerender workspaces on consecutive toggles", () => {
   vi.stubGlobal("innerWidth", 1120);
   const renderPage = vi.fn((item: AppPage) => <DraftPage page={item} />);
-  const mount = () => render(<AppShell page="routing" onPageChange={vi.fn()} pageDirection="forward" animatePage={false} renderPage={renderPage} />);
+  const mount = () => render(<AppShell page="routing" onPageChange={vi.fn()} animatePage={false} renderPage={renderPage} />);
   const view = mount();
   const menu = screen.getByRole("button", { name: "Menu" });
   const routing = screen.getByRole("button", { name: "Routing" });
@@ -174,7 +174,7 @@ it("keeps a narrow workspace still during presses and preserves the desktop pref
   vi.stubGlobal("innerWidth", 640);
   localStorage.setItem("hypomux.sidebar", "expanded");
   const navigate = vi.fn();
-  render(<AppShell page="home" onPageChange={navigate} pageDirection="forward" animatePage={false}>
+  render(<AppShell page="home" onPageChange={navigate} animatePage={false}>
     <button>Content</button>
   </AppShell>);
   const menu = screen.getByRole("button", { name: "Menu" });

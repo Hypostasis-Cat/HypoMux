@@ -32,7 +32,7 @@
 .routing-compose svg { transition: transform var(--hm-transition-normal); }
 .routing-compose[aria-expanded=true] svg { transform: rotate(45deg); }
 .routing-composer:empty { display: none; }
-.routing-add-row { flex-wrap: wrap; padding: 0 15px 14px; animation: motion-content-rise var(--hm-transition-normal); }
+.routing-add-row { flex-wrap: wrap; padding: 0 15px 14px; animation: hm-fade var(--hm-transition-fast); }
 .routing-add-row .hm-input-row { flex: 1 1 190px; }
 .routing-add-row .hm-choice { width: clamp(140px, 19cqw, 240px); }
 .routing-multipath {

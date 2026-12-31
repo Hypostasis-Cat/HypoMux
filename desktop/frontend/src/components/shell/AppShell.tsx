@@ -122,7 +122,6 @@ export function AppShell({
   page,
   enginePhase,
   onPageChange,
-  pageDirection,
   animatePage,
   loading,
   wallpaper,
@@ -134,7 +133,6 @@ export function AppShell({
   page: AppPage;
   enginePhase?: EnginePhase;
   onPageChange: (page: AppPage) => void;
-  pageDirection: "forward" | "backward";
   animatePage: boolean;
   loading?: ReactNode;
   wallpaper?: ReactNode;
@@ -149,7 +147,7 @@ export function AppShell({
   const deferred = useDeferredValue(page);
   const visible = !renderPage || page === persistentPage || visited.includes(page) ? page : deferred;
   const pending = visible !== page;
-  const viewport = usePageReveal(visible, animatePage, pageDirection);
+  const viewport = usePageReveal(visible, animatePage);
   const pages = visited.includes(visible) ? visited : [...visited, visible];
   useEffect(() => { setVisited(current => current.includes(visible) ? current : [...current, visible]); }, [visible]);
   useCardGlowField(visible);
@@ -175,7 +173,6 @@ export function AppShell({
         {persistentPage && persistentChildren ? (
           <div
             className={`page-transition-layer${visible === persistentPage && animatePage ? " is-entering" : ""}`}
-            data-direction={pageDirection}
             hidden={visible !== persistentPage}
           >
             <PageActivity.Provider value={page === persistentPage}>{persistentChildren}</PageActivity.Provider>
@@ -185,7 +182,7 @@ export function AppShell({
           <Suspense fallback={loading}>
             {pages.filter(item => item !== persistentPage).map(item => (
               <div key={item} className={`page-transition-layer${visible === item && animatePage ? " is-entering" : ""}`}
-                data-direction={pageDirection} hidden={visible !== item}>
+                hidden={visible !== item}>
                 <PageActivity.Provider value={page === item}>{renderPage(item)}</PageActivity.Provider>
               </div>
             ))}
@@ -194,7 +191,6 @@ export function AppShell({
           <div
             key={page}
             className={`page-transition-layer${animatePage ? " is-entering" : ""}`}
-            data-direction={pageDirection}
           >
             {children}
           </div>

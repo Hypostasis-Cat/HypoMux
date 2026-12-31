@@ -127,6 +127,8 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
   const railPaint = color => ({ rail: [color, "none", "none"], caption: [color, "none", "none"] });
   const transparent = railPaint("rgba(0, 0, 0, 0)");
   assert.deepEqual(await sidebarPaint(), railPaint(await paletteColor(page, "--chrome")));
+  const themeTrack = () => first(".nav-themes").evaluate(node => getComputedStyle(node).backgroundColor);
+  assert.equal(await themeTrack(), await paletteColor(page, "--wash"));
   if (!en) {
     const defaultWindow = () => page.evaluate(() => {
       const shell = document.querySelector(".app-shell");
@@ -160,10 +162,12 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
     assert.equal(await page.locator("html[data-native-backdrop]").count(), 0);
     await first(".background-heading .slider").waitFor();
     assert.deepEqual(await sidebarPaint(style), transparent, "sidebar obscured " + style);
+    assert.equal(await themeTrack(), await paletteColor(page, "--field-background"), "opaque theme switch on " + style);
   }
   await choose("glass");
   await first(".material-note").waitFor({ state: "hidden" });
   assert.deepEqual(await sidebarPaint(), transparent, "sidebar obscured the in-app glass background");
+  assert.equal(await themeTrack(), await paletteColor(page, "--field-background"));
   const transparency = page.getByRole("slider", { name: en ? "Transparency" : "透明度", exact: true });
   assert.equal(await transparency.inputValue(), "80");
   await transparency.press("ArrowLeft");

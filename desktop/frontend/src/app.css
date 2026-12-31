@@ -143,7 +143,7 @@ img, a { -webkit-user-drag: none; }
 .global-notification-countdown circle { stroke-dasharray: 100; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: .38; fill: none; animation: expire-notice var(--hm-island-timeout) linear forwards; }
 .global-notification-countdown.is-paused circle { animation-play-state: paused; }
 @keyframes expire-notice { to { stroke-dashoffset: 100; } }
-.global-notification-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; font-size: 13px; animation: update-value var(--hm-transition-normal); }
+.global-notification-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; font-size: 13px; animation: hm-fade var(--hm-transition-fast); }
 .global-notification-copy strong { font-weight: 620; }
 .global-notification-copy span { color: var(--ink-secondary); font-size: 12px; max-width: 48ch; }
 .global-notification-copy > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
