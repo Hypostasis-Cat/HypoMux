@@ -48,7 +48,8 @@ Windows 数字版本和产品展示版本分别生成。例如：
 1. 准备 `.github/release-notes/<完整标签>.md`，例如 `v2.8.0-beta.1.md`，内容不能为空；把代码和说明合入 main。
 2. 在 main 上运行 **Create Release Tag**，填入完整标签。工作流先验证格式和发布说明，再同步 GitHub / CNB 标签。
 3. 运行 **Build Desktop**，选择该标签，`signing_mode` 选择 `publish`。标签版本会在构建、测试、签名前注入所有产品版本字段，避免安装包文件名与内部版本不一致。
-4. 可用 **Release Trust Smoke Test** 指定同一标签，只读核对对应更新渠道和签名。
+4. 构建开始后，在本机启动[官网同步](#同步并核对官网)。命令会等发布成功后再触发同步。网站仓库的定时任务可能延迟数小时。
+5. 可用 **Release Trust Smoke Test** 指定同一标签，只读核对对应更新渠道和签名。
 
 普通 main / PR 构建会校验 `VERSION` 和生成字段是否一致。发布 Beta / RC 仍使用正式代码签名；`test` signing mode 只是签名测试，不是预发布渠道。
 
@@ -59,6 +60,22 @@ Windows 数字版本和产品展示版本分别生成。例如：
 签名构建依次提交后台、桌面界面、CLI、Core、卸载程序和安装包。NSIS 先用签名后的恢复组件生成卸载程序，等 SignPath 返回后再将签名文件原样打包。发布前会从最终安装包中提取 `uninstall.exe`，比对 SignPath 返回文件的 SHA-256，并对安装包与卸载程序分别执行发布者和签名验证。
 
 更新清单签名由 `go -C desktop run ./cmd/update-manifest-sign` 生成。签名与清单使用不同路径。传入 `-verify-public-key` 时，工具先验证新签名，再替换输出文件。`-verify-only` 用于只读核对已有签名。
+
+## 同步并核对官网
+
+在有网站仓库权限的本机用 PowerShell 7 和 GitHub CLI 运行下列命令。输入本次 `publish` 任务的运行 ID，即 GitHub Actions 运行地址中 `/runs/` 后的数字。
+
+```powershell
+$runId = Read-Host 'Build Desktop 发布运行 ID'
+gh run watch $runId --repo Hypostasis-Cat/HypoMux --exit-status &&
+    gh workflow run sync-changelog.yml --repo Hypostasis-Cat/hypomux-web --ref main
+```
+
+[官网同步任务](https://github.com/Hypostasis-Cat/hypomux-web/actions/workflows/sync-changelog.yml)会生成并检查中英文更新日志。内容有变化时，网站仓库会自动提交这两份文件并触发 Cloudflare 部署。等该提交的 **Workers Builds: hypomux-web** 通过后，再核对线上内容。
+
+- 查看 [版本接口](https://hypomux.com/api/releases) 中对应渠道的标签。接口和静态页面分别更新，接口可能先返回新版。
+- 核对[中文下载页](https://hypomux.com/download/)和[英文下载页](https://hypomux.com/en/download/)的安装包文件名、GitHub 和 CNB 链接，以及[中文更新日志](https://hypomux.com/changelog/)和[英文更新日志](https://hypomux.com/en/changelog/)的版本标题。检查页面原始 HTML，避免浏览器加载后的版本刷新掩盖旧页面。
+- 如需保留这次部署的快照，可在后续文档提交中更新主仓库的 `website` 子模块引用。已发布的标签保持不变。
 
 ## 更新渠道
 
