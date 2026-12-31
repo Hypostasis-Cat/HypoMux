@@ -293,6 +293,9 @@ if (-not $hotspotOffConfirmed -or -not $configurationRestored -or $cleanupFailed
 `)
 }
 
+// Allow for Windows PowerShell startup and the first CIM query on busy CI runners.
+const hotspotPowerShellTestTimeout = 60 * time.Second
+
 func runHotspotFunctions(t *testing.T, body string) {
 	t.Helper()
 	executable, err := resolveWindowsPowerShellExecutable()
@@ -310,16 +313,13 @@ func runHotspotFunctions(t *testing.T, body string) {
 	if err := os.WriteFile(path, append([]byte{0xef, 0xbb, 0xbf}, []byte(script)...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	// The first Windows PowerShell process can start slowly on a busy CI runner.
-	// Keep a bounded timeout without counting a cold start as a failed assertion.
-	const timeout = 60 * time.Second
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	ctx, cancel := context.WithTimeout(context.Background(), hotspotPowerShellTestTimeout)
 	defer cancel()
 	command := exec.CommandContext(ctx, executable, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path)
 	configureBackgroundCommand(command)
 	if output, err := command.CombinedOutput(); err != nil {
 		if ctx.Err() != nil {
-			t.Fatalf("hotspot PowerShell test exceeded %s: %v (process: %v)\n%s", timeout, ctx.Err(), err, output)
+			t.Fatalf("hotspot PowerShell test exceeded %s: %v (process: %v)\n%s", hotspotPowerShellTestTimeout, ctx.Err(), err, output)
 		}
 		t.Fatalf("%v: %s", err, output)
 	}
@@ -561,12 +561,15 @@ func TestHotspotWindowsRejectsMissingTUNWithoutMutation(t *testing.T) {
 	if err != nil {
 		t.Skip(err)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), hotspotPowerShellTestTimeout)
 	defer cancel()
 	h, err := launchHotspot(ctx, command, HotspotConfig{SSID: "HypoMux-test", Password: "test-password", Band: "auto"})
 	if err == nil {
 		_ = h.stop(ctx)
 		t.Fatal("worker unexpectedly accepted missing TUN")
+	}
+	if ctx.Err() != nil {
+		t.Fatalf("hotspot preflight exceeded %s while checking for a missing TUN: %v", hotspotPowerShellTestTimeout, err)
 	}
 	if !strings.Contains(err.Error(), "TUN profile discovery") || !strings.Contains(err.Error(), "HypoMux-Tun") {
 		t.Fatal(err)
