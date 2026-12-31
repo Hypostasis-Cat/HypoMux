@@ -1,15 +1,15 @@
 {
   "schema_version": 1,
-  "version": "3.0.0",
-  "name": "HypoMux 3.0.0",
-  "notes": "## v3.0.0 更新日志\n\nHypoMux 3.0 正式版支持关闭窗口后继续下载，在托盘查看实时网速。你可以让手机热点只在宽带繁忙或断线时加入，为指定应用选择网卡和代理，也可以通过自建 Linux 网关让一条连接同时使用多条线路。\n\n[English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0/.github/release-notes/v3.0.0.en.md)\n\n### 从 2.x、Beta 或 RC 升级\n\n- 支持 Windows 10 / 11 x64。请先备份配置，从托盘停止聚合，再运行 `HypoMux_Setup_3.0.0.exe`，一次更新后台、界面、CLI 和 Core。正式版与预览版共用配置和服务，请勿并排安装。\n- 从 2.x 升级会保留原来的关窗偏好。新版移除了内置 AI 助手、悬浮小 Mux、皮肤管理和内置 MCP 服务。自动化脚本可用 `hypomux-cli commands --json` 查看命令和权限，或单独配置[只读 MCP 工具](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0/desktop/cmd/hypomux-mcp/README.md)。\n- 预览渠道用户也能收到 3.0.0 正式版。若只想接收后续正式版，可在「设置 → 常规 → 更新渠道」切换。升级后重新启动虚拟网卡（TUN），再让应用重新连接。\n\n### 管理线路和下载\n\n- 默认关闭窗口后，后台继续管理网络会话。右键托盘图标即可查看速率曲线、切换速率来源或停止聚合。要完全退出，请在托盘选择「停止并退出 HypoMux」。\n- 在「聚合策略 → 线路与用量」为每张网卡选择始终参与、按需加入或仅故障备用。日、月用量上限会阻止新连接使用已达限的线路，已有连接仍可能消耗流量。\n- 在「网络诊断」对照单卡与多卡的下载表现。直链下载支持分块并行和断点续传，需要源站支持分段并提供强 ETag。普通本地聚合仍按连接分配流量。\n\n### 为应用选择出口\n\n- 在 TUN 模式下，可按进程、域名或网段指定网卡，并选择本机或局域网的 SOCKS5、HTTP CONNECT 代理。HTTP CONNECT 仅支持 TCP。SOCKS5 转发 UDP 需要服务端支持。代理不可用时，命中该代理的流量不会自动改走直连。\n- 「分流规则 → 规则集订阅」支持 sing-box 源 JSON 和 Clash YAML。可以定时刷新、修复缓存、直接改选出口。输入域名或 IP 即可离线查询预计命中的规则。运行中的 TUN 仍使用旧出口时，页面会显示当前绑定并提示重启。\n- 「网络运行 → 云端网关」可让同一条 TCP 连接或 UDP 会话同时使用多条线路。此功能默认关闭，需要自建服务器。请按[部署指南](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.0/docs/architecture/multipath/deploy.md)选择同版本 Linux amd64 或 arm64 包，用 `SHA256SUMS.txt` 校验。已有配对可继续使用。\n\n### RC.1 之后的修复\n\n改进了三条及以上线路的轮换和故障重试，减少单条线路故障对其他可用线路的影响。加强 TUN 启动前的配置检查，按 Windows 用户隔离运行缓存。首页和网络诊断页调整了窄窗口布局，部分界面资源改为按需加载。\n\n感谢 SignPath.io 和 SignPath Foundation 为 HypoMux 提供 Windows 代码签名支持。\n",
+  "version": "3.0.1",
+  "name": "HypoMux 3.0.1",
+  "notes": "## v3.0.1 更新日志\n\nHypoMux 3.0.1 修复了手动规则列表无法向下滚动的问题。现在可以为未命中规则的 TUN 流量设置默认代理，并在「活动连接」里查看哪些应用正在使用代理。\n\n[English release notes](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.1/.github/release-notes/v3.0.1.en.md)\n\n### 分流规则和活动连接\n\n- 在「分流规则 → 手动规则」中，关闭编辑器后也能滚动到列表底部，无需先点「新增规则」。\n- 在「活动连接」中选择「经代理转发」，可按应用进程、目标地址或代理名称搜索。列表会合并能识别的内部中转连接，避免重复显示。同一应用的连接全部经过代理时，即使无法确定具体网卡，折叠后也会显示「代理转发」。\n\n### 设置 TUN 默认代理\n\n1. 在「分流规则 → 代理服务器」中添加本机或局域网的 SOCKS5 或 HTTP CONNECT 代理。如果启用了「仅应用聚合」，请先关闭它。\n2. 打开「设置 → 高级网络」，选择全局默认出口和「默认代理服务器」。可通过多网卡聚合、系统默认网卡或指定网卡连接代理。\n3. 重新启动 TUN 使更改生效。手动规则和规则集仍优先。要取消默认代理，选择「不使用代理」并重新启动 TUN。\n\nHTTP CONNECT 仅支持 TCP。使用 SOCKS5 转发 UDP 或 QUIC 时，代理端需要支持 UDP ASSOCIATE。代理不可用或不支持相应协议时，匹配的连接不会自动改走直连。DNS 仍按单独的 DNS 设置处理。\n\n### 升级\n\nWindows 10 / 11 x64 用户可通过正式版更新渠道升级，或备份配置、停止聚合后运行 `HypoMux_Setup_3.0.1.exe`。本地聚合无需服务器。新建云端网关时，请按[部署指南](https://github.com/Hypostasis-Cat/HypoMux/blob/v3.0.1/docs/architecture/multipath/deploy.md)选择同版本的 Linux amd64 或 arm64 包。\n\n感谢 SignPath.io 和 SignPath Foundation 为 HypoMux 提供 Windows 代码签名支持。\n",
   "installer": {
-    "name": "HypoMux_Setup_3.0.0.exe",
-    "size": 56003616,
-    "sha256": "95af1c67867553c812a30ee890e03324bc46fc230bc5e9b8a90dd6e23a8b50cd",
+    "name": "HypoMux_Setup_3.0.1.exe",
+    "size": 56020440,
+    "sha256": "8e7544a8fb159d58d60a402fc04f3ee3cbdbd617363fa3b630af63244b638320",
     "urls": [
-      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.0/HypoMux_Setup_3.0.0.exe",
-      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.0/HypoMux_Setup_3.0.0.exe"
+      "https://cnb.cool/Hypostasis-Cat/HypoMux/-/releases/download/v3.0.1/HypoMux_Setup_3.0.1.exe",
+      "https://github.com/Hypostasis-Cat/HypoMux/releases/download/v3.0.1/HypoMux_Setup_3.0.1.exe"
     ]
   }
 }
