@@ -10,7 +10,7 @@
 .routing-save-state { margin-left: auto; white-space: nowrap; }
 .routing-workspace.card {
   display: flex;
-  flex: 1 0 224px;
+  flex: 1 0 auto;
   flex-direction: column;
   padding: 0;
   overflow: hidden;
@@ -48,10 +48,14 @@
 .routing-multipath[data-warning="true"] { color: var(--hm-danger); }
 .routing-multipath .button { color: var(--focus-blue); padding-inline: 8px; }
 .routing-multipath .button svg { color: inherit; }
-/* Let the table scroll within the clipped flex panel when the editor is closed. */
-.routing-grid-surface { flex: 1 0 116px; min-height: 0; border-top: 1px solid var(--hairline); }
-.routing-workspace.card:has(.routing-empty, .routing-add-row) { flex-basis: auto; }
-.routing-grid-surface:has(.routing-empty) { display: flex; flex-basis: auto; }
+/* Wrapped tools and gateway hints need their full height. Reserve two rows
+   below the sticky header without letting a long table grow the page. */
+.routing-grid-surface { flex: 1 0 auto; border-top: 1px solid var(--hairline); }
+.routing-grid-surface:has(.routing-grid) {
+  contain: size;
+  min-height: calc(var(--hm-table-head) + 2 * var(--item) + 12px);
+}
+.routing-grid-surface:has(.routing-empty) { display: flex; }
 .routing-grid.table-root {
   --rule-check: 46px;
   --rule-enabled: 76px;

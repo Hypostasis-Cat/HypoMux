@@ -90,8 +90,8 @@
   scrollbar-width: none;
   user-select: none;
 }
-/* Keep user wallpapers visible. Only the plain desktop gets a tinted rail. */
-:root[data-background-source="system"] .sidebar {
+/* Glass themes can use the system source too. Keep their shared backdrop visible. */
+:root[data-background-source="system"]:not([data-theme^="glass-"]) .sidebar {
   background: linear-gradient(to bottom, transparent, var(--chrome) 56px);
 }
 .sidebar[data-collapsed="true"] { width: 68px; }

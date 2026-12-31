@@ -176,6 +176,19 @@
   .settings-page .pref-value:has(.migration-actions) { max-width: none; }
   .migration-actions { justify-content: start; }
 }
+/* At minimum width the expanded sidebar leaves 426px for all five tabs. */
+@container workspace (width < 560px) {
+  .settings-tabs:lang(en) .page-tabs { width: 100%; }
+  .settings-tabs:lang(en) .page-tabs .tabs__list { width: 100%; gap: 0; }
+  .settings-tabs:lang(en) .page-tabs .tabs__tab {
+    flex: 1 1 auto;
+    min-width: min-content;
+    padding-inline: 5px;
+    white-space: normal;
+    text-align: center;
+    line-height: 1.2;
+  }
+}
 @container workspace (width < 500px) {
   .settings-resolver-card { grid-template-columns: minmax(0, 1fr); }
   .settings-resolver-note { grid-column: 1; }

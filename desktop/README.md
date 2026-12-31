@@ -156,7 +156,11 @@ pwsh -NoProfile -File ./Verify.ps1 -Scope Browser
 
 已安装依赖时，可在 `desktop/frontend` 执行 `pnpm run test:browser`，一次生成 `.cache/desktop-fixture/` 并执行离线测试。使用 `node qa/desktop-interactions.mjs --build-fixture` 可单独构建夹具。使用 `node qa/desktop-interactions.mjs` 可在临时的本地开发服务器上运行测试。
 
-只检查外观可在生成测试版后运行 `node qa/desktop-interactions.mjs --appearance`。它离线检查 640 至 1440 像素窗口的侧栏、工具栏与表格对齐，以及六套配色、调色器、玻璃卡片、透明度、深色图表和减少动态效果。完整回归还会检查旧配置升级、材质重载和模拟 TUN 启停。
+只检查外观可在生成测试版后运行 `node qa/desktop-interactions.mjs --appearance`。它离线检查 640 至 1440 像素窗口的侧栏、工具栏与表格对齐，以及六套配色、调色器、玻璃卡片、透明度、深色图表和减少动态效果。小窗口还会检查英文标签和分流规则末行能否完整显示。
+
+完整回归还会检查禁用本地存储时的启动、九个主页面的快捷键、语言切换、更新失败后的键盘操作、材质重载和模拟 TUN 启停。浏览器通过模拟 Windows 确认材质后的状态检查侧栏遮挡。系统实际合成效果需在 WebView2 窗口中另行确认。复测步骤见[前端检查记录](../docs/validation/frontend-audit-2026-12-31.md)。
+
+`test:browser` 的最后一步按 8 组窗口、语言和运行状态检查 288 个布局。已有最新夹具时，可单独运行 `node qa/desktop-interactions.mjs --matrix`，加 `--visual` 可逐项留图。
 
 加上 `--visual` 可将交互截图保存到仓库的 `.cache/desktop-ui/`，也可用 `HYPOMUX_QA_DIR` 指定输出目录。运行 Go 托盘测试前将 `HYPOMUX_TRAY_RENDER_DIR` 指向已有目录，可保存各主题和缩放比例的原生菜单渲染结果。
 

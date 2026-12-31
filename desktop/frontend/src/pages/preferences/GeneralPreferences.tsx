@@ -21,7 +21,7 @@ export function GeneralPreferences({ general }: Pick<Preferences, "general">) {
             onChange={(value) => {
               const nextLocale = value as "zh" | "en";
               setLocale(nextLocale);
-              void patchAndSave({ language: nextLocale }, t("settings_lang_saved"));
+              void patchAndSave({ language: nextLocale });
             }}
           />
         </SettingRow>

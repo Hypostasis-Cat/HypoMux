@@ -68,6 +68,13 @@ export function UpdateCenter() {
     if (bodyRef.current) bodyRef.current.scrollTop = bodyRef.current.scrollLeft = 0;
   }, [open, panel]);
 
+  function startInstall(fresh = false) {
+    // Both footer actions disappear or become disabled during the transfer.
+    // Keep keyboard focus in the dialog so Escape works again after a failure.
+    titleRef.current?.focus({ preventScroll: true });
+    void install(fresh);
+  }
+
   const checkButton = (
     <Button className="about-update" variant="primary" isPending={checking} aria-busy={checking} onPress={check}>
       {checking ? <Spinner aria-hidden="true" color="current" size="sm" /> : <RefreshCw size={16} aria-hidden="true" />}
@@ -120,10 +127,10 @@ export function UpdateCenter() {
                   <p className="update-hint">{t("about_update_download_hint")}</p>
                 )}
                 {!progress && <Button variant="ghost" onPress={close}>{t("about_update_later")}</Button>}
-                {!progress && canRedownload && <Button variant="secondary" onPress={() => void install(true)}>
+                {!progress && canRedownload && <Button variant="secondary" onPress={() => startInstall(true)}>
                   {text("重新下载安装包", "Download again")}
                 </Button>}
-                <Button variant="primary" isDisabled={!!progress} aria-live="polite" aria-busy={!!progress} onPress={() => void install()}>
+                <Button variant="primary" isDisabled={!!progress} aria-live="polite" aria-busy={!!progress} onPress={() => startInstall()}>
                   {progress ? <Spinner size="sm" color="current" aria-hidden="true" /> : <Download size={16} aria-hidden="true" />}
                   {progress ? stage : t("about_update_now")}
                 </Button>

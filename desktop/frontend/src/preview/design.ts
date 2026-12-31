@@ -1,4 +1,5 @@
 import { appServices } from "../platform/services";
+import { cachedLocale } from "../i18n/i18n";
 import { desktopPlatform } from "../platform/desktop";
 import type { CompleteAppSettings, GatewayReply, NATDetectionResult, RoutingSnapshot } from "../platform/contracts";
 import { emptySettings } from "../pages/preferences/usePreferences";
@@ -13,7 +14,7 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 // Loaded before the first render, in the opt-in development tab only.
 export function installDesignPreview() {
   if (!designPreviewEnabled()) return;
-  const en = localStorage.getItem("hypomux.language") === "en";
+  const en = cachedLocale() === "en";
   let links = newAdapters(en);
   const traffic = createTraffic();
   const steamSampleAt = new Date().toISOString();

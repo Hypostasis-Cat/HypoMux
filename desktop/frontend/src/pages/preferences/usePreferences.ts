@@ -9,7 +9,7 @@ import { useGatewayExits } from "../../state/useGatewayExits";
 import { publishProxyPreferences } from "../../state/systemProxyTakeover";
 import { ADAPTER_VISIBILITY_EVENT } from "../../state/adapterVisibility";
 import { useAppearance } from "../../theme/appearance.store";
-import { useI18n } from "../../i18n/i18n";
+import { translate, useI18n } from "../../i18n/i18n";
 import { useSettingsCategory } from "../SettingsNavigation";
 import { validDNSAddress, validDoHAddress, validDoTAddress } from "../dnsSettings";
 import { proxyRoute } from "../routing/proxies";
@@ -248,7 +248,11 @@ export function usePreferences({
         const persisted = await appServices.settings.update(next, fields);
         publishProxyPreferences(persisted);
         setLocale(persisted.language);
-        notify(t("infobar_success"), success ?? text("设置已保存", "Settings saved"));
+        if (fields.includes("language")) {
+          notify(translate(persisted.language, "infobar_success"), translate(persisted.language, "settings_lang_saved"));
+        } else {
+          notify(t("infobar_success"), success ?? text("设置已保存", "Settings saved"));
+        }
         return { ok: true as const, value: true, authoritative: persisted };
       } catch (error) {
         const restored = await appServices.settings.get().catch(() => settings);

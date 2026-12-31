@@ -123,12 +123,12 @@
 .material-note { margin: 10px 0 0; }
 .builder-panel.card { gap: 14px; padding: clamp(14px, 2vh, 20px) clamp(16px, 2cqw, 23px); }
 .background-heading { gap: clamp(16px, 3cqw, 40px); }
-.background-heading h3 { margin-right: auto; }
+.background-heading h3 { flex: none; margin-right: auto; }
 .material-hint { color: var(--ink-secondary); font-size: 12px; line-height: 1.5; }
 .transparency-note { display: none; }
 .builder-panel .background-heading .builder-slider {
   width: min(42%, 320px);
-  flex: none;
+  flex: 0 1 auto;
   grid-template-columns: auto minmax(0, 1fr) auto;
   grid-template-areas: "label track output";
   grid-template-rows: auto;
@@ -156,6 +156,7 @@
 }
 .builder-slider .slider__output { color: var(--muted); font-size: 12px; white-space: nowrap; }
 .builder-slider .slider__track { width: 100%; min-width: 0; }
+.builder-slider .slider__fill { box-shadow: inset 0 0 0 1px var(--hm-accent-edge, transparent); }
 .theme-fields {
   grid-template-columns: repeat(3, minmax(0, 1fr));
   row-gap: clamp(13px, 2vh, 22px);
@@ -246,6 +247,9 @@
   display: grid;
   width: 100%;
   text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  align-content: start;
   height: auto;
   grid-template-columns: minmax(0, 1fr);
   gap: 9px;

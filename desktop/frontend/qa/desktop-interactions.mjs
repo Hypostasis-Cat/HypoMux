@@ -5,8 +5,11 @@ import { access, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
 import { checkMotion } from "./motion-interactions.mjs";
+import { checkKeyboardNavigation, checkUpdateFocus, checkWorkspaceLayout } from "./workspace-interactions.mjs";
+import { checkWorkspaceMatrix } from "./workspace-matrix.mjs";
 
 const appearanceOnly = process.argv.includes("--appearance");
+const matrixOnly = process.argv.includes("--matrix");
 const output = process.env.HYPOMUX_QA_DIR || (process.argv.includes("--visual") ? "../../.cache/desktop-ui" : "");
 // Keep the opt-in fixture separate from the Wails production bundle. This also
 // lets the browser run offline without a dev server or a listening socket.
@@ -19,7 +22,7 @@ if (process.argv.includes("--build-fixture")) {
   });
   process.exit(0);
 }
-const offline = appearanceOnly || process.argv.includes("--offline") || process.argv.includes("--motion");
+const offline = matrixOnly || appearanceOnly || process.argv.includes("--offline") || process.argv.includes("--motion");
 if (offline) {
   try {
     await access(join(fixtureDir, "index.html"));
@@ -34,10 +37,13 @@ const server = offline ? null : await (await import("vite")).createServer({
   logLevel: "error",
 });
 
-async function preview(browser, { width, height, en, engine, density, touch = false, adapters = 3, beforeAsset }) {
+async function preview(browser, {
+  width, height, en, engine, density, touch = false, adapters = 3, beforeAsset, storageDisabled,
+  deviceScaleFactor = 1, appearance,
+}) {
   const page = await browser.newPage({
     viewport: { width, height }, locale: en ? "en-US" : "zh-CN", serviceWorkers: "block",
-    hasTouch: touch, acceptDownloads: false, offline, reducedMotion: "no-preference",
+    deviceScaleFactor, hasTouch: touch, acceptDownloads: false, offline, reducedMotion: "no-preference",
   });
   const origin = server ? server.resolvedUrls.local[0] : "http://127.0.0.1/";
   await page.context().route("**/*", async route => {
@@ -54,14 +60,21 @@ async function preview(browser, { width, height, en, engine, density, touch = fa
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.addInitScript(({ en, density, touch }) => {
+  await page.addInitScript(({ en, density, touch, storageDisabled, appearance }) => {
+    if (storageDisabled) {
+      Object.defineProperty(window, "localStorage", {
+        get() { throw new DOMException("Storage blocked", "SecurityError"); },
+      });
+      return;
+    }
     localStorage.setItem("hypomux.language", en ? "en" : "zh");
     if (localStorage.getItem("hypomux.appearance.v1")) return;
     localStorage.setItem("hypomux.appearance.v1", JSON.stringify({
       accentPreset: "purple", mode: en ? "dark" : "light", density, fieldOutline: en, glassWindow: false,
       ...(touch ? { mode: "light", accentPreset: "custom", customAccent: "#fffef4", uploadColor: "#fffef4" } : {}),
+      ...appearance,
     }));
-  }, { en, density, touch });
+  }, { en, density, touch, storageDisabled, appearance });
   const first = selector => page.locator(selector).first();
   const visit = async (workspace, ready) => {
     await page.goto(origin + "?fixture=design&adapters=" + adapters + "&engine=" + engine + "&page=" + workspace);
@@ -88,6 +101,16 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
   const before = await frame();
   assert.equal(before.length, 4);
   assert(before.every(row => row[4]), "the caption, sidebar and page must share one HeroUI Surface");
+  const sidebarPaint = material => first(".sidebar").evaluate((node, material) => {
+    // Emulate an accepted Windows backdrop for this style read only.
+    const root = document.documentElement;
+    if (material) root.dataset.nativeBackdrop = material;
+    const { backgroundColor, backgroundImage } = getComputedStyle(node);
+    if (material) delete root.dataset.nativeBackdrop;
+    return [backgroundColor, backgroundImage];
+  }, material);
+  const transparent = ["rgba(0, 0, 0, 0)", "none"];
+  assert.match((await sidebarPaint())[1], /^linear-gradient/, "the default opaque window keeps its sidebar tint");
   if (!en) {
     const defaultWindow = () => page.evaluate(() => {
       const shell = document.querySelector(".app-shell");
@@ -99,6 +122,7 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
     await page.getByRole("button", { name: "紫雾薄荷", exact: true }).click();
     await first("html[data-background-source=builtin]").waitFor();
     assert.notEqual((await defaultWindow())[2], "none");
+    assert.deepEqual(await sidebarPaint(), transparent, "sidebar obscured the wallpaper");
     await page.getByRole("button", { name: "默认背景", exact: true }).click();
     await first("html[data-background-source=system]").waitFor();
     assert.deepEqual(await defaultWindow(), white);
@@ -119,9 +143,11 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
     await first(".material-note").waitFor();
     assert.equal(await page.locator("html[data-native-backdrop]").count(), 0);
     await first(".background-heading .slider").waitFor();
+    assert.deepEqual(await sidebarPaint(style), transparent, "sidebar obscured " + style);
   }
   await choose("glass");
   await first(".material-note").waitFor({ state: "hidden" });
+  assert.deepEqual(await sidebarPaint(), transparent, "sidebar obscured the in-app glass background");
   const transparency = page.getByRole("slider", { name: en ? "Transparency" : "透明度", exact: true });
   assert.equal(await transparency.inputValue(), "80");
   await transparency.press("ArrowLeft");
@@ -828,6 +854,7 @@ async function smallWindow(browser) {
   }
   if (appearanceOnly) {
     await checkEnglishThemes({ page, first, visit });
+    await checkSurfaces({ page, first, visit, save }, true, true);
     assert.deepEqual(errors, []);
     await page.close();
     console.log("640x480 touch toolbar geometry and table alignment OK");
@@ -1271,8 +1298,13 @@ try {
     channel: "msedge", headless: true, chromiumSandbox: true,
     ignoreDefaultArgs: ["--hide-scrollbars"],
   });
-  if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
-  if (!process.argv.includes("--gateway")) {
+  if (matrixOnly) await checkWorkspaceMatrix(browser, preview);
+  else if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
+  if (!matrixOnly && !process.argv.includes("--gateway")) {
+    if (!appearanceOnly && !process.argv.includes("--motion")) {
+      await checkKeyboardNavigation(browser, preview);
+      await checkUpdateFocus(browser, preview);
+    }
     if (offline && !appearanceOnly && !process.argv.includes("--motion")) {
       await checkOverview(browser);
       await checkManualRuleScrolling(browser);
@@ -1281,6 +1313,7 @@ try {
     }
     if (offline && !appearanceOnly) await checkMotion(browser, preview);
     if (!process.argv.includes("--motion")) {
+      await checkWorkspaceLayout(browser, preview);
       await smallWindow(browser);
       await checkWindow(browser);
       await checkNight(browser);
