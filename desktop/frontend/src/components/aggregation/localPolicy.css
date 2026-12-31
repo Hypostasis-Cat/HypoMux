@@ -99,9 +99,11 @@
   z-index: 2;
   padding: 8px var(--inset);
   margin: 14px calc(-1 * var(--inset)) 0;
-  background: var(--wash);
-  color: var(--ink-secondary);
-  font: 540 12px/1.5 var(--ui-font);
+  background: color-mix(in srgb, var(--wash) 76%, var(--paper));
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-muted);
+  font: 590 11.5px/1.5 var(--ui-font);
+  letter-spacing: .02em;
 }
 .policy-columns sup { margin-inline-start: 3px; color: var(--hm-danger); }
 .policy-columns + :is(.policy-link, .policy-app) { border-top: 0; }

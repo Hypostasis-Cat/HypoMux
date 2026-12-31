@@ -21,30 +21,29 @@ export function usePageReveal(page: string, entering: boolean, direction: "forwa
       return () => fade.cancel();
     }
 
-    // Follow the vertical order of the rail. The heading leads, the first few
-    // panels settle in sequence, and the rest of a long list appears together.
+    // Keep the stagger bounded so the last card releases its transform
+    // promptly, including on pages with five panels.
     const sign = direction === "forward" ? 1 : -1;
-    const panels = Array.from(layer.querySelectorAll<HTMLElement>(sections)).slice(0, 4);
-    const step = .024;
-    const duration = .24;
+    const panels = Array.from(layer.querySelectorAll<HTMLElement>(sections)).slice(0, 5);
+    const step = .04;
+    const duration = .32;
     const intro = layer.animate([
-      { opacity: .7, transform: `translateY(${sign * 4}px)` },
+      { opacity: .55, transform: `translateY(${sign * 6}px)` },
       { opacity: 1, transform: "none" },
-    ], { duration: (duration + step * panels.length) * 1000, easing: "cubic-bezier(.18,.82,.22,1)" });
+    ], { duration: (duration + step * Math.min(panels.length, 3)) * 1000, easing: "cubic-bezier(.19, 1.06, .32, 1)" });
     if (!panels.length) return () => intro.cancel();
-    // Motion resolves DOM keyframes on the next animation frame. Prime the
-    // first one in this layout pass so a cached panel cannot flash at rest.
-    const start = `translateY(${sign * 12}px)`;
+    // Prime the initial frame in this layout pass so cached panels never flash.
+    const start = `translateY(${sign * 16}px) scale(.988)`;
     for (const panel of panels) {
-      panel.style.opacity = ".55";
+      panel.style.opacity = ".38";
       panel.style.transform = start;
     }
     const cascade = animate(panels, {
-      opacity: [.55, 1],
-      transform: [start, "translateY(0px)"],
+      opacity: [.38, 1],
+      transform: [start, "translateY(0px) scale(1)"],
     }, {
-      type: "spring", bounce: .06, duration,
-      delay: stagger(step, { startDelay: step }),
+      type: "spring", duration, bounce: .14,
+      delay: stagger(step, { startDelay: .02 }),
     });
     // Release compositing layers once settled, including on quick reversals.
     const clear = () => {

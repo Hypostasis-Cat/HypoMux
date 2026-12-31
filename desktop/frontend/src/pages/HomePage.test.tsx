@@ -524,7 +524,9 @@ describe("HomePage adapter interactions", () => {
     const refreshTelemetry = vi.fn();
     const state = { ...engineState(), phase: "running", telemetryError: "Core read timed out", refreshTelemetry };
     mocks.useEngineState.mockReturnValue(state);
-    const { container, rerender } = renderPage(<HomePage />);
+    const onEngineStatusChange = vi.fn();
+    const { container, rerender } = renderPage(<HomePage onEngineStatusChange={onEngineStatusChange} />);
+    expect(onEngineStatusChange).toHaveBeenLastCalledWith({ phase: "running", telemetryUnavailable: true });
     expect(screen.getByRole("alert").textContent).toContain("Live telemetry unavailable");
     expect(screen.getByRole("alert").textContent).toContain("Core read timed out");
     expect(screen.getByRole("article").textContent).not.toContain("1 KB/s");
@@ -532,35 +534,36 @@ describe("HomePage adapter interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Retry telemetry" }));
     expect(refreshTelemetry).toHaveBeenCalledOnce();
     mocks.useEngineState.mockReturnValue({ ...state, telemetryError: "" });
-    rerender(<HomePage />);
+    rerender(<HomePage onEngineStatusChange={onEngineStatusChange} />);
+    expect(onEngineStatusChange).toHaveBeenLastCalledWith({ phase: "running", telemetryUnavailable: false });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.getByRole("article").textContent).toContain("1 KB/s");
   });
 
   it("publishes adapter readiness and engine phase to the shared runtime feed", () => {
     const onAdapterRuntimeChange = vi.fn();
-    const onEnginePhaseChange = vi.fn();
+    const onEngineStatusChange = vi.fn();
     mocks.useEngineState.mockReturnValue({ ...engineState(), loading: true, phase: "starting" });
     const { rerender } = renderPage(
       <HomePage
         onAdapterRuntimeChange={onAdapterRuntimeChange}
-        onEnginePhaseChange={onEnginePhaseChange}
+        onEngineStatusChange={onEngineStatusChange}
       />,
     );
 
     expect(onAdapterRuntimeChange).toHaveBeenLastCalledWith(undefined);
-    expect(onEnginePhaseChange).toHaveBeenLastCalledWith("starting");
+    expect(onEngineStatusChange).toHaveBeenLastCalledWith({ phase: "starting", telemetryUnavailable: false });
 
     mocks.useEngineState.mockReturnValue({ ...engineState(), adapters: [], selected: [], totalWeight: 0 });
     rerender(
       <HomePage
         onAdapterRuntimeChange={onAdapterRuntimeChange}
-        onEnginePhaseChange={onEnginePhaseChange}
+        onEngineStatusChange={onEngineStatusChange}
       />,
     );
 
     expect(onAdapterRuntimeChange).toHaveBeenLastCalledWith([]);
-    expect(onEnginePhaseChange).toHaveBeenLastCalledWith("stopped");
+    expect(onEngineStatusChange).toHaveBeenLastCalledWith({ phase: "stopped", telemetryUnavailable: false });
   });
 
   const warningSnapshot = {

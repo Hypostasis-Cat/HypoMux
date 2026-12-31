@@ -8,6 +8,7 @@ import { useAppearance } from "../../theme/appearance.store";
 import { useMotionMode } from "../../theme/motion";
 import { ChromeButton } from "./ChromeButton";
 import { overlayOwnsKeyboard } from "./useListShortcuts";
+import type { EnginePhase } from "../../state/useEngineState";
 
 export type AppPage = "home" | "gateway" | "connections" | "policy" | "routing" | "tools" | "health" | "settings" | "blocked-domains" | "about" | "appearance";
 
@@ -60,7 +61,7 @@ function ThemeControl({ collapsed }: { collapsed: boolean }) {
       <div className="nav-theme-quick" inert={!collapsed}>
         <ChromeButton className="nav-destination nav-theme-toggle" title={label} aria-label={label} placement="right"
           onPress={() => update({ mode: dark ? "light" : "dark" })}>
-          {dark ? <Sun size={19} /> : <Moon size={19} />}
+          {dark ? <Sun size={17} /> : <Moon size={17} />}
         </ChromeButton>
       </div>
       <div className="nav-theme-options" inert={collapsed}>
@@ -74,7 +75,7 @@ function ThemeControl({ collapsed }: { collapsed: boolean }) {
             <Tooltip key={key} delay={340} closeDelay={0}>
               <ToggleButton id={key} isIconOnly aria-label={label} className="nav-theme">
                 {selected === key && <SelectionHighlight className="nav-theme-indicator" id={id} />}
-                <Icon size={17} aria-hidden="true" />
+                <Icon size={15} aria-hidden="true" />
               </ToggleButton>
               <Tooltip.Content>{label}</Tooltip.Content>
             </Tooltip>
@@ -88,6 +89,7 @@ function ThemeControl({ collapsed }: { collapsed: boolean }) {
 type NavigationProps = {
   page: AppPage;
   collapsed?: boolean;
+  enginePhase?: EnginePhase;
   onPageChange: (id: AppPage) => void;
 };
 
@@ -107,23 +109,25 @@ function useRailHighlight(current: AppPage) {
     const delta = from.getBoundingClientRect().top - top;
     if (!height || Math.abs(delta) < 1) return;
 
-    // Nearby rows share a continuous slide. For long jumps, enter from the
-    // same direction without sweeping through unrelated groups.
+    // Nearby rows share a continuous elastic spring glide with subtle vertical
+    // stretch. Long jumps enter directionally without sweeping across groups.
     const adjacent = Math.abs(delta) <= height * 1.5;
-    const offset = adjacent ? delta : Math.sign(delta) * height * .32;
+    const offset = adjacent ? delta : Math.sign(delta) * height * .42;
     lens.style.transform = `translateY(${offset}px)`;
-    lens.style.opacity = adjacent ? "1" : ".35";
+    lens.style.opacity = adjacent ? "1" : ".42";
     const glide = animate(lens, {
       y: [offset, 0],
-      opacity: [adjacent ? 1 : .35, 1],
+      scaleY: adjacent ? [.93, 1.04, 1] : [.86, 1.03, 1],
+      opacity: [adjacent ? 1 : .42, 1],
     }, {
-      y: { type: "spring", visualDuration: .17, bounce: .04 },
-      opacity: { duration: .14, ease: "easeOut" },
+      y: { type: "spring", visualDuration: adjacent ? .26 : .28, bounce: adjacent ? .22 : .18 },
+      scaleY: { duration: .25, ease: "easeOut" },
+      opacity: { duration: .16, ease: "easeOut" },
     });
     const icon = to.querySelector("svg");
     const rebound = icon && animate(icon, {
-      transform: ["scale(1)", "scale(1.075)", "scale(1)"],
-    }, { duration: .22, ease: "easeInOut" });
+      transform: ["scale(.84)", "scale(1.16)", "scale(.97)", "scale(1)"],
+    }, { duration: .34, ease: [.22, 1.28, .36, 1] });
     return () => {
       glide.cancel();
       rebound?.cancel();
@@ -136,26 +140,36 @@ function useRailHighlight(current: AppPage) {
 }
 
 // Opening a label does not change a destination, its tooltip or key binding.
-const NavGroup = memo(function NavGroup({ items, caption, current, marker, onPageChange }: {
+const NavGroup = memo(function NavGroup({ items, caption, current, enginePhase, marker, onPageChange }: {
   items: readonly Destination[];
   caption?: string;
   current: AppPage;
+  enginePhase?: EnginePhase;
   marker: Ref<HTMLSpanElement>;
   onPageChange: NavigationProps["onPageChange"];
 }) {
   const en = useI18n().locale === "en";
+  const statusId = useId();
 
   function destination([id, zh, english, Icon, shortcut]: Destination) {
     const label = en ? english : zh;
+    const liveState = id === "home" && (enginePhase === "running" || enginePhase === "degraded")
+      ? enginePhase : undefined;
+    const status = liveState === "running" ? (en ? "Running" : "运行中")
+      : liveState === "degraded" ? (en ? "Degraded" : "部分链路异常") : undefined;
     // React Aria filters aria-keyshortcuts out of the button's forwarded props.
     const exposeShortcut = (button: HTMLButtonElement | null) => button?.setAttribute("aria-keyshortcuts", "Control+" + shortcut);
     return (
-      <ChromeButton key={id} className="nav-destination" placement="right" title={label} shortcut={shortcut}
-        ref={exposeShortcut} aria-label={label}
+      <ChromeButton key={id} className="nav-destination" placement="right" title={status ? label + " · " + status : label} shortcut={shortcut}
+        ref={exposeShortcut} aria-label={label} aria-describedby={status ? statusId : undefined}
         aria-current={current === id ? "page" : undefined} onPress={() => onPageChange(id)}>
         {current === id && <span aria-hidden="true" className="nav-lens" ref={marker} />}
-        <Icon size={20} aria-hidden="true" />
+        <Icon size={17} aria-hidden="true" />
         <span className="nav-name">{label}</span>
+        {status && <>
+          <span aria-hidden="true" className="nav-live-dot" data-state={liveState} />
+          <span className="visually-hidden" id={statusId}>{status}</span>
+        </>}
         <Kbd className="nav-shortcut" variant="light" aria-hidden="true"><Kbd.Content>Ctrl+{shortcut}</Kbd.Content></Kbd>
       </ChromeButton>
     );
@@ -163,17 +177,16 @@ const NavGroup = memo(function NavGroup({ items, caption, current, marker, onPag
 
   return (
     <div className="nav-track" role="group" aria-label={caption ?? (en ? "Application" : "应用")}>
-      {caption && <span className="nav-caption" aria-hidden="true">{caption}</span>}
       {items.map(destination)}
     </div>
   );
 });
 
-export function CompactNavigation({ page, onPageChange, collapsed = false }: NavigationProps) {
+export function CompactNavigation({ page, onPageChange, collapsed = false, enginePhase }: NavigationProps) {
   const en = useI18n().locale === "en";
   const current = page === "blocked-domains" || page === "appearance" ? "settings" : page;
   const marker = useRailHighlight(current);
-  const group = { current, marker, onPageChange };
+  const group = { current, enginePhase, marker, onPageChange };
 
   useEffect(() => {
     const jump = (event: KeyboardEvent) => {

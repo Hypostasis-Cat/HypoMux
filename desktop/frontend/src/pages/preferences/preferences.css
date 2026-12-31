@@ -32,10 +32,10 @@
 }
 .pref-section { min-width: 0; }
 .pref-section > h2 {
-  margin: 0 0 10px;
-  color: var(--ink);
-  font: var(--hm-section-font);
-  letter-spacing: -.01em;
+  margin: 0 0 8px 4px;
+  color: var(--ink-muted);
+  font: 600 12.5px/1.4 var(--ui-font);
+  letter-spacing: .02em;
 }
 .pref-list.card {
   gap: 0;
@@ -48,9 +48,13 @@
   align-items: center;
   justify-content: space-between;
   gap: 24px;
-  min-height: calc(64px * var(--hm-density-multiplier));
-  padding: calc(13px * var(--hm-density-multiplier)) var(--inset);
+  min-height: calc(60px * var(--hm-density-multiplier));
+  padding: calc(12px * var(--hm-density-multiplier)) var(--inset);
+  transition: background-color var(--hm-transition-fast);
 }
+.preference:first-of-type { border-start-start-radius: inherit; border-start-end-radius: inherit; }
+.preference:last-of-type { border-end-start-radius: inherit; border-end-end-radius: inherit; }
+.preference:hover { background: color-mix(in srgb, var(--ink) 1.8%, transparent); }
 .pref-list > * + :not(.hm-card-light, .global-exit-note)::before, .settings-resolver-card + .settings-resolver-card::before {
   content: "";
   position: absolute;
@@ -73,8 +77,8 @@
 .pref-icon .lucide { color: inherit; }
 .preference:has(.pref-icon) { gap: 13px; }
 .pref-copy { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
-.pref-copy strong { display: block; font: 580 14px/1.45 var(--ui-font); }
-.pref-copy p { max-width: 46em; margin: 3px 0 0; color: var(--ink-muted); font: 420 13px/1.6 var(--ui-font); text-wrap: pretty; }
+.pref-copy strong { display: block; font: 570 13.5px/1.45 var(--ui-font); color: var(--ink); }
+.pref-copy p { max-width: 46em; margin: 2px 0 0; color: var(--ink-muted); font: 420 12.5px/1.55 var(--ui-font); text-wrap: pretty; }
 .preference:has(:focus-visible) .pref-copy strong { color: var(--hm-selection-ink); }
 .pref-copy p:empty { display: none; }
 .automation-requests { position: relative; }
@@ -99,8 +103,9 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
-  min-height: 46px;
+  min-height: 44px;
   border-top: 1px solid var(--hairline);
+  background: var(--chrome);
   font-size: 12px;
   color: var(--ink-muted);
   padding: 5px max(var(--window-gutter), (100% - var(--panel-width)) / 2);

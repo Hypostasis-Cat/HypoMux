@@ -72,13 +72,18 @@
 .tool-icon, .hotspot-phone-icon {
   display: grid;
   place-items: center;
-  width: 41px;
-  height: 41px;
+  width: 40px;
+  height: 40px;
   flex: none;
-  border-radius: clamp(8px, var(--hm-radius), 13px);
+  border-radius: clamp(8px, calc(var(--hm-radius) - 3px), 12px);
   background: color-mix(in srgb, currentColor 10%, transparent);
   color: var(--tile, var(--symbol-blue));
-  transition: transform var(--hm-motion-page) var(--hm-spring-release);
+  transition: transform var(--hm-transition-release), background-color var(--hm-transition-fast);
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .toolbox-tile:has(.toolbox-tile-open[data-hovered]) .tool-icon {
+    transform: scale(1.07);
+  }
 }
 .tool-view .tool-icon .lucide { width: 21px; height: 21px; color: inherit; }
 .toolbox-tile-switch { grid-area: 1 / 2; justify-self: end; align-self: start; z-index: 1; }
@@ -110,7 +115,12 @@
 .toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
 .toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
 .toolbox-tile-status[role=alert] { color: var(--hm-danger); }
-.toolbox-section h2 { font: var(--hm-section-font); margin: 4px 0 12px; }
+.toolbox-section h2 {
+  font: 600 12.5px/1.4 var(--ui-font);
+  color: var(--ink-muted);
+  letter-spacing: .02em;
+  margin: 4px 0 8px 4px;
+}
 .toolbox-section .tool-list { display: grid; gap: 0; padding: 0; overflow: hidden; }
 .tool-list { --tile: var(--focus-blue); }
 .tool-list .button.plain {

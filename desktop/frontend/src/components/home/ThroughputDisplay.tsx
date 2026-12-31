@@ -28,7 +28,7 @@ function Readout({ value, digits }: { value: number; digits: number }) {
       write(value);
       return;
     }
-    const animation = animate(shown.current, value, { ...springs.snappy, onUpdate: write });
+    const animation = animate(shown.current, value, { ...springs.metric, onUpdate: write });
     return () => animation.stop();
   }, [value, digits, motion]);
   return <strong ref={target}>{initial.current}</strong>;

@@ -100,10 +100,10 @@
   height: 34px;
   display: grid;
   place-items: center;
-  border-radius: var(--field-radius);
+  border-radius: 10px;
   color: var(--resource-color);
   background: color-mix(in srgb, currentColor 10%, transparent);
-  transition: transform var(--hm-motion-page) var(--hm-spring-release);
+  transition: transform var(--hm-transition-release);
 }
 .project-support:hover .lucide-heart { fill: currentColor; }
 .project-link .link__icon { margin-left: auto; color: var(--resource-color); opacity: .85; }

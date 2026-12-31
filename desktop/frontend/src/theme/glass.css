@@ -1,15 +1,37 @@
-/* HeroUI's Glass theme model, implemented on the open-source Surface, Card
-   and overlay tokens. Windows or the wallpaper supplies the colour.
-   https://heroui.pro/docs/react/getting-started/theming#glass */
+/* Option 4: Airy frosted translucent Glass / Mica / Acrylic theme.
+   Zero heavy shadows or plastic embossing — relies on gentle translucent
+   surfaces, soft ambient backdrop tint, and crisp translucent hairlines. */
 :root[data-theme="glass-light"] {
-  --glass-panel: calc(100% - var(--glass-transparency) * 52.5%);
-  --glass-edge: rgb(255 255 255 / 70%);
-  --glass-shade: rgb(31 38 63 / 6%);
+  --glass-panel: calc(100% - var(--glass-transparency) * 42%);
+  --glass-rail: rgb(255 255 255 / 44%);
+  --glass-canvas: rgb(255 255 255 / 26%);
+  --glass-edge: rgb(255 255 255 / 76%);
+  --glass-shade: rgb(31 38 63 / 5%);
+  --glass-ambient:
+    radial-gradient(ellipse 58% 64% at 12% 16%, rgb(160 206 255 / 56%), transparent 68%),
+    radial-gradient(ellipse 50% 62% at 88% 14%, rgb(212 192 255 / 46%), transparent 65%),
+    radial-gradient(ellipse 62% 54% at 54% 92%, rgb(168 232 224 / 44%), transparent 68%),
+    linear-gradient(135deg, #eef3fb 0%, #f3eff8 52%, #ebf4f5 100%);
+  --hm-nav-active-bg: rgb(255 255 255 / 72%);
+  --hm-nav-active-ink: #18181b;
+  --hm-nav-hover-bg: rgb(255 255 255 / 45%);
+  --hm-seg-active: rgb(255 255 255 / 84%);
 }
 :root[data-theme="glass-dark"] {
-  --glass-panel: calc(100% - var(--glass-transparency) * 50%);
+  --glass-panel: calc(100% - var(--glass-transparency) * 52%);
+  --glass-rail: rgb(18 22 32 / 48%);
+  --glass-canvas: rgb(14 17 25 / 30%);
   --glass-edge: rgb(255 255 255 / 10%);
-  --glass-shade: rgb(0 0 0 / 20%);
+  --glass-shade: rgb(0 0 0 / 22%);
+  --glass-ambient:
+    radial-gradient(ellipse 54% 60% at 14% 18%, rgb(36 94 185 / 34%), transparent 68%),
+    radial-gradient(ellipse 46% 58% at 86% 18%, rgb(102 58 168 / 28%), transparent 65%),
+    radial-gradient(ellipse 58% 52% at 48% 92%, rgb(22 118 112 / 26%), transparent 68%),
+    linear-gradient(135deg, #0d1220 0%, #131122 52%, #0d1820 100%);
+  --hm-nav-active-bg: rgb(255 255 255 / 11%);
+  --hm-nav-active-ink: #fafafa;
+  --hm-nav-hover-bg: rgb(255 255 255 / 6%);
+  --hm-seg-active: rgb(255 255 255 / 15%);
 }
 
 /* Without backdrop filtering, retain the normal opaque HeroUI controls.
@@ -17,13 +39,20 @@
 @supports (backdrop-filter: blur(1px)) {
   @media (forced-colors: none) and (not (prefers-reduced-transparency: reduce)) {
     :root[data-theme^="glass-"] {
-      --surface-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 1px var(--hairline), 0 2px 5px var(--glass-shade);
-      --overlay-shadow: inset 0 1px 0 var(--glass-edge), 0 0 0 1px var(--hairline), 0 12px 32px var(--glass-shade);
-      --overlay: color-mix(in srgb, var(--paper) 89%, transparent);
+      --surface-shadow: 0 0 0 1px var(--glass-edge);
+      --overlay-shadow: 0 0 0 1px var(--hairline), 0 12px 32px var(--glass-shade);
+      --overlay: color-mix(in srgb, var(--paper) 86%, transparent);
       --field-background: color-mix(in srgb, var(--ink) 5%, transparent);
-      --ink-muted: color-mix(in srgb, var(--ink) 73%, var(--paper));
-      --ink-secondary: color-mix(in srgb, var(--ink) 82%, var(--paper));
-      --hairline: color-mix(in srgb, var(--ink) 10%, transparent);
+      --hm-field-surface: var(--field-background);
+      --ink-muted: color-mix(in srgb, var(--ink) 70%, var(--paper));
+      --ink-secondary: color-mix(in srgb, var(--ink) 80%, var(--paper));
+      --hairline: color-mix(in srgb, var(--ink) 8.5%, transparent);
+
+      /* In software Glass mode without a custom wallpaper, supply a subtle
+         airy Mica-style ambient tint behind the frosted surfaces. */
+      &[data-background-source="system"]:not([data-native-backdrop]) .app-shell {
+        background: var(--glass-ambient);
+      }
 
       /* Blur the shared underlay once, across the caption and sidebar seam.
          Custom wallpapers keep their existing automatic contrast protection. */
@@ -33,7 +62,7 @@
       &[data-background-source] .wallpaper-overlay {
         opacity: 1;
         background: transparent;
-        backdrop-filter: blur(var(--glass-blur)) saturate(125%);
+        backdrop-filter: blur(var(--glass-blur)) saturate(135%);
       }
       &[data-background-source] .wallpaper-layer .wallpaper-image {
         --hm-bg-blur: 0px;
@@ -55,13 +84,23 @@
         --native-range: 62%;
         &[data-appearance="dark"] { --native-range: 46%; }
       }
-      & .nav-lens { background: color-mix(in srgb, var(--ink) 7%, transparent); }
-      & .nav-destination[aria-current] { color: var(--ink); }
-      & .hm-card {
-        background-color: color-mix(in srgb, var(--paper) var(--glass-panel), transparent);
-        backdrop-filter: blur(var(--glass-blur));
+      & .preference-status {
+        background: var(--glass-rail);
+        backdrop-filter: blur(var(--glass-blur)) saturate(140%);
       }
-      &[data-native-backdrop] .hm-card { backdrop-filter: none; }
+      & .page-viewport {
+        background: var(--glass-canvas);
+      }
+      & .nav-lens {
+        background: var(--hm-nav-active-bg);
+        box-shadow: none;
+      }
+      & .nav-destination[aria-current] { color: var(--hm-nav-active-ink); }
+      & .hm-card, & .style-options .radio__content {
+        background-color: color-mix(in srgb, var(--paper) var(--glass-panel), transparent);
+        backdrop-filter: blur(var(--glass-blur)) saturate(140%);
+      }
+      &[data-native-backdrop] :is(.hm-card, .style-options .radio__content) { backdrop-filter: none; }
       & :is(.hm-segments, .tabs--primary .tabs__list:not(.page-tabs *, .history-range *)) {
         background-color: color-mix(in srgb, var(--ink) 5%, transparent);
       }
@@ -70,7 +109,7 @@
       }
       & :is(.modal__dialog, .alert-dialog__dialog, .popover__content, .select__popover, .dropdown__popover,
         .color-picker__popover, .tooltip, .global-notification-region, .toast) {
-        backdrop-filter: blur(var(--glass-blur)) saturate(135%);
+        backdrop-filter: blur(var(--glass-blur)) saturate(140%);
       }
       & :is(.global-notification-region, .toast) { background-color: var(--overlay); }
     }

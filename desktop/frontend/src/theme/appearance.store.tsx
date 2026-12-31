@@ -5,6 +5,7 @@ import { accentColours, defaultAppearance, resolveAccent, validHex } from "./app
 import { appearanceColors, themeOptions, themePatch, workspaceTint } from "./palette";
 import { builtinBackgroundSizes, localPhotoURL } from "./wallpaper";
 import { interfaceStyles, type AppearanceSettings, type ResolvedAppearance, type WindowMaterial } from "./appearance.types";
+import { cancelThemeTransition, observeThemeTransitions, runThemeTransition } from "./themeTransition";
 
 type AppearanceContextValue = {
   settings: AppearanceSettings;
@@ -209,6 +210,7 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
     };
   }, [loadRevision]);
 
+  useEffect(observeThemeTransitions, []);
   useEffect(() => {
     const query = window.matchMedia("(prefers-color-scheme: dark)");
     const onChange = () => setSystemMode(query.matches ? "dark" : "light");
@@ -333,16 +335,26 @@ export function AppearanceProvider({ children }: PropsWithChildren) {
           setSettings(current => normaliseAppearance({ ...current, ...patch }));
           return;
         }
+        // A close or a second edit can arrive before the browser captures the old frame.
+        // Queue the save immediately and only defer painting the latest settings.
         const next = normaliseAppearance({ ...loadedSettings.current, ...patch });
         ++saveRevision.current;
         loadedSettings.current = next;
         pendingSave.current = next;
         setPersistenceError(undefined);
         setPersistenceState("saving");
-        setSettings(next);
+        cancelThemeTransition();
+        const nextResolved = next.mode === "system" ? systemMode : next.mode;
+        if (patch.mode !== undefined && nextResolved !== resolvedMode && next.motion === "standard") {
+          runThemeTransition(() => {
+            if (loadedSettings.current === next) setSettings(next);
+          });
+        } else {
+          setSettings(next);
+        }
       },
     }),
-    [accent, backgroundUnavailable, materialFallback, fixedBlur, palette, persistenceError, persistenceState, resolvedMode, settings, windowReady],
+    [accent, backgroundUnavailable, materialFallback, fixedBlur, palette, persistenceError, persistenceState, resolvedMode, settings, systemMode, windowReady],
   );
 
   return <AppearanceContext.Provider value={value}>{children}</AppearanceContext.Provider>;

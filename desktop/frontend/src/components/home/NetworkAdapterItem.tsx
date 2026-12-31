@@ -252,9 +252,9 @@ export function NetworkAdapterItem(props: LinkProps) {
       )}
       {animate ? <AnimatePresence initial={false}>
         {showDetails && <m.div key="details" className="link-details-wrap"
-          initial={{ height: 0, opacity: 0 }}
-          animate={{ height: "auto", opacity: 1 }}
-          exit={{ height: 0, opacity: 0, transition: { duration: motionTiming.detailsExit / 1000, ease: "easeInOut" } }}
+          initial={{ height: 0, opacity: 0, y: -6 }}
+          animate={{ height: "auto", opacity: 1, y: 0 }}
+          exit={{ height: 0, opacity: 0, y: -4, transition: { duration: motionTiming.detailsExit / 1000, ease: "easeInOut" } }}
           transition={contentTween}
           onClick={event => event.stopPropagation()}>
           <LinkDetails {...props} id={detailsId} />

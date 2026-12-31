@@ -30,7 +30,7 @@
    A quick press should change colour immediately, then ease back on release. */
 .button {
   transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast),
-    box-shadow var(--hm-transition-fast), transform var(--hm-motion-normal) var(--hm-spring-release);
+    box-shadow var(--hm-transition-fast), transform var(--hm-transition-release);
 }
 .button:is(:active, [data-pressed="true"]:not([aria-expanded="true"])) {
   transition-duration: var(--hm-motion-instant);
@@ -39,17 +39,20 @@
 /* Retain the colour response without a single-frame size jump. */
 :is(.button, .toggle-button):is(:active, [data-pressed]) { transform: none; }
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] .button:where(:not(.plain, .power-control, .button--icon-only, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) { transform: scale(.985); }
-  /* Text actions hint at their destination. Pressing brings the icon back
-     without moving the label, the button or its focus outline. */
+  [data-motion="standard"] .button:where(:not(.plain, .power-control, .button--icon-only, .nav-destination, .titlebar *, .about-actions *, .update-dialog *)):is(:active, [data-pressed="true"]:not([aria-expanded="true"])) {
+    transform: scale(.965);
+  }
+  /* Text actions hint at their destination or effect without shifting layout. */
   [data-motion="standard"] .button:where(:not(.plain, .button--icon-only, .nav-destination, .titlebar *)) {
-    & > :is(.lucide-arrow-right, .lucide-arrow-left, .lucide-arrow-up-right) {
-      transition: translate var(--hm-transition-release), color var(--hm-transition-fast);
+    & > :is(.lucide-arrow-right, .lucide-arrow-left, .lucide-arrow-up-right, .lucide-refresh-cw, .lucide-plus) {
+      transition: translate var(--hm-transition-release), rotate var(--hm-transition-release), color var(--hm-transition-fast);
     }
-    &:is([data-hovered], :focus-visible):not([data-disabled], [aria-disabled="true"], [data-pending], [data-pressed], :active) {
-      & > .lucide-arrow-right { translate: 2px; }
-      & > .lucide-arrow-left { translate: -2px; }
-      & > .lucide-arrow-up-right { translate: 1.5px -1.5px; }
+    &:is([data-hovered], :hover, :focus-visible):not([data-disabled], [aria-disabled="true"], [data-pending], [data-pressed], :active) {
+      & > .lucide-arrow-right { translate: 3px; }
+      & > .lucide-arrow-left { translate: -3px; }
+      & > .lucide-arrow-up-right { translate: 2px -2px; }
+      & > .lucide-refresh-cw { rotate: 42deg; }
+      & > .lucide-plus { rotate: 90deg; }
     }
   }
 }
@@ -82,12 +85,12 @@
 .tooltip { max-width: min(390px, 80vw); font: 12px/1.55 var(--ui-font); overflow-wrap: anywhere; }
 
 /* Keep HeroUI in charge of focus, placement and mount/unmount. Let the
-   backdrop and container finish together so the exit never cuts off. */
-@keyframes hm-dialog-in { from { opacity: .35; transform: translateY(9px) scale(.974); } }
-@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(4px) scale(.988); } }
+   backdrop and container finish together with a crisp elastic pop-in. */
+@keyframes hm-dialog-in { from { opacity: .25; transform: translateY(12px) scale(.955); } }
+@keyframes hm-dialog-out { to { opacity: 0; transform: translateY(5px) scale(.982); } }
 @media (prefers-reduced-motion: no-preference) {
   :is(.modal__container, .alert-dialog__container)[data-entering="true"]:not([data-exiting="true"]) {
-    animation: hm-dialog-in var(--hm-motion-page) var(--hm-spring-release);
+    animation: hm-dialog-in 300ms var(--hm-spring-pop);
   }
   :is(.modal__backdrop, .alert-dialog__backdrop)[data-entering="true"]:not([data-exiting="true"]) {
     animation-duration: var(--hm-motion-page);
@@ -98,17 +101,17 @@
   }
   :is(.modal__container, .alert-dialog__container, .modal__backdrop, .alert-dialog__backdrop,
     .select__popover, .color-picker__popover, .dropdown__popover)[data-exiting="true"] {
-    animation-duration: 160ms;
+    animation-duration: 155ms;
     animation-timing-function: var(--hm-ease-exit);
   }
   /* Preserve the direction and transform origin HeroUI sets for each placement. */
   :is(.select__popover, .color-picker__popover, .dropdown__popover)[data-entering="true"]:not([data-exiting="true"]) {
-    animation-duration: var(--hm-motion-normal);
-    animation-timing-function: var(--hm-spring-release);
+    animation-duration: 240ms;
+    animation-timing-function: var(--hm-spring-pop);
   }
   .tooltip[data-entering="true"]:not([data-exiting="true"]) {
-    animation-duration: var(--hm-motion-fast);
-    animation-timing-function: var(--hm-spring-snappy);
+    animation-duration: 180ms;
+    animation-timing-function: var(--hm-spring-pop);
   }
 }
 :is(.input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
@@ -164,10 +167,10 @@
 @media (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .switch__thumb {
     --hm-thumb-stretch: calc(4 * var(--hm-thumb-position, 0) * (1 - var(--hm-thumb-position, 0)));
-    scale: calc(1 + .10 * var(--hm-thumb-stretch)) calc(1 - .04 * var(--hm-thumb-stretch));
+    scale: calc(1 + .16 * var(--hm-thumb-stretch)) calc(1 - .06 * var(--hm-thumb-stretch));
   }
   [data-motion="standard"] .switch:not([data-disabled], [data-readonly]):is([data-pressed], :active) .switch__thumb {
-    transform: scale(1.08, .95);
+    transform: scale(1.16, .9);
     transition-duration: var(--hm-motion-switch), var(--hm-motion-instant), var(--hm-motion-normal), var(--hm-motion-normal);
   }
 }
@@ -200,6 +203,8 @@
   min-width: 0;
   cursor: text;
   border-radius: var(--field-radius);
+  background: var(--hm-field-surface);
+  box-shadow: none;
   transition: box-shadow var(--hm-transition-normal), background-color var(--hm-transition-fast);
 }
 .hm-search .search-field__input {
@@ -243,6 +248,10 @@
 .hm-search:not([data-empty="true"]) .search-field__input { padding-inline-end: 32px; }
 .hm-search .search-field__clear-button:focus-visible { outline-offset: -2px; }
 .hm-choice .select__trigger, .hm-choice .select__value { min-width: 0; }
+.hm-card .hm-choice .select__trigger {
+  background: var(--hm-field-surface);
+  box-shadow: none;
+}
 .hm-choice-popover .list-box-item { min-height: var(--hm-control-height); border-radius: var(--hm-control-radius); }
 .hm-choice-popover .list-box-item:has(.description) { padding-block: 9px; }
 .hm-choice-popover .list-box-item[data-selected] { color: var(--hm-selection-ink); font-weight: 580; background: var(--hm-selection-fill); }
@@ -276,13 +285,13 @@
   position: relative;
   border: none;
   box-shadow: none;
-  border-radius: max(4px, calc(var(--hm-control-radius) - 3px));
+  border-radius: max(5px, calc(var(--hm-control-radius) - 3px));
   overflow: visible;
-  height: 30px;
+  height: 28px;
   min-width: max-content;
   padding: 0 12px;
   gap: 6px;
-  font: 510 13px/1.35 var(--ui-font);
+  font: 510 12.5px/1.35 var(--ui-font);
   color: var(--ink-secondary);
   background: transparent;
   isolation: isolate;
@@ -290,12 +299,19 @@
 }
 .hm-segments .hm-segment:hover { color: var(--foreground); }
 .hm-segments .hm-segment[data-selected], .tabs .tabs__tab[data-selected] {
-  color: var(--hm-selection-ink);
-  font-weight: 610;
+  color: var(--ink);
+  font-weight: 600;
 }
 .tabs__list-container:has(.tabs__indicator) { border-radius: var(--hm-control-radius); }
-.tabs__tab .tabs__indicator { border-radius: max(4px, calc(var(--hm-control-radius) - 3px)); }
-.hm-segment-highlight { position: absolute; inset: 0; pointer-events: none; border-radius: inherit; box-shadow: var(--surface-shadow); background: var(--segment); z-index: -1; }
+.tabs__tab .tabs__indicator { border-radius: max(5px, calc(var(--hm-control-radius) - 3px)); }
+.hm-segment-highlight {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  border-radius: inherit;
+  background: var(--hm-seg-active);
+  z-index: -1;
+}
 
 .tabs .tabs__tab { white-space: nowrap; width: auto; flex: 1 0 auto; gap: 6px; font: 510 13px/1.3 var(--ui-font); }
 .tabs .tabs__list { width: max-content; }
@@ -306,10 +322,10 @@
   outline: 2px solid var(--focus-blue);
   outline-offset: -2px;
 }
-/* Retain HeroUI's measured indicator position and disclosure height. */
+/* Retain HeroUI's measured indicator position with lively elastic momentum. */
 .tabs__indicator:not([data-animation-ready="false"]) {
-  transition-duration: var(--hm-motion-switch);
-  transition-timing-function: var(--hm-spring-smooth);
+  transition-duration: 280ms;
+  transition-timing-function: var(--hm-spring-snappy);
 }
 :is(.accordion__panel, .disclosure__content) {
   transition: height var(--hm-transition-normal), opacity var(--hm-transition-fast);
@@ -321,22 +337,25 @@
 :is(.accordion__indicator, .disclosure__indicator, .hm-choice .select__indicator) {
   transition: rotate var(--hm-transition-release), color var(--hm-transition-fast);
 }
-/* On small targets, move the symbol without shifting text or focus rings. */
+/* On small targets, move the symbol with spring rebound without shifting text or focus rings. */
 @media (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] :is(.hm-segment, .button--icon-only:not(.titlebar *), .nav-theme) > .lucide {
-    transition: scale var(--hm-transition-release), transform var(--hm-transition-normal), color var(--hm-transition-fast);
+    transition: scale var(--hm-transition-release), transform var(--hm-transition-release), color var(--hm-transition-fast);
+  }
+  [data-motion="standard"] :is(.button--icon-only:not(.titlebar *, .nav-destination)):where(:not([data-disabled], [aria-expanded="true"])):is(:hover, [data-hovered]) > .lucide {
+    scale: 1.09;
   }
   [data-motion="standard"] :is(.hm-segment, .button--icon-only:not(.titlebar *), .nav-theme):where(:not([data-disabled], [aria-expanded="true"]))[data-pressed="true"] > .lucide {
-    scale: .88;
+    scale: .84;
     transition-duration: var(--hm-motion-instant), var(--hm-motion-normal), var(--hm-motion-fast);
   }
 }
 .alert {
   background: color-mix(in srgb, var(--notice-hue, var(--down)) 7%, var(--paper));
   color: var(--ink-secondary);
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--notice-hue, var(--focus-blue)) 13%, transparent);
+  box-shadow: none;
   border-radius: var(--field-radius);
-  padding: 10px 14px;
+  padding: 9px 14px;
   gap: 10px;
   align-items: flex-start;
   font-size: 13px;

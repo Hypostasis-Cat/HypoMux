@@ -18,9 +18,13 @@
 }
 .routing-type-bar { gap: 10px; justify-content: space-between; padding: 12px 16px; flex-wrap: wrap; }
 .routing-type-bar .tabs__list-container { background: var(--wash); }
-.routing-type-bar .tabs__list { padding: 3px; }
-.routing-type-bar .tabs__tab { height: 28px; padding-inline: clamp(10px, 1.35cqw, 18px); }
-.routing-type-bar .tabs__tab[data-selected] { font-weight: 610; }
+.routing-type-bar .tabs__list { padding: 3px; gap: 2px; }
+.routing-type-bar .tabs__tab { height: 28px; padding-inline: clamp(10px, 1.35cqw, 16px); color: var(--ink-secondary); }
+.routing-type-bar .tabs__tab[data-selected] { color: var(--ink); font-weight: 600; }
+.routing-type-bar .tabs__tab .tabs__indicator {
+  background: var(--hm-seg-active);
+  box-shadow: none;
+}
 .routing-type-count { color: var(--ink-muted); font-size: 12px; }
 .routing-actions { flex: 1; justify-content: flex-end; }
 .routing-actions .hm-search { width: clamp(138px, 22cqw, 325px); }
@@ -77,11 +81,13 @@
   height: var(--hm-table-head);
   padding: 4px 8px;
   border-radius: 0;
-  background: var(--wash);
-  color: var(--ink-secondary);
+  background: color-mix(in srgb, var(--wash) 76%, var(--paper));
+  border-bottom: 1px solid var(--hairline);
+  color: var(--ink-muted);
   white-space: nowrap;
-  font-weight: 550;
-  font-size: 12px;
+  font-weight: 590;
+  font-size: 11.5px;
+  letter-spacing: .02em;
 }
 .routing-grid :is(.table__column, .table__cell):first-child { width: var(--rule-check); padding-inline: 8px; }
 .routing-grid .table__column:nth-child(2) { width: var(--rule-enabled); }
@@ -98,7 +104,7 @@
 .routing-grid .table__cell[role=rowheader] { font-weight: 500; }
 .routing-grid .routing-row.is-disabled .routing-cell-input { color: var(--ink-muted); }
 .routing-grid .checkbox__content { width: 100%; min-width: 28px; justify-content: center; }
-.routing-grid .routing-cell-input, .routing-grid .select__trigger {
+.routing-grid .routing-cell-input, .routing-grid .hm-choice .select__trigger, .routing-grid .select__trigger {
   display: flex;
   width: 100%;
   height: var(--rule-field);
@@ -139,7 +145,13 @@
 .routing-rule-status.is-valid { color: var(--hm-success); }
 .routing-rule-status.is-error { color: var(--hm-danger); }
 .routing-footer { justify-content: space-between; flex-wrap: wrap; }
-.routing-order-control .select__trigger { min-width: 170px; width: max-content; max-width: 100%; }
+.routing-order-control .select__trigger {
+  min-width: 170px;
+  width: max-content;
+  max-width: 100%;
+  background: var(--paper);
+  box-shadow: none;
+}
 
 .routing-batch-dialog.modal__dialog, .process-dialog.modal__dialog { max-width: min(660px, 100%); }
 .routing-batch-controls { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; margin-bottom: 16px; }

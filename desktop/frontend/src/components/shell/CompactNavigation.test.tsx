@@ -30,6 +30,19 @@ it("exposes the network workspaces and marks the current destination", () => {
   expect(nav).toHaveBeenLastCalledWith("policy");
 });
 
+it("describes the live status without changing the name of the navigation button", () => {
+  const show = (enginePhase?: "running" | "degraded") =>
+    <CompactNavigation page="gateway" collapsed enginePhase={enginePhase} onPageChange={() => {}} />;
+  const view = render(show("running"));
+  const home = screen.getByRole("button", { name: "Aggregate", description: "Running" });
+  expect(home.querySelector(".nav-live-dot")?.getAttribute("data-state")).toBe("running");
+  view.rerender(show("degraded"));
+  expect(screen.getByRole("button", { name: "Aggregate", description: "Degraded" })).toBe(home);
+  view.rerender(show());
+  expect(home.querySelector(".nav-live-dot")).toBeNull();
+  expect(home.hasAttribute("aria-describedby")).toBe(false);
+});
+
 it.each([true, false])("keeps the gateway on Ctrl+8 and Connections on Ctrl+2 (collapsed=%s)", collapsed => {
   const navigate = vi.fn();
   render(<CompactNavigation page="gateway" collapsed={collapsed} onPageChange={navigate} />);

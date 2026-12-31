@@ -24,18 +24,25 @@
     radial-gradient(circle, #7784a84d 1px, transparent 1.4px),
     linear-gradient(140deg, #ecf2fe, #f5e7e2);
   --inset-panel: var(--surface-secondary);
-  --item: calc(52px * var(--hm-density-multiplier));
-  --page-gap: calc(clamp(16px, 2.5vh, 24px) * var(--hm-density-multiplier));
-  --page-top: clamp(16px, 2.5vh, 28px);
-  --hm-heading-font: 680 25px/1.28 var(--display-font);
-  --hm-section-font: 630 16px/1.4 var(--display-font);
-  --hm-panel-inset: clamp(16px, 2.2cqw, 24px);
+  --item: calc(50px * var(--hm-density-multiplier));
+  --page-gap: calc(clamp(16px, 2.2vh, 22px) * var(--hm-density-multiplier));
+  --page-top: clamp(14px, 2.2vh, 24px);
+  --hm-heading-font: 660 22px/1.28 var(--display-font);
+  --hm-section-font: 620 15px/1.4 var(--display-font);
+  --hm-panel-inset: clamp(18px, 2.2cqw, 24px);
   --hm-control-height: 32px;
-  --hm-control-large: 40px;
-  --hm-table-head: 40px;
+  --hm-control-large: 38px;
+  --hm-table-head: 38px;
   --hm-selection-ink: color-mix(in srgb, var(--focus-blue) 74%, var(--ink));
   --hm-selection-fill: color-mix(in srgb, var(--focus-blue) 10%, transparent);
   --hm-control-radius: clamp(6px, var(--field-radius), 10px);
+  --hm-nav-active-bg: color-mix(in srgb, var(--focus-blue) 11%, transparent);
+  --hm-nav-active-ink: var(--hm-selection-ink);
+  --hm-nav-active-shadow: none;
+  --hm-nav-hover-bg: rgb(24 24 27 / 4.5%);
+  --hm-field-surface: var(--wash);
+  --hm-field-rim: none;
+  --hm-seg-active: #ffffff;
 }
 
 [data-density="compact"] { --hm-density-multiplier: .85; }
@@ -47,9 +54,16 @@
 
 [data-appearance="dark"] {
   color-scheme: dark;
-  --hm-danger: #ff8a9e;
-  --hm-warning: #ffc469;
-  --hm-success: #56d8ac;
+  --hm-danger: #f54180;
+  --hm-warning: #f5a524;
+  --hm-success: #45d483;
+  --hm-nav-active-bg: color-mix(in srgb, var(--focus-blue) 17%, transparent);
+  --hm-nav-active-ink: color-mix(in srgb, var(--focus-blue) 82%, var(--ink));
+  --hm-nav-active-shadow: none;
+  --hm-nav-hover-bg: rgb(255 255 255 / 5%);
+  --hm-field-surface: var(--wash);
+  --hm-field-rim: none;
+  --hm-seg-active: #3f3f46;
   --hm-soft-bloom:
     radial-gradient(ellipse at 0% 100%, #1e5149, transparent 70%),
     radial-gradient(ellipse at 100% 12%, #603960, transparent 64%),

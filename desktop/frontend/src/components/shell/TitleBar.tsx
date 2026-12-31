@@ -43,7 +43,7 @@ export function TitleBar({ page, collapsed, onToggle, onAbout }: { page: AppPage
   const maximize = maximized ? (en ? "Restore" : "还原窗口") : (en ? "Maximize" : "最大化");
   const about = en ? "About HypoMux" : "关于 HypoMux";
   return (
-    <header ref={strip} className="titlebar" onDoubleClick={event => {
+    <header ref={strip} className="titlebar" data-collapsed={collapsed} onDoubleClick={event => {
       if (event.target === event.currentTarget) void desktopPlatform.toggleMaximise();
     }}>
       <ChromeButton className="app-identity" title={about} aria-label={about}
@@ -52,7 +52,7 @@ export function TitleBar({ page, collapsed, onToggle, onAbout }: { page: AppPage
       </ChromeButton>
       <ChromeButton className="sidebar-toggle" aria-label={sidebar} title={sidebar}
         aria-controls="sidebar" aria-expanded={!collapsed} onPress={onToggle}>
-        {collapsed ? <PanelLeftOpen size={17} /> : <PanelLeftClose size={17} />}
+        {collapsed ? <PanelLeftOpen size={16} /> : <PanelLeftClose size={16} />}
       </ChromeButton>
       {designPreviewEnabled() && <span className="caption-preview">{en ? "Demo data" : "模拟数据"}</span>}
       <div className="titlebar-actions" role="group" aria-label={en ? "Window" : "窗口"}>

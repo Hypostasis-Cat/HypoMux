@@ -17,18 +17,20 @@ import type { AppPage } from "../components/shell/CompactNavigation";
 import { useI18n } from "../i18n/i18n";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
 
+export type EngineStatus = { phase: EnginePhase; telemetryUnavailable: boolean };
+
 export function HomePage({
   onNavigate,
   onAdapterRuntimeChange,
   subscribeHealth,
-  onEnginePhaseChange,
+  onEngineStatusChange,
   onPolicySession,
 }: {
   onNavigate?: (page: AppPage, adapterName?: string) => void;
   onAdapterRuntimeChange?: (adapters: HomeAdapter[] | undefined) => void;
   subscribeHealth?: (listener: (update: HealthUpdate) => void) => () => void;
   onPolicySession?: (session: PolicySession) => void;
-  onEnginePhaseChange?: (phase: EnginePhase) => void;
+  onEngineStatusChange?: (status: EngineStatus) => void;
 }) {
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -61,7 +63,9 @@ export function HomePage({
     () => onAdapterRuntimeChange?.(engine.loading ? undefined : engine.adapters),
     [engine.adapters, engine.loading, onAdapterRuntimeChange],
   );
-  useEffect(() => onEnginePhaseChange?.(engine.phase), [engine.phase, onEnginePhaseChange]);
+  const telemetryUnavailable = Boolean(engine.telemetryError);
+  useEffect(() => onEngineStatusChange?.({ phase: engine.phase, telemetryUnavailable }),
+    [engine.phase, telemetryUnavailable, onEngineStatusChange]);
   useEffect(() => onPolicySession?.({
     phase: engine.phase, mode: engine.mode, transitioning: engine.transitioning,
     preview: engine.preview, cleanupPending: engine.cleanupPending,

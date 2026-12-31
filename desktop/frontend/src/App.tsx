@@ -18,9 +18,9 @@ import { createAdapterRuntime } from "./state/adapterRuntime";
 import { LaunchOverlay } from "./components/shell/LaunchOverlay";
 import { pageOrder, type AppPage } from "./components/shell/CompactNavigation";
 import type { DiagnosticView } from "./pages/diagnosticViews";
-import { HomePage } from "./pages/HomePage";
+import { HomePage, type EngineStatus } from "./pages/HomePage";
 import { advanceConnectionsNavigation } from "./pages/connectionNavigation";
-import type { EnginePhase, HomeAdapter } from "./state/useEngineState";
+import type { HomeAdapter } from "./state/useEngineState";
 import { AppearanceProvider, useAppearance } from "./theme/appearance.store";
 import { MotionProvider } from "./theme/MotionProvider";
 import { LanguageProvider, useI18n } from "./i18n/i18n";
@@ -67,7 +67,7 @@ function HypoMuxWindow() {
   const restoreFocus = useRef<Element | null>(null);
   const [connectionsNavigation, setConnectionsNavigation] = useState({ adapter: "", revision: 0 });
   const [runtime] = useState(createAdapterRuntime);
-  const [enginePhase, setEnginePhase] = useState<EnginePhase | undefined>(undefined);
+  const [engine, setEngine] = useState<EngineStatus>();
   const [startupRevealed, setStartupRevealed] = useState(false);
   // The first page enters as the launch mark settles into the title bar.
   const [launchEntered, setLaunchEntered] = useState(false);
@@ -133,7 +133,7 @@ function HypoMuxWindow() {
         return <PolicyPage runtime={runtime} />;
       case "health":
         return <HealthPage navigation={diagnostic} onBack={origin?.page === "tools" ? goBack : undefined}
-          adapterRuntime={connectionAdapters} enginePhase={enginePhase}
+          adapterRuntime={connectionAdapters} enginePhase={engine?.phase}
           onHealthUpdate={runtime.publishHealth} />;
       case "connections":
         return (
@@ -167,6 +167,7 @@ function HypoMuxWindow() {
         <AppShell
           wallpaper={<WallpaperLayer />}
           page={page}
+          enginePhase={engine?.telemetryUnavailable ? undefined : engine?.phase}
           onPageChange={navigate}
           pageDirection={pageDirection}
           animatePage={navigationRevision > 0 || launchEntered}
@@ -180,7 +181,7 @@ function HypoMuxWindow() {
               }}
               onAdapterRuntimeChange={runtime.publish}
               subscribeHealth={runtime.subscribeHealth}
-              onEnginePhaseChange={setEnginePhase}
+              onEngineStatusChange={setEngine}
               onPolicySession={runtime.publishPolicySession}
             />
           }
