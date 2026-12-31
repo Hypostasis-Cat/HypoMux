@@ -655,6 +655,34 @@ async function checkRoutingAlignment(browser) {
   console.log("Multipath rule alignment and wrapping OK");
 }
 
+async function checkManualRuleScrolling(browser) {
+  for (const [width, height] of [[1250, 810], [930, 620]]) {
+    const { page, first, visit, errors } = await preview(browser, { width, height, engine: "stopped", density: "standard" });
+    await visit("routing&extraRules=38", ".routing-row");
+    assert.equal(await page.locator(".routing-row").count(), 40);
+    const scroll = first(".routing-grid .table__scroll-container");
+    for (const reopen of [false, true]) {
+      if (reopen) {
+        await first(".routing-compose").click();
+        await first(".routing-add-row").waitFor();
+        await first(".routing-compose").click();
+        await first(".routing-add-row").waitFor({ state: "hidden" });
+      }
+      assert.ok(await scroll.evaluate(el => el.scrollHeight > el.clientHeight), "the closed editor must leave a scrollable table");
+      await scroll.hover();
+      await page.mouse.wheel(0, 3000);
+      await page.waitForFunction(() => {
+        const table = document.querySelector(".routing-grid .table__scroll-container");
+        const bottom = table.querySelector(".routing-row:last-child").getBoundingClientRect().bottom;
+        return table.scrollTop > 0 && bottom <= Math.min(innerHeight, table.getBoundingClientRect().bottom) + 1;
+      });
+      await scroll.evaluate(el => { el.scrollTop = 0; });
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+}
+
 async function checkProxyServers(browser) {
   for (const [width, height, en] of [[960, 640, true], [640, 480, false]]) {
     const { page, first, visit, save, errors } = await preview(browser, { width, height, en, engine: "stopped", density: "standard" });
@@ -1247,6 +1275,7 @@ try {
   if (!process.argv.includes("--gateway")) {
     if (offline && !appearanceOnly && !process.argv.includes("--motion")) {
       await checkOverview(browser);
+      await checkManualRuleScrolling(browser);
       await checkProxyServers(browser);
       await checkRoutingAlignment(browser);
     }

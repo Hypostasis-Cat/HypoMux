@@ -48,7 +48,8 @@
 .routing-multipath[data-warning="true"] { color: var(--hm-danger); }
 .routing-multipath .button { color: var(--focus-blue); padding-inline: 8px; }
 .routing-multipath .button svg { color: inherit; }
-.routing-grid-surface { flex: 1 0 116px; border-top: 1px solid var(--hairline); }
+/* Let the table scroll within the clipped flex panel when the editor is closed. */
+.routing-grid-surface { flex: 1 0 116px; min-height: 0; border-top: 1px solid var(--hairline); }
 .routing-workspace.card:has(.routing-empty, .routing-add-row) { flex-basis: auto; }
 .routing-grid-surface:has(.routing-empty) { display: flex; flex-basis: auto; }
 .routing-grid.table-root {

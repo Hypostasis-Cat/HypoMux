@@ -100,6 +100,9 @@ export function installDesignPreview() {
       { match_type: "domain", value: "example.com", outbound: "direct" },
       { match_type: "ip", value: "192.168.0.0/16", outbound: "direct" },
       { match_type: "process", value: "Discord.exe", outbound: "aggregation" },
+      ...Array.from({ length: Math.min(500, Number(query.get("extraRules"))) }, (_, i) => ({
+        match_type: "process", value: `sample-${i}.exe`, outbound: "aggregation",
+      })),
       ...(liveGateway ? [{ match_type: "process", value: "steam.exe", outbound: "remote_gw_00000000000000000001", remote_target: "dual" }] : []),
       ...(changedPairing ? [
         { match_type: "process", value: "sample.exe", outbound: "remote_ab", remote_target: "1.1.1.1:8443" },
