@@ -23,6 +23,39 @@ import (
 	"golang.org/x/net/quic"
 )
 
+func TestUpstreamRouterWithBusyUDPProbePort(t *testing.T) {
+	probe := listenUpstreamTest(t)
+	// Reproduce a free TCP port whose UDP counterpart is already in use.
+	// Windows may already exclude the UDP port, which exercises the same case.
+	if busy, err := net.ListenPacket("udp4", probe.Addr().String()); err == nil {
+		defer busy.Close()
+	}
+	target, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	exe, err := resolveRuntimeAsset("sing-box.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := map[string]any{"outbounds": []any{map[string]any{"type": "direct"}}}
+	entry := startUpstreamRouterBox(t, probe, exe, filepath.Join(t.TempDir(), "router.json"), doc, target.LocalAddr().(*net.UDPAddr).Port)
+	client, err := net.Dial("udp4", entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Write([]byte("probe")); err != nil {
+		t.Fatal(err)
+	}
+	target.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var buf [16]byte
+	if n, _, err := target.ReadFrom(buf[:]); err != nil || string(buf[:n]) != "probe" {
+		t.Fatalf("UDP forwarder %s: got %q, err %v", entry, buf[:n], err)
+	}
+}
+
 // Real QUIC over the generated SOCKS5 outbound. The LAN fixture keeps
 // every socket on loopback. NIC and pool cases require a Core SOCKS hop.
 // Only the authenticated upstream can send from 127.0.0.3.
@@ -72,7 +105,7 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			startUpstreamBox(t, l, exe, filepath.Join(t.TempDir(), "upstream.json"), map[string]any{
+			startUpstreamBox(t, l, nil, exe, filepath.Join(t.TempDir(), "upstream.json"), map[string]any{
 				"inbounds": []any{map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": p.Port,
 					"users": []any{map[string]any{"username": p.Username, "password": "fixture"}}}},
 				"outbounds": []any{map[string]any{"type": "direct", "tag": "relay", "inet4_bind_address": "127.0.0.3"}},
