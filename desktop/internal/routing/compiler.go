@@ -569,11 +569,17 @@ func supportsDeclarations(pinned, desired []Declaration) bool {
 
 // RestartRequirement reports whether the currently declared references can
 // express this policy. It is independent of the file publisher and OS.
+// RuleDNSChanged reports whether active per-rule DNS overrides differ from the
+// pinned manifest.
+func RuleDNSChanged(rules []Rule, manifest Manifest) bool {
+	return !slices.Equal(ruleDNSRules(rules), manifest.RuleDNS)
+}
+
 func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest, proxies ...ProxyServer) (bool, string) {
 	if manifest.ProxyDigest != ProxyDigest(rules, proxies) {
 		return true, "proxy_changed"
 	}
-	if !slices.Equal(ruleDNSRules(rules), manifest.RuleDNS) {
+	if RuleDNSChanged(rules, manifest) {
 		return true, "dns_server_changed"
 	}
 	if RemoteChanged(rules, manifest) {

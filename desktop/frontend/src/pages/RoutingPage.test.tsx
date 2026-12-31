@@ -953,6 +953,39 @@ it("opens a focused editor, keeps drafts on Escape and supports quick filtering"
   expect(mocks.save).not.toHaveBeenCalled();
 });
 
+it("submits per-rule DNS server and query type", async () => {
+  renderPage();
+  await screen.findByDisplayValue("browser.exe");
+  compose();
+  const input = screen.getByRole("textbox", { name: "New rule match value" });
+  fireEvent.change(input, { target: { value: "dns.example" } });
+  fireEvent.change(screen.getByRole("textbox", { name: "New rule DNS server" }), { target: { value: "8.8.8.8:5353" } });
+  const type = screen.getByRole("button", { name: /New rule DNS query type/ });
+  expect(type.textContent).toContain("A + AAAA");
+  fireEvent.click(type);
+  fireEvent.click(await screen.findByRole("option", { name: "AAAA" }));
+  expect(type.textContent).toContain("AAAA");
+  fireEvent.keyDown(input, { key: "Enter" });
+  await waitFor(() => expect(mocks.validate).toHaveBeenCalledWith(expect.objectContaining({
+    match_type: "process", value: "dns.example", dns_server: "8.8.8.8:5353", dns_query_type: "AAAA",
+  }), expect.anything()));
+});
+
+it("edits DNS query type on an existing rule", async () => {
+  mocks.snapshot.mockResolvedValue({
+    revision: "r1", outbounds, restart_required: false,
+    rules: [{ match_type: "process", value: "app.exe", outbound: "direct", dns_server: "8.8.8.8", dns_query_type: "A" }],
+  });
+  renderPage();
+  const type = await screen.findByRole("button", { name: /DNS query type: app.exe/ });
+  expect(type.textContent).toContain("A");
+  fireEvent.click(type);
+  fireEvent.click(await screen.findByRole("option", { name: "AAAA" }));
+  await waitFor(() => expect(mocks.save).toHaveBeenCalledWith(
+    [expect.objectContaining({ value: "app.exe", dns_query_type: "AAAA" })], expect.any(Array), "r1",
+  ), { timeout: 4000 });
+});
+
 it("removes hidden rules from a selection before deleting", async () => {
   renderPage();
   fireEvent.click(await screen.findByRole("checkbox", { name: "Select browser.exe" }));

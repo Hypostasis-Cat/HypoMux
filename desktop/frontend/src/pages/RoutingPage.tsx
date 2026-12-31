@@ -1091,16 +1091,18 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                 { id: "AAAA", label: "AAAA" },
               ]}
               onChange={setNewDNSQueryType} />}
-            <Choice className="routing-new-exit" label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
-              selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
-              icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
-              items={newRoute.proxy ? proxyEgress : manualOptions}
-              onChange={id => setNewExit({ id: proxyOutbound(id, newRoute.proxy), target: targets.get(id)?.address })}
-              descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
-              placeholder={text("请重选出口", "Reselect exit")} />
-            {proxies.length > 0 && <Choice label={text("新规则代理服务器", "New rule proxy server")} items={proxyOptions}
-              disabled={!allowsProxy(newRoute.base)} value={newRoute.proxy || "none"}
-              onChange={id => setNewExit({ id: proxyOutbound(newRoute.base, id) })} />}
+            <div className="routing-exit-group">
+              <Choice className="routing-new-exit" label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
+                selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
+                icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
+                items={newRoute.proxy ? proxyEgress : manualOptions}
+                onChange={id => setNewExit({ id: proxyOutbound(id, newRoute.proxy), target: targets.get(id)?.address })}
+                descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
+                placeholder={text("请重选出口", "Reselect exit")} />
+              {proxies.length > 0 && <Choice label={text("新规则代理服务器", "New rule proxy server")} items={proxyOptions}
+                disabled={!allowsProxy(newRoute.base)} value={newRoute.proxy || "none"}
+                onChange={id => setNewExit({ id: proxyOutbound(newRoute.base, id) })} />}
+            </div>
             <Button isDisabled={staleSelection || !composerValue.trim()} onPress={() => void addRule()} size="sm">
               {t("routing_add")}
             </Button>

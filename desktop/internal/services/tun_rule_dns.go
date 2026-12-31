@@ -1,6 +1,7 @@
 package services
 
 import (
+	"errors"
 	"fmt"
 	"sort"
 	"strings"
@@ -8,10 +9,33 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
+// errRuleDNSUnavailable marks a rule DNS server that cannot be reached from
+// the current DNS egress. Primary configuration must fail loudly, while the
+// optional IPv4 retry configuration may be skipped instead of blocking startup.
+var errRuleDNSUnavailable = errors.New("rule DNS server unavailable for current DNS egress")
+
+type ruleDNSUnavailableError struct {
+	rule, server, outlet string
+}
+
+func (e *ruleDNSUnavailableError) Error() string {
+	return fmt.Sprintf("规则 %s 指定的 DNS 服务器 %s 无法通过当前 DNS 出口（%s）访问，地址族不匹配，未应用；请改用当前出口可用的 DNS 服务器，或清空规则 DNS 以使用默认 DNS", e.rule, e.server, e.outlet)
+}
+
+func (e *ruleDNSUnavailableError) Unwrap() error {
+	return errRuleDNSUnavailable
+}
+
 type ruleDNSPlan struct {
 	servers      []any
 	resolveRules []any
 	matchRules   []any
+}
+
+type ruleDNSResolveEntry struct {
+	match     map[string]any
+	address   string
+	queryType string
 }
 
 func tunDNSResolveStrategy(options tunConfigOptions) string {
@@ -19,6 +43,21 @@ func tunDNSResolveStrategy(options tunConfigOptions) string {
 		return "prefer_ipv6"
 	}
 	return "prefer_ipv4"
+}
+
+func ruleDNSMatch(rule routing.Rule) (map[string]any, bool) {
+	switch rule.MatchType {
+	case routing.MatchDomain:
+		value := strings.TrimPrefix(rule.Value, ".")
+		return map[string]any{
+			"domain":        []string{value},
+			"domain_suffix": []string{"." + value},
+		}, true
+	case routing.MatchProcess:
+		return map[string]any{"process_name": []string{rule.Value}}, true
+	default:
+		return nil, false
+	}
 }
 
 // buildRuleDNS materializes per-rule DNS servers and the route resolve actions
@@ -34,30 +73,52 @@ func buildRuleDNS(
 	if normalized, err := routing.NormalizeStrict(rules); err == nil {
 		ordered = normalized
 	}
-	usable := map[string]routing.Rule{}
+	entries := make([]ruleDNSResolveEntry, 0, len(ordered))
+	addressesSet := map[string]struct{}{}
 	for _, rule := range ordered {
-		if rule.Disabled || rule.DNSServer == "" || rule.MatchType == routing.MatchIP {
+		if rule.Disabled || rule.MatchType == routing.MatchIP {
 			continue
 		}
-		normalized, err := routing.NormalizeDNSServer(rule.DNSServer)
+		queryType, err := routing.NormalizeDNSQueryType(rule.DNSQueryType)
 		if err != nil {
-			return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 服务器无效：%w", rule.Value, err)
+			return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 查询类型无效：%w", rule.Value, err)
 		}
-		if normalized == "" {
+		address := ""
+		if rule.DNSServer != "" {
+			normalized, err := routing.NormalizeDNSServer(rule.DNSServer)
+			if err != nil {
+				return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 服务器无效：%w", rule.Value, err)
+			}
+			if normalized != "" {
+				host, _, err := routing.DNSServerEndpoint(normalized)
+				if err != nil {
+					return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 服务器无效：%w", rule.Value, err)
+				}
+				if (strings.TrimSpace(adapter.Address) != "" || strings.TrimSpace(adapter.SourceIPv6) != "") &&
+					!usableTUNDNSAddress(adapter, host) {
+					outlet := strings.TrimSpace(adapter.Name)
+					if outlet == "" {
+						outlet = "未绑定网卡"
+					}
+					return ruleDNSPlan{}, &ruleDNSUnavailableError{rule: rule.Value, server: normalized, outlet: outlet}
+				}
+				address = normalized
+			}
+		}
+		if address == "" && (queryType == "" || queryType == "both") {
 			continue
 		}
-		host, _, err := routing.DNSServerEndpoint(normalized)
-		if err != nil {
-			return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 服务器无效：%w", rule.Value, err)
-		}
-		if (strings.TrimSpace(adapter.Address) != "" || strings.TrimSpace(adapter.SourceIPv6) != "") &&
-			!usableTUNDNSAddress(adapter, host) {
+		match, ok := ruleDNSMatch(rule)
+		if !ok {
 			continue
 		}
-		usable[normalized] = rule
+		entries = append(entries, ruleDNSResolveEntry{match: match, address: address, queryType: queryType})
+		if address != "" {
+			addressesSet[address] = struct{}{}
+		}
 	}
-	addresses := make([]string, 0, len(usable))
-	for address := range usable {
+	addresses := make([]string, 0, len(addressesSet))
+	for address := range addressesSet {
 		addresses = append(addresses, address)
 	}
 	sort.Strings(addresses)
@@ -86,57 +147,36 @@ func buildRuleDNS(
 	}
 	defaultStrategy := tunDNSResolveStrategy(options)
 	pooled := len(options.DNSUpstreams) > 0
-	// Resolve actions are non-final and a later match overrides earlier
-	// answers, so emit low-priority rules first and let the winning rule
-	// resolve last.
-	for index := len(ordered) - 1; index >= 0; index-- {
-		rule := ordered[index]
-		if rule.Disabled || rule.MatchType == routing.MatchIP {
-			continue
-		}
-		queryType, err := routing.NormalizeDNSQueryType(rule.DNSQueryType)
-		if err != nil {
-			return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 查询类型无效：%w", rule.Value, err)
-		}
-		tag := ""
-		if rule.DNSServer != "" {
-			normalized, err := routing.NormalizeDNSServer(rule.DNSServer)
-			if err != nil {
-				return ruleDNSPlan{}, fmt.Errorf("规则 %s 的 DNS 服务器无效：%w", rule.Value, err)
+	// Rules are ordered from highest to lowest priority. Each lower-priority
+	// resolve condition excludes every higher-priority match so sing-box only
+	// queries the highest applicable DNS server.
+	for index, entry := range entries {
+		plan.matchRules = append(plan.matchRules, entry.match)
+		resolve := map[string]any{}
+		if index == 0 {
+			for key, value := range entry.match {
+				resolve[key] = value
 			}
-			var ok bool
-			tag, ok = tags[normalized]
-			if !ok {
-				continue
+		} else {
+			exclusions := make([]any, 0, index)
+			for _, higher := range entries[:index] {
+				exclusions = append(exclusions, higher.match)
 			}
-		}
-		if tag == "" && (queryType == "" || queryType == "both") {
-			continue
-		}
-		match := map[string]any{}
-		switch rule.MatchType {
-		case routing.MatchDomain:
-			value := strings.TrimPrefix(rule.Value, ".")
-			match["domain"] = []string{value}
-			match["domain_suffix"] = []string{"." + value}
-		case routing.MatchProcess:
-			match["process_name"] = []string{rule.Value}
-		default:
-			continue
-		}
-		plan.matchRules = append(plan.matchRules, match)
-		resolve := make(map[string]any, len(match)+3)
-		for key, value := range match {
-			resolve[key] = value
+			resolve["type"] = "logical"
+			resolve["mode"] = "and"
+			resolve["rules"] = []any{
+				entry.match,
+				map[string]any{"type": "logical", "mode": "or", "rules": exclusions, "invert": true},
+			}
 		}
 		resolve["action"] = "resolve"
-		if tag != "" {
-			resolve["server"] = tag
+		if entry.address != "" {
+			resolve["server"] = tags[entry.address]
 		} else if !pooled {
 			resolve["server"] = "dns-local"
 		}
 		strategy := defaultStrategy
-		switch queryType {
+		switch entry.queryType {
 		case "A":
 			strategy = "ipv4_only"
 		case "AAAA":

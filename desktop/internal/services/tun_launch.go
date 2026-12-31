@@ -190,13 +190,27 @@ func (t *tunLaunch) writeConfigWithAddresses(ctx context.Context, addresses func
 			effectiveStrictRoute, fallbackOptions,
 		)
 		if configErr != nil {
-			return configErr
-		}
-		if ipv4FallbackDigest == "" {
-			return errors.New("固定 IPv4 TUN 配置摘要失败")
-		}
-		if len(t.remote) != 0 || configOptions.ProxyActive {
-			t.configs = append(t.configs, routeConfig{path: ipv4FallbackPath, digest: ipv4FallbackDigest})
+			if !errors.Is(configErr, errRuleDNSUnavailable) {
+				return configErr
+			}
+			// The retry config is optional. Rules that require an IPv6 DNS
+			// server cannot be honored after an IPv6 takeover failure, but that
+			// must not block the dual-stack primary configuration.
+			ipv4FallbackPath, ipv4FallbackDigest = "", ""
+			if s.logs != nil {
+				s.logs.RecordEvent("tun_dns", "ipv4_fallback_skipped", map[string]any{
+					"adapter_id": dnsEgress.Adapter.ID,
+					"reason":     "rule_dns_requires_ipv6",
+					"detail":     configErr.Error(),
+				})
+			}
+		} else {
+			if ipv4FallbackDigest == "" {
+				return errors.New("固定 IPv4 TUN 配置摘要失败")
+			}
+			if len(t.remote) != 0 || configOptions.ProxyActive {
+				t.configs = append(t.configs, routeConfig{path: ipv4FallbackPath, digest: ipv4FallbackDigest})
+			}
 		}
 	}
 	if s.logs != nil {

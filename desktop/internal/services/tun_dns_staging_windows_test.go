@@ -7,12 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/rulepublish"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
 // Exercise staging itself. Starting a valid primary must not depend on
@@ -103,4 +106,49 @@ func TestTUNStageDNSBindings(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTUNStageDNSBindingsSkipsOptionalIPv4FallbackForIPv6RuleDNS(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HYPOMUX_DATA_DIR", dir)
+	st := config.Open(dir, config.Autostart{})
+	settings, links := testLinkPlan()
+	links[1].Selected = true
+	links[1].SourceIPv6 = "2001:db8::11"
+	settings.DefaultOutbound = "nic_wifi"
+	settings.DNSPolicy = "dot"
+	settings.DNSEgressMode = config.DNSEgressAdapter
+	settings.DNSAdapterID = links[1].ID
+	settings.RoutingRules = []routing.Rule{{
+		MatchType: routing.MatchDomain, Value: "github.com", Outbound: "direct",
+		DNSServer: "2001:db8::53", DNSQueryType: "AAAA",
+	}}
+	p, err := compileNetwork(settings, links, true, "Pool", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v6 := dnsResolveResult{Transport: "dot", Server: "dns.example@[2001:db8::53]:853"}
+	v4 := dnsResolveResult{Transport: "dot", Server: "dns.example@192.0.2.53:853"}
+	launch := tunLaunch{startAttempt: &startAttempt{
+		service:  &EngineService{settings: st, rules: rulepublish.New(dir, nil)},
+		settings: settings, base: st.Revisions(), mode: "tun", network: p, policy: settings.DNSPolicy,
+	}, prepared: preparedTUNDNS{Result: v6, Pool: []dnsResolveResult{v6, v4}}}
+	launch.started.Endpoints.Channels = map[string]string{"nic_wifi": "127.0.0.1:19512", "aggregation": "127.0.0.1:19513", "nic_ethernet": "127.0.0.1:19511"}
+	err = launch.writeConfigWithAddresses(context.Background(), func() ([]net.Addr, error) {
+		return []net.Addr{&net.IPNet{IP: net.ParseIP("192.0.2.10")}, &net.IPNet{IP: net.IPv6loopback}}, nil
+	})
+	if err != nil {
+		t.Fatalf("optional IPv4 fallback blocked startup: %v", err)
+	}
+	if path := launch.params["ipv4_fallback_config_path"]; path != "" {
+		t.Fatalf("staged IPv4 fallback with IPv6 rule DNS: %v", path)
+	}
+	data, err := os.ReadFile(launch.params["config_path"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "2001:db8::53") {
+		t.Fatal("primary config lost IPv6 rule DNS server")
+	}
+	checkSingBoxConfig(t, launch.params["executable"].(string), launch.params["config_path"].(string))
 }
