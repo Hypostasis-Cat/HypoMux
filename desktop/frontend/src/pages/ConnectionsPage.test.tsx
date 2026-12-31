@@ -277,7 +277,7 @@ describe("ConnectionsPage interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
     expect(screen.queryByText("second.example")).toBeNull();
     const search = screen.getByRole("searchbox", { name: "Search active connections" });
-    expect(search.getAttribute("title")).toContain("Search process, domain, IP, or adapter");
+    expect(search.getAttribute("title")).toContain("Search process, domain, IP, adapter, or proxy name");
     fireEvent.change(search, { target: { value: "second.example" } });
     expect(await screen.findByText("second.example")).not.toBeNull();
     expect(screen.queryByText("ethernet.example")).toBeNull();
@@ -360,6 +360,24 @@ describe("ConnectionsPage interactions", () => {
     fireEvent.click(await screen.findByRole("option", { name: "Via proxy" }));
     expect(screen.queryByText("wifi.example")).toBeNull();
     expect(screen.getByText("ethernet.example")).toBeTruthy();
+  });
+
+  it("distinguishes proxy-only process groups from pending connections without a known adapter", async () => {
+    const proxied = { adapter: "", outbound_detail: "", proxy_name: "Office SOCKS" };
+    mocks.connections.mockResolvedValue({ ...snapshot, connections: [
+      connection(proxied), connection({ ...proxied, id: 2, domain: "second.example" }),
+      connection({ ...proxied, id: 3, process: "Mixed.exe" }),
+      connection({ id: 4, process: "Mixed.exe", adapter: "", outbound_detail: "" }),
+    ] });
+    renderPage(<ConnectionsPage />);
+    const group = await screen.findByRole("button", { name: "Expand Zulu.exe, 2 connections" });
+    expect(within(group).getByText("Via proxy")).toBeTruthy();
+    const mixed = screen.getByRole("button", { name: "Expand Mixed.exe, 2 connections" });
+    expect(within(mixed).getByText("Egress pending")).toBeTruthy();
+    fireEvent.click(group);
+    const rows = screen.getAllByRole("article");
+    expect(rows).toHaveLength(2);
+    for (const row of rows) expect(within(row).getByText("Via proxy")).toBeTruthy();
   });
 
   it("shows and clears the adapter filter without clearing search", async () => {

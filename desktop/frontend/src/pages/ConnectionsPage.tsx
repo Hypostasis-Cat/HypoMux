@@ -630,7 +630,8 @@ export function ConnectionsPage({
                   <EgressIcon outbound={policies === 1 ? group.summary.outbound : "mixed"} />
                   <strong title={policies === 1 ? outbound : undefined}>{policies === 1 ? outbound : text(`${policies} 种出口策略`, `${policies} egress policies`)}</strong>
                 </span>
-                <small title={adapters}>{adapters || text("出口待建立", "Egress pending")}</small>
+                <small title={adapters}>{adapters || (group.connections.every(row => row.proxy_name)
+                  ? text("代理转发", "Via proxy") : text("出口待建立", "Egress pending"))}</small>
               </span>
               <span className="connection-traffic"><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
               <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} clock={durationClock} /><small>{text("最长连接", "Longest")}</small></span>
@@ -675,7 +676,7 @@ export function ConnectionsPage({
               <SearchField.Input
                 ref={searchRef}
                 aria-keyshortcuts="Control+f"
-                title={text("搜索进程、域名、IP 或网卡 (Ctrl+F)", "Search process, domain, IP, or adapter (Ctrl+F)")}
+                title={text("搜索进程、域名、IP、网卡或代理名称 (Ctrl+F)", "Search process, domain, IP, adapter, or proxy name (Ctrl+F)")}
                 autoComplete="off"
                 spellCheck={false}
                 placeholder={text("搜索活动连接", "Search connections")} />
