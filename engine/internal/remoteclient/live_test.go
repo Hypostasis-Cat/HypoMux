@@ -33,7 +33,14 @@ func TestLiveTCPPathAccounting(t *testing.T) {
 				t.Fatal(err)
 			}
 			var first [2]flow.PathSample
+			// A fast loopback echo can finish before the first SYNC reply.
+			// Poll at the baseline timestamp so Sample does not drain the
+			// byte counters used by the two one-second intervals below.
+			deadline := time.Now().Add(2 * time.Second)
 			for i := range first {
+				for live.Sample(i, 100+i, at).RTTMS <= 0 && time.Now().Before(deadline) {
+					time.Sleep(10 * time.Millisecond)
+				}
 				first[i] = live.Sample(i, 100+i, at.Add(time.Second))
 				p := first[i]
 				if p.State != "active" || p.TCP != 1 || p.UDP != 0 || p.RTTMS <= 0 || p.UpBPS == 0 || p.DownBPS == 0 {
