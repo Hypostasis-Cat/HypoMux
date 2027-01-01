@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
@@ -152,14 +151,11 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			if err = json.Unmarshal(data, &document); err != nil {
 				t.Fatal(err)
 			}
-			listener, err := net.Listen("tcp4", "127.0.0.1:0")
-			if err != nil {
-				t.Fatal(err)
-			}
+			listener := listenUpstreamTest(t)
 			address := listener.Addr().String()
 			port := listener.Addr().(*net.TCPAddr).Port
-			listener.Close()
-			document["inbounds"] = []any{map[string]any{"type": "socks", "tag": "audit", "listen": "127.0.0.1", "listen_port": port}}
+			socks := map[string]any{"type": "socks", "tag": "audit", "listen": "127.0.0.1", "listen_port": port}
+			document["inbounds"] = []any{socks}
 			document["dns"] = map[string]any{"servers": []any{map[string]any{"type": "hosts", "tag": "dns-local", "predefined": map[string]any{
 				"audit.example": []string{"203.0.113.7"}, "www.example.com": []string{"203.0.113.7"},
 				"drift.example.com": []string{"203.0.113.8"}, "v6.example.com": []string{"2001:db8::7"},
@@ -168,14 +164,14 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			route := document["route"].(map[string]any)
 			route["rules"] = route["rules"].([]any)[3:] // Remove sniff and self-process bypass for this local test client.
 			var dnsAddress string
+			var reservation net.PacketConn
 			if tc.name == "public-domain-fakeip" || tc.name == "cloud-default-fakeip" {
 				// Exercise real FakeIP allocation and recovery with a hosts-only upstream.
 				// The worker only accepts IPv4, including after an intercepted DNS lookup.
-				dnsPort := poolTestPort(t)
-				dnsAddress = net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
-				document["inbounds"] = append(document["inbounds"].([]any), map[string]any{
-					"type": "direct", "tag": "test-dns", "listen": "127.0.0.1", "listen_port": dnsPort,
-				})
+				var inbound map[string]any
+				reservation, inbound = reservePoolDNS(t)
+				dnsAddress = reservation.LocalAddr().String()
+				document["inbounds"] = []any{inbound, socks}
 				addTUNFakeIP(document["dns"].(map[string]any), false)
 				route["rules"] = append([]any{map[string]any{"inbound": "test-dns", "action": "hijack-dns"}}, route["rules"].([]any)...)
 			}
@@ -253,6 +249,10 @@ func TestBundledSingBoxRoutingAndHotReload(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 			defer cancel()
 			command := exec.CommandContext(ctx, executable, "run", "-c", path)
+			if reservation != nil {
+				reservation.Close()
+			}
+			listener.Close()
 			if err = command.Start(); err != nil {
 				t.Fatal(err)
 			}

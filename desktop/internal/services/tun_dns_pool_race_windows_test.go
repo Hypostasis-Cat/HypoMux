@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"testing"
 	"time"
 
@@ -45,10 +44,13 @@ func TestTUNDNSPoolKeepsAnswerFromFastUpstream(t *testing.T) {
 		}
 	}
 	dns["disable_cache"] = true
-	dnsPort := poolTestPort(t)
+	reservation, inbound := reservePoolDNS(t)
+	address := reservation.LocalAddr().String()
+	probe := listenUpstreamTest(t)
+	socksAddress := probe.Addr().String()
 	config := map[string]any{
 		"log": map[string]any{"level": "fatal"}, "dns": dns,
-		"inbounds":  []any{map[string]any{"type": "direct", "tag": "test-dns", "listen": "127.0.0.1", "listen_port": dnsPort}},
+		"inbounds":  []any{inbound, map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": probe.Addr().(*net.TCPAddr).Port}},
 		"outbounds": []any{map[string]any{"type": "direct", "tag": "test-direct"}},
 		"route":     map[string]any{"default_domain_resolver": dns["final"], "rules": []any{map[string]any{"inbound": "test-dns", "action": "hijack-dns"}}},
 	}
@@ -60,16 +62,17 @@ func TestTUNDNSPoolKeepsAnswerFromFastUpstream(t *testing.T) {
 	data, _ := json.Marshal(config)
 	_ = os.WriteFile(path, data, 0600)
 	cmd := exec.Command(executable, "run", "-c", path)
+	reservation.Close()
+	probe.Close()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }()
-	address := net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		probe, err := net.DialTimeout("tcp4", address, 50*time.Millisecond)
+		conn, err := net.DialTimeout("tcp4", socksAddress, 50*time.Millisecond)
 		if err == nil {
-			probe.Close()
+			conn.Close()
 			break
 		}
 		if time.Now().After(deadline) {

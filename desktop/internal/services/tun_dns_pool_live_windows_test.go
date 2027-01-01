@@ -119,10 +119,20 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 			if fakeIP {
 				addTUNFakeIP(dns, scenario != "fakeip-single")
 			}
-			dnsPort, socksPort := poolTestPort(t), poolTestPort(t)
+			probe := listenUpstreamTest(t)
+			// Exercise the Windows CI case where the SOCKS port is TCP-only.
+			// An existing UDP exclusion already provides that condition.
+			if scenario == "ordered" {
+				if busy, err := net.ListenPacket("udp4", probe.Addr().String()); err == nil {
+					defer busy.Close()
+				}
+			}
+			reservation, inbound := reservePoolDNS(t)
+			address := reservation.LocalAddr().String()
+			socksAddress := probe.Addr().String()
 			config := map[string]any{
 				"log": map[string]any{"level": "warn"}, "dns": dns,
-				"inbounds":  []any{map[string]any{"type": "direct", "tag": "test-dns", "listen": "127.0.0.1", "listen_port": dnsPort}, map[string]any{"type": "socks", "tag": "test-socks", "listen": "127.0.0.1", "listen_port": socksPort}},
+				"inbounds":  []any{inbound, map[string]any{"type": "socks", "tag": "test-socks", "listen": "127.0.0.1", "listen_port": probe.Addr().(*net.TCPAddr).Port}},
 				"outbounds": []any{map[string]any{"type": "direct", "tag": "test-direct"}},
 				"route":     map[string]any{"default_domain_resolver": dns["final"], "rules": []any{map[string]any{"inbound": "test-dns", "action": "sniff", "timeout": "50ms"}, map[string]any{"inbound": "test-dns", "action": "hijack-dns"}, resolve}},
 			}
@@ -144,6 +154,8 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 			cmd := exec.Command(executable, "run", "--disable-color", "-c", path)
 			cmd.Stdout = logs
 			cmd.Stderr = logs
+			reservation.Close()
+			probe.Close()
 			if err := cmd.Start(); err != nil {
 				logs.Close()
 				t.Fatal(err)
@@ -157,10 +169,9 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 					t.Logf("sing-box: %s", output)
 				}
 			})
-			address := net.JoinHostPort("127.0.0.1", strconv.Itoa(dnsPort))
 			deadline := time.Now().Add(3 * time.Second)
 			for {
-				conn, err := net.DialTimeout("tcp4", address, 50*time.Millisecond)
+				conn, err := net.DialTimeout("tcp4", socksAddress, 50*time.Millisecond)
 				if err == nil {
 					conn.Close()
 					break
@@ -217,7 +228,7 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { _, _ = w.Write([]byte("pool works")) }))
 			defer target.Close()
 			_, port, _ := net.SplitHostPort(target.Listener.Addr().String())
-			dialer, err := proxy.SOCKS5("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(socksPort)), nil, &net.Dialer{Timeout: 5 * time.Second})
+			dialer, err := proxy.SOCKS5("tcp", socksAddress, nil, &net.Dialer{Timeout: 5 * time.Second})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -290,25 +301,17 @@ func poolDNSAnswerWithCache(wire []byte, hasCache bool) []byte {
 	return result
 }
 
-// poolTestPort returns a loopback port that is bindable for both TCP and UDP.
-// sing-box's direct inbound listens on both protocols, and Windows reserves
-// excluded port ranges per protocol, so a free TCP port can still fail the
-// UDP bind with "access forbidden".
-func poolTestPort(t *testing.T) int {
+// Windows can exclude whole UDP ranges independently of TCP. Reserve the DNS
+// socket via UDP and start its inbound before the TCP-only SOCKS readiness probe.
+func reservePoolDNS(t *testing.T) (net.PacketConn, map[string]any) {
 	t.Helper()
-	for range 20 {
-		listener, err := net.Listen("tcp4", "127.0.0.1:0")
-		if err != nil {
-			t.Fatal(err)
-		}
-		port := listener.Addr().(*net.TCPAddr).Port
-		packet, err := net.ListenPacket("udp4", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)))
-		listener.Close()
-		if err == nil {
-			packet.Close()
-			return port
-		}
+	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Fatal("no loopback port is bindable for both TCP and UDP")
-	return 0
+	t.Cleanup(func() { packet.Close() })
+	return packet, map[string]any{
+		"type": "direct", "network": "udp", "tag": "test-dns",
+		"listen": "127.0.0.1", "listen_port": packet.LocalAddr().(*net.UDPAddr).Port,
+	}
 }

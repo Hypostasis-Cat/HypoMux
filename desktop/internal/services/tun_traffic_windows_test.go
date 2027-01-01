@@ -6,8 +6,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -58,7 +58,9 @@ func TestTUNTrafficLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	port := poolTestPort(t)
+	probe := listenUpstreamTest(t)
+	address := probe.Addr().String()
+	port := probe.Addr().(*net.TCPAddr).Port
 	data, err := json.Marshal(map[string]any{
 		"log":          map[string]any{"level": "warn"},
 		"inbounds":     []any{map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": port}},
@@ -75,6 +77,7 @@ func TestTUNTrafficLoopback(t *testing.T) {
 	cmd := exec.CommandContext(ctx, exe, "run", "-c", file)
 	cmd.Dir = dir
 	cmd.Stderr = os.Stderr
+	probe.Close()
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -114,7 +117,7 @@ func TestTUNTrafficLoopback(t *testing.T) {
 			t.Fatalf("loopback download: %d bytes, %v", n, err)
 		}
 	}
-	download(fmt.Sprintf("127.0.0.1:%d", port))
+	download(address)
 	direct := waitFor(func(s EngineSnapshot) bool { return s.TUN != nil && s.TUN.Download > 0 })
 	history := store.Read().History
 	if direct.DownloadBPS != 0 || direct.SessionBytes != 0 || history[len(history)-1].TUN != direct.TUN {
