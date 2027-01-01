@@ -19,6 +19,7 @@ const mocks = vi.hoisted(() => ({
   locale: "en",
   translate: (key: string) => key,
   setLocale: vi.fn(),
+  preflight: vi.fn(),
   setSteamCDNEnabled: vi.fn(),
   steamCDNStatus: vi.fn(),
   hotspotPreferences: vi.fn(),
@@ -29,6 +30,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../platform/services", () => ({
   appServices: {
     adapters: { allow: mocks.allow },
+    tun: { preflight: mocks.preflight },
     routing: { snapshot: mocks.routing },
     engine: { hotspotAdapters: mocks.hotspotAdapters, hotspotPreferences: mocks.hotspotPreferences, setSteamCDNEnabled: mocks.setSteamCDNEnabled, steamCDNStatus: mocks.steamCDNStatus, hotspotStatus: mocks.hotspotStatus },
     settings: {
@@ -578,6 +580,23 @@ describe("TUN settings", () => {
   });
 });
 
+
+it("keeps a successful WFP check successful when the language changes", async () => {
+  mocks.locale = "zh";
+  mocks.get.mockResolvedValue({ ...initial, language: "zh" });
+  mocks.preflight.mockResolvedValueOnce({ wfp_ready: true });
+  const view = () => <SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />;
+  const { rerender } = render(view());
+  await openCategory("高级网络");
+  const check = screen.getByRole("button", { name: "settings_wfp_repair_button" });
+  await waitFor(() => expect(check.hasAttribute("disabled")).toBe(false));
+  fireEvent.click(check);
+  await screen.findByText(/WFP 基础组件可用/);
+  mocks.locale = "en";
+  rerender(view());
+  expect(screen.getByText(/WFP components are available/)).toBeTruthy();
+  expect(screen.queryByText(/WFP verification failed/)).toBeNull();
+});
 
 it("adds Wi-Fi startup control below auto acceleration and persists opt-in", async () => {
   mocks.get.mockResolvedValue({ ...initial, autostart: true, auto_start_engine: true });

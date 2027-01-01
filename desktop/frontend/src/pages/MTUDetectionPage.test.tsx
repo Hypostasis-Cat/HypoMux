@@ -6,6 +6,7 @@ import type { AdapterView } from "../platform/services";
 
 const api = vi.hoisted(() => ({ current: vi.fn(), detect: vi.fn(), cancel: vi.fn(), apply: vi.fn(), restore: vi.fn() }));
 vi.mock("../platform/services", () => ({ appServices: { mtu: api } }));
+vi.mock("../i18n/i18n", () => ({ useI18n: () => ({ locale: "zh" }) }));
 const info = { adapter_id: "Ethernet", guid: "a", if_index: 7, address: "192.0.2.10", current: 1500 };
 const adapters = [{ id: "Ethernet", name: "Ethernet", address: info.address, if_index: 7, selected: true }] as AdapterView[];
 const props = { adapters, enginePhase: "stopped" as const, loading: false, preview: false, text: (zh: string) => zh };

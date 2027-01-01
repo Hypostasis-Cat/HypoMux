@@ -2,6 +2,7 @@ import { Button, Modal, ProgressBar, Spinner } from "@heroui/react";
 import { ArrowRight, Check, CloudOff, Download, FileText, RefreshCw, X } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { DialogBackdrop } from "../components/ui/Surfaces";
+import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { useI18n } from "../i18n/i18n";
 import type { UpdateProgress } from "../platform/services";
 import { productInfo } from "../product";
@@ -112,7 +113,7 @@ export function UpdateCenter() {
             {panel.kind === "failure" ? (
               <Modal.Body ref={bodyRef} className="check-failure">
                 <p>{text("暂时无法获取版本信息。请稍后重试，或查看本机的更新日志。", "Version information is unavailable. Try again later or read the installed release notes.")}</p>
-                <p className="update-error" data-copyable>{panel.detail}</p>
+                <p className="update-error" data-copyable><ServiceMessage message={panel.detail} fallback="Could not check for updates. Check your connection and try again." /></p>
               </Modal.Body>
             ) : (
               <Modal.Body ref={bodyRef} className="update-notes" data-copyable role="region"
@@ -122,7 +123,9 @@ export function UpdateCenter() {
             )}
             <Modal.Footer>
               {offer ? <>
-                {installError && <div className="update-error" role="alert" data-copyable>{installError}</div>}
+                {installError && <div className="update-error" role="alert" data-copyable>
+                  <ServiceMessage message={installError} fallback="The update could not finish. Check the details before retrying." />
+                </div>}
                 {progress ? <Transfer progress={progress} /> : !installError && (
                   <p className="update-hint">{t("about_update_download_hint")}</p>
                 )}

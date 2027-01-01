@@ -1,4 +1,5 @@
 import "./diagnostics.css";
+import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { designPreviewEnabled } from "../preview/enabled";
 import { LocalTransfer } from "../components/aggregation/LocalTransfer";
 import { CardLight, Panel } from "../components/ui/Surfaces";
@@ -655,7 +656,9 @@ export function HealthPage({
                     </div>
                   )}
                   <span>{text("检测时间", "Checked at")} · {result.completed_at ? new Date(String(result.completed_at)).toLocaleString(locale) : "—"}</span>
-                  {paths.length === 0 && <span>{result.bound_tcp_detail}</span>}
+                  {paths.length === 0 && result.bound_tcp_detail && <span>
+                    <ServiceMessage message={result.bound_tcp_detail} fallback={meta.description} />
+                  </span>}
                 </div>
                 <Accordion className="health-checks">
                   <Accordion.Item id={result.adapter_id}>
@@ -666,14 +669,21 @@ export function HealthPage({
                           {check.level === "pass" ? <CircleCheck size={16} /> : check.level === "fail" ? <CircleX size={16} /> : <CircleAlert size={16} />}
                           <strong>{checkLabels[check.key] ?? check.key}</strong>
                           <span>
-                            {check.detail || text("未配置或未读取到", "Not configured or unavailable")}
+                            {!check.detail ? text("未配置或未读取到", "Not configured or unavailable")
+                              : check.key === "scope" ? text(check.detail,
+                                "Only TCP/TLS to the test target was checked. DNS, other sites and aggregation may behave differently. A VPN, tunnel or firewall can affect the result.")
+                              : check.key === "environment" ? text(check.detail,
+                                "Network settings changed or could not be verified. Run diagnostics again.")
+                              : check.key.endsWith("_connectivity") ? <ServiceMessage message={check.detail} fallback={pathSummary(check, text)} />
+                              : check.detail}
                             {check.key === "metric" && check.detail
                               ? ` · ${check.mode === "auto" ? text("自动跃点", "Automatic metric") : text("固定跃点", "Fixed metric")}`
                               : ""}
                           </span>
                         </div>
                       ))}
-                      {result.note && <div className="health-probe-note">ICMP: {result.note}</div>}
+                      {result.note && <div className="health-probe-note">ICMP: <ServiceMessage message={result.note}
+                        fallback={result.note.includes("11010") ? "The target did not reply in time (11010). Other traffic may still work." : "Review the ICMP probe details."} /></div>}
                     </Accordion.Body></Accordion.Panel>
                   </Accordion.Item>
                 </Accordion>

@@ -11,6 +11,7 @@ vi.mock("../platform/services", async (importOriginal) => {
     ...original,
     appServices: {
       ...original.appServices,
+      settings: { get: async () => ({ language: "zh" }) },
       routing: { listProcesses: vi.fn(), snapshot: vi.fn(), previewBatch: vi.fn(), save: vi.fn() },
       engine: {
         ...original.appServices.engine,
@@ -36,12 +37,14 @@ const renderDialog = (overrides: Partial<Parameters<typeof ProxyChainDialog>[0]>
 
 describe("ProxyChainDialog", () => {
   beforeEach(() => {
+    localStorage.setItem("hypomux.language", "zh");
     // FluentUI MessageBar reflows through ResizeObserver, which jsdom lacks, and
     // the live chain status renders one in every test.
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
 
   afterEach(() => {
+    localStorage.removeItem("hypomux.language");
     cleanup();
     vi.unstubAllGlobals();
   });

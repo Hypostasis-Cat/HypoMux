@@ -1,5 +1,6 @@
 import { Button } from "@heroui/react";
 import { FolderOpen } from "lucide-react";
+import { ServiceMessage } from "../../components/ui/ServiceMessage";
 import { desktopPlatform } from "../../platform/desktop";
 import type { Preferences } from "./usePreferences";
 import { SettingGroup, SettingRow } from "./Fields";
@@ -25,7 +26,10 @@ export function ConfigurationPreferences({ configuration }: Pick<Preferences, "c
           title={text("旧版配置迁移与回滚", "Legacy configuration migration and rollback")}
           description={networkDirty && (migration?.legacy_found || migration?.applied)
             ? text("请先保存端口与 DNS 的更改，再迁移或回滚。", "Save port and DNS changes before migrating or rolling back.")
-            : migration?.message || text("未检测到 HypoMux v2.x 配置", "No HypoMux v2.x configuration was found")}
+            : migration?.message ? <ServiceMessage message={migration.message}
+              fallback={migration.applied ? "Legacy settings were imported. You can roll back to your previous settings."
+                : migration.legacy_found ? "A HypoMux v2.x profile is available to import." : "Review the previous migration."} />
+            : text("未检测到 HypoMux v2.x 配置", "No HypoMux v2.x configuration was found")}
         >
           <div className="migration-actions">
             <Button

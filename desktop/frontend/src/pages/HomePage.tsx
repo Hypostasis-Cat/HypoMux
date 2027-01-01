@@ -4,6 +4,7 @@ import { Alert, Button, Spinner } from "@heroui/react";
 import { CircleCheck, RefreshCw, Unplug } from "lucide-react";
 import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
+import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
 import { useEngineState, type EnginePhase, type HomeAdapter } from "../state/useEngineState";
 import { useRateSource } from "../state/useRateSource";
@@ -48,7 +49,7 @@ export function HomePage({
       });
       return;
     }
-    const informational = message.includes("Steam") || message.startsWith("提示：");
+    const informational = message.startsWith("检测到 Steam 正在运行") || message.startsWith("提示：");
     notify({
       title: informational ? t("infobar_info") : text("操作未完成", "Operation not completed"),
       message,
@@ -156,7 +157,7 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
             <Alert.Title>{text("实时统计暂不可用", "Live telemetry unavailable")}</Alert.Title>
             <p>
               {text("当前速率和连接数未知。", "Current throughput and connection counts are unknown.")}
-              {" "}{engine.telemetryError}
+              {" "}<ServiceMessage message={engine.telemetryError} fallback="Retry to refresh the latest sample from the background service." />
             </p>
           </Alert.Content>
           <Button size="sm" variant="secondary" isPending={retrying} onPress={async () => {

@@ -9,6 +9,7 @@ import { Notice } from "./ui/Notice";
 import { SettingRow, SettingSwitch } from "./ui/SettingRow";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
+import { ServiceMessage } from "./ui/ServiceMessage";
 import { motionTiming, useMotionMode } from "../theme/motion";
 import { appServices, type HotspotAdapter, type HotspotConfig, type HotspotStatus } from "../platform/services";
 import { hotspotDraft } from "./hotspotDraft";
@@ -305,9 +306,9 @@ export function HotspotPanel() {
             {cleanupFailed && <p>{status.hotspot_off_confirmed === true
               ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码、频段和安全类型。", "The hotspot is off, but its original settings were not fully restored. Check the name, password, band and security type in Windows Mobile hotspot settings.")
               : text("尚未确认热点已关闭。请在 Windows 设置中检查并关闭移动热点，然后重新开启聚合热点。", "Hotspot shutdown is unconfirmed. Check and turn off Mobile hotspot in Windows Settings before starting again.")}</p>}
-            {operationError && <p>{operationError}</p>}
+            {operationError && <p><ServiceMessage message={operationError} fallback="Check Mobile hotspot in Windows Settings and try again." /></p>}
           </Notice>}
-          {!error && !pollError && status?.stop_reason === "windows_off" && status.message && <p className="hotspot-notice" role="status">{status.message}</p>}
+          {!error && !pollError && status?.stop_reason === "windows_off" && status.message && <p className="hotspot-notice" role="status"><ServiceMessage message={status.message} fallback="Windows turned off the hotspot." /></p>}
         </div>
       </Panel>
       <Panel as="aside" className="hotspot-connect tool-surface" aria-label={text("手机连接", "Phone connection")}>
@@ -356,7 +357,7 @@ export function HotspotPanel() {
         {active && status?.configured_band && <p>{text("热点频段配置", "Configured hotspot band")}: {status.configured_band === "auto" ? text("Windows 自动选择", "Windows automatic selection") : `${status.configured_band} GHz`}{status.band_fallback ? text("（5 GHz 受限，已回退）", " (5 GHz restricted; fallback applied)") : ""}</p>}
         {active && !!status?.transmit_link_mbps && <p>{text("热点网卡报告的发送链路速率", "Hotspot adapter reported transmit link rate")}: {status.transmit_link_mbps} Mbps. {text("这是驱动报告的链路值，不代表手机实测吞吐。", "This driver-reported link value is not measured phone throughput.")}</p>}
         <p>{text("热点已开启只表示 Wi-Fi 可接入；设备数量表示 Windows 已检测到连接。出口已校验表示共享接口匹配，但不是手机互联网测速结果。", "Hotspot on means Wi-Fi is available; the device count reflects Windows connections. Verified egress confirms the sharing interfaces, not a phone internet speed test.")}</p>
-        {status?.state !== "failed" && status?.message && <p>{status.message}</p>}
+        {status?.state !== "failed" && status?.message && <p><ServiceMessage message={status.message} fallback="Check the latest hotspot status in Windows Settings." /></p>}
         {!status?.sharing_verified && <p>{text("Windows 未提供共享接口记录时，仍可正常使用热点。若手机能连接但无法上网，请先检查电脑聚合是否能上网，再复制诊断排查。", "When Windows omits sharing records, the hotspot can still work. If a phone connects without internet, check internet access through PC aggregation, then copy these diagnostics.")}</p>}
         {status?.updated_at && <p>{text("状态采样时间", "Status sampled at")}: {new Date(status.updated_at).toLocaleString()}</p>}
         <p>{status?.diagnostics || text("暂无共享诊断，开启热点后将在这里显示。", "Sharing diagnostics will appear here after starting the hotspot.")}</p>

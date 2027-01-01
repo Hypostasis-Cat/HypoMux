@@ -21,6 +21,17 @@ const props: ComponentProps<typeof EngineHero> = {
   onToggle: vi.fn(),
 };
 
+it("offers the English quick start while idle without starting the service", async () => {
+  const { rerender } = render(<EngineHero {...props} />);
+  fireEvent.click(screen.getByRole("button", { name: "Quick start" }));
+  const guide = await screen.findByRole("link", { name: "Open the full guide" });
+  expect(guide.getAttribute("href")).toBe("https://hypomux.com/en/docs/getting-started");
+  expect(screen.getByRole("dialog").textContent).toContain("USB tethering");
+  expect(props.onToggle).not.toHaveBeenCalled();
+  rerender(<EngineHero {...props} phase="running" />);
+  expect(screen.queryByRole("button", { name: "Quick start" })).toBeNull();
+});
+
 const options: ComponentProps<typeof SessionOptions> = {
   control: "mode",
   mode: "proxy",

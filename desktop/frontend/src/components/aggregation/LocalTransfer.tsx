@@ -1,4 +1,5 @@
 import { Button, Checkbox, Chip, Description, Input, Label, Meter, ProgressBar, Spinner, TextField } from "@heroui/react";
+import { ServiceMessage } from "../ui/ServiceMessage";
 import { Check, ChevronRight, Download, Gauge, Info, Pause, Play, Unplug, X } from "lucide-react";
 import { usePageActive } from "../shell/PageActivity";
 import { Panel } from "../ui/Surfaces";
@@ -205,7 +206,7 @@ function TransferResult({job}: {job: TransferStatus}) {
   const en = useI18n().locale === "en";
   const tr = (zh: string, english: string) => en ? english : zh;
   if (job.state === "cancelled") return <Notice>{tr("已取消", "Cancelled")}</Notice>;
-  if (job.error) return <Notice intent="error">{job.error}</Notice>;
+  if (job.error) return <Notice intent="error"><ServiceMessage message={job.error} fallback="Check the file URL and selected links, then retry the transfer." /></Notice>;
   const state = job.state === "done" ? tr("已完成", "Complete")
     : job.state === "paused" ? tr("已暂停取块", "Paused")
     : job.state === "cancelling" ? tr("正在取消", "Cancelling")

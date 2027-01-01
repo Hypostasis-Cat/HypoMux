@@ -8,6 +8,7 @@ import { ChevronDown, ChevronRight, Pencil, RotateCw, Trash2 } from "lucide-reac
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { appServices, type RuleSet, type RuleSetEntries, type RuleSetSnapshot } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
+import { ServiceMessage } from "./ui/ServiceMessage";
 
 export type RuleSetOutboundOption = { id: string; label: string };
 
@@ -384,7 +385,9 @@ export function RuleSetsPanel({
     const showBinding = running && !set.disabled && pinned && pinned !== set.outbound;
     const local = noticeRow === set.id ? notice : null;
     return <>
-      {local?.intent === "error" && <span className="routing-rulesets-error" role="alert">{local.message}</span>}
+      {local?.intent === "error" && <span className="routing-rulesets-error" role="alert">
+        <ServiceMessage message={local.message} fallback="Refresh the rules and verify that the selected exit is available." />
+      </span>}
       {showBinding ? <span className="ruleset-priority-warning" role="status">
         {unavailable(set)
           ? text(`当前 TUN 绑定「${labelFor(pinned)}」。请选择可用出口。`, `TUN is bound to ${labelFor(pinned)}. Choose an available exit.`)
@@ -408,7 +411,9 @@ export function RuleSetsPanel({
       {preview && <Notice intent="info">{text("浏览器预览 · 以下为示例规则，未连接桌面服务。", "Browser preview · Sample rules only; desktop service is disconnected.")}</Notice>}
       {notice && !noticeRow && (
         <Notice intent={notice.intent}>
-          {notice.message}
+          {notice.intent === "error"
+            ? <ServiceMessage message={notice.message} fallback="Check the subscription URL and current rules before retrying." />
+            : notice.message}
         </Notice>
       )}
       <RuleSetEditor key={editing?.id ?? "new"} editing={editing} draft={draft} setDraft={setDraft} outbounds={outbounds}
@@ -453,7 +458,10 @@ export function RuleSetsPanel({
       {loading ? (
         <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("rulesets_loading")}</span>
       ) : loadError ? (
-        <Notice intent="error">{loadError} <Button onPress={() => void load()} variant="secondary" size="sm">{text("重新读取规则集", "Retry loading rule sets")}</Button></Notice>
+        <Notice intent="error">
+          <ServiceMessage message={loadError} fallback="Could not load rule sets. Retry before making changes." />
+          <Button onPress={() => void load()} variant="secondary" size="sm">{text("重新读取规则集", "Retry loading rule sets")}</Button>
+        </Notice>
       ) : sets.length === 0 ? (
         <p className="routing-rulesets-empty">{t("rulesets_empty")}</p>
       ) : (

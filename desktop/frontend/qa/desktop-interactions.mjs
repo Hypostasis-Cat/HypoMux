@@ -39,10 +39,10 @@ const server = offline ? null : await (await import("vite")).createServer({
 
 async function preview(browser, {
   width, height, en, engine, density, touch = false, adapters = 3, beforeAsset, storageDisabled,
-  deviceScaleFactor = 1, appearance,
+  deviceScaleFactor = 1, appearance, freshLanguage = false, browserLanguage,
 }) {
   const page = await browser.newPage({
-    viewport: { width, height }, locale: en ? "en-US" : "zh-CN", serviceWorkers: "block",
+    viewport: { width, height }, locale: browserLanguage ?? (en ? "en-US" : "zh-CN"), serviceWorkers: "block",
     deviceScaleFactor, hasTouch: touch, acceptDownloads: false, offline, reducedMotion: "no-preference",
   });
   const origin = server ? server.resolvedUrls.local[0] : "http://127.0.0.1/";
@@ -60,21 +60,21 @@ async function preview(browser, {
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.addInitScript(({ en, density, touch, storageDisabled, appearance }) => {
+  await page.addInitScript(({ en, density, touch, storageDisabled, appearance, freshLanguage }) => {
     if (storageDisabled) {
       Object.defineProperty(window, "localStorage", {
         get() { throw new DOMException("Storage blocked", "SecurityError"); },
       });
       return;
     }
-    localStorage.setItem("hypomux.language", en ? "en" : "zh");
+    if (!freshLanguage) localStorage.setItem("hypomux.language", en ? "en" : "zh");
     if (localStorage.getItem("hypomux.appearance.v1")) return;
     localStorage.setItem("hypomux.appearance.v1", JSON.stringify({
       accentPreset: "purple", mode: en ? "dark" : "light", density, fieldOutline: en, glassWindow: false,
       ...(touch ? { mode: "light", accentPreset: "custom", customAccent: "#fffef4", uploadColor: "#fffef4" } : {}),
       ...appearance,
     }));
-  }, { en, density, touch, storageDisabled, appearance });
+  }, { en, density, touch, storageDisabled, appearance, freshLanguage });
   const first = selector => page.locator(selector).first();
   const visit = async (workspace, ready) => {
     await page.goto(origin + "?fixture=design&adapters=" + adapters + "&engine=" + engine + "&page=" + workspace);
@@ -1130,6 +1130,36 @@ async function checkWindow(browser) {
   console.log("Rail reflow & reversal, glass surfaces, palettes, fallbacks and motion preferences OK");
 }
 
+async function checkStartupLanguage(browser) {
+  for (const [browserLanguage, native, freshLanguage, en] of [
+    ["hi-IN", "", true, true],
+    ["zh-TW", "", true, false],
+    ["zh-CN", "en", true, true],
+    ["en-US", "en", false, false],
+  ]) {
+    const { page, visit, save, errors } = await preview(browser, {
+      width: 960, height: 680, engine: "stopped", density: "compact", en, browserLanguage, freshLanguage,
+    });
+    await visit("home" + (native ? "&lang=" + native : ""), ".quick-start-trigger");
+    assert.equal(await page.locator("html").getAttribute("lang"), en ? "en" : "zh-CN");
+    assert.equal(await page.locator('link[rel="preload"][href="/noto-sans-sc-ui.woff2"]').count(), en ? 0 : 1);
+    await page.getByRole("button", { name: en ? "Quick start" : "快速开始" }).click();
+    const guide = page.locator(".quick-start");
+    await guide.waitFor();
+    assert.equal(await guide.locator("li").count(), 3);
+    assert.equal(await guide.locator("ol").evaluate(el => getComputedStyle(el).listStyleType), "decimal");
+    assert.equal(await guide.locator("a").getAttribute("href"),
+      "https://hypomux.com/" + (en ? "en/" : "") + "docs/getting-started");
+    assert.ok(await guide.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await save(en ? "quick-start-en" : "quick-start-zh");
+    await page.keyboard.press("Escape");
+    await guide.waitFor({ state: "hidden" });
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+  console.log("First launch, saved language and quick start OK");
+}
+
 async function checkOverview(browser) {
   for (const [width, height, en] of [[1120, 800, false], [960, 680, true]]) {
     const { page, first, visit, save, errors } = await preview(browser, {
@@ -1346,7 +1376,10 @@ try {
     ignoreDefaultArgs: ["--hide-scrollbars"],
   });
   if (matrixOnly) await checkWorkspaceMatrix(browser, preview);
-  else if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
+  else if (offline && !appearanceOnly && !process.argv.includes("--motion")) {
+    await checkStartupLanguage(browser);
+    await checkGatewaySetup(browser);
+  }
   if (!matrixOnly && !process.argv.includes("--gateway")) {
     if (!appearanceOnly && !process.argv.includes("--motion")) {
       await checkKeyboardNavigation(browser, preview);

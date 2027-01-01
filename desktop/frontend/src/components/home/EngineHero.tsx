@@ -12,6 +12,7 @@ import { TrafficGraph } from "./TrafficGraph";
 import type { RateSource } from "./timeline";
 import type { Interface } from "./InterfaceGlyph";
 import { NetworkStack } from "./NetworkStack";
+import { QuickStart } from "./QuickStart";
 import { Segments } from "../ui/Segments";
 import { Panel } from "../ui/Surfaces";
 import { usePageActive } from "../shell/PageActivity";
@@ -186,6 +187,7 @@ export function EngineHero(props: Controls) {
               {busy ? <Spinner size="sm" /> : <i aria-hidden="true" />}{state}
             </Chip>
           </div>
+          {phase === "stopped" && !stale && <QuickStart />}
           {live && !stale && startedAt && (
             <span className="session-elapsed" title={en ? "Session duration" : "运行时长"}>
               <Clock3 size={14} aria-hidden="true" /><Elapsed since={startedAt} />

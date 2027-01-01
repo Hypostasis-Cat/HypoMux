@@ -11,6 +11,7 @@ vi.mock("../platform/services", async (importOriginal) => {
     ...original,
     appServices: {
       ...original.appServices,
+      settings: { get: async () => ({ language: "zh" }) },
       ruleSets: {
         list: vi.fn(),
         entries: vi.fn(),
@@ -21,6 +22,9 @@ vi.mock("../platform/services", async (importOriginal) => {
     },
   };
 });
+
+beforeEach(() => localStorage.setItem("hypomux.language", "zh"));
+afterEach(() => localStorage.removeItem("hypomux.language"));
 
 const outbounds = [
   { id: "aggregation", label: "多卡聚合叠加" },

@@ -332,6 +332,9 @@ it.each([
   const { container } = render(<AboutPage />);
   expect(container.querySelector(".about-notice p")?.textContent).toBe(messages[locale].about_notice_text);
   expect(container.querySelectorAll('a[href*="/sponsor/"]')).toHaveLength(1);
+  expect(container.querySelector(".project-website")?.getAttribute("href")).toBe(
+    locale === "en" ? "https://hypomux.com/en/" : "https://hypomux.com/",
+  );
   const sponsor = screen.getByRole("link", { name });
   expect(sponsor.getAttribute("href")).toBe(href);
   expect(sponsor.getAttribute("rel")).toContain("noopener");

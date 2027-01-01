@@ -1,4 +1,5 @@
 import "../theme/search-menu.css";
+import { serviceText } from "../i18n/serviceText";
 import "../theme/table.css";
 import "./routing/rules.css";
 import { ProxyServers } from "./routing/ProxyServers";
@@ -177,7 +178,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     && !matchesTarget(rule, targets.get(rule.outbound)), [targets]);
   const draftError = useCallback((rule: DraftRule) => targetMismatch(rule)
     ? text("网关目标不匹配，请重选出口或禁用该规则。", "Gateway target mismatch. Reselect the exit or disable the rule.")
-    : rule.error, [targetMismatch, text]);
+    : rule.error && serviceText(rule.error, locale, "Check this rule’s match value and exit."), [locale, targetMismatch, text]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [checkingOutbounds, setCheckingOutbounds] = useState(false);
@@ -1257,7 +1258,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                             <strong>{item.input}</strong>
                             <span>{item.status === "conflict"
                               ? text(`当前出口：${fullOutboundLabel(item.existing_outbound || "")}`, `Current egress: ${fullOutboundLabel(item.existing_outbound || "")}`)
-                              : item.message}</span>
+                              : item.message && serviceText(item.message, locale, "Check the match value and exit.")}</span>
                           </div>
                         ))}
                     </div>

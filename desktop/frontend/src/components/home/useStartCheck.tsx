@@ -4,6 +4,8 @@ import { Button, Checkbox, Chip, Label, Modal, Tooltip } from "@heroui/react";
 import { ShieldAlert, TriangleAlert } from "lucide-react";
 import type { TunPreflightSnapshot } from "../../platform/services";
 import { useI18n } from "../../i18n/i18n";
+import { startCheckText } from "./startCheckText";
+import { OriginalMessage } from "../ui/ServiceMessage";
 import { canDismissStartupWarnings, dismissStartupWarningsToday, startupWarningsDismissedToday } from "../../state/startupWarningReminder";
 
 export function useStartCheck(notifyError: (message: string) => void) {
@@ -61,18 +63,18 @@ export function useStartCheck(notifyError: (message: string) => void) {
                 <div className="tun-preflight-summary">
                   <Chip color={blockerCount > 0 ? "danger" : "warning"} variant="soft" size="sm">
                     {blockerCount > 0
-                      ? text(`${blockerCount} 项阻止启动`, `${blockerCount} blocking issue(s)`)
-                      : text(`${warningCount} 项风险提示`, `${warningCount} risk warning(s)`)}
+                      ? text(`${blockerCount} 项阻止启动`, `${blockerCount} blocking issue${blockerCount === 1 ? "" : "s"}`)
+                      : text(`${warningCount} 项风险提示`, `${warningCount} warning${warningCount === 1 ? "" : "s"}`)}
                   </Chip>
                   <span>
                     {blockerCount > 0
                       ? text(
                         "检查已在网络接管前完成；系统代理、路由、WFP 和虚拟网卡均未修改。",
-                        "Checks completed before network takeover. System proxy, routes, WFP, and the virtual NIC were not changed.",
+                        "HypoMux has not changed your system proxy, routes, WFP filters or virtual adapter.",
                       )
                       : text(
                         "可以继续，但当前网络环境可能影响独立出口、兼容性或聚合效果。",
-                        "You may continue, but the current network may affect independent egress, compatibility, or aggregation.",
+                        "You can continue, but some links may share an exit or fail to connect.",
                       )}
                   </span>
                 </div>
@@ -85,19 +87,23 @@ export function useStartCheck(notifyError: (message: string) => void) {
                   </div>
                 )}
                 <div className="tun-preflight-issues">
-                  {preflightIssues.map((issue, index) => (
-                    <div className={`tun-preflight-issue is-${issue.level}`} key={`${issue.code}-${index}`}>
+                  {preflightIssues.map((issue, index) => {
+                    const copy = startCheckText(issue, locale, preflightDialog.foreign_tun);
+                    return <div className={`tun-preflight-issue is-${issue.level}`} key={`${issue.code}-${index}`}>
                       <span className="tun-preflight-issue-icon">
                         {issue.level === "blocker"
                           ? <ShieldAlert size={17} />
                           : <TriangleAlert size={17} />}
                       </span>
                       <div>
-                        <strong>{issue.title}</strong>
-                        {showPreflightDetails && <p>{issue.detail}</p>}
+                        <strong>{copy.title}</strong>
+                        {(showPreflightDetails || (copy.original && issue.level === "blocker")) && <p>{copy.detail}</p>}
+                        {showPreflightDetails && copy.original && (
+                          <OriginalMessage message={copy.original} code={issue.code} />
+                        )}
                       </div>
-                    </div>
-                  ))}
+                    </div>;
+                  })}
                 </div>
                 {canDismissStartupWarnings(preflightDialog) && (
                   <div>
@@ -109,7 +115,7 @@ export function useStartCheck(notifyError: (message: string) => void) {
                     </Checkbox>
                     <p className="tun-preflight-reminder-hint">{text(
                       "勾选并点击“继续”后，今日不再弹出启动风险提示；明日自动恢复。启动检查和阻断性错误不受影响。",
-                      "Check this and choose Continue to hide startup risk prompts for today. Reminders return tomorrow; startup checks and blocking errors remain enabled.",
+                      "Select this option and choose Continue to hide warnings until tomorrow. Checks still run and blocking issues will always appear.",
                     )}</p>
                   </div>
                 )}

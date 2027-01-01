@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { LanguageProvider, useI18n } from "./i18n";
+import { cachedLocale, LanguageProvider, useI18n } from "./i18n";
 import messages from "./legacy.messages.json";
 
 const get = vi.hoisted(() => vi.fn());
@@ -26,10 +26,33 @@ it("provides both languages with the same message keys and placeholders", () => 
   }
 });
 
+it.each([
+  ["zh-Hans-CN", "zh"], ["zh-TW", "zh"], ["en-IN", "en"], ["hi-IN", "en"], ["es", "en"],
+])("uses %s on a fresh profile without writing a preference", (tag, expected) => {
+  vi.spyOn(navigator, "language", "get").mockReturnValue(tag);
+  expect(cachedLocale()).toBe(expected);
+  expect(localStorage.getItem("hypomux.language")).toBeNull();
+});
+
+it("prefers a valid cache to the boot default and the Agent to both", async () => {
+  document.documentElement.lang = "en";
+  localStorage.setItem("hypomux.language", "invalid");
+  expect(cachedLocale()).toBe("en");
+  localStorage.setItem("hypomux.language", "zh");
+  get.mockResolvedValue({ language: "en" });
+  const { result } = renderHook(useI18n, { wrapper: LanguageProvider });
+  expect(result.current.locale).toBe("zh");
+  await act(async () => {});
+  expect(result.current.locale).toBe("en");
+  expect(localStorage.getItem("hypomux.language")).toBe("en");
+});
+
 it("can start and change language with WebView storage disabled", async () => {
+  document.documentElement.lang = "en";
   vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
     throw new DOMException("Storage blocked", "SecurityError");
   });
+  expect(cachedLocale()).toBe("en");
   get.mockResolvedValue({ language: "en" });
   const { result } = renderHook(useI18n, { wrapper: LanguageProvider });
   await act(async () => {});

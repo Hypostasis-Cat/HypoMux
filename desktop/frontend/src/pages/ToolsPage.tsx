@@ -1,4 +1,5 @@
 import "./tools.css";
+import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
 import { Button, Chip, Tooltip } from "@heroui/react";
@@ -183,7 +184,7 @@ export function ToolsPage({ onDiagnosis }: {
         {error ? <Notice intent="error" className="tool-retry">
           <div>
             <strong>{text("无法读取工具设置", "Unable to load tool settings")}</strong>
-            <p>{error}</p>
+            <p><ServiceMessage message={error} /></p>
           </div>
           <Button size="sm" variant="secondary" isDisabled={loading || saving} onPress={retrySettings}>
             {text("重试", "Retry")}

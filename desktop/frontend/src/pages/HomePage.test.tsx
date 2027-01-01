@@ -589,6 +589,25 @@ describe("HomePage adapter interactions", () => {
   };
   const preflight = () => mocks.useEngineState.mock.calls[mocks.useEngineState.mock.calls.length - 1][1];
 
+  it("explains a blocked start in English and keeps the original evidence available", async () => {
+    renderPage(<HomePage />);
+    let result: Promise<boolean>;
+    act(() => {
+      result = preflight()({ ready: false, issues: [
+        { code: "engine_missing", level: "blocker", title: "聚合核心不可用", detail: "未找到 hypomux-engine.exe" },
+      ] });
+    });
+    expect(screen.getByText("HypoMux Core is unavailable")).toBeTruthy();
+    expect(screen.getByText(/Run the official HypoMux installer/)).toBeTruthy();
+    expect(screen.queryByText(/未找到/)).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "View details" }));
+    fireEvent.click(screen.getByRole("button", { name: /Show original.*engine_missing/ }));
+    expect(screen.getByText(/未找到 hypomux-engine.exe/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Continue" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Go back" }));
+    await expect(result!).resolves.toBe(false);
+  });
+
   it("remembers the checkbox only after Continue and suppresses warnings after remount", async () => {
     const page = renderPage(<HomePage />);
     let result: Promise<boolean>;

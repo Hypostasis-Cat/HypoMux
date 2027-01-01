@@ -3,6 +3,7 @@ import { useId } from "react";
 import { RefreshCw } from "lucide-react";
 import { EgressIcon } from "../../components/EgressIcon";
 import { Choice } from "../../components/ui/Choice";
+import { ServiceMessage } from "../../components/ui/ServiceMessage";
 import { ConfirmAction } from "../../components/ui/ConfirmAction";
 import { IconAction } from "../../components/ui/IconAction";
 import { Notice } from "../../components/ui/Notice";
@@ -147,7 +148,9 @@ export function AdvancedPreferences({ advanced }: Pick<Preferences, "advanced">)
         <SettingRow title={t("settings_wfp_strict_route")} description={t("settings_wfp_strict_route_hint")}>
           <SettingSwitch checked={settings.strict_route} disabled={loading || loadFailed || saving} onChange={(checked) => patchAndSave({ strict_route: checked })} />
         </SettingRow>
-        <SettingRow title={t("settings_wfp_repair")} description={wfpStatus || t("settings_wfp_repair_unknown")}>
+        <SettingRow title={t("settings_wfp_repair")} description={wfpStatus
+          ? <ServiceMessage message={wfpStatus} fallback="WFP verification failed. Check the Core service and try the repair again." />
+          : t("settings_wfp_repair_unknown")}>
           <Button isDisabled={loading || loadFailed || saving} onPress={inspectWfp} variant="secondary" size="sm"><RefreshCw size={17} />{t("settings_wfp_repair_button")}</Button>
         </SettingRow>
       </SettingGroup>

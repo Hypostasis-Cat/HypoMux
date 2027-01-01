@@ -40,6 +40,18 @@
 .control-deck { display: grid; gap: var(--home-gap); }
 .session-heading { min-height: 36px; justify-content: space-between; gap: 10px 18px; flex-wrap: wrap; }
 .session-identity { gap: 12px; }
+.quick-start-trigger { color: var(--ink-secondary); gap: 6px; }
+.quick-start { max-width: min(370px, 85vw); }
+.quick-start ol, .quick-start p {
+  margin: 10px 0;
+  font: 400 13px/1.5 var(--ui-font);
+  color: var(--ink-secondary);
+}
+.quick-start ol { list-style: decimal; padding-inline-start: 20px; }
+.quick-start li { padding-inline-start: 3px; }
+.quick-start li + li { margin-top: 7px; }
+.quick-start li::marker, .quick-start strong { font-weight: 600; color: var(--ink); }
+.quick-start a { font: 500 13px/1.5 var(--ui-font); }
 .session-heading .session-chip {
   display: inline-flex;
   height: 24px;

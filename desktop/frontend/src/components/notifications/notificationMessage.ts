@@ -1,3 +1,5 @@
+import { englishInstruction, hasChineseText } from "../../i18n/serviceText";
+
 export type NotificationLocale = "zh" | "en";
 export type NotificationIntent = "success" | "error" | "warning" | "info";
 
@@ -13,6 +15,10 @@ export function conciseDiagnosticMessage(message: string, locale: NotificationLo
   }
 
   const lower = normalized.toLowerCase();
+  if (locale === "en") {
+    const instruction = englishInstruction(normalized);
+    if (instruction) return instruction;
+  }
   if (
     lower.includes("timeout") || lower.includes("timed out") ||
     lower.includes("deadline exceeded") || normalized.includes("超时")
@@ -56,7 +62,7 @@ export function conciseDiagnosticMessage(message: string, locale: NotificationLo
 
   const firstLine = normalized.split(/\r?\n|；|;\s/)[0].trim();
   const contextSeparators = firstLine.match(/[：:]/g)?.length ?? 0;
-  if (firstLine.length <= 56 && contextSeparators <= 1) return firstLine;
+  if (firstLine.length <= 56 && contextSeparators <= 1 && (locale !== "en" || !hasChineseText(firstLine))) return firstLine;
   return locale === "en"
     ? "The operation did not complete. Try again, or export support logs if it keeps failing."
     : "操作未完成，请重试；如仍失败，请导出支持日志。";
@@ -70,11 +76,15 @@ export function prepareNotificationMessage(
   const detail = normalizeMessage(message);
   if (!detail) return { summary: "", detail: undefined };
 
-  const summarized = intent === "error"
-    ? conciseDiagnosticMessage(detail, locale)
-    : detail.length > 72
-      ? `${detail.slice(0, 69).trimEnd()}…`
-      : detail;
+  let summarized = detail;
+  if (intent === "error") {
+    summarized = conciseDiagnosticMessage(detail, locale);
+  } else {
+    const translated = locale === "en" ? englishInstruction(detail) : undefined;
+    if (translated) summarized = translated;
+    else if (locale === "en" && detail.startsWith("提示：")) summarized = "Open Details to review the background service notice.";
+    else if (detail.length > 72) summarized = `${detail.slice(0, 69).trimEnd()}…`;
+  }
 
   return {
     summary: summarized,

@@ -26,10 +26,11 @@ const I18nContext = createContext<I18nContextValue | null>(null);
 
 export function cachedLocale(): Locale {
   try {
-    return window.localStorage.getItem(storageKey) === "en" ? "en" : "zh";
-  } catch {
-    return "zh";
-  }
+    const cached = window.localStorage.getItem(storageKey);
+    if (cached === "zh" || cached === "en") return cached;
+  } catch { /* Use the language resolved by the native boot page. */ }
+  const preferred = document.documentElement.lang || navigator.language;
+  return /^zh(?:[-_]|$)/i.test(preferred) ? "zh" : "en";
 }
 
 export function translate(locale: Locale, key: string, values?: MessageValues) {
@@ -63,7 +64,9 @@ export function LanguageProvider({ children }: PropsWithChildren) {
     void appServices.settings.get()
       .then((settings) => {
         // A slow startup read must not undo a more recent language change.
-        if (active && !localeResolved.current) setLocale(settings.language === "en" ? "en" : "zh");
+        if (active && !localeResolved.current && (settings.language === "zh" || settings.language === "en")) {
+          setLocale(settings.language);
+        }
       })
       .catch(() => undefined);
     return () => {

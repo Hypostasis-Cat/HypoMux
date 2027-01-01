@@ -2,6 +2,7 @@ import "./confirm-action.css";
 import { AlertDialog, Button, Spinner } from "@heroui/react";
 import { memo, useId, type ReactNode } from "react";
 import { Notice } from "./Notice";
+import { ServiceMessage } from "./ServiceMessage";
 
 type Props = {
   isOpen: boolean;
@@ -41,7 +42,7 @@ export function ConfirmAction({
             </AlertDialog.Header>
             <AlertDialog.Body id={description}>
               {children}
-              {error && <Notice intent="error">{error}</Notice>}
+              {error && <Notice intent="error"><ServiceMessage message={error} /></Notice>}
             </AlertDialog.Body>
           </DialogCopy>
           <AlertDialog.Footer>

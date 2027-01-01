@@ -1,4 +1,5 @@
 import { DialogBackdrop } from "./ui/Surfaces";
+import { ServiceMessage } from "./ui/ServiceMessage";
 import { Button, Checkbox, Label, Modal, Tabs, TextArea } from "@heroui/react";
 import { Notice } from "./ui/Notice";
 import { useEffect, useState } from "react";
@@ -167,7 +168,7 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
               {tunBusy ? text("正在添加…", "Adding…") : text("让代理内核参与聚合", "Aggregate proxy cores")}
             </Button>
             {tunResult && <ChainTunMessage result={tunResult} text={text} />}
-            {tunError && <Notice intent="error">{tunError}</Notice>}
+            {tunError && <Notice intent="error"><ServiceMessage message={tunError} /></Notice>}
           </section>
         </Modal.Body>
         <Modal.Footer>

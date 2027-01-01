@@ -34,9 +34,11 @@ Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature]
 
 ## Quick start
 
+On a new installation, HypoMux uses Simplified Chinese for a Chinese Windows display language and English otherwise. To switch, open **Settings → General → Language** (**设置 → 常规 → 软件语言**) and choose **English** or **简体中文 (Chinese)**. Your saved preference takes priority on future launches. When aggregation is stopped, choose **Quick start** on Home for a walkthrough.
+
 1. Connect to at least two networks, such as Ethernet and a phone using USB tethering.
-2. Refresh the adapter list on Home, select the adapters to use, and run **Network Health** to check each link.
-3. Choose a mode below and enable aggregation before starting the download. Restart Steam if prompted.
+2. Choose **Rescan** on Home, enable the adapters you want to use, then check each link under **Diagnostics**.
+3. Choose a mode below and click **Start** before starting the download. Restart Steam if prompted.
 4. Stop aggregation or quit the Agent from the system tray when done. Closing the window keeps aggregation running by default.
 
 | Mode | When to use it |

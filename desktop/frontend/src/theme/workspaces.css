@@ -88,6 +88,17 @@
 .tun-preflight-issues { display: grid; gap: 8px; }
 .tun-preflight-issue { display: flex; align-items: flex-start; gap: 10px; border-radius: var(--field-radius); background: var(--wash); padding: 12px; }
 .tun-preflight-issue strong { color: var(--ink); }
+.service-message-toggle {
+  min-width: 0;
+  height: auto;
+  padding: 2px;
+  color: inherit;
+  cursor: pointer;
+  font: 500 12px/1.5 var(--ui-font);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.service-message-source { display: block; overflow-wrap: anywhere; }
 
 :is(.routing-empty, .connections-empty, .routing-rulesets-empty, .blocked-empty, .policy-empty) {
   display: flex;

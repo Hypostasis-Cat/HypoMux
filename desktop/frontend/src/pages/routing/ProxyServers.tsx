@@ -2,6 +2,7 @@ import { Button, Checkbox, Chip, Description, FieldError, Input, Label, Modal, S
 import { Activity, Cable, Check, LockKeyhole, Monitor, Network, Pencil, Plus, Server, Trash2 } from "lucide-react";
 import { useState } from "react";
 import { useI18n } from "../../i18n/i18n";
+import { ServiceMessage } from "../../components/ui/ServiceMessage";
 import { appServices, type ProxyCheck, type ProxyEdit, type ProxyReport, type ProxyServer, type RoutingRule } from "../../platform/services";
 import { Choice } from "../../components/ui/Choice";
 import { ConfirmAction } from "../../components/ui/ConfirmAction";
@@ -26,7 +27,9 @@ type Result = { id: string; revision: string; message?: string; error?: boolean;
 function ProbeResult({ result }: { result: Result }) {
   const { locale } = useI18n();
   const en = locale === "en";
-  if (!result.report) return <Notice intent={result.error ? "error" : "success"}>{result.message}</Notice>;
+  if (!result.report) return <Notice intent={result.error ? "error" : "success"}>
+    {result.error && result.message ? <ServiceMessage message={result.message} fallback="Check the proxy address and port, then try again." /> : result.message}
+  </Notice>;
   const descriptions: Record<ProxyCheck["status"], string> = {
     ok: en ? "OK" : "可用", unreachable: en ? "Unreachable" : "无法连接", auth: en ? "Check credentials" : "认证失败",
     refused: en ? "Rejected" : "代理拒绝", relay: en ? "Invalid relay" : "中继地址无效",

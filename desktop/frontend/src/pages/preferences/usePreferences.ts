@@ -49,7 +49,8 @@ export function usePreferences({
   adapterRuntime?: readonly AdapterView[];
   onOpenBlockedDomains: () => void;
 }) {
-  const [settings, setSettings] = useState<CompleteAppSettings>(emptySettings);
+  const { locale, setLocale, t } = useI18n();
+  const [settings, setSettings] = useState<CompleteAppSettings>(() => ({ ...emptySettings, language: locale }));
   // Manual network edits must never leak into auto-saved preference updates.
   const pageActive = usePageActive();
   const settingsRevision = useRef(0);
@@ -94,7 +95,9 @@ export function usePreferences({
   const [loadFailed, setLoadFailed] = useState(false);
   const [loadRevision, setLoadRevision] = useState(0);
   const [saving, setSaving] = useState(false);
-  const [wfpStatus, setWfpStatus] = useState("");
+  // Local progress and success messages must follow the current language.
+  // Only raw service diagnostics need the original-message fallback.
+  const [wfpResult, setWfpStatus] = useState<string | [string, string]>("");
   const [migration, setMigration] = useState<ConfigMigrationStatus | null>(null);
   const [migrationDialog, setMigrationDialog] = useState<"migrate" | "rollback" | null>(null);
   const [migrationDialogOpen, setMigrationOpen] = useState(false);
@@ -107,8 +110,8 @@ export function usePreferences({
   const [category, selectCategory] = useSettingsCategory();
   const { settings: appearance, resolvedMode, materialFallback, fixedBlur, update: updateAppearance, persistenceError: appearancePersistenceError,
     persistenceState, retryPersistence } = useAppearance();
-  const { locale, setLocale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
+  const wfpStatus = typeof wfpResult === "string" ? wfpResult : text(...wfpResult);
   const unavailableLinks = (settings.allowed_adapter_ids ?? []).filter(id => !adapters.some(a => a.id === id));
   // A reconnected adapter is no longer an offline exit. Do not carry consent
   // across reconnects, or reopen a dialog after leaving the page.
@@ -362,33 +365,32 @@ export function usePreferences({
   };
 
   const inspectWfp = async () => {
-    setWfpStatus(text("正在检测网络组件与 TUN 兼容性…", "Checking network components and TUN compatibility…"));
+    setWfpStatus(["正在检测网络组件与 TUN 兼容性…", "Checking network components and TUN compatibility…"]);
     try {
       const result = await appServices.tun.preflight(settings.selected_adapter_ids ?? []);
       const issue = result.issues?.find((item) => item.code === "wfp_compatibility");
       if (result.wfp_ready) {
-        setWfpStatus(text(
+        setWfpStatus([
           "WFP 基础组件可用；严格路由将在 Core 启动时应用。",
-          "WFP components are available; strict routing will be applied by Core on start.",
-        ));
+          "WFP components are available. Core applies your strict routing setting at startup.",
+        ]);
         notify(text("检测完成", "Check complete"), text("WFP 基础组件可用。", "WFP components are available."));
       } else {
-        const detected = issue?.detail || result.wfp_detail || text(
+        setWfpStatus(issue?.detail || result.wfp_detail || [
           "WFP 只读检测未通过；修复需由独立高权限 Core 执行。",
-          "The read-only WFP check failed; repair must be performed by the elevated Core.",
-        );
-        setWfpStatus(detected);
+          "The read-only WFP check failed. Repair requires the elevated Core.",
+        ]);
         const repaired = await appServices.engine.repairWfp();
         const verified = await appServices.tun.preflight(settings.selected_adapter_ids ?? []);
         if (repaired.engine_ready && verified.wfp_ready) {
-          setWfpStatus(text(
+          setWfpStatus([
             repaired.repaired
               ? "BFE 已由独立 Core 启动，WFP 复检通过。"
               : "独立 Core 已完成 WFP 复检，基础组件可用。",
             repaired.repaired
               ? "BFE was started by the isolated Core and WFP verification passed."
               : "The isolated Core verified that WFP components are available.",
-          ));
+          ]);
           notify(
             text("修复完成", "Repair complete"),
             text("WFP/BFE 组件已通过复检。", "WFP/BFE components passed verification."),

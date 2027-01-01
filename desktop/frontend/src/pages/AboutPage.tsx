@@ -2,27 +2,13 @@ import { Panel } from "../components/ui/Surfaces";
 import { Chip, Disclosure, Link } from "@heroui/react";
 import { CodeXml, FileBadge, Globe, Heart, ShieldCheck, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { designPreviewEnabled } from "../preview/enabled";
-import { desktopPlatform } from "../platform/desktop";
+import { ExternalLink } from "../components/ui/ExternalLink";
 import { productInfo } from "../product";
 import { useI18n } from "../i18n/i18n";
 import { UpdateCenter } from "./UpdateCenter";
 import interLicense from "../../Inter Font License.txt?raw";
 import notoLicense from "../../Noto Sans SC License.txt?raw";
 import "./about.css";
-
-function ExternalLink({ href, className, children }: { href: string; className?: string; children: ReactNode }) {
-  return (
-    <Link href={href} className={className} target="_blank" rel="noopener noreferrer"
-      onClick={event => {
-        if (designPreviewEnabled()) return;
-        event.preventDefault();
-        void desktopPlatform.openURL(href);
-      }}>
-      {children}
-    </Link>
-  );
-}
 
 function ProjectLink({ href, tone, icon: Icon, children }: {
   href: string;
@@ -60,7 +46,7 @@ export function AboutPage() {
           <UpdateCenter />
         </div>
         <nav className="about-links" aria-label={text("项目链接", "Project links")}>
-          <ProjectLink href={productInfo.website} icon={Globe} tone="website">
+          <ProjectLink href={productInfo.website[locale]} icon={Globe} tone="website">
             {text("官方网站", "Website")}
           </ProjectLink>
           <ProjectLink href={productInfo.repository} icon={CodeXml} tone="source">GitHub</ProjectLink>
