@@ -188,6 +188,15 @@ func boolean(value any) bool {
 	return ok
 }
 
+func regexValue(value any) bool {
+	s, ok := value.(string)
+	if !ok || strings.ContainsRune(s, 0) || len(s) > 4096 {
+		return false
+	}
+	_, err := regexp.Compile(s)
+	return err == nil
+}
+
 func portNumber(value any) bool {
 	n, ok := value.(float64)
 	return ok && n > 0 && n <= 65535 && float64(uint16(n)) == n
@@ -322,7 +331,7 @@ func validRouteRule(value any) bool {
 		"process_path": list(textValue), "process_name": list(textValue), "rule_set": list(textValue),
 		"invert": boolean, "outbound": textValue, "udp_connect": boolean, "override_address": textValue,
 		"network": singleOrList(choice("tcp", "udp")), "protocol": singleOrList(choice("dns")),
-		"domain": list(textValue), "domain_suffix": list(textValue), "ip_cidr": list(textValue),
+		"domain": list(textValue), "domain_suffix": list(textValue), "domain_regex": list(regexValue), "ip_cidr": list(textValue),
 		"port": singleOrList(portNumber),
 	}.valid(value)
 }

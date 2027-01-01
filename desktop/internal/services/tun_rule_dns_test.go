@@ -3,8 +3,10 @@ package services
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"testing"
@@ -182,6 +184,14 @@ func routeRuleMatches(rule map[string]any, domain, process string) bool {
 			}
 		}
 	}
+	if regexes, ok := rule["domain_regex"].([]string); ok {
+		hasDomain = true
+		for _, expression := range regexes {
+			if matched, err := regexp.MatchString(expression, domain); err == nil && matched {
+				domainMatched = true
+			}
+		}
+	}
 	if hasDomain && !domainMatched {
 		return false
 	}
@@ -344,6 +354,96 @@ func TestRuleDNSRejectsUnavailableServer(t *testing.T) {
 	resolve := plan.resolveRules[0].(map[string]any)
 	if resolve["strategy"] != "ipv4_only" {
 		t.Fatalf("IPv4 fallback resolve = %#v", resolve)
+	}
+}
+
+func TestRuleDNSWildcardMatchesAndPriority(t *testing.T) {
+	adapter := AdapterView{Name: "Ethernet", Address: "192.0.2.10"}
+	options := tunConfigOptions{DNSPolicy: "auto", IPv6Available: true}
+	rules, err := routing.NormalizeStrict([]routing.Rule{
+		{MatchType: routing.MatchDomain, Value: "*.review.test", Outbound: "direct", DNSServer: "192.0.2.53:5353", DNSQueryType: "A"},
+		{MatchType: routing.MatchDomain, Value: "dev.review.test", Outbound: "direct", DNSServer: "192.0.2.54:5353", DNSQueryType: "A"},
+		{MatchType: routing.MatchDomain, Value: "site*.example.test", Outbound: "direct", DNSServer: "192.0.2.55:5353", DNSQueryType: "A"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	plan, err := buildRuleDNS(rules, adapter, options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tags := ruleDNSServerTags(t, plan)
+	if got := matchingRuleDNSServers(plan, "dev.review.test", "other.exe"); len(got) != 1 || got[0] != tags["192.0.2.54"] {
+		t.Fatalf("specific child matched %v, want only child DNS", got)
+	}
+	if got := matchingRuleDNSServers(plan, "other.review.test", "other.exe"); len(got) != 1 || got[0] != tags["192.0.2.53"] {
+		t.Fatalf("wildcard child matched %v, want wildcard DNS", got)
+	}
+	if got := matchingRuleDNSServers(plan, "review.test", "other.exe"); len(got) != 0 {
+		t.Fatalf("wildcard matched its root domain: %v", got)
+	}
+	if got := matchingRuleDNSServers(plan, "site001.example.test", "other.exe"); len(got) != 1 || got[0] != tags["192.0.2.55"] {
+		t.Fatalf("glob wildcard matched %v, want glob DNS", got)
+	}
+}
+
+func TestRuleDNSLargeNonOverlappingDomainsStayWithinCoreLimit(t *testing.T) {
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	rules := make([]routing.Rule, 0, 300)
+	for index := 0; index < 300; index++ {
+		rules = append(rules, routing.Rule{
+			MatchType: routing.MatchDomain, Value: fmt.Sprintf("site%03d.review.test", index),
+			Outbound: "direct", DNSServer: "192.0.2.53:5353", DNSQueryType: "A",
+		})
+	}
+	normalized, err := routing.NormalizeStrict(rules)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, configPath, _, err := writeSingBoxConfigWithOptions(
+		map[string]string{"aggregation": "127.0.0.1:19103", "direct": "127.0.0.1:19104"},
+		AdapterView{Name: "Ethernet", Address: "192.0.2.10"},
+		dnsResolveResult{Transport: "udp", Server: "192.0.2.53"},
+		normalized,
+		normalizedCompatibilityPlan(nil, nil),
+		true,
+		tunConfigOptions{DNSPolicy: "auto", IPv6Available: true, Executable: testRuleDNSSingBox(t)},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) >= 8<<20 {
+		t.Fatalf("generated TUN config is %d bytes, exceeds Core 8 MiB limit", len(data))
+	}
+	var document struct {
+		Route struct {
+			Rules []map[string]any `json:"rules"`
+		} `json:"route"`
+	}
+	if err := json.Unmarshal(data, &document); err != nil {
+		t.Fatal(err)
+	}
+	ruleResolves := 0
+	for _, rule := range document.Route.Rules {
+		if rule["action"] != "resolve" {
+			continue
+		}
+		if domains, ok := rule["domain"].([]any); ok && len(domains) == 300 {
+			ruleResolves++
+			if suffixes, ok := rule["domain_suffix"].([]any); !ok || len(suffixes) != 300 {
+				t.Fatalf("merged resolve rule has %d suffixes, want 300", len(suffixes))
+			}
+			if _, nested := rule["rules"]; nested {
+				t.Fatalf("non-overlapping rules generated exclusion conditions: %#v", rule)
+			}
+		}
+	}
+	if ruleResolves != 1 {
+		t.Fatalf("generated %d merged resolve rules for 300 non-overlapping domains", ruleResolves)
 	}
 }
 

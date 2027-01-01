@@ -3,6 +3,7 @@ package tun
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,6 +71,84 @@ func TestProtectedConfigRejectsUnreviewedOptionsEvenWithMatchingDigest(t *testin
 				t.Error("unexpectedly allowed untrusted option")
 			}
 		})
+	}
+}
+
+func TestProtectedConfigAcceptsMergedRuleDNSScale(t *testing.T) {
+	raw, err := os.ReadFile("testdata/managed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	dns := document["dns"].(map[string]any)
+	dns["servers"] = append(dns["servers"].([]any), map[string]any{
+		"type": "udp", "tag": "dns-rule-0", "server": "192.0.2.53", "server_port": float64(5353),
+	})
+	domains := make([]any, 0, 300)
+	suffixes := make([]any, 0, 300)
+	for index := 0; index < 300; index++ {
+		value := fmt.Sprintf("site%03d.review.test", index)
+		domains = append(domains, value)
+		suffixes = append(suffixes, "."+value)
+	}
+	route := document["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	route["rules"] = append(rules, map[string]any{
+		"action": "resolve", "server": "dns-rule-0", "strategy": "ipv4_only",
+		"domain": domains, "domain_suffix": suffixes,
+	})
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(data) >= maxTunConfigBytes {
+		t.Fatalf("test configuration is %d bytes", len(data))
+	}
+	dir := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ConfigPath: filepath.Join(dir, "sing-box.json"), ConfigSHA256: fileintegrity.SHA256Bytes(data), RequireProtectedConfig: true}
+	if err := os.WriteFile(cfg.ConfigPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuthorizeProtectedConfig(cfg, "user"); err != nil {
+		t.Fatalf("Core rejected merged rule DNS config: %v", err)
+	}
+}
+
+func TestProtectedConfigAcceptsWildcardDomainRegexRuleDNS(t *testing.T) {
+	raw, err := os.ReadFile("testdata/managed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var document map[string]any
+	if err := json.Unmarshal(raw, &document); err != nil {
+		t.Fatal(err)
+	}
+	route := document["route"].(map[string]any)
+	rules := route["rules"].([]any)
+	route["rules"] = append(rules, map[string]any{
+		"action": "resolve", "server": "dns-local", "strategy": "ipv4_only",
+		"domain_regex": []any{"(?i)^site.*\\.example\\.test$"},
+	})
+	data, err := json.MarshalIndent(document, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(t.TempDir(), "runtime")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ConfigPath: filepath.Join(dir, "sing-box.json"), ConfigSHA256: fileintegrity.SHA256Bytes(data), RequireProtectedConfig: true}
+	if err := os.WriteFile(cfg.ConfigPath, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := AuthorizeProtectedConfig(cfg, "user"); err != nil {
+		t.Fatalf("Core rejected wildcard domain regex rule: %v", err)
 	}
 }
 

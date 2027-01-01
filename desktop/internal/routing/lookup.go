@@ -79,7 +79,7 @@ func LookupDestination(target string, rules []Rule, live []RuleSet, payloads Sou
 		if candidate.Disabled {
 			continue
 		}
-		if (candidate.MatchType == MatchDomain && matchDestination(target, addr, "domain_suffix", candidate.Value)) ||
+		if (candidate.MatchType == MatchDomain && DomainRuleMatches(candidate.Value, target)) ||
 			(candidate.MatchType == MatchIP && matchDestination(target, addr, "ip_cidr", candidate.Value)) {
 			exception = candidate.Rule
 			result.Manual, result.Outbound = exception.Value, exception.Outbound

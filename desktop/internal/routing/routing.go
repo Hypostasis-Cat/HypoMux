@@ -470,7 +470,15 @@ func normalizeRule(rule Rule) (Rule, error) {
 		}
 	case MatchDomain:
 		value = strings.ToLower(strings.TrimSuffix(value, "."))
-		value = strings.TrimPrefix(strings.TrimPrefix(value, "*."), ".")
+		if strings.Contains(value, "*") {
+			normalized, err := normalizeDomainPattern(value)
+			if err != nil {
+				return Rule{}, err
+			}
+			value = normalized
+			break
+		}
+		value = strings.TrimPrefix(value, ".")
 		if value == "" || len(value) > 253 || strings.ContainsAny(value, "/\\:\x00?#@ ") || isAddress(value) {
 			return Rule{}, fmt.Errorf("请输入有效域名，不要包含协议、端口或路径")
 		}

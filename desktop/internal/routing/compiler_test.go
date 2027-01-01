@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/netip"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -69,6 +70,9 @@ func (f testFlow) matches(field, value string) bool {
 		return f.domain == value
 	case "domain_suffix":
 		return strings.HasSuffix(f.domain, value)
+	case "domain_regex":
+		matched, err := regexp.MatchString(value, f.domain)
+		return err == nil && matched
 	case "ip_cidr":
 		return netip.MustParsePrefix(value).Contains(f.ip)
 	}
@@ -89,7 +93,7 @@ func (f testFlow) matchesRule(t *testing.T, rule map[string]any) bool {
 		return hit != (rule["invert"] == true)
 	}
 	for field, raw := range rule {
-		if !slices.Contains([]string{"domain", "domain_suffix", "ip_cidr", "process_name"}, field) {
+		if !slices.Contains([]string{"domain", "domain_suffix", "domain_regex", "ip_cidr", "process_name"}, field) {
 			t.Fatal("unexpected field", field)
 		}
 		for _, value := range raw.([]any) {
@@ -99,6 +103,38 @@ func (f testFlow) matchesRule(t *testing.T, rule map[string]any) bool {
 		}
 	}
 	return false
+}
+
+func TestCompileSessionWritesDefaultProxyAndRuleDNSManifest(t *testing.T) {
+	rules, err := NormalizeStrict([]Rule{{
+		MatchType: MatchDomain, Value: "github.com", Outbound: "direct",
+		DNSServer: "192.0.2.53:5353", DNSQueryType: "A",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, files, err := CompileSession("dir", rules, nil, nil, []string{"direct"}, true, nil, "", nil, "", nil, "proxy_default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest Manifest
+	found := false
+	for _, file := range files {
+		if filepath.Base(file.Path) != ManifestName {
+			continue
+		}
+		found = true
+		if err := json.Unmarshal(file.Data, &manifest); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !found || manifest.DefaultProxy != "proxy_default" {
+		t.Fatalf("manifest default proxy = %q, found=%t", manifest.DefaultProxy, found)
+	}
+	if len(manifest.RuleDNS) != 1 || manifest.RuleDNS[0].Value != "github.com" ||
+		manifest.RuleDNS[0].DNSServer != "192.0.2.53:5353" || manifest.RuleDNS[0].DNSQueryType != "A" {
+		t.Fatalf("manifest rule DNS = %#v", manifest.RuleDNS)
+	}
 }
 
 func TestCompiledRoutingPreservesFirstMatch(t *testing.T) {

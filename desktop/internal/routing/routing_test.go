@@ -19,8 +19,8 @@ func TestNormalizeRoutingRulesMatchesV220Semantics(t *testing.T) {
 	if rules[0].MatchType != MatchProcess || rules[1].MatchType != MatchDomain || rules[2].MatchType != MatchIP {
 		t.Fatalf("unexpected precedence: %#v", rules)
 	}
-	if rules[1].Value != "xn--fsqu00a.xn--0zwm56d" {
-		t.Fatalf("IDN was not canonicalized: %q", rules[1].Value)
+	if rules[1].Value != "*.xn--fsqu00a.xn--0zwm56d" {
+		t.Fatalf("IDN wildcard was not canonicalized: %q", rules[1].Value)
 	}
 	if rules[2].Value != "192.168.1.0/24" {
 		t.Fatalf("CIDR was not canonicalized: %q", rules[2].Value)

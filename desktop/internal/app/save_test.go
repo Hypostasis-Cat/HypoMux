@@ -21,7 +21,7 @@ func TestRoutingServicePersistsCanonicalRules(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(saved.Rules) != 2 || saved.Rules[0].MatchType != routing.MatchProcess ||
-		saved.Rules[1].Value != "example.com" {
+		saved.Rules[1].Value != "*.example.com" {
 		t.Fatalf("unexpected saved rules: %#v", saved.Rules)
 	}
 
