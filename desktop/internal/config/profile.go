@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/adapters"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/platform"
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/routing"
 )
 
@@ -88,7 +89,7 @@ func Defaults() Profile {
 		Settings: Settings{
 			DefaultOutbound:     "aggregation",
 			Mode:                "tun",
-			Language:            "zh",
+			Language:            platform.DefaultLanguage(),
 			UpdateChannel:       "stable",
 			SOCKSPort:           10800,
 			HTTPPort:            10801,

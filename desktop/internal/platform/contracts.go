@@ -12,9 +12,9 @@ type DesktopHost interface {
 	SetWindowMaterial(material string, blur int) NativeAppearanceResult
 	SetWindowTheme(mode string) NativeAppearanceResult
 	SetWindowAccent(colour string) NativeAppearanceResult
-	OpenJSONFile(title string) (string, error)
-	SaveJSONFile(title string, filename string) (string, error)
-	SaveTextFile(title string, filename string) (string, error)
+	OpenJSONFile(language string) (string, error)
+	SaveJSONFile(language string, filename string) (string, error)
+	SaveTextFile(language string, filename string) (string, error)
 	OpenDirectory(path string) error
 }
 

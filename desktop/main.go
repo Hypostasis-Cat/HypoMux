@@ -55,7 +55,7 @@ func main() {
 	if launchSecurity.Blocked != nil {
 		log.Print(launchSecurity.Blocked)
 		if !silent && !background {
-			platform.ShowErrorMessage("HypoMux", launchSecurity.Blocked.Error())
+			platform.ShowOperationError(platform.DefaultLanguage(), "HypoMux could not verify your Windows account. Sign in to the desktop and open HypoMux normally.", launchSecurity.Blocked)
 		}
 		os.Exit(1)
 	}
@@ -66,7 +66,7 @@ func main() {
 	if err != nil {
 		log.Print(err)
 		if !silent && !background {
-			platform.ShowErrorMessage("HypoMux", err.Error())
+			platform.ShowOperationError(platform.DefaultLanguage(), "The HypoMux background service stopped. Check the details below and reopen HypoMux.", err)
 		}
 		os.Exit(1)
 	}
@@ -159,6 +159,11 @@ func runAgent(silent, background bool, launch startup.DesktopLaunchSecurity) err
 	fatal := make(chan error, 2)
 	serverDone := make(chan struct{})
 	go func() { defer close(serverDone); fatal <- server.Serve(ctx) }()
+	showWindow := func() {
+		if err := show(); err != nil {
+			platform.ShowOperationError(a.Settings.Observation().Language, "Could not open the HypoMux window. Check the installation and try again.", err)
+		}
+	}
 	go func() {
 		fatal <- tray.Run(ctx, tray.Actions{
 			Changed: a.StateChanged,
@@ -166,20 +171,20 @@ func runAgent(silent, background bool, launch startup.DesktopLaunchSecurity) err
 				prefs := a.Settings.Observation()
 				return tray.FromView(a.State(), prefs.SystemProxyTakeover, prefs.Language == "en")
 			},
-			Show: func() {
-				if err := show(); err != nil {
-					platform.ShowErrorMessage("HypoMux", err.Error())
-				}
-			},
+			Show: showWindow,
 			Command: func(start bool) {
 				cancelStartup()
 				if _, err := a.Command(ctx, start, a.Settings.Observation().Mode); err != nil {
-					platform.ShowErrorMessage("HypoMux", err.Error())
+					advice := "Could not stop aggregation. Open HypoMux to check the network status and retry cleanup."
+					if start {
+						advice = "Could not start aggregation. Open HypoMux to check the selected links and startup warnings."
+					}
+					platform.ShowOperationError(a.Settings.Observation().Language, advice, err)
 				}
 			},
 			SetRateSource: func(mode, source string) {
 				if err := a.SetRateSource(mode, source); err != nil {
-					platform.ShowErrorMessage("HypoMux", err.Error())
+					platform.ShowOperationError(a.Settings.Observation().Language, "Could not save the speed source. Check the current mode and try again.", err)
 				}
 			},
 			Quit:       quit,
@@ -217,9 +222,7 @@ func runAgent(silent, background bool, launch startup.DesktopLaunchSecurity) err
 		}()
 	}
 	if !silent && !background {
-		if err := show(); err != nil {
-			platform.ShowErrorMessage("HypoMux", err.Error())
-		}
+		showWindow()
 	}
 	var serveErr error
 	var remaining = 2

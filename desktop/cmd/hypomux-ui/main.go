@@ -43,7 +43,7 @@ func main() {
 	}
 	if launch.Blocked != nil {
 		log.Print(launch.Blocked)
-		platform.ShowErrorMessage("HypoMux", launch.Blocked.Error())
+		platform.ShowOperationError(platform.DefaultLanguage(), "HypoMux could not verify your Windows account. Sign in to the desktop and open HypoMux normally.", launch.Blocked)
 		return
 	}
 	if err := maintenance.Check(); err != nil {
@@ -62,13 +62,13 @@ func main() {
 				return
 			}
 		}
-		platform.ShowErrorMessage("HypoMux", err.Error())
+		platform.ShowOperationError(platform.DefaultLanguage(), "The window could not connect to the background service. Reopen HypoMux from the Start menu.", err)
 		return
 	}
 	// The native repair dialog remains available without WebView2.
 	if repair, err := ui.ShowRepairIfNeeded(ctx, session, hello); repair {
 		if err != nil {
-			platform.ShowErrorMessage("HypoMux", err.Error())
+			platform.ShowOperationError(platform.DefaultLanguage(), "Could not open the repair instructions. Retry from the HypoMux tray icon.", err)
 		}
 		return
 	}
@@ -122,7 +122,7 @@ func main() {
 		// opaque until the selected DWM backdrop has been applied.
 		BackgroundType:   wails.WindowBackgroundType(),
 		BackgroundColour: wails.WindowBackground(bootMode),
-		URL:              "/?boot=" + bootMode,
+		URL:              "/?boot=" + bootMode + "&lang=" + platform.DefaultLanguage(),
 		Windows: application.WindowsWindow{
 			BackdropType:                      application.None,
 			Theme:                             application.SystemDefault,

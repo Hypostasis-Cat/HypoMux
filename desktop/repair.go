@@ -19,10 +19,11 @@ func runProfileRepair(parent, exit context.Context, listener net.Listener, a *ag
 	ctx, cancel := context.WithCancel(parent)
 	server := controlapi.Server{Listener: listener, Handler: a, Identify: controlapi.Identify}
 	ended := make(chan error, 2)
+	english := platform.DefaultLanguage() == "en"
 	go func() { ended <- server.Serve(ctx) }()
 	go func() {
 		ended <- tray.Run(ctx, tray.Actions{
-			Current: func() tray.Status { return tray.Status{Phase: "repair"} },
+			Current: func() tray.Status { return tray.Status{Phase: "repair", English: english} },
 			Show:    a.ShowRepair, Command: func(bool) { a.ShowRepair() },
 			Quit: cancel, EndSession: cancel,
 		})

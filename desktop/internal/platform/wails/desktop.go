@@ -148,37 +148,44 @@ func waitForAppearanceFlush(events appearanceEvents, budget time.Duration) {
 	}
 }
 
-func (d *DesktopHost) OpenJSONFile(title string) (string, error) {
+func dialogText(language, zh, en string) string {
+	if language == "en" {
+		return en
+	}
+	return zh
+}
+
+func (d *DesktopHost) OpenJSONFile(language string) (string, error) {
 	return d.app.Dialog.OpenFile().
 		AttachToWindow(d.window).
-		SetTitle(title).
-		SetButtonText("导入").
-		AddFilter("JSON 文件 (*.json)", "*.json").
+		SetTitle(dialogText(language, "导入 HypoMux 分流规则", "Import HypoMux routing rules")).
+		SetButtonText(dialogText(language, "导入", "Import")).
+		AddFilter(dialogText(language, "JSON 文件 (*.json)", "JSON files (*.json)"), "*.json").
 		PromptForSingleSelection()
 }
 
-func (d *DesktopHost) SaveJSONFile(title string, filename string) (string, error) {
+func (d *DesktopHost) SaveJSONFile(language string, filename string) (string, error) {
 	return d.app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
-		Title:      title,
+		Title:      dialogText(language, "导出 HypoMux 分流规则", "Export HypoMux routing rules"),
 		Filename:   filename,
-		ButtonText: "导出",
+		ButtonText: dialogText(language, "导出", "Export"),
 		Window:     d.window,
 		Filters: []application.FileFilter{
-			{DisplayName: "JSON 文件 (*.json)", Pattern: "*.json"},
+			{DisplayName: dialogText(language, "JSON 文件 (*.json)", "JSON files (*.json)"), Pattern: "*.json"},
 		},
 		CanCreateDirectories: true,
 	}).PromptForSingleSelection()
 }
 
-func (d *DesktopHost) SaveTextFile(title string, filename string) (string, error) {
+func (d *DesktopHost) SaveTextFile(language string, filename string) (string, error) {
 	return d.app.Dialog.SaveFileWithOptions(&application.SaveFileDialogOptions{
-		Title:      title,
+		Title:      dialogText(language, "导出 HypoMux 诊断日志", "Export HypoMux support logs"),
 		Filename:   filename,
-		ButtonText: "导出",
+		ButtonText: dialogText(language, "导出", "Export"),
 		Window:     d.window,
 		Filters: []application.FileFilter{
-			{DisplayName: "日志文件 (*.log)", Pattern: "*.log"},
-			{DisplayName: "文本文件 (*.txt)", Pattern: "*.txt"},
+			{DisplayName: dialogText(language, "日志文件 (*.log)", "Log files (*.log)"), Pattern: "*.log"},
+			{DisplayName: dialogText(language, "文本文件 (*.txt)", "Text files (*.txt)"), Pattern: "*.txt"},
 		},
 		CanCreateDirectories: true,
 	}).PromptForSingleSelection()

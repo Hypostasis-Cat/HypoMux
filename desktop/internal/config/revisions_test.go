@@ -72,7 +72,11 @@ func TestRevisionsPublishAtomicallyAndRejectStalePlans(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 	s := New()
 	prev, base := s.Read()
-	if _, err := s.UpdateFields(Settings{Language: "en"}, []string{"language"}); err != nil {
+	language := "en"
+	if prev.Language == "en" {
+		language = "zh"
+	}
+	if _, err := s.UpdateFields(Settings{Language: language}, []string{"language"}); err != nil {
 		t.Fatal(err)
 	}
 	r := s.Revisions()
@@ -82,7 +86,7 @@ func TestRevisionsPublishAtomicallyAndRejectStalePlans(t *testing.T) {
 	if err := s.CommitStart(base, "proxy"); err != nil {
 		t.Fatal(err)
 	}
-	if s.Cached().Language != "en" || s.Cached().Mode != "proxy" {
+	if s.Cached().Language != language || s.Cached().Mode != "proxy" {
 		t.Fatal("lost concurrent update")
 	}
 	before := s.Revisions()

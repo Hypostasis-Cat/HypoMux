@@ -42,6 +42,12 @@ func webView2Available(machineOnly bool) bool {
 }
 
 func ShowWebView2MissingMessage() {
+	if DefaultLanguage() == "en" {
+		ShowErrorMessage("HypoMux - WebView2 Runtime missing",
+			"HypoMux needs the Microsoft Edge WebView2 Runtime to display its window.\n\n"+
+				"Run the HypoMux installer again to install WebView2, then reopen HypoMux.")
+		return
+	}
 	ShowErrorMessage(
 		"HypoMux - 缺少 WebView2 Runtime",
 		"未检测到 Microsoft Edge WebView2 Runtime，HypoMux 无法显示桌面界面。\n\n"+

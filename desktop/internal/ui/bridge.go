@@ -21,14 +21,38 @@ import (
 )
 
 type Bridge struct {
-	mu      sync.RWMutex
-	app     agentclient.Application
-	desktop platform.DesktopHost
+	mu       sync.RWMutex
+	app      agentclient.Application
+	desktop  platform.DesktopHost
+	language string
 }
 
 func New(app agentclient.Application, desktop platform.DesktopHost) *Bridge {
-	return &Bridge{app: app, desktop: desktop}
+	return &Bridge{app: app, desktop: desktop, language: platform.DefaultLanguage()}
 }
+
+func (b *Bridge) dialogLanguage() string {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return b.language
+}
+
+// Reuse the preference already returned to the UI. Opening or cancelling a
+// local file picker must not require a separate call to the Agent.
+func (b *Bridge) rememberLanguage(agentID string, payload []byte) {
+	var settings struct {
+		Language string `json:"language"`
+	}
+	if json.Unmarshal(payload, &settings) != nil || (settings.Language != "en" && settings.Language != "zh") {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.app.AgentID == agentID {
+		b.language = settings.Language
+	}
+}
+
 func (b *Bridge) current() agentclient.Application {
 	b.mu.RLock()
 	defer b.mu.RUnlock()
@@ -70,7 +94,7 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 		return string(op.Result), nil
 	}
 	if method == "routing.import" {
-		path, err := b.desktop.OpenJSONFile("导入 HypoMux 分流规则")
+		path, err := b.desktop.OpenJSONFile(b.dialogLanguage())
 		if err != nil {
 			return "", err
 		}
@@ -105,6 +129,8 @@ func (b *Bridge) Invoke(method string, raw string) (string, error) {
 		return "", control.Failure("stale", "后台已更换，请重新核对运行状态")
 	}
 	switch method {
+	case "config.get", "config.patch", "config.import", "config.rollback":
+		b.rememberLanguage(app.AgentID, payload)
 	case "routing.export", "diagnostics.export":
 		var content string
 		if err = json.Unmarshal(payload, &content); err != nil {
@@ -134,10 +160,10 @@ func (b *Bridge) save(method, content string) (string, error) {
 	var err error
 	if method == "routing.export" {
 		ext = ".json"
-		path, err = b.desktop.SaveJSONFile("导出 HypoMux 分流规则", "hypomux-rules.json")
+		path, err = b.desktop.SaveJSONFile(b.dialogLanguage(), "hypomux-rules.json")
 	} else {
 		ext = ".log"
-		path, err = b.desktop.SaveTextFile("导出 HypoMux 诊断日志", "hypomux-support.log")
+		path, err = b.desktop.SaveTextFile(b.dialogLanguage(), "hypomux-support.log")
 	}
 	if err != nil || path == "" {
 		return "", err

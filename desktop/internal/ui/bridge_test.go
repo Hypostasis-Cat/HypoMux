@@ -18,6 +18,20 @@ type canceledPicker struct{ platform.DesktopHost }
 
 func (canceledPicker) OpenJSONFile(string) (string, error) { return "", nil }
 
+func TestDialogLanguageTracksOnlyCurrentSettings(t *testing.T) {
+	b := New(agentclient.Application{AgentID: "current"}, canceledPicker{})
+	b.rememberLanguage("current", []byte(`{"language":"en"}`))
+	b.rememberLanguage("previous", []byte(`{"language":"zh"}`))
+	b.rememberLanguage("current", []byte(`{"language":"invalid"}`))
+	if got := b.dialogLanguage(); got != "en" {
+		t.Fatalf("lost English preference: %s", got)
+	}
+	b.rememberLanguage("current", []byte(`{"language":"zh"}`))
+	if got := b.dialogLanguage(); got != "zh" {
+		t.Fatalf("dialog did not switch to Chinese: %s", got)
+	}
+}
+
 func TestCancelImportDoesNotContactAgentOrReturnReplacement(t *testing.T) {
 	bridge := New(agentclient.Application{}, canceledPicker{})
 	reply, err := bridge.Invoke("routing.import", "[]")

@@ -223,6 +223,12 @@ func DecodeLegacy(data []byte) (Profile, error) {
 		return Profile{}, fmt.Errorf("旧版配置格式无效：%w", err)
 	}
 	result := Defaults()
+	// A first-launch import can contain an explicit v2 UI preference.
+	// Unsupported legacy values should not block migration.
+	var language string
+	if json.Unmarshal(raw["language"], &language) == nil && (language == "zh" || language == "en") {
+		result.Language = language
+	}
 	var decodeErr error
 	decode := func(key string, target any) {
 		if payload := raw[key]; payload != nil && decodeErr == nil {
