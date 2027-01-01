@@ -86,7 +86,7 @@ Use a plain `git clone` for the desktop app and Core. Omit `--recurse-submodules
 
 Use Windows 10/11, PowerShell 7, and the Go, Node.js, and pnpm versions listed in the guide. Browser checks use Edge, and native packaging requires the Wails CLI and NSIS.
 
-The bundled sing-box version is **1.14.12**, including gVisor support and dependency security updates. See the [runtime notes](bin/README.md) for its source and SHA-256 checksum.
+The bundled sing-box version is **1.14.13**, including gVisor support and dependency security updates. See the [runtime notes](bin/README.md) for its source and SHA-256 checksum.
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1

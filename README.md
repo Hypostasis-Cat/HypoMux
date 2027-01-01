@@ -86,7 +86,7 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 使用 Windows 10/11、PowerShell 7 及指南列出的 Go、Node.js 和 pnpm 版本。浏览器回归使用 Edge，原生打包需要 Wails CLI 和 NSIS。
 
-当前随附 sing-box **1.14.12**（包含 gVisor 和依赖安全更新），来源与 SHA-256 校验信息见 [运行时说明](bin/README.md)。
+当前随附 sing-box **1.14.13**（包含 gVisor 和依赖安全更新），来源与 SHA-256 校验信息见 [运行时说明](bin/README.md)。
 
 ```powershell
 pwsh -NoProfile -File ./Verify.ps1

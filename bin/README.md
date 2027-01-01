@@ -2,9 +2,9 @@
 
 ## sing-box
 
-- Version: **1.14.12** (Windows amd64, built with Go 1.26.12).
-- Upstream source: [SagerNet v1.14.12](https://github.com/SagerNet/sing-box/tree/v1.14.12), revision `68c269c0f816ab3740a29f8531ba544e56694506`.
-- `sing-box.exe` SHA-256: `5849ebcb8a3dd2e3e2ba66af66619b4891144318d3e026c034054db7220c65db`.
+- Version: **1.14.13** (Windows amd64, built with Go 1.26.12).
+- Upstream source: [SagerNet v1.14.13](https://github.com/SagerNet/sing-box/tree/v1.14.13), revision `e154af25aba0511eb2d8efd89178c5e2ed619007`.
+- `sing-box.exe` SHA-256: `1b727e137906dee25217b556e89021f09c552f682f8dd29213928a9172b94461`.
 
 The bundled build uses the upstream Windows feature set and updates the affected
 Go modules. [The build script](../tools/Build-SingBox.ps1) pins the upstream
