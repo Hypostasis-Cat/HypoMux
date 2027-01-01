@@ -98,8 +98,12 @@ func windowsAdapterMetadata(skipped map[uint64]skippedSources) map[int]adapters.
 		// Resolve both sources from this same interface snapshot after
 		// enumerating the gateways. No per-NIC address enumeration is needed.
 		excluded := skipped[current.Luid]
-		details.PreferredIPv4, details.IPv4PrefixLength = preferredIPv4Source(current.FirstUnicastAddress, details.Gateway, excluded)
-		details.PreferredIPv6 = preferredIPv6Source(current.FirstUnicastAddress, details.IPv6Gateway != "", excluded)
+		// An unplugged NIC can retain its DHCP lease. Keep its GUID for
+		// identity matching, but do not schedule the retained address.
+		if current.OperStatus == windows.IfOperStatusUp {
+			details.PreferredIPv4, details.IPv4PrefixLength = preferredIPv4Source(current.FirstUnicastAddress, details.Gateway, excluded)
+			details.PreferredIPv6 = preferredIPv6Source(current.FirstUnicastAddress, details.IPv6Gateway != "", excluded)
+		}
 		seenDNS := make(map[string]struct{})
 		for server := current.FirstDnsServerAddress; server != nil; server = server.Next {
 			ip := server.Address.IP()

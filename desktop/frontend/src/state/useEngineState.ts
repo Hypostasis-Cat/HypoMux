@@ -18,7 +18,7 @@ import { adapterSaveInput, adapterSaveQueue } from "../platform/adapterSaveQueue
 import { startSerialPoll } from "../platform/serialPoll";
 import { adapterListKey, lastLinkNotice, type HealthUpdate } from "./adapterRuntime";
 import { PROXY_PREFERENCES_EVENT } from "./systemProxyTakeover";
-import type { ProxySettings } from "../platform/contracts";
+import type { ProxySettings, TCPPathStatus } from "../platform/contracts";
 import { ADAPTER_VISIBILITY_EVENT, selectVisibleAdapters, visibleHomeAdapters } from "./adapterVisibility";
 import { emptyHistory, readHistory, sameIdleSnapshot } from "./telemetry";
 
@@ -69,6 +69,11 @@ export type HomeAdapter = AdapterView & {
   lossRate?: number;
   ipv4Health?: string;
   ipv6Health?: string;
+  ipv4TCP?: TCPPathStatus;
+  ipv6TCP?: TCPPathStatus;
+  ipv4RetryAt?: string;
+  ipv6RetryAt?: string;
+  retryAt?: string;
 };
 
 const emptySnapshot = (mode: EngineMode = "proxy"): EngineSnapshot => ({
@@ -802,6 +807,11 @@ export function useEngineState(
         health: healthValue(runtime.health_state),
         ipv4Health: runtime.ipv4_health?.state,
         ipv6Health: runtime.ipv6_health?.state,
+        ipv4TCP: runtime.ipv4_health?.tcp,
+        ipv6TCP: runtime.ipv6_health?.tcp,
+        ipv4RetryAt: runtime.ipv4_health?.cooldown_until,
+        ipv6RetryAt: runtime.ipv6_health?.cooldown_until,
+        retryAt: runtime.cooldown_until,
       };
     });
   }, [idleAdapters, snapshot.adapters]);

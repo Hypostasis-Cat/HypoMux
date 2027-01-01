@@ -15,7 +15,7 @@ type UsageNotice struct {
 
 func (s *Server) NoteExhaustion(update SchedulingConfig) error {
 	req := update.Exhausted
-	if req == nil || len(req.Links) == 0 || len(req.Links) > 64 || update.Limits != nil || update.Strategy != "" || len(update.Adapters) > 0 || update.Weighted {
+	if req == nil || len(req.Links) == 0 || len(req.Links) > 64 || update.Limits != nil || update.Suspended || update.Strategy != "" || len(update.Adapters) > 0 || update.Weighted {
 		return errors.New("invalid usage notice")
 	}
 	s.mu.Lock()

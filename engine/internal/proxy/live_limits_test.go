@@ -20,6 +20,7 @@ func TestLocalLiveLimitUpdate(t *testing.T) {
 		{Limits: map[string]AppLimit{"app-0": {Upload: 1}, "unknown": {Download: 1}}},
 		{Limits: map[string]AppLimit{"app-0": {Download: -1}}},
 		{Limits: map[string]AppLimit{"app-0": {}}, Strategy: StrategyElastic},
+		{Limits: map[string]AppLimit{"app-0": {Upload: 10}}, Suspended: true},
 	} {
 		if _, err := srv.UpdateLimits(bad); err == nil {
 			t.Fatal("accepted invalid update")

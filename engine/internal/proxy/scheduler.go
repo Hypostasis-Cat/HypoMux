@@ -23,6 +23,7 @@ type scheduler struct {
 	latency        *latencyTable
 	game           *latencyTable // optional UDP-only view of latency, fixed at startup
 	weighted       bool
+	suspended      bool  // All selected interfaces are offline. Keep listeners and existing flows.
 	nextBySize     []int // Independent round-robin cursors for each candidate count.
 	currentWeight  map[string]int
 	health         *healthTable
@@ -93,6 +94,9 @@ func (s *scheduler) SelectForDomain(
 }
 
 func (s *scheduler) candidatesLocked(excluded map[string]struct{}, domain string) []Adapter {
+	if s.suspended {
+		return nil
+	}
 	if len(s.links) > 0 {
 		return s.policyCandidates(excluded, domain, nil)
 	}

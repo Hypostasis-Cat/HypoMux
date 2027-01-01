@@ -188,6 +188,7 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 		metadata[adapter.ID] = linkMetadata{kind: adapter.Kind, weight: adapter.Weight, member: true}
 	}
 	snapshot.Adapters = make([]AdapterRuntime, 0, len(telemetry.Adapters))
+	snapshot.LinkRecoveries = s.linkRecoverySnapshotLocked(telemetry, pool)
 	for _, item := range telemetry.Adapters {
 		id := bindingIDs[item.Name]
 		if id == "" {
@@ -198,7 +199,7 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 			Kind: meta.kind, Weight: meta.weight, PoolMember: meta.member,
 			GameUDP: item.GameUDP,
 			ID:      id, Quota: item.Quota, Connections: item.Connections, BytesDown: item.BytesDown,
-			BytesUp: item.BytesUp, HealthState: item.HealthState, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
+			BytesUp: item.BytesUp, HealthState: item.HealthState, CooldownUntil: item.CooldownUntil, IPv4Health: item.IPv4Health, IPv6Health: item.IPv6Health,
 		}
 		for i := range telemetry.Scheduling.Links {
 			scheduled := &telemetry.Scheduling.Links[i]
@@ -231,7 +232,14 @@ func (s *EngineService) readSnapshot(parent context.Context, sample bool) (Engin
 	if shouldLogPerformance {
 		s.lastPerformanceLog = performanceNow
 	}
+	var healthEvents []map[string]any
+	if sample && s.logs != nil {
+		healthEvents = s.healthLog.collect(telemetry, snapshot.Adapters)
+	}
 	s.mu.Unlock()
+	for _, event := range healthEvents {
+		s.logs.RecordEvent("network_health", "admission_changed", event)
+	}
 	if sample {
 		if settings.SteamCDNEnabled {
 			s.syncSteamRegion(ctx, generation, telemetry.SteamCDN)

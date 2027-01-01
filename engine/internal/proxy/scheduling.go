@@ -9,6 +9,7 @@ import (
 // and established TCP flows retain their bindings. UDP flows stay bound except
 // for evidence-based recovery while latency-first is selected.
 type SchedulingConfig struct {
+	Suspended bool                `json:"suspended,omitempty"`
 	Exhausted *UsageNotice        `json:"quota_exhausted,omitempty"`
 	Limits    map[string]AppLimit `json:"app_limits,omitempty"`
 	Strategy  string              `json:"strategy,omitempty"`
@@ -39,7 +40,11 @@ func ValidateScheduling(config SchedulingConfig) (SchedulingConfig, error) {
 func (s *scheduler) snapshot() SchedulingConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return SchedulingConfig{Strategy: s.strategy, Weighted: s.weighted, Adapters: append([]Adapter(nil), s.adapters...)}
+	return s.snapshotLocked()
+}
+
+func (s *scheduler) snapshotLocked() SchedulingConfig {
+	return SchedulingConfig{Suspended: s.suspended, Strategy: s.strategy, Weighted: s.weighted, Adapters: append([]Adapter(nil), s.adapters...)}
 }
 
 // The pool is replaced as a unit on configuration changes. Internal dialers
@@ -53,7 +58,7 @@ func (s *scheduler) adapterPool() []Adapter {
 func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	previous := SchedulingConfig{Strategy: s.strategy, Weighted: s.weighted, Adapters: append([]Adapter(nil), s.adapters...)}
+	previous := s.snapshotLocked()
 	if reflect.DeepEqual(previous, config) {
 		return previous
 	}
@@ -84,6 +89,7 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	s.adapters = append([]Adapter(nil), config.Adapters...)
 	s.scratch = make([]Adapter, 0, len(s.adapters))
 	s.weighted = config.Weighted
+	s.suspended = config.Suspended
 	s.setStrategy(config.Strategy)
 	s.nextBySize = make([]int, len(s.adapters)+1)
 	s.currentWeight = make(map[string]int, len(config.Adapters))

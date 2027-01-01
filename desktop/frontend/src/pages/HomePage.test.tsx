@@ -91,6 +91,23 @@ const engineState = () => ({
 });
 
 describe("HomePage adapter interactions", () => {
+  it("shows the missing link even after it leaves the list and only reports verified recovery", () => {
+    const state = (phase: string) => ({ ...engineState(), phase: "running", snapshot: { link_recoveries: [{ name: "USB LAN", phase }] } });
+    mocks.useEngineState.mockReturnValue(state("waiting"));
+    const { rerender } = renderPage(<HomePage />);
+    expect(screen.getByText("USB LAN").parentElement?.textContent).toContain("Disconnected");
+    mocks.useEngineState.mockReturnValue(state("recovering"));
+    rerender(<HomePage />);
+    expect(screen.getByText(/Rejoining/)).toBeTruthy();
+    expect(screen.queryByText("Aggregation restored")).toBeNull();
+    mocks.useEngineState.mockReturnValue(state("restored"));
+    rerender(<HomePage />);
+    expect(screen.getByText("Aggregation restored")).toBeTruthy();
+    mocks.useEngineState.mockReturnValue({ ...state("restored"), phase: "stopped" });
+    rerender(<HomePage />);
+    expect(screen.queryByText("Aggregation restored")).toBeNull();
+  });
+
   it("keeps the connections shortcut when idle and shows zeroes only for an actual session", () => {
     const empty = { ...engineState(), totalConnections: 0, sessionBytes: 0 };
     const onNavigate = vi.fn();

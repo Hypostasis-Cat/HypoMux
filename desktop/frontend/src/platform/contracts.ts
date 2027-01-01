@@ -112,6 +112,7 @@ export interface AdapterRuntime {
   bytes_down: number;
   bytes_up: number;
   health_state: string;
+  cooldown_until?: string;
   ipv4_health?: FamilyRuntimeHealth;
   ipv6_health?: FamilyRuntimeHealth;
 }
@@ -270,6 +271,7 @@ export interface EngineSnapshot {
   effective_udp_strategy?: string;
   elastic_alternatives?: number;
   binding_refresh?: BindingRefresh;
+  link_recoveries?: { name: string; phase: "waiting" | "recovering" | "restored" }[];
   cleanup_pending?: boolean;
   active_proxy?: ProxySettings;
   started_at?: string;
@@ -295,7 +297,18 @@ export interface EngineSnapshot {
   sampled_at: string;
 }
 
+export interface TCPPathStatus {
+  phase: string;
+  reason: string;
+  rounds: number;
+  failures: number;
+  target_groups: number;
+  retry_at?: string;
+}
+
 export interface FamilyRuntimeHealth {
+  tcp?: TCPPathStatus;
+  cooldown_until?: string;
   state: string;
   successes: number;
   failures: number;

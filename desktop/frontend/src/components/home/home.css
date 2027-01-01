@@ -698,6 +698,23 @@
 .live-alert.alert { gap: 10px; background: color-mix(in srgb, var(--hm-warning) 10%, var(--paper)); border-radius: var(--hm-radius); padding: 12px 14px; }
 .live-alert .alert__content { flex: 1 1 240px; }
 .live-alert .alert__indicator { align-self: flex-start; }
+.link-recoveries { display: grid; gap: 6px; }
+.link-recoveries > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px 9px;
+  padding: 9px var(--home-inset);
+  border-radius: var(--hm-radius);
+  color: var(--ink-secondary);
+  background: var(--paper);
+  font: 450 13px/1.45 var(--ui-font);
+  overflow-wrap: anywhere;
+}
+.link-recoveries strong { color: var(--ink); }
+.link-recoveries svg { color: var(--symbol-blue); }
+.link-recoveries [data-phase="waiting"] svg { color: var(--hm-warning); }
+.link-recoveries [data-phase="restored"] svg { color: var(--symbol-teal); }
 .live-alert .alert__title { color: var(--ink); font-size: 14px; }
 .live-alert p { margin: 0; overflow-wrap: anywhere; flex: 1; max-height: 72px; overflow: auto; font-size: 12px; }
 

@@ -72,6 +72,41 @@ func TestLiveSchedulingRetainsConnectionsAndListeners(t *testing.T) {
 	}
 }
 
+func TestLiveSchedulingSuspendsOnlyNewPoolFlows(t *testing.T) {
+	a := Adapter{Name: "a", SourceIP: "127.0.0.1", Weight: 1}
+	s, err := New(Config{Adapters: []Adapter{a}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoints, err := s.Start()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stopServer(t, s)
+	address, stop := startEchoServer(t)
+	defer stop()
+	conn := dialSOCKSIPv4(t, endpoints.SOCKS, address, 1)
+	defer conn.Close()
+	old, err := s.UpdateScheduling(SchedulingConfig{Suspended: true, Adapters: []Adapter{a}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertEcho(t, conn, []byte("still connected"))
+	if _, ok := s.scheduler.Select(nil); ok {
+		t.Fatal("scheduled a paused adapter")
+	}
+	if _, _, ok := s.scheduler.acquireUDP(nil, "example"); ok {
+		t.Fatal("scheduled paused UDP")
+	}
+	paused, err := s.UpdateScheduling(old)
+	if err != nil || !paused.Suspended {
+		t.Fatal(paused, err)
+	}
+	if _, ok := s.scheduler.Select(nil); !ok {
+		t.Fatal("failed to resume")
+	}
+}
+
 func TestLiveSchedulingValidationAndWeightDistribution(t *testing.T) {
 	a := Adapter{Name: "a", SourceIP: "127.0.0.1", Weight: 1}
 	b := Adapter{Name: "b", SourceIP: "127.0.0.2", Weight: 3}

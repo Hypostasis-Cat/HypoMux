@@ -258,6 +258,14 @@ A NIC can join the pool even if it was not selected at startup. This does not
 create new explicit NIC routing channels or change the TUN IPv6/DNS topology.
 Clients must check the `engine.scheduling` capability before live updates.
 
+With the `pool_suspend` mode feature, `suspended: true` retains the last
+nonempty pool but pauses new aggregation flows while all devices are offline.
+The previous configuration includes the suspension state for rollback.
+Sending a valid pool with the flag false or absent resumes scheduling.
+Pinned channels keep their original bindings. Adapter telemetry may include
+`last_pool_flow_at`, the start time of the newest aggregation flow that has
+received data. A pinned channel or an older stream cannot confirm a rejoin.
+
 ### Live domain quarantine updates
 
 `domain_quarantine.update` accepts `{expiry?: boolean, clear?: boolean,

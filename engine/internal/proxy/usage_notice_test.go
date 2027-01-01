@@ -29,6 +29,12 @@ func TestLocalCombinedQuota(t *testing.T) {
 		t.Fatal("partial update")
 	}
 	delete(n.Links, "absent")
+	if srv.NoteExhaustion(SchedulingConfig{Exhausted: n, Suspended: true}) == nil {
+		t.Fatal("accepted a quota notice mixed with pool suspension")
+	}
+	if _, ok := srv.scheduler.Select(nil); !ok {
+		t.Fatal("invalid notice changed the live quota")
+	}
 	srv.registry.adapters["a"].bytesDown.Store(2 << 20)
 	for range 2 {
 		if err := srv.NoteExhaustion(update); err != nil {

@@ -426,6 +426,10 @@ func (s *scheduler) performanceSnapshot() SchedulingTelemetry {
 	strategy, _ := NormalizeStrategy(s.strategy, s.weighted)
 	result := SchedulingTelemetry{Strategy: strategy, EffectiveTCPStrategy: strategy, UDPStrategy: strategy, State: "legacy", Decisions: map[string]uint64{}}
 	result.GameMode = s.game != nil
+	if s.suspended {
+		result.State, result.UDPState = "suspended", "suspended"
+		return result
+	}
 	if adaptiveStrategy(strategy) {
 		result.UDPStrategy = StrategyRoundRobin
 		result.State = "warming-up"

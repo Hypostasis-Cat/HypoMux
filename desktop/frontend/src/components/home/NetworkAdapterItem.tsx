@@ -8,6 +8,7 @@ import { Toggle } from "../ui/Toggle";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
 import { useI18n } from "../../i18n/i18n";
 import { NetworkHealthBadge } from "./NetworkHealthBadge";
+import { linkNotices } from "./linkHealth";
 import type { TrafficPoint } from "../../platform/contracts";
 import { InterfaceGlyph, interfaceKind } from "./InterfaceGlyph";
 import { LinkHistory } from "./LinkHistory";
@@ -113,7 +114,7 @@ function LinkAddress({ family, value }: { family: "IPv4" | "IPv6"; value: string
   );
 }
 
-function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable, id }: LinkProps & { id: string }) {
+function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable, id, notices }: LinkProps & { id: string; notices: ReturnType<typeof linkNotices> }) {
   const present = useIsPresent();
   const { locale } = useI18n();
   const en = locale === "en";
@@ -134,14 +135,18 @@ function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable,
         {adapter.source_ipv6 && <LinkAddress key={adapter.source_ipv6} family="IPv6" value={adapter.source_ipv6} />}
       </div>}
       <div className="link-inspector">
-        <NetworkHealthBadge health={adapter.health} />
+        {!telemetryUnavailable && !notices.length && <NetworkHealthBadge health={adapter.health} />}
         <span>{en ? "Connections" : "连接数"} {telemetryUnavailable ? "—" : adapter.connections}</span>
-        {adapter.address && <span>IPv4 {label(adapter.ipv4Health)}</span>}
-        {adapter.source_ipv6 && <span>IPv6 {label(adapter.ipv6Health)}</span>}
+        {!telemetryUnavailable && adapter.address && !notices.some(n => n.family === "IPv4") && <span>IPv4 {label(adapter.ipv4Health)}</span>}
+        {!telemetryUnavailable && adapter.source_ipv6 && !notices.some(n => n.family === "IPv6") && <span>IPv6 {label(adapter.ipv6Health)}</span>}
         <span>{en ? "Latency" : "延迟"} {measure(adapter.latencyMS, " ms")}</span>
         <span>{en ? "Jitter" : "抖动"} {measure(adapter.jitterMS, " ms")}</span>
         <span>{en ? "ICMP non-response" : "ICMP 未回应"} {measure(adapter.lossRate, "%")}</span>
       </div>
+      {notices.map(n => <div key={n.family ?? "link"} className="link-inspector">
+        <NetworkHealthBadge health={n.health} label={n.label} />
+        {n.detail && <span>{n.detail}</span>}
+      </div>)}
       <div className="link-inspector">
         <span className="device-driver" title={adapter.description}>{adapter.description}</span>
         {onAllowedChange && <div className="egress-permission"
@@ -182,7 +187,16 @@ export function NetworkAdapterItem(props: LinkProps) {
     : (en ? "Changes saved" : "变更已保存");
   const ip = address || (v6 && "IPv6 " + v6);
   const showDetails = expanded ?? hasLinkIssue(adapter);
-  const showWarning = !showDetails && (hasLinkIssue(adapter) || ["failed", "unstable", "cooldown"].includes(health));
+  const [, tick] = useState(0);
+  const notices = telemetryUnavailable ? [] : linkNotices(adapter, en, Date.now());
+  const countdown = notices.some(notice => notice.countdown);
+  useEffect(() => {
+    if (!countdown) return;
+    const id = window.setInterval(() => tick(value => value + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [countdown]);
+  const primary = notices[0];
+  const showWarning = !telemetryUnavailable && !showDetails && (primary || health === "failed" || health === "unstable");
   const detailLabel = showDetails
     ? (en ? "Collapse details for " + name : "收起 " + name + " 详情")
     : (en ? "Show details for " + name : "展开 " + name + " 详情");
@@ -204,7 +218,8 @@ export function NetworkAdapterItem(props: LinkProps) {
         </div>
         <div className="device-address">
           <span data-copyable={!!ip || undefined} title={[address, v6].filter(Boolean).join(" · ")}>{ip || "—"}</span>
-          {showWarning ? <NetworkHealthBadge health={hasLinkIssue(adapter) ? "cooldown" : health} />
+          {showWarning ? <NetworkHealthBadge health={primary?.health ?? health} label={primary?.shortLabel}
+            title={notices.map(n => [n.label, n.detail].filter(Boolean).join(" · ")).join("\n") || undefined} />
             : address && v6 && <Chip className="device-ipv6" size="sm" variant="soft" title={v6}
               onClick={event => event.stopPropagation()}>IPv6</Chip>}
         </div>
@@ -257,9 +272,9 @@ export function NetworkAdapterItem(props: LinkProps) {
           exit={{ height: 0, opacity: 0, y: -4, transition: { duration: motionTiming.detailsExit / 1000, ease: "easeInOut" } }}
           transition={contentTween}
           onClick={event => event.stopPropagation()}>
-          <LinkDetails {...props} id={detailsId} />
+          <LinkDetails {...props} id={detailsId} notices={notices} />
         </m.div>}
-      </AnimatePresence> : showDetails && <LinkDetails {...props} id={detailsId} />}
+      </AnimatePresence> : showDetails && <LinkDetails {...props} id={detailsId} notices={notices} />}
     </article>
   );
 }

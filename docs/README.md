@@ -24,6 +24,7 @@
 - [独立 Agent 重构修复复测](validation/refactor-fixes-2026-12-21.md)记录安装中断、配置只读恢复、启动取消、网卡确认和采样的验证范围。
 - [重构复查与验证边界](validation/refactor-audit-2026-12-21.md)记录真实 Core 回环传输、客户端重连、配置冲突、恢复保护、[托盘菜单预览](validation/refactor-audit-2026-12-21.md#托盘菜单)、常驻路径基准和发布前待验项目。
 - [IPv6 适配与验收](ipv6-adaptation-plan.md)：双栈、IPv6-only、DNS64/NAT64、测试证据与实机验收条件。
+- [网卡新连接调度优化方案](architecture/adapter-health-optimization.md) 说明如何合并并发失败、区分 IPv4 和 IPv6 故障、恢复新连接分配并验证聚合性能。
 - [算法与性能优化方案](algorithm-performance-plan.md)：分阶段路线、第一阶段实现与微基准结果。
 - [Steam 下载节点优选](steam-cdn-optimization.md)：双模式实现方案、开关行为和验证结果。
 - 其余 `steam-*`、`*_2026-*` 等文件记录各阶段的方案与评审结果。

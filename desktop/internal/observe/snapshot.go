@@ -51,15 +51,27 @@ type AdapterRuntime struct {
 	BytesDown             int64               `json:"bytes_down"`
 	BytesUp               int64               `json:"bytes_up"`
 	HealthState           string              `json:"health_state"`
+	CooldownUntil         *time.Time          `json:"cooldown_until,omitempty"`
 	IPv4Health            FamilyRuntimeHealth `json:"ipv4_health,omitempty"`
 	IPv6Health            FamilyRuntimeHealth `json:"ipv6_health,omitempty"`
 }
 
+type TCPPathStatus struct {
+	Phase        string     `json:"phase"`
+	Reason       string     `json:"reason"`
+	Rounds       int        `json:"rounds"`
+	Failures     int        `json:"failures"`
+	TargetGroups int        `json:"target_groups"`
+	RetryAt      *time.Time `json:"retry_at,omitempty"`
+}
+
 type FamilyRuntimeHealth struct {
-	State               string `json:"state"`
-	Successes           uint64 `json:"successes"`
-	Failures            uint64 `json:"failures"`
-	ConsecutiveFailures int    `json:"consecutive_failures"`
+	TCP                 *TCPPathStatus `json:"tcp,omitempty"`
+	CooldownUntil       *time.Time     `json:"cooldown_until,omitempty"`
+	State               string         `json:"state"`
+	Successes           uint64         `json:"successes"`
+	Failures            uint64         `json:"failures"`
+	ConsecutiveFailures int            `json:"consecutive_failures"`
 }
 
 // ProxySession is the configuration committed to the running proxy listeners.
@@ -89,6 +101,11 @@ type GatewayPath struct {
 	GatewayTraffic
 }
 
+type LinkRecovery struct {
+	Name  string `json:"name"`
+	Phase string `json:"phase"`
+}
+
 type EngineSnapshot struct {
 	// Local-only, independent of the Core clock and the settings revision.
 	SessionID            string           `json:"-"`
@@ -102,6 +119,7 @@ type EngineSnapshot struct {
 	EffectiveUDPStrategy string           `json:"effective_udp_strategy,omitempty"`
 	ElasticAlternatives  uint64           `json:"elastic_alternatives,omitempty"`
 	BindingRefresh       string           `json:"binding_refresh,omitempty"`
+	LinkRecoveries       []LinkRecovery   `json:"link_recoveries,omitempty"`
 	CleanupPending       bool             `json:"cleanup_pending,omitempty"`
 	ActiveProxy          *ProxySession    `json:"active_proxy,omitempty"`
 	StartedAt            time.Time        `json:"started_at"`

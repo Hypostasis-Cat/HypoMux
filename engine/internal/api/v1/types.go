@@ -121,6 +121,7 @@ func NewHelloResult(
 				"ipv6_egress",
 				"adaptive_health",
 				"domain_quarantine",
+				"pool_suspend",
 				"dns_priority",
 			},
 			"tun_tcp_pool": {
@@ -131,6 +132,7 @@ func NewHelloResult(
 				"managed_tun_lifecycle",
 				"dynamic_nic_channels",
 				"sparse_nic_channels",
+				"pool_suspend",
 				"dns_priority",
 			},
 		},

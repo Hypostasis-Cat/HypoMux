@@ -106,6 +106,12 @@ CLI 的 `status`、`status.wait` 和启停结果可附加 `system_proxy_takeover
 | `nat.firewall.summary` | `[]` | 只读返回 `supported`、`enabled` 和 `allowed`。不改防火墙规则 |
 | `wfp.summary` | `[]` | 当前权限下的 WFP 引擎访问结果、严格路由设置和已记录的兼容性问题。不申请提升或修复 |
 
+## 网卡新连接状态
+
+桌面快照的网卡项可以携带 `cooldown_until`，以及 `ipv4_health` 和 `ipv6_health` 内的可选 `tcp` 明细。字段含义见 [Core 的 TCP 调度遥测](../v1/README.md#tcp-admission-telemetry)。单个地址族暂缓新建 TCP 连接时，整卡 `health_state` 仍可为 `healthy`。客户端缺少明细时沿用原有状态，不推断故障原因或恢复时间。
+
+状态变更历史由 Agent 按会话和序号去重后写入本地诊断日志。CLI 和 MCP 继续只接收各自授权范围内的摘要。现有方法、版本、角色及整卡枚举保持不变。
+
 ## 会话与修复状态
 
 - `waiting_network` 表示登录自启正在等待网卡。桌面可用 `network.stop` 取消等待。正在执行的启停操作、待清理和过期状态优先于等待提示。
@@ -143,6 +149,8 @@ CLI 的 `status`、`status.wait` 和启停结果可附加 `system_proxy_takeover
 发生编辑版本冲突时，保留本地草稿并重新读取对应快照，再由用户决定如何合并。客户端不得替换为新版本号后直接重发原草稿。
 
 `state.view` 的 `snapshot.binding_refresh` 是可选的恢复原因。自动换绑时 `phase` 为 `starting`，原因包括 `ipv4`、`ipv6`、`dns`、`adapter`、`selection`、`waiting` 和 `retry`。此时允许停止并取消恢复。若有未清理的资源，优先显示 `cleanup_pending`，不提示用户再次启动。
+
+运行中的桌面快照可包含 `link_recoveries`，每条包含网卡名 `name` 和状态 `phase`。`waiting` 表示已断开或等待地址，`recovering` 表示已重新参与调度，正在等待新连接的回包，`restored` 表示已验证，短暂显示后移除。旧版本缺少此数组时无需推断恢复状态。
 
 桌面设置增加可选布尔字段 `dns_sequential` 和 `dns_custom_first`，均默认关闭。与 `dns_servers`、`doh_servers`、`dot_servers` 一同按变更字段保存，纳入 DNS 修订号。列表保留优先顺序，旧字段 `dns_server` 同步传统 DNS 首项。重启聚合后生效。
 

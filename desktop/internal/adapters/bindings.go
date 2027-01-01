@@ -30,6 +30,12 @@ type bindingEdit struct {
 
 func (d BindingDelta) Empty() bool { return len(d.edits) == 0 }
 
+// Changes on another link must not delay a returning member whose binding
+// still matches the current session.
+func (d BindingDelta) Affects(id string) bool {
+	return slices.ContainsFunc(d.edits, func(edit bindingEdit) bool { return edit.key.id == id })
+}
+
 func (d BindingDelta) Changes() []BindingChange {
 	var changes []BindingChange
 	for _, edit := range d.edits {

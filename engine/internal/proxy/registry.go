@@ -25,6 +25,7 @@ type AdapterTelemetry struct {
 	HealthSuccesses     uint64               `json:"health_successes"`
 	HealthFailures      uint64               `json:"health_failures"`
 	LastSuccessAt       *time.Time           `json:"last_success_at,omitempty"`
+	LastPoolFlowAt      *time.Time           `json:"last_pool_flow_at,omitempty"`
 	LastFailureAt       *time.Time           `json:"last_failure_at,omitempty"`
 	CooldownUntil       *time.Time           `json:"cooldown_until,omitempty"`
 	DomainQuarantines   int                  `json:"domain_quarantines"`
@@ -79,6 +80,7 @@ type adapterCounters struct {
 	gameTarget, gameReference, gameFallback atomic.Int64
 	adapter                                 Adapter
 	active                                  atomic.Uint64
+	lastPoolFlow                            atomic.Int64
 	bytesUp                                 atomic.Uint64
 	bytesDown                               atomic.Uint64
 }
@@ -233,10 +235,20 @@ func (r *registry) AddDown(session *connection, amount uint64) {
 	if amount == 0 {
 		return
 	}
-	session.bytesDown.Add(amount)
+	first := session.bytesDown.Add(amount) == amount
 	counters := session.counters.Load()
 	if counters != nil {
 		counters.bytesDown.Add(amount)
+		// Only a new aggregate flow with a reply proves a rejoined link.
+		// An old stream or an explicit NIC channel cannot confirm recovery.
+		if first && (session.channel == "" || session.channel == ChannelAggregation) {
+			start := session.startedAt.UnixNano()
+			for old := counters.lastPoolFlow.Load(); start > old; old = counters.lastPoolFlow.Load() {
+				if counters.lastPoolFlow.CompareAndSwap(old, start) {
+					break
+				}
+			}
+		}
 	} else if session.direct.Load() {
 		r.directBytesDown.Add(amount)
 	}
@@ -295,6 +307,9 @@ func (r *registry) Snapshot(includeConnections bool) TelemetrySnapshot {
 			Connections: counters.active.Load(),
 			BytesUp:     counters.bytesUp.Load(),
 			BytesDown:   counters.bytesDown.Load(),
+		}
+		if at := counters.lastPoolFlow.Load(); at > 0 {
+			item.LastPoolFlowAt = timePointer(time.Unix(0, at).UTC())
 		}
 		result.Adapters = append(result.Adapters, item)
 		result.Total.Connections += item.Connections

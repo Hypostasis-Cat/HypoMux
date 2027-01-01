@@ -1,6 +1,7 @@
 import { designPreviewEnabled } from "../preview/enabled";
 import { memo, useCallback, useEffect, useMemo, useState } from "react";
 import { Alert, Button, Spinner } from "@heroui/react";
+import { CircleCheck, RefreshCw, Unplug } from "lucide-react";
 import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
 import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
@@ -165,6 +166,20 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
             {retrying && <Spinner aria-hidden="true" size="sm" />}{text("重试读取统计", "Retry telemetry")}
           </Button>
         </Alert>
+      )}
+      {live && !engine.telemetryError && !!engine.snapshot?.link_recoveries?.length && (
+        <div className="link-recoveries" role="status">
+          {engine.snapshot.link_recoveries.map(({ name, phase }) => {
+            const Icon = phase === "restored" ? CircleCheck : phase === "waiting" ? Unplug : RefreshCw;
+            return <div key={name} data-phase={phase}>
+              <Icon size={16} aria-hidden="true" />
+              <strong>{name}</strong>
+              <span>{phase === "waiting" ? text("已断开，等待网络恢复", "Disconnected. Waiting for network.")
+                : phase === "restored" ? text("已恢复聚合", "Aggregation restored")
+                : text("正在恢复，等待新连接验证", "Rejoining. Waiting for a new connection to confirm.")}</span>
+            </div>;
+          })}
+        </div>
       )}
       <LinkInventory engine={engine} history={history} showNIC={showNIC} onNavigate={onNavigate} />
     </div>

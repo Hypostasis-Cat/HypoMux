@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AdapterFeedback, HomeAdapter } from "../../state/useEngineState";
+import { linkNotices } from "./linkHealth";
 import { NetworkAdapterItem, weightShare } from "./NetworkAdapterItem";
 
 vi.mock("../../i18n/i18n", () => ({
@@ -131,6 +132,39 @@ describe("NetworkAdapterItem interactions", () => {
     render(<NetworkAdapterItem adapter={{...adapter, address: "", source_ipv6: "2001:db8::1", ipv6Health: "cooldown"}} percentage={100} weighted={false} disabled={false} onOpenConnections={vi.fn()} onSelectedChange={vi.fn()} onWeightChange={vi.fn()} />);
     expect(screen.getByText("IPv6 2001:db8::1").getAttribute("title")).toBe("2001:db8::1");
     expect(screen.getByText("IPv6 Cooling down")).toBeTruthy();
+  });
+
+  it("scopes admission to IPv6 in both views and waits for evidence after expiry", () => {
+    vi.useFakeTimers();
+    const ipv6TCP = { phase: "paused", reason: "connect_timeout", rounds: 3, failures: 5, target_groups: 2,
+      retry_at: new Date(Date.now() + 2000).toISOString() };
+    const link = { ...adapter, source_ipv6: "2001:db8::1", ipv4Health: "healthy", ipv6TCP };
+    const item = (expanded: boolean, stale = false) => <NetworkAdapterItem adapter={link} expanded={expanded}
+      percentage={100} weighted={false} disabled={false} telemetryUnavailable={stale}
+      onOpenConnections={vi.fn()} onSelectedChange={vi.fn()} onWeightChange={vi.fn()} />;
+    const { rerender } = render(item(false));
+    expect(screen.getByText("IPv6 Paused")).toBeTruthy();
+    expect(screen.queryByText("Cooldown")).toBeNull();
+    rerender(item(true));
+    expect(screen.getByText("IPv4 Available")).toBeTruthy();
+    expect(screen.getByText("IPv6 TCP New connections paused")).toBeTruthy();
+    expect(screen.getByText(/multiple destinations timed out · Retry in about 2s/)).toBeTruthy();
+    act(() => vi.advanceTimersByTime(2100));
+    expect(screen.getByText("IPv6 TCP Awaiting retry")).toBeTruthy();
+    expect(screen.queryByText(/Retry in about/)).toBeNull();
+    rerender(item(true, true));
+    expect(screen.queryByText(/Awaiting retry/)).toBeNull();
+  });
+
+  it("keeps isolated evidence quiet and reports only a known scope in Chinese", () => {
+    const tcp = { phase: "observing", reason: "unreachable", rounds: 1, failures: 32, target_groups: 1 };
+    expect(linkNotices({ ...adapter, ipv4TCP: tcp }, false, 0)).toEqual([]);
+    const limited = linkNotices({ ...adapter, ipv4TCP: { ...tcp, phase: "limited" } }, false, 0);
+    expect(limited[0].label).toBe("IPv4 TCP 限制并发");
+    expect(limited[0].detail).toContain("已有连接继续传输");
+    const old = linkNotices({ ...adapter, ipv4Health: "cooldown" }, false, 0);
+    expect(old[0].label).toBe("IPv4 暂不可用");
+    expect(old[0].detail).toBe("");
   });
 
   it("keeps a compact dual-stack label and copies only the requested full address", async () => {

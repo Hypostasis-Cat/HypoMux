@@ -5,7 +5,7 @@ import "errors"
 // A rate-only scheduling command updates just the previously provisioned
 // classes. Missing classes cannot create an unclassified socket on the fly.
 func (s *Server) UpdateLimits(next SchedulingConfig) (SchedulingConfig, error) {
-	if next.Exhausted != nil || len(next.Limits) == 0 || next.Strategy != "" || next.Weighted || len(next.Adapters) != 0 {
+	if next.Exhausted != nil || len(next.Limits) == 0 || next.Suspended || next.Strategy != "" || next.Weighted || len(next.Adapters) != 0 {
 		return SchedulingConfig{}, errors.New("rate updates cannot change adapters")
 	}
 	if err := (LocalPolicy{Limits: next.Limits}).validate(); err != nil {

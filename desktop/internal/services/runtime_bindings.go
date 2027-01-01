@@ -155,6 +155,8 @@ func (s *EngineService) scanForChange(parent context.Context, start *startAttemp
 func (s *EngineService) rememberRuntimeBindingsLocked(mode string, selected []AdapterView, dns AdapterView) {
 	s.runtimeBindings = adapters.Clone(selected)
 	s.runtimePool = adapters.Clone(poolMembers(selected))
+	s.poolUncertain = false
+	s.markPoolReturnsLocked(s.runtimePool, time.Now())
 	s.runtimeFixedCount = 0
 	if mode == "tun" {
 		if dns.ID != "" && !slices.ContainsFunc(selected, func(a AdapterView) bool { return a.ID == dns.ID }) {
@@ -180,11 +182,23 @@ func (s *EngineService) rememberAdditionalRuntimeBindings(selected []AdapterView
 		return
 	}
 	s.runtimePool = adapters.Clone(selected)
+	s.poolUncertain = false
+	// The edit only contains enumerated rows. An offline member's stored
+	// selection keeps it monitored, but a deliberate deselection retires it.
+	var wanted []AdapterView
+	if s.settings != nil {
+		wanted = s.settings.ApplyPreferences(s.runtimeBindings)
+	}
+	s.markPoolReturnsLocked(selected, time.Now())
 	registered := make(map[string]int, len(s.runtimeBindings))
 	for i := range s.runtimeBindings {
 		registered[s.runtimeBindings[i].ID] = i
+		keep := wanted != nil && wanted[i].Selected
+		if !keep {
+			delete(s.linkRecoveries, s.runtimeBindings[i].ID)
+		}
 		if i >= s.runtimeFixedCount {
-			s.runtimeBindings[i].Selected = false
+			s.runtimeBindings[i].Selected = keep
 		}
 	}
 	for _, a := range selected {
@@ -242,6 +256,8 @@ func (s *EngineService) cancelRuntimeBindingRefreshLocked() {
 		s.compatibility.cancel()
 	}
 	s.runtimeBindingEnabled = false
+	s.linkRecoveries = nil
+	s.poolUncertain = false
 	s.runtimeBindingRecovery = nil
 	s.runtimeBindingRestarts = nil
 	s.bindingReview = bindingReview{}
@@ -360,6 +376,14 @@ func (s *EngineService) applyRuntimeBindings(ctx context.Context, actions runtim
 	delta, missing := adapters.DiffBindings(previous, available)
 	if recovery == nil {
 		changes := s.reviewRuntimeChanges(ctx, delta, missing)
+		// A fixed TUN channel can still exist after an edit has removed the
+		// offline device from the actual pool. An unchanged binding alone
+		// cannot tell us whether the device is receiving new connections.
+		if s.settings != nil && s.client != nil {
+			if err := s.reconcileRuntimePool(ctx, previous, available, delta); err != nil {
+				return err
+			}
+		}
 		if len(changes) == 0 {
 			return ctx.Err()
 		}
