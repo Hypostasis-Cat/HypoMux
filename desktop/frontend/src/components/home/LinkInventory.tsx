@@ -1,6 +1,6 @@
 import { Panel } from "../ui/Surfaces";
 import { memo, useCallback, useId, useState, type ComponentProps } from "react";
-import { Button, Spinner, Tooltip } from "@heroui/react";
+import { Button, Chip, Spinner, Tooltip } from "@heroui/react";
 import { Check, ChevronsDownUp, ChevronsUpDown, ListChecks, LockKeyhole, RefreshCw } from "lucide-react";
 import type { AppPage } from "../shell/CompactNavigation";
 import type { useEngineState } from "../../state/useEngineState";
@@ -75,17 +75,18 @@ export function LinkInventory({ engine, history, showNIC, onNavigate }: {
       <div className="links-heading">
         <div className="links-title">
           <h2 id="network-section-title">{showNIC ? text("网卡实际速率", "Adapter rates") : text("网络链路", "Network links")}</h2>
-          <span className="link-selection">{text("已选", "Selected")} {visibleCount} / {engine.visibleAdapters.length}</span>
+          <Chip className="link-selection" variant="soft" size="sm">{text("已选", "Selected")} {visibleCount} / {engine.visibleAdapters.length}</Chip>
           {engine.hiddenAdapterCount > 0 && (
-            <span title={text(
-              `已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡${engine.hiddenSelectedCount ? `，其中 ${engine.hiddenSelectedCount} 张已选中` : ""}。可在设置中关闭“首页隐藏虚拟网卡”以显示。`,
-              `${engine.hiddenAdapterCount} virtual adapter(s) hidden${engine.hiddenSelectedCount ? `, including ${engine.hiddenSelectedCount} selected` : ""}. Turn off “Hide virtual adapters on Home” in Settings to show them.`,
-            )}>
+            <Tooltip delay={460} closeDelay={0}>
               <Button variant="ghost" size="sm" className="plain hidden-links" onPress={() => onNavigate?.("settings")}>
                 {text(`已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡`, `${engine.hiddenAdapterCount} virtual hidden`)}
                 {engine.hiddenSelectedCount > 0 && text(` · ${engine.hiddenSelectedCount} 张已选`, ` · ${engine.hiddenSelectedCount} selected`)}
               </Button>
-            </span>
+              <Tooltip.Content>{text(
+                `已隐藏 ${engine.hiddenAdapterCount} 张虚拟网卡${engine.hiddenSelectedCount ? `，其中 ${engine.hiddenSelectedCount} 张已选中` : ""}。可在设置中关闭“首页隐藏虚拟网卡”以显示。`,
+                `${engine.hiddenAdapterCount} virtual adapter(s) hidden${engine.hiddenSelectedCount ? `, including ${engine.hiddenSelectedCount} selected` : ""}. Turn off “Hide virtual adapters on Home” in Settings to show them.`,
+              )}</Tooltip.Content>
+            </Tooltip>
           )}
         </div>
         <div className="link-actions">

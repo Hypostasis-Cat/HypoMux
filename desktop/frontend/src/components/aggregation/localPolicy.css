@@ -28,8 +28,8 @@
 .policy-content {
   width: min(100%, var(--panel-width));
   margin-inline: auto;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--page-gap);
 }
 .policy-content .page-loading { min-height: 150px; }
@@ -41,7 +41,7 @@
   padding: calc(17px * var(--hm-density-multiplier)) var(--inset);
   gap: 0;
 }
-.policy-heading, .policy-heading h2, .policy-device, .policy-usage, .policy-usage > div, .policy-lock {
+.policy-heading, .policy-heading h2, .policy-device, .policy-usage, .policy-usage > div {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -51,8 +51,8 @@
 .policy-heading h2 { font: var(--hm-section-font); }
 .policy-heading h2 > svg { color: var(--ink-secondary); }
 .policy-heading .chip { font-size: 12px; font-weight: 540; padding-inline: 9px; }
-.policy-heading > span:not(.chip), .policy-device small, .policy-usage, .policy-host-count,
-.policy-caption, .policy-guidance, .policy-lock, .scheduling-status p {
+.policy-heading > span:not(.chip), .policy-device small, .policy-usage,
+.policy-caption, .policy-guidance, .scheduling-status p {
   color: var(--ink-muted);
   font-size: 12px;
   line-height: 1.55;
@@ -60,8 +60,7 @@
 }
 .policy-caption { margin-top: 7px; }
 .policy-routing { line-height: 1.6; margin-bottom: 14px; overflow-wrap: anywhere; }
-.policy-lock { gap: 7px; margin-bottom: -5px; padding-inline: 3px; }
-.policy-lock svg, .policy-guidance svg { color: var(--symbol-blue); flex: none; }
+.policy-guidance svg { color: var(--symbol-blue); flex: none; }
 .policy-guidance {
   display: flex;
   gap: 8px;
@@ -136,7 +135,6 @@
 .policy-usage .meter { width: clamp(60px, 9cqw, 120px); }
 .policy-sites { position: relative; margin-top: 20px; }
 .policy-host-count { position: absolute; inset: 0 0 auto auto; }
-.policy-sites[data-invalid] .policy-host-count { color: var(--hm-danger); }
 .policy-sites .textarea { line-height: 1.8; padding: 11px 14px; }
 .policy-error { margin: 0 var(--window-gutter) 8px; max-height: 24vh; overflow: auto; flex: none; overflow-wrap: anywhere; }
 .policy-actions { flex: none; gap: 8px; padding-block: 10px; }

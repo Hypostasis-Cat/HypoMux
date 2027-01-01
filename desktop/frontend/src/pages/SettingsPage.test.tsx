@@ -662,7 +662,9 @@ describe("manual network drafts", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
     expect(await screen.findByText("Enter an integer port between 1 and 65534.")).toBeTruthy();
     expect(input.getAttribute("aria-invalid")).toBe("true");
-    expect(input.getAttribute("aria-describedby")).toBe("socks_port-error");
+    const error = screen.getByText("Enter an integer port between 1 and 65534.");
+    expect(error.id).toBeTruthy();
+    expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(error.id);
     await waitFor(() => expect(document.activeElement).toBe(input));
     expect(mocks.update).not.toHaveBeenCalled();
     fireEvent.change(input, { target: { value: "12345" } });

@@ -55,7 +55,7 @@
 .preference:first-of-type { border-start-start-radius: inherit; border-start-end-radius: inherit; }
 .preference:last-of-type { border-end-start-radius: inherit; border-end-end-radius: inherit; }
 .preference:hover { background: color-mix(in srgb, var(--ink) 1.8%, transparent); }
-.pref-list > * + :not(.hm-card-light, .global-exit-note)::before, .settings-resolver-card + .settings-resolver-card::before {
+.pref-list > * + :not(.hm-card-light, .notice-transition)::before, .settings-resolver-card + .settings-resolver-card::before {
   content: "";
   position: absolute;
   top: 0;
@@ -153,9 +153,11 @@
 .settings-address-entry[data-drop] { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 8px; }
 .settings-resolver-note { grid-column: 2; }
 .port-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; }
-.settings-port-field { display: grid; flex: 1; gap: 4px; align-content: start; }
-.settings-port-field .label { display: flex; align-items: center; font-size: 12px; gap: 7px; color: var(--ink-muted); }
-.settings-port-field .input { width: 94px; min-width: 0; }
+.settings-port-field { display: grid; grid-template-columns: auto 94px; flex: 1; gap: 4px 7px; align-content: start; }
+.settings-port-field .field-error { grid-column: 1 / -1; }
+.settings-port-field .label { align-self: center; font-size: 12px; color: var(--ink-muted); }
+.settings-port-field .input { width: 94px; min-width: 0; appearance: textfield; }
+.settings-port-field .input::-webkit-inner-spin-button, .settings-port-field .input::-webkit-outer-spin-button { appearance: none; }
 .settings-port-field .label[data-invalid] { color: var(--hm-danger); }
 @container workspace (width >= 720px) {
   .settings-resolver-card { grid-template-columns: minmax(150px, .6fr) minmax(0, 2fr); row-gap: 4px; }

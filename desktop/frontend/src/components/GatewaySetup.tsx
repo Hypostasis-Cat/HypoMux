@@ -16,6 +16,7 @@ import { Choice } from "./ui/Choice";
 import { ConfirmAction } from "./ui/ConfirmAction";
 import { IconAction } from "./ui/IconAction";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 import { Panel } from "./ui/Surfaces";
 import "./gateway-setup.css";
 
@@ -208,8 +209,8 @@ function ImportProfile({ setup }: { setup: Setup }) {
       <Label>{t("服务器连接资料", "Server profile")}</Label>
       <TextArea rows={3} autoComplete="off" spellCheck={false} placeholder={t("粘贴 ./hypomux-server profile 输出的 JSON", "Paste JSON from ./hypomux-server profile")} />
     </TextField>
-    {(invalid || (!!value && !profile)) && <Notice intent="error">{t("资料格式无效。请仅导入服务端生成的公证书和连接信息，不能包含私钥。",
-      "Use the server-generated JSON with the public certificate and addresses. Never import a private key.")}</Notice>}
+    <Notice visible={invalid || (!!value && !profile)} intent="error">{t("资料格式无效。请仅导入服务端生成的公证书和连接信息，不能包含私钥。",
+      "Use the server-generated JSON with the public certificate and addresses. Never import a private key.")}</Notice>
     {profile && <Details profile={profile} />}
     <div className="mp-action">
       <div>{t("请通过可信渠道核对连接资料。设备私钥只保存在这台电脑上。",
@@ -229,7 +230,7 @@ function Paths({ setup, choose }: { setup: Setup; choose: boolean }) {
   const dynamic = dual || setup.profile?.version === 2;
   const initial = "auto";
   const udpEnabled = choices.some(a => a.transport !== "tcp");
-  const quicFailed = paths && !paths.some(path => path.quic_ready);
+  const quicFailed = !!paths && !paths.some(path => path.quic_ready);
   return <div className="gw-paths">
     <div className="mp-heading">
       <h2><Network size={17} />{choose ? t("网卡与传输协议", "Network paths and protocols") : t("选择用于验证的网卡", "Choose adapters to verify")}</h2>
@@ -240,11 +241,11 @@ function Paths({ setup, choose }: { setup: Setup; choose: boolean }) {
         </IconAction>
       </div>
     </div>
-    {!inventory.length && <Notice>{t("请先在聚合页面勾选在线的实体网卡，或授权网卡作为出口，然后刷新。","Select or authorize an online physical adapter on the Aggregate page, then refresh.")}</Notice>}
-    {setup.missing && <Notice intent="warning"><div className="mp-heading">
+    <Notice visible={!inventory.length}>{t("请先在聚合页面勾选在线的实体网卡，或授权网卡作为出口，然后刷新。","Select or authorize an online physical adapter on the Aggregate page, then refresh.")}</Notice>
+    <Notice visible={!!setup.missing} intent="warning"><div className="mp-heading">
       {t("已选网卡离线或地址有变，请重新选择。", "A selected adapter is offline or has a new address. Reselect it.")}
       <Button size="sm" variant="secondary" isDisabled={busy} onPress={() => edit([])}>{t("重新选择", "Clear selection")}</Button>
-    </div></Notice>}
+    </div></Notice>
     {inventory.map(({ if_index, source_ipv4, name }) => {
       const selected = choices.find(a => a.if_index === if_index && a.source_ipv4 === source_ipv4);
       const path = selected && paths?.find(p => p.if_index === if_index);
@@ -272,7 +273,7 @@ function Paths({ setup, choose }: { setup: Setup; choose: boolean }) {
           onChange={value => edit(choices.map(a => a === selected ? { ...a, transport: value as GatewayTransport } : a))} />}
       </div>;
     })}
-    {!!inventory.length && !choices.length && <Notice intent="warning">{t("请至少选择一张网卡以验证连接。", "Select at least one adapter to verify the connection.")}</Notice>}
+    <Notice visible={!!inventory.length && !choices.length} intent="warning">{t("请至少选择一张网卡以验证连接。", "Select at least one adapter to verify the connection.")}</Notice>
     <p className="mp-note">{dual ? t("本机用 IPv4 连接网关，访问 IPv6 目标需要服务器具有 IPv6 出口。自动模式为 TCP 流量选择 TCP + TLS 或 QUIC，UDP 通过多条可用的 QUIC 线路传输。上方速率来自短测。",
       "Adapters use IPv4 to reach the gateway. IPv6 destinations require outbound IPv6 on the server. Auto chooses TCP + TLS or QUIC for TCP traffic. UDP uses available QUIC paths. Rates above are probe samples.") :
       dynamic ? t("自动模式为 TCP 流量选择 TCP + TLS 或 QUIC。此版本的 UDP 走单条 QUIC 线路。速率为短测结果。",
@@ -283,10 +284,10 @@ function Paths({ setup, choose }: { setup: Setup; choose: boolean }) {
       <p className="mp-note">{choices.length < 2 ? t("再勾选一张网卡，当前线路断开时可由其他可用线路接续传输。",
         "Select another adapter to keep sessions on the same server when a path drops.") :
         t("UDP 只有一条可用线路。若要支持断线切换，请为另一张网卡启用 QUIC。", "UDP has a single path. Enable QUIC on another adapter for path recovery.")}</p>}
-    {dynamic && choices.length > 0 && (!udpEnabled || quicFailed) && <Notice intent="warning">
+    <Notice visible={dynamic && choices.length > 0 && (!udpEnabled || quicFailed)} intent="warning">
       {!udpEnabled ? t("所有线路都设为仅 TCP，匹配的 UDP 流量会被拒绝。", "All paths are TCP only. Matching UDP traffic will be blocked.") :
         t("没有线路通过 QUIC 探测。请检查服务器 UDP 端口，UDP 应用不会自动改为直连。", "No QUIC probe succeeded. Check the server UDP port. UDP traffic will not fall back to a direct connection.")}
-    </Notice>}
+    </Notice>
   </div>;
 }
 
@@ -337,7 +338,7 @@ function ServerSwitcher({ setup, failure }: { setup: Setup; failure?: string }) 
             item.profile.version === 3 ? "IPv4 + IPv6" : item.profile.version === 2 ? "IPv4" : "TCP " + item.profile.target,
             t(`${item.adapters.length} 条线路`, item.adapters.length === 1 ? "1 path" : `${item.adapters.length} paths`)].filter(Boolean).join(" · "),
         }))} />
-      <span className="gw-server-count">{t(`共 ${count} 台`, count === 1 ? "1 server" : `${count} servers`)}</span>
+      <Chip className="gw-server-count" variant="soft" size="sm">{t(`共 ${count} 台`, count === 1 ? "1 server" : `${count} servers`)}</Chip>
       <div className="gw-buttons">
         {dirty ? <Button size="sm" variant="secondary" isDisabled={busy} onPress={setup.restore}>
           {t("取消修改", "Cancel changes")}</Button> : <>
@@ -404,7 +405,7 @@ function ServerSettings({ setup, onOpenRouting }: { setup: Setup; onOpenRouting?
       </>}
       {!approve && setup.supportsPolicy && <GatewayPolicyEditor setup={setup} />}
       <Paths setup={setup} choose={!approve} />
-      {partial && <Notice intent="warning">{t("请取消勾选无法连接的网卡，或调整该线路的协议后重试。", "Deselect failed paths or change their transport before saving.")}</Notice>}
+      <Notice visible={!!partial} intent="warning">{t("请取消勾选无法连接的网卡，或调整该线路的协议后重试。", "Deselect failed paths or change their transport before saving.")}</Notice>
       <div className="mp-action">
         <div>{approve ? t("仅验证服务器身份和授权目标，不会启动系统代理。","Checks server identity and target authorization without changing your system proxy.") :
           setup.renameOnly ? t("修改名称会保留原有线路和分流规则。", "Renaming preserves existing paths and routing rules.") :
@@ -455,8 +456,8 @@ export function GatewaySetup({ active, onAdvanced, onOpenRouting, running }: {
   const canReturn = !!saved.profile && (stage !== "configure" || setup.dirty);
   return <div className="gateway-overview gw-setup">
     {designPreviewEnabled() && <Notice>{t("离线预览 · 配对和线路数据均为模拟。","Offline preview · simulated pairing and paths.")}</Notice>}
-    {running && <Notice><div className="mp-heading">{running === "proxy" ? t("临时代理正在运行。","Temporary proxy running.") : t("性能测试正在运行。","Performance test running.")}
-      <Button variant="secondary" size="sm" onPress={onAdvanced}>{t("查看任务","View task")}</Button></div></Notice>}
+    <Notice visible={!!running}><div className="mp-heading">{running === "proxy" ? t("临时代理正在运行。","Temporary proxy running.") : t("性能测试正在运行。","Performance test running.")}
+      <Button variant="secondary" size="sm" onPress={onAdvanced}>{t("查看任务","View task")}</Button></div></Notice>
     {!saved.revision ? <Notice intent="warning"><div className="mp-heading">{messages[error] ?? unavailable}
       <Button size="sm" variant="secondary" isDisabled={!!pending} onPress={error === "plan" ? onAdvanced : () => void setup.load(true)}>
         {error === "plan" ? t("查看已有出口", "View existing exits") : t("重新载入", "Reload")}
@@ -485,8 +486,10 @@ export function GatewaySetup({ active, onAdvanced, onOpenRouting, running }: {
       {setup.editing && setup.server?.error === "profile" ? <Notice intent="warning">
         {t("这台服务器的证书已失效。请添加更新后的服务器，并重新选择分流规则的出口。", "This server certificate is invalid. Add the renewed server and update the affected rules.")}</Notice> :
         (stage === "approve" || stage === "configure") && <ServerSettings setup={setup} onOpenRouting={onOpenRouting} />}
-      {error && <Notice intent="error"><div className="mp-heading">{messages[error] ?? unavailable}
-        {["conflict","unavailable","plan"].includes(error) && <Button variant="secondary" size="sm" onPress={() => void setup.load(true)}>{t("重新载入", "Reload")}</Button>}</div></Notice>}
+      <NoticeTransition>
+        {error && <Notice intent="error"><div className="mp-heading">{messages[error] ?? unavailable}
+          {["conflict","unavailable","plan"].includes(error) && <Button variant="secondary" size="sm" onPress={() => void setup.load(true)}>{t("重新载入", "Reload")}</Button>}</div></Notice>}
+      </NoticeTransition>
       {error === "unreachable" && !quicOnly && <Panel className="gateway-card">
         <p>{t("如果升级后无法连接，运行 ", "If the connection failed after an update, run ")}
           <code>./hypomux-server version</code>

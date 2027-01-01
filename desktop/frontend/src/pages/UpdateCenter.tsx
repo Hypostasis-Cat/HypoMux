@@ -1,7 +1,8 @@
 import { Button, Modal, ProgressBar, Spinner } from "@heroui/react";
-import { ArrowRight, Check, CloudOff, Download, FileText, RefreshCw, X } from "lucide-react";
+import { ArrowRight, Check, CloudOff, Download, FileText, RefreshCw } from "lucide-react";
 import { useLayoutEffect, useRef } from "react";
 import { DialogBackdrop } from "../components/ui/Surfaces";
+import { Notice } from "../components/ui/Notice";
 import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { useI18n } from "../i18n/i18n";
 import type { UpdateProgress } from "../platform/services";
@@ -108,14 +109,12 @@ export function UpdateCenter({ reading }: { reading: boolean }) {
                   </>}
                 </div>
               </div>
-              {!progress && <Button isIconOnly variant="ghost" aria-label={closeLabel} size="sm" onPress={close}>
-                <X size={17} aria-hidden="true" />
-              </Button>}
+              {!progress && <Modal.CloseTrigger aria-label={closeLabel} />}
             </Modal.Header>
             {panel.kind === "failure" ? (
               <Modal.Body ref={bodyRef} className="check-failure">
                 <p>{text("暂时无法获取版本信息。请稍后重试，或查看本机的更新日志。", "Version information is unavailable. Try again later or read the installed release notes.")}</p>
-                <p className="update-error" data-copyable><ServiceMessage message={panel.detail} fallback="Could not check for updates. Check your connection and try again." /></p>
+                <Notice intent="error" className="update-error" copyable><ServiceMessage message={panel.detail} fallback="Could not check for updates. Check your connection and try again." /></Notice>
               </Modal.Body>
             ) : (
               <Modal.Body ref={bodyRef} className="update-notes" data-copyable role="region"
@@ -125,9 +124,9 @@ export function UpdateCenter({ reading }: { reading: boolean }) {
             )}
             <Modal.Footer>
               {offer ? <>
-                {installError && <div className="update-error" role="alert" data-copyable>
-                  <ServiceMessage message={installError} fallback="The update could not finish. Check the details before retrying." />
-                </div>}
+                <Notice visible={!!installError} intent="error" className="update-error" copyable>
+                  <ServiceMessage message={installError ?? ""} fallback="The update could not finish. Check the details before retrying." />
+                </Notice>
                 {progress ? <Transfer progress={progress} /> : !installError && (
                   <p className="update-hint">{t("about_update_download_hint")}</p>
                 )}

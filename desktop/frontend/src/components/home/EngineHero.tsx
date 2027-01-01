@@ -1,3 +1,4 @@
+import { Hint } from "../ui/Hint";
 import { IconAction } from "../ui/IconAction";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
@@ -189,9 +190,11 @@ export function EngineHero(props: Controls) {
           </div>
           {phase === "stopped" && !stale && <QuickStart />}
           {live && !stale && startedAt && (
-            <span className="session-elapsed" title={en ? "Session duration" : "运行时长"}>
-              <Clock3 size={14} aria-hidden="true" /><Elapsed since={startedAt} />
-            </span>
+            <Hint content={en ? "Session duration" : "运行时长"}>
+              <span className="session-elapsed">
+                <Clock3 size={14} aria-hidden="true" /><Elapsed since={startedAt} />
+              </span>
+            </Hint>
           )}
         </div>
         {props.summary}

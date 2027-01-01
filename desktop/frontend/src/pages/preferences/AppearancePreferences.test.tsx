@@ -35,6 +35,25 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it("offers all six toast positions and lets the user undo or reset a change", async () => {
+  render(<Editor />);
+  const trigger = () => screen.getByRole("button", { name: /Notification position/ });
+  expect(trigger().textContent).toContain("Top center");
+  fireEvent.click(trigger());
+  const list = within(await screen.findByRole("listbox"));
+  expect(list.getAllByRole("option").map(option => option.textContent)).toEqual([
+    "Top left", "Top center", "Top right", "Bottom left", "Bottom center", "Bottom right",
+  ]);
+  fireEvent.click(list.getByRole("option", { name: "Bottom right" }));
+  await waitFor(() => expect(trigger().textContent).toContain("Bottom right"));
+  fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+  expect(trigger().textContent).toContain("Top center");
+  fireEvent.click(screen.getByRole("button", { name: "Redo" }));
+  expect(trigger().textContent).toContain("Bottom right");
+  fireEvent.click(screen.getByRole("button", { name: "Reset all" }));
+  expect(trigger().textContent).toContain("Top center");
+});
+
 it("explains a system motion override without replacing the saved preference", () => {
   const editor = (mode: "reduced" | "standard") => <MotionModeContext.Provider value={mode}><Editor /></MotionModeContext.Provider>;
   const { rerender } = render(editor("reduced"));

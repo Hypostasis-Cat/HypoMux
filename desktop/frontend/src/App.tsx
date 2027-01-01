@@ -71,7 +71,7 @@ function HypoMuxWindow() {
   // The first page enters as the launch mark settles into the title bar.
   const [launchEntered, setLaunchEntered] = useState(false);
   const enterWindow = useCallback(() => setLaunchEntered(true), []);
-  const { windowReady } = useAppearance();
+  const { windowReady, settings } = useAppearance();
   const navigate = (nextPage: AppPage, adapterName?: string, from?: typeof origin) => {
     if (nextPage === "connections") {
       setConnectionsNavigation((current) => advanceConnectionsNavigation(current, adapterName));
@@ -159,7 +159,7 @@ function HypoMuxWindow() {
       <AppNotificationProvider>
         {NotificationPreview && <Suspense fallback={null}><NotificationPreview /></Suspense>}
         <LaunchOverlay ready={startupRevealed} onEnter={enterWindow} />
-        <AppNotificationCenter />
+        <AppNotificationCenter placement={settings.notificationPlacement} />
         <AppShell
           wallpaper={<WallpaperLayer />}
           page={page}

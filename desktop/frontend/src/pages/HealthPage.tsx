@@ -1,4 +1,5 @@
 import "./diagnostics.css";
+import { Notice } from "../components/ui/Notice";
 import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { designPreviewEnabled } from "../preview/enabled";
 import { LocalTransfer } from "../components/aggregation/LocalTransfer";
@@ -31,6 +32,7 @@ import { isNATDetectionBlocked } from "./natDetectionPolicy";
 import { diagnosticLabels, diagnosticViews, type DiagnosticView } from "./diagnosticViews";
 import type { HealthNoticeIntent } from "./healthNotice";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
+import { ServiceAlert } from "../components/notifications/ServiceAlert";
 
 const isBrowserPreview = () => import.meta.env.DEV && !isDesktopRuntime();
 
@@ -163,6 +165,7 @@ export function HealthPage({
   const [adapters, setAdapters] = useState<AdapterView[]>([]);
   const [snapshot, setSnapshot] = useState<DiagnosticSnapshot>(emptySnapshot);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [refreshing, setRefreshing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -240,6 +243,7 @@ export function HealthPage({
         adaptersRef.current = authoritativeAdapters;
       }
       setSnapshot(latest);
+      setLoadError("");
       setPreview(false);
     } catch (error) {
       if (!mounted.current || epoch !== diagnosticEpoch.current) return;
@@ -260,7 +264,7 @@ export function HealthPage({
         } : emptySnapshot());
         setPreview(true);
       } else {
-        notify(text("无法读取网络体检", "Unable to load network diagnostics"), error instanceof Error ? error.message : String(error));
+        setLoadError((error instanceof Error ? error.message : String(error)) || text("读取失败", "Read failed"));
       }
     } finally {
       if (mounted.current && epoch === diagnosticEpoch.current) setLoading(false);
@@ -308,6 +312,7 @@ export function HealthPage({
       const latest = await appServices.diagnostics.latest();
       if (!attached || !mounted.current || diagnosticEpoch.current !== epoch) return;
       setSnapshot(latest);
+      setLoadError("");
     }, 400);
     return () => { attached = false; stop(); };
   }, [followRun, preview, snapshot.state]);
@@ -421,6 +426,7 @@ export function HealthPage({
     if (!mounted.current) return;
     const confirmed = adaptersRef.current.filter(adapter => adapter.selected);
     if (!confirmed.length) return;
+    setLoadError("");
     setSnapshot({
       state: "running", target_ip: "223.5.5.5", total: confirmed.length,
       completed: 0, results: [], started_at: new Date().toISOString(),
@@ -517,6 +523,9 @@ export function HealthPage({
 
       <Tabs.Panel id="link">
         <div className="health-link-page health-view-enter">
+          <ServiceAlert source="health:load" message={loadError} status="danger"
+            title={text("无法读取网络体检数据", "Unable to load network diagnostics")}
+            retry={() => { setLoading(true); void load(); }} pending={loading} />
           <Panel className="health-adapter-surface">
         <div className="health-adapter-toolbar">
           <div>
@@ -575,14 +584,12 @@ export function HealthPage({
             );
           })}
         </div>
-        {engineRunning && (
-          <div className="health-lock-note">{enginePhase === "waiting_network"
+        <Notice visible={!!engineRunning} intent="warning">{enginePhase === "waiting_network"
             ? text("正在等待网卡就绪。要更改选择，请先在首页取消等待。", "Waiting for adapters. Cancel the wait on Home to change the selection.")
             : text(
               "聚合运行期间网卡选择已锁定，仍可对当前选择执行体检。",
               "Adapter selection is locked while aggregation is running. You can still test the selected adapters.",
-            )}</div>
-        )}
+            )}</Notice>
           </Panel>
 
           <section className={`health-results${results.length === 0 ? " is-empty" : ""}`} aria-live="polite">

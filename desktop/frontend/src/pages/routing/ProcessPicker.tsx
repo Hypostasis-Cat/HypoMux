@@ -1,3 +1,4 @@
+import { Hint } from "../../components/ui/Hint";
 import { Button, Label, ListBox, Modal, SearchField, Spinner } from "@heroui/react";
 import { AppWindow, RefreshCw, SearchX } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -99,7 +100,7 @@ export function ProcessPicker({ initialValue, onCancel, onConfirm }: Props) {
                   <span className="process-icon" aria-hidden="true">
                     {process.icon ? <img src={process.icon} alt="" /> : <AppWindow size={17} />}
                   </span>
-                  <Label className="process-name" title={process.name}>{process.name}</Label>
+                  <Hint content={process.name}><Label className="process-name">{process.name}</Label></Hint>
                   <ListBox.ItemIndicator />
                 </ListBox.Item>
               )}
@@ -108,9 +109,11 @@ export function ProcessPicker({ initialValue, onCancel, onConfirm }: Props) {
         )}
       </Modal.Body>
       <Modal.Footer>
-        <span className="process-selection" role="status" title={selected}>
-          {selected ?? (en ? "Select a process to add a rule" : "选择进程后即可添加规则")}
-        </span>
+        <Hint content={selected}>
+          <span className="process-selection" role="status">
+            {selected ?? (en ? "Select a process to add a rule" : "选择进程后即可添加规则")}
+          </span>
+        </Hint>
         <Button onPress={onCancel} variant="secondary" size="sm">{t("routing_dialog_cancel")}</Button>
         <Button isDisabled={!selected} onPress={() => selected && onConfirm(selected)} size="sm">
           {en ? "Add process rule" : "添加进程规则"}

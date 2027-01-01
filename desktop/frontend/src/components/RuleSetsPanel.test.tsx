@@ -525,6 +525,24 @@ describe("RuleSetsPanel contents", () => {
     expect(screen.queryByRole("region", { name: "规则集内容" })).toBeNull();
     expect(screen.getAllByRole("button", { name: "查看内容" })).toHaveLength(2);
   });
+  it("pages through large rule sets and resets the offset when the filter changes", async () => {
+    vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
+    vi.mocked(appServices.ruleSets.entries).mockResolvedValue({
+      entries: [{ kind: "domain_suffix", value: "steamcommunity.com" }], total: 101, downloaded: true,
+    });
+    renderPanel();
+    fireEvent.click(await screen.findByRole("button", { name: "查看内容" }));
+    const nav = await screen.findByRole("navigation", { name: "规则集内容分页" });
+    expect(nav.querySelector("[data-slot=pagination-previous]")).toHaveProperty("disabled", true);
+    fireEvent.click(screen.getByRole("button", { name: "下一页" }));
+    await screen.findByText("2 / 2");
+    expect(appServices.ruleSets.entries).toHaveBeenLastCalledWith(sample.id, "", 100, 100);
+    expect(screen.getByRole("button", { name: "下一页" })).toHaveProperty("disabled", true);
+    fireEvent.change(screen.getByRole("searchbox", { name: "搜索规则集内容" }), { target: { value: "community" } });
+    await screen.findByText("1 / 2");
+    expect(appServices.ruleSets.entries).toHaveBeenLastCalledWith(sample.id, "community", 0, 100);
+  });
+
   it("shows downloaded entries and filters through the service", async () => {
     vi.mocked(appServices.ruleSets.list).mockResolvedValue(snapshot([sample]));
     vi.mocked(appServices.ruleSets.entries).mockResolvedValue({ entries: [{ kind: "domain_suffix", value: "steamcommunity.com" }], total: 1, downloaded: true });

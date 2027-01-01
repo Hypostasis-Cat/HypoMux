@@ -1,6 +1,7 @@
 import { Panel } from "../components/ui/Surfaces";
+import { Notice } from "../components/ui/Notice";
 import { usePageActive } from "../components/shell/PageActivity";
-import { Button, Chip, Input, Spinner } from "@heroui/react";
+import { Alert, Button, Chip, Input, Spinner } from "@heroui/react";
 import { Choice } from "../components/ui/Choice";
 import { IconAction } from "../components/ui/IconAction";
 import { ConfirmAction } from "../components/ui/ConfirmAction";
@@ -451,21 +452,18 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
             <span>{text("按出口检测，每次选择一张网卡。", "Test one adapter egress at a time.")}</span>
           </div>
         </div>
-        {engineBlocked && !running && (
-          <div className="nat-engine-warning" role="status">
-            <TriangleAlert size={17} />
-            {enginePhase === "waiting_network" ? <span>
-              <strong>{text("请先在首页取消等待", "Cancel the wait on Home first")}</strong>
-              <small>{text("网卡就绪后会自动启动聚合，可能影响 NAT 检测结果。", "Automatic startup when adapters are ready could affect NAT results.")}</small>
-            </span> : <span>
-              <strong>{text("请先停止聚合再检测", "Stop aggregation before testing")}</strong>
-              <small>{text(
-                "聚合会改变当前网络路径，无法保证结果属于所选物理网卡。停止后即可检测，现有配置不会被修改。",
-                "Aggregation changes the active network path, so the result cannot be attributed reliably to the selected physical adapter. Stop it to test; your configuration will not be changed.",
-              )}</small>
-            </span>}
-          </div>
-        )}
+        <Notice className="nat-engine-warning" intent="warning" visible={engineBlocked && !running}>
+          {enginePhase === "waiting_network" ? <>
+            <Alert.Title>{text("请先在首页取消等待", "Cancel the wait on Home first")}</Alert.Title>
+            <Alert.Description>{text("网卡就绪后会自动启动聚合，可能影响 NAT 检测结果。", "Automatic startup when adapters are ready could affect NAT results.")}</Alert.Description>
+          </> : <>
+            <Alert.Title>{text("请先停止聚合再检测", "Stop aggregation before testing")}</Alert.Title>
+            <Alert.Description>{text(
+              "聚合会改变当前网络路径，无法保证结果属于所选物理网卡。停止后即可检测，现有配置不会被修改。",
+              "Aggregation changes the active network path, so the result cannot be attributed reliably to the selected physical adapter. Stop it to test; your configuration will not be changed.",
+            )}</Alert.Description>
+          </>}
+        </Notice>
         <div className="nat-control-fields">
           <Choice className="nat-adapter-dropdown" caption={text("出口网卡", "Egress adapter")}
             label={text("检测出口网卡", "Egress adapter to test")} value={adapterID}
@@ -592,9 +590,12 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
               <div><span>{text("耗时 / 完成时间", "Duration / completed")}</span><strong>{result.duration_ms ? `${(result.duration_ms / 1000).toFixed(2)} s` : "—"}</strong><small>{completed}</small></div>
             </div>
             {result.host_firewall_limited ? (
-              <div className="nat-firewall-warning">
-                <TriangleAlert size={17} />
-                <span><strong>{text("本机防火墙影响了过滤测试", "Host firewall affected the filtering test")}</strong><small>{detail}</small></span>
+              <Alert className="nat-firewall-warning" status="warning" role="status">
+                <Alert.Indicator />
+                <Alert.Content>
+                  <Alert.Title>{text("本机防火墙影响了过滤测试", "Host firewall affected the filtering test")}</Alert.Title>
+                  <Alert.Description>{detail}</Alert.Description>
+                </Alert.Content>
                 <Button
                   size="sm"
                   isDisabled={engineBlocked || firewallBusy}
@@ -602,8 +603,8 @@ export function NATDetectionPage({ adapters, enginePhase, loading, preview, text
                   variant="secondary">
                   {firewallBusy ? text("正在处理…", "Working…") : text("允许并重测", "Allow and retest")}
                 </Button>
-              </div>
-            ) : (result.state === "inconclusive" || result.nat_type === "unknown") && <div className="nat-detail"><TriangleAlert size={17} /><span>{detail}</span></div>}
+              </Alert>
+            ) : (result.state === "inconclusive" || result.nat_type === "unknown") && <Notice intent="warning" copyable>{detail}</Notice>}
             {(result.attempts?.length ?? 0) > 0 && result.state === "inconclusive" && (
               <div className="nat-attempts">
                 <strong>{text("服务器尝试记录", "Server attempt history")}</strong>

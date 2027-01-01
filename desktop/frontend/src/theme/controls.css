@@ -83,6 +83,7 @@
 .button.inline-link { display: inline; height: auto; padding: 0; color: var(--focus-blue); font: inherit; text-decoration: underline; }
 .button.inline-link:hover { background: transparent; }
 .tooltip { max-width: min(390px, 80vw); font: 12px/1.55 var(--ui-font); overflow-wrap: anywhere; }
+.hm-hint { white-space: pre-line; }
 
 /* Keep HeroUI in charge of focus, placement and mount/unmount. Let the
    backdrop and container finish together with a crisp elastic pop-in. */
@@ -114,7 +115,7 @@
     animation-timing-function: var(--hm-spring-pop);
   }
 }
-:is(.input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
+:is(.input, .input-group__input, .textarea, .search-field__input, .select__value) { font-size: 13px; min-width: 0; color: var(--ink); }
 :where(.input, .search-field__group) { height: var(--hm-control-height); }
 .textarea { line-height: 1.65; resize: vertical; }
 .textfield, .hm-choice, .hm-search, .input, .textarea { min-width: 0; }
@@ -183,21 +184,17 @@
 /* HeroUI dims the whole disabled switch. Keep its thumb legible in dark themes. */
 .switch:is([data-disabled], [data-readonly]) .switch__thumb { background-color: white; opacity: 1; }
 .switch:is([data-disabled], [data-readonly])[data-selected] .switch__thumb { background-color: var(--accent-foreground); }
-.hm-input-row {
-  display: flex;
-  gap: 5px;
-  align-items: center;
+.input-group { min-width: 0; min-height: var(--hm-control-height); height: var(--hm-control-height); }
+.input-group__input { height: 100%; padding-block: 0; }
+.input-group__prefix { color: var(--symbol-indigo); padding-inline: 10px 8px; }
+.input-group__suffix { padding-inline: 2px 3px; gap: 2px; }
+.input-group__suffix :is(.button, .toggle-button) {
+  width: calc(var(--hm-control-height) - 6px);
+  height: calc(var(--hm-control-height) - 6px);
   min-width: 0;
-  padding: 0 5px 0 10px;
-  height: var(--hm-control-height);
-  border: var(--field-border-width, 0) solid var(--field-border);
-  border-radius: var(--field-radius);
-  background: var(--field-background);
-  box-shadow: var(--field-shadow);
-  color: var(--symbol-indigo);
+  min-height: 0;
+  padding: 0;
 }
-.hm-input-row .input { padding-inline: 4px; height: 100%; flex: 1; border: 0; box-shadow: none; background: none; outline: 0; }
-.hm-input-row:focus-within { outline: 2px solid var(--focus); outline-offset: 1px; }
 .hm-search .search-field__group {
   height: var(--hm-control-height);
   min-width: 0;
@@ -351,6 +348,7 @@
   }
 }
 .alert {
+  transition: background-color var(--hm-transition-normal), color var(--hm-transition-fast);
   background: color-mix(in srgb, var(--notice-hue, var(--down)) 7%, var(--paper));
   color: var(--ink-secondary);
   box-shadow: none;
@@ -374,7 +372,7 @@
 .modal__dialog .modal__body, .alert-dialog__dialog .alert-dialog__body { min-height: 0; overflow-y: auto; font-size: 13px; color: var(--ink-secondary); line-height: 1.65; overflow-wrap: anywhere; }
 .modal__dialog .modal__heading, .alert-dialog__dialog .alert-dialog__heading { color: var(--ink); font: 640 19px/1.4 var(--display-font); }
 .modal__dialog .modal__footer, .alert-dialog__dialog .alert-dialog__footer { gap: 9px; flex-wrap: wrap; }
-.alert-dialog__body > .alert { margin-top: 12px; text-align: start; }
+.alert-dialog__body .alert { margin-top: 12px; text-align: start; }
 .confirm-action.button { display: grid; grid-template-areas: "label"; place-items: center; }
 .confirm-action.button > * { grid-area: label; }
 .confirm-action.button:has(.spinner) > span:first-child { opacity: 0; }

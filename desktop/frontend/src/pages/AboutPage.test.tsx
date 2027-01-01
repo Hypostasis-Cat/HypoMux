@@ -23,7 +23,7 @@ vi.mock("../i18n/i18n", () => ({ useI18n: () => ({
 
 beforeEach(() => {
   mocks.progress.mockResolvedValue({ state: "idle", downloaded: 0, total: 0 });
-  // Give Tabster a visible viewport; jsdom otherwise hides every focus target.
+  // Simulate visible dialog focus targets in jsdom.
   vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1280, 800));
   vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (this: HTMLElement) {
     if (!this.isConnected || this === document.body || getComputedStyle(this).position === "fixed") return null;
@@ -181,8 +181,7 @@ it.each([true, false])("opens and reopens notes at the top (footer link: %s)", a
   render(<AboutPage />);
 
   for (let attempt = 0; attempt < 3; attempt++) {
-    // Dialog removal and Tabster releasing aria-hidden on the page are separate
-    // events. Wait for the real accessible, enabled trigger before reopening.
+    // Wait until the dialog has closed and its trigger is accessible again.
     const checkButton = await waitFor(() => {
       const button = screen.getByRole("button", { name: "about_check_update" });
       expect(button.hasAttribute("disabled")).toBe(false);
@@ -276,12 +275,15 @@ it("shows a link to the correct release instead of borrowing old notes for an em
 });
 
 it("renders lists, code and tables without loading images or running HTML", async () => {
-  const notes = "### Details\n\n> Heads up\n\n- A `code` sample\n\n| A | B |\n|---|---|\n| x | y |\n\n![alt](https://example.com/a.png)\n\n<script>leak()</script>";
+  const notes = "### Details\n\n> Heads up\n\n- [x] A `code` sample\n\n---\n\n| A | B |\n|---|---|\n| **x** | y |\n\n![alt](https://example.com/a.png)\n\n<script>leak()</script>";
   mocks.check.mockResolvedValueOnce({ available: true, current_version: "1.0.0", release: { notes, tag_name: "v2.0.0" } });
   render(<AboutPage />);
   fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
   const body = await screen.findByRole("region", { name: "about_update_notes_label" });
   for (const tag of ["h3", "blockquote", "li", "code", "table"]) expect(body.querySelector(tag)).toBeTruthy();
+  expect(body.querySelector(".notes-table .table__cell strong")?.textContent).toBe("x");
+  expect(body.querySelector(".separator")).toBeTruthy();
+  expect(body.querySelector(".checkbox input:checked")).toBeTruthy();
   expect(body.querySelector("img, script")).toBeNull();
   expect(body.textContent).toContain("alt");
   expect(mocks.openURL).not.toHaveBeenCalled();

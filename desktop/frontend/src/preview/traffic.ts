@@ -44,6 +44,18 @@ export function diagnostics(links: AdapterView[]): DiagnosticSnapshot {
     })) };
 }
 
+// Re-read the fixture on each sample so a preview can follow a recovery
+// without reloading the page or changing a real adapter.
+function previewRecoveries(): AgentView["snapshot"]["link_recoveries"] {
+  const rows: NonNullable<AgentView["snapshot"]["link_recoveries"]> = [];
+  for (const [index, phase] of new URLSearchParams(location.search).getAll("recovery").entries()) {
+    if (phase === "waiting" || phase === "recovering" || phase === "restored") {
+      rows.push({ name: index === 0 ? "USB LAN" : `USB LAN ${index + 1}`, phase });
+    }
+  }
+  return rows.length ? rows : undefined;
+}
+
 // The chart, per-link telemetry and connections all use the same in-memory clock.
 export function createTraffic() {
   const created = Date.now();
@@ -99,6 +111,7 @@ export function createTraffic() {
       binding_refresh: binding,
       phase: waiting ? "waiting_network" : binding ? "starting" : failed ? "failed" : live ? "running" : "stopped",
       cleanup_pending: failed && params.get("cleanup") === "pending",
+      link_recoveries: live ? previewRecoveries() : undefined,
       mode: settings.mode, strategy: settings.strategy, weighted: settings.weighted,
       scheduling_state: live && settings.strategy === "adaptive-throughput" ? "adapting" : undefined,
       active_proxy: activeProxy, started_at: start ? iso(start) : undefined, sampled_at: iso(now), core_connected: true, core_elevated: false,

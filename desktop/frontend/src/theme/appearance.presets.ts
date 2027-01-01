@@ -47,6 +47,7 @@ export const defaultAppearance: AppearanceSettings = {
   density: "standard",
   radius: 14,
   motion: "standard",
+  notificationPlacement: "top",
 };
 
 export const validHex = (value: unknown): value is string =>

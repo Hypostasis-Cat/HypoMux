@@ -345,7 +345,7 @@ describe("HotspotPanel", () => {
     fireEvent.click(toggle);
     await screen.findByText("Windows turned off the hotspot");
     expect(mocks.stop).toHaveBeenCalledOnce();
-    expect(screen.getAllByText("Windows closed the idle hotspot").some(node => node.classList.contains("hotspot-notice"))).toBe(true);
+    expect(screen.getAllByText("Windows closed the idle hotspot").some(node => node.closest(".alert[role=status]"))).toBe(true);
     expect(screen.queryByRole("alert")).toBeNull();
   });
 });

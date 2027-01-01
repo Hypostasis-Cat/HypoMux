@@ -107,6 +107,18 @@ it("skips idle clock changes but still publishes settings, errors and a new sess
   expect(result.current.telemetryError).toBe("");
 });
 
+it("leaves persistent failures in the session snapshot and only sends one-off hints to the toast queue", async () => {
+  const onError = vi.fn();
+  mocks.snapshot.mockResolvedValue({ ...snapshot, phase: "degraded", reason: "Link offline" });
+  const { result } = renderHook(() => useEngineState(onError));
+  await waitFor(() => expect(result.current.phase).toBe("degraded"));
+  expect(result.current.snapshot.reason).toBe("Link offline");
+  expect(onError).not.toHaveBeenCalled();
+  mocks.snapshot.mockResolvedValue({ ...snapshot, reason: "提示：旧版配置" });
+  await act(async () => { await mocks.polls[0](); await mocks.polls[0](); });
+  expect(onError).toHaveBeenCalledExactlyOnceWith("提示：旧版配置");
+});
+
 it("loads manual-proxy throughput even when optional diagnostics fail", async () => {
   mocks.latest.mockRejectedValue(new Error("diagnostics offline"));
   const { result } = renderHook(() => useEngineState(vi.fn()));

@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { appServices, type RuleSetLookup, type RuleSetSnapshot } from "../platform/services";
 import { useI18n } from "../i18n/i18n";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 
 type Props = {
   snapshot: RuleSetSnapshot;
@@ -63,16 +64,18 @@ export function RuleSetLookupPanel({ snapshot, outboundLabel, disabled }: Props)
             {busy && <Spinner aria-hidden="true" size="sm" />}{text("查询", "Check")}
           </Button>
         </div>
-        {error && <Notice intent="error">{error}</Notice>}
-        {result && <div role="status" className="ruleset-lookup-result">
-          <strong>{result.target} → {outboundLabel(result.outbound)}</strong>
-          <span>{result.winner
-            ? text("采用订阅 ", "Selected subscription · ") + result.matches.find(row => row.id === result.winner)?.name
-            : result.manual ? text("采用手动规则 ", "Manual rule · ") + result.manual
-            : text("没有匹配的规则，使用默认出口。", "No matches. Using the default outbound.")}</span>
-          {result.manual && result.winner && <span>{text("被覆盖的手动规则 ", "Overridden manual rule · ")}{result.manual}</span>}
-          {result.matches.map(hit => <span key={hit.id}>{hit.name} · {hit.kind} · <code>{hit.value}</code> · {text("优先级 ", "Priority ")}{hit.priority} → {outboundLabel(hit.outbound)}</span>)}
-        </div>}
+        <Notice visible={!!error} intent="error">{error}</Notice>
+        <NoticeTransition>
+          {result && <div role="status" className="ruleset-lookup-result">
+            <strong>{result.target} → {outboundLabel(result.outbound)}</strong>
+            <span>{result.winner
+              ? text("采用订阅 ", "Selected subscription · ") + result.matches.find(row => row.id === result.winner)?.name
+              : result.manual ? text("采用手动规则 ", "Manual rule · ") + result.manual
+              : text("没有匹配的规则，使用默认出口。", "No matches. Using the default outbound.")}</span>
+            {result.manual && result.winner && <span>{text("被覆盖的手动规则 ", "Overridden manual rule · ")}{result.manual}</span>}
+            {result.matches.map(hit => <span key={hit.id}>{hit.name} · {hit.kind} · <code>{hit.value}</code> · {text("优先级 ", "Priority ")}{hit.priority} → {outboundLabel(hit.outbound)}</span>)}
+          </div>}
+        </NoticeTransition>
       </Disclosure.Body></Disclosure.Content>
     </Disclosure>
   );

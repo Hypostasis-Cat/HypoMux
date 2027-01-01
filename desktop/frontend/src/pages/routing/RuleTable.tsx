@@ -1,6 +1,6 @@
+import { Hint } from "../../components/ui/Hint";
 import { allowsProxy, proxyOutbound, proxyRoute } from "./proxies";
-import { Checkbox, Input, Spinner, Table } from "@heroui/react";
-import { CircleAlert, CircleCheck } from "lucide-react";
+import { Checkbox, Chip, Input, Spinner, Table } from "@heroui/react";
 import { memo } from "react";
 import { EgressIcon } from "../../components/EgressIcon";
 import { Choice, type ChoiceItem } from "../../components/ui/Choice";
@@ -139,15 +139,19 @@ export const RuleTable = memo(function RuleTable({
                     onChange={id => updateRule(item.id, { outbound: proxyOutbound(base, id) })} />
                 </Table.Cell>}
                 <Table.Cell>
-                  {item.validating
-                    ? <span className="routing-rule-status"><Spinner aria-hidden="true" size="sm" />{text("校验中", "Checking")}</span>
-                    : error
-                    ? <span className="routing-rule-status is-error" title={error} aria-describedby={detailId}>
-                        <CircleAlert size={15} />{problem}
-                      </span>
-                    : item.disabled ? <span className="routing-rule-status">{text("已禁用", "Disabled")}</span>
-                    : <span className="routing-rule-status is-valid"><CircleCheck size={15} />{target && item.match_type === "ip"
-                      ? dynamicTarget(target.address) ? "TCP / UDP" : `TCP ${target.port}` : text("有效", "Valid")}</span>}
+                  <div className="routing-rule-status">
+                    {item.validating
+                      ? <Chip size="sm" variant="soft"><Spinner aria-hidden="true" size="sm" />{text("校验中", "Checking")}</Chip>
+                      : error
+                      ? <Hint content={error}>
+                          <Chip size="sm" color="danger" variant="soft" data-copyable>
+                            <Chip.Label aria-describedby={detailId}>{problem}</Chip.Label>
+                          </Chip>
+                        </Hint>
+                      : item.disabled ? <Chip size="sm" variant="soft">{text("已禁用", "Disabled")}</Chip>
+                      : <Chip size="sm" color="success" variant="soft">{target && item.match_type === "ip"
+                        ? dynamicTarget(target.address) ? "TCP / UDP" : `TCP ${target.port}` : text("有效", "Valid")}</Chip>}
+                  </div>
                 </Table.Cell>
               </Table.Row>;
             })}

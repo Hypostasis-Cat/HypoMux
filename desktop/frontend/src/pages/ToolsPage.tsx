@@ -2,7 +2,8 @@ import "./tools.css";
 import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { Panel } from "../components/ui/Surfaces";
 import { usePageActive } from "../components/shell/PageActivity";
-import { Button, Chip, Tooltip } from "@heroui/react";
+import { Button, Chip } from "@heroui/react";
+import { ToolStatus } from "../components/ToolStatus";
 import { IconAction } from "../components/ui/IconAction";
 import { Notice } from "../components/ui/Notice";
 import { useTabReveal } from "../components/ui/useTabReveal";
@@ -198,14 +199,9 @@ export function ToolsPage({ onDiagnosis }: {
           openLabel={text("查看 Steam 下载优选详情", "View Steam download optimization details")}
           description={text("根据下载记录推荐地区，优先使用速度快的节点。", "Use download history to find faster regions and servers.")}>
           <div className="toolbox-tile-switch">{control}</div>
-          <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
-            <span className="toolbox-state-dot" data-active={enabled && !!status?.enabled && !statusError && !error} />
-            <Tooltip delay={450}>
-              <Tooltip.Trigger role="group" className="toolbox-status-text" aria-label={stateText}><span>{stateText}</span></Tooltip.Trigger>
-              <Tooltip.Content>{error || stateText}</Tooltip.Content>
-            </Tooltip>
+          <ToolStatus label={stateText} active={enabled && !!status?.enabled && !statusError} error={error}>
             {error && <Button size="sm" variant="ghost" isDisabled={loading || saving} onPress={retrySettings}>{text("重试", "Retry")}</Button>}
-          </div>
+          </ToolStatus>
         </ToolTile>
         <ToolTile id="hotspot" name={text("聚合热点", "Aggregation hotspot")} entryRef={hotspotEntryRef}
           openLabel={text("查看聚合热点详情", "View aggregation hotspot details")}

@@ -96,6 +96,7 @@ describe("HomePage adapter interactions", () => {
     mocks.useEngineState.mockReturnValue(state("waiting"));
     const { rerender } = renderPage(<HomePage />);
     expect(screen.getByText("USB LAN").parentElement?.textContent).toContain("Disconnected");
+    expect(screen.getByText("USB LAN").closest(".alert--warning")).toBeTruthy();
     mocks.useEngineState.mockReturnValue(state("recovering"));
     rerender(<HomePage />);
     expect(screen.getByText(/Rejoining/)).toBeTruthy();
@@ -103,6 +104,7 @@ describe("HomePage adapter interactions", () => {
     mocks.useEngineState.mockReturnValue(state("restored"));
     rerender(<HomePage />);
     expect(screen.getByText("Aggregation restored")).toBeTruthy();
+    expect(screen.getByText("Aggregation restored").closest(".alert--success")).toBeTruthy();
     mocks.useEngineState.mockReturnValue({ ...state("restored"), phase: "stopped" });
     rerender(<HomePage />);
     expect(screen.queryByText("Aggregation restored")).toBeNull();
@@ -535,6 +537,19 @@ describe("HomePage adapter interactions", () => {
     expect(screen.queryByRole("button", { name: "Start network service" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Cancel wait" }));
     expect(state.toggleEngine).toHaveBeenCalledOnce();
+  });
+
+  it("clears the session alert on recovery without changing details that are being read", () => {
+    const state = engineState();
+    mocks.useEngineState.mockReturnValue({ ...state, phase: "failed", snapshot: { reason: "Failed to connect: timeout" } });
+    const { rerender } = renderPage(<HomePage />);
+    expect(screen.getByRole("alert").textContent).toContain("HM-E1001");
+    fireEvent.click(screen.getByRole("button", { name: "Details" }));
+    mocks.useEngineState.mockReturnValue({ ...state, phase: "running" });
+    rerender(<HomePage />);
+    expect(screen.getByRole("dialog").textContent).toContain("Failed to connect: timeout");
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("shows unavailable telemetry and retries instead of presenting zero traffic", () => {

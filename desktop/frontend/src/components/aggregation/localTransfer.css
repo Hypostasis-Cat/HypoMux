@@ -14,12 +14,12 @@
   background: color-mix(in srgb, currentColor 10%, transparent);
 }
 .local-transfer .transfer-body {
-  display: grid;
+  display: flex;
+  flex-direction: column;
   gap: calc(16px * var(--hm-density-multiplier));
-  grid-template-columns: minmax(0, 1fr);
   overflow-wrap: anywhere;
 }
-.transfer-body > * { min-width: 0; }
+.transfer-body > * { min-width: 0; flex: none; }
 .transfer-body .input { width: 100%; }
 .transfer-body :is(p, .description), .transfer-heading > span:not(.chip), .transfer-availability {
   margin: 0;

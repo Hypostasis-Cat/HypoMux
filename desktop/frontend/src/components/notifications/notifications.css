@@ -1,0 +1,39 @@
+@import "@heroui/styles/components/toast.css" layer(components);
+@import "../../theme/hero.css" reference;
+
+/* Leave the native caption buttons and sidebar toggle accessible. */
+.toast-region--top-start, .toast-region--top-end { top: calc(var(--chrome-height) + 8px); }
+@media (width < 820px) {
+  .toast-region--top { top: calc(var(--chrome-height) + 8px); }
+}
+/* Toast regions are portalled above overlays by default. An active dialog
+   must keep its close and confirmation controls available at any size. */
+.toast-region { transition: opacity var(--hm-transition-fast), visibility var(--hm-transition-fast); }
+body:has(.modal__backdrop, .alert-dialog__backdrop) .toast-region { visibility: hidden; opacity: 0; }
+body:has(.modal__backdrop, .alert-dialog__backdrop) .toast-region * { pointer-events: none; }
+.app-toast .toast__content { overflow-wrap: anywhere; }
+.app-toast .toast__title { font-weight: 580; }
+.app-toast .toast__description { line-height: 1.5; font-size: 13px; }
+.app-toast .toast__action { align-self: center; }
+.toast-count, .toast-meta { font-size: 12px; font-variant-numeric: tabular-nums; }
+.toast-meta { display: flex; align-items: center; gap: 4px; color: var(--muted); }
+.toast-meta .button { color: var(--hm-selection-ink); padding-inline: 6px; }
+.app-toast:focus-within .toast__close-button { opacity: 1; pointer-events: auto; }
+@media (hover: none) {
+  .app-toast[data-frontmost="true"] .toast__close-button { opacity: 1; pointer-events: auto; }
+}
+.notification-details.modal__dialog { max-width: min(560px, 100%); }
+.notification-details .modal__heading { overflow-wrap: anywhere; }
+.notification-details pre {
+  padding: 12px 16px;
+  border-radius: var(--field-radius);
+  background: var(--surface-secondary);
+  font: 13px/1.6 Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  outline-offset: -2px;
+}
+.service-alert.alert { align-items: center; flex: none; flex-wrap: wrap; gap: 4px 8px; }
+.service-alert .alert__content { flex: 1 1 220px; }
+.service-alert .alert__title { font-size: 13px; font-weight: 540; }
+.service-alert .alert__description { color: var(--muted); font-size: 12px; }

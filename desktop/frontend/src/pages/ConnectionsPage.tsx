@@ -1,7 +1,8 @@
+import { Hint } from "../components/ui/Hint";
 import "./connections.css";
 import "../theme/search-menu.css";
 import { Panel, DialogBackdrop } from "../components/ui/Surfaces";
-import { Button, Chip, Dropdown, Modal, SearchField, Spinner, Tooltip } from "@heroui/react";
+import { Button, Chip, Dropdown, Modal, SearchField, Spinner, ToggleButton, Tooltip } from "@heroui/react";
 import { Toggle } from "../components/ui/Toggle";
 import { IconAction } from "../components/ui/IconAction";
 import { Notice } from "../components/ui/Notice";
@@ -14,6 +15,7 @@ import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { PageHeader } from "../components/shell/PageHeader";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
+import { ServiceAlert } from "../components/notifications/ServiceAlert";
 import { useI18n } from "../i18n/i18n";
 import { createClockFormatter } from "../i18n/clock";
 import {
@@ -159,7 +161,7 @@ export function ConnectionsPage({
   const text = useCallback((zh: string, en: string) => locale === "en" ? en : zh, [locale]);
   const [snapshot, setSnapshot] = useState<ConnectionListSnapshot>(emptySnapshot);
   const [hasSnapshot, setHasSnapshot] = useState(false);
-  const [loadError, setLoadError] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [live, setLive] = useState(true);
@@ -221,21 +223,16 @@ export function ConnectionsPage({
       pendingScrollTop.current = connectionListRef.current?.scrollTop ?? null;
       setSnapshot({ ...next, connections: next.connections ?? [] });
       setHasSnapshot(true);
-      setLoadError(false);
+      setLoadError("");
     } catch (error) {
-      setLoadError(true);
-      notify({
-        title: textRef.current("无法读取活动连接", "Unable to load active connections"),
-        message: error instanceof Error ? error.message : String(error),
-        intent: "error",
-        dedupeKey: "connections:load-error",
-      });
+      // The poll runs every 1.5 s. A single alert follows the last successful sample.
+      setLoadError((error instanceof Error ? error.message : String(error)) || textRef.current("读取失败", "Read failed"));
     } finally {
       requestActive.current = false;
       setLoading(false);
       setRefreshing(false);
     }
-  }, [notify, preview]);
+  }, [preview]);
 
   useEffect(() => {
     if (pageActive) void load();
@@ -556,20 +553,22 @@ export function ConnectionsPage({
             </IconAction>
           ) : <ProcessMark name={connection.process} />}
           <span>
-            <strong title={identity}>{identity || text("未识别连接", "Unidentified connection")}</strong>
-            <small title={identitySource}>{identitySource}</small>
+            <Hint content={identity}><strong>{identity || text("未识别连接", "Unidentified connection")}</strong></Hint>
+            <Hint content={identitySource}><small>{identitySource}</small></Hint>
           </span>
         </div>
         <div className="connection-destination">
-          <strong title={connection.domain || connection.remote_ip || connection.target}>{connection.domain || connection.remote_ip || connection.target || "—"}</strong>
-          <small title={connection.target}>{connection.remote_ip && connection.domain ? `${connection.remote_ip}:${connection.remote_port || ""}` : connection.target || "—"}</small>
+          <Hint content={connection.domain || connection.remote_ip || connection.target}><strong>{connection.domain || connection.remote_ip || connection.target || "—"}</strong></Hint>
+          <Hint content={connection.target}><small>{connection.remote_ip && connection.domain ? `${connection.remote_ip}:${connection.remote_port || ""}` : connection.target || "—"}</small></Hint>
         </div>
         <div className="connection-policy">
-          <span className="connection-egress"><EgressIcon outbound={connection.outbound} /><strong title={outbound}>{outbound}</strong></span>
-          <small title={connection.adapter}>
-            {connection.adapter
-            ? <><span className="connection-actual-label">{text("实际出口：", "Actual egress: ")}</span>{connection.adapter}</>
-            : connection.proxy_name ? text("代理转发", "Via proxy") : text("出口待建立", "Egress pending")}</small>
+          <span className="connection-egress"><EgressIcon outbound={connection.outbound} /><Hint content={outbound}><strong>{outbound}</strong></Hint></span>
+          <Hint content={connection.adapter}>
+            <small>
+              {connection.adapter
+              ? <><span className="connection-actual-label">{text("实际出口：", "Actual egress: ")}</span>{connection.adapter}</>
+              : connection.proxy_name ? text("代理转发", "Via proxy") : text("出口待建立", "Egress pending")}</small>
+          </Hint>
         </div>
         <div className="connection-traffic">
           <span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(connection.bytes_up)}</span>
@@ -613,7 +612,7 @@ export function ConnectionsPage({
                 <ChevronRight size={15} className="connection-group-chevron" />
                 <ProcessMark name={group.summary.process} />
                 <span>
-                  <strong title={group.summary.process}>{group.summary.process}</strong>
+                  <Hint content={group.summary.process}><strong>{group.summary.process}</strong></Hint>
                   <small>
                     <span className="connection-long">{text(`${group.connections.length} 条连接`, `${group.connections.length} connections`)}</span>
                     <span className="connection-short">{text(`${group.connections.length} 条连接`, `${group.connections.length} active`)}</span>
@@ -628,10 +627,12 @@ export function ConnectionsPage({
               <span className="connection-policy">
                 <span className="connection-egress">
                   <EgressIcon outbound={policies === 1 ? group.summary.outbound : "mixed"} />
-                  <strong title={policies === 1 ? outbound : undefined}>{policies === 1 ? outbound : text(`${policies} 种出口策略`, `${policies} egress policies`)}</strong>
+                  <Hint content={policies === 1 ? outbound : undefined}><strong>{policies === 1 ? outbound : text(`${policies} 种出口策略`, `${policies} egress policies`)}</strong></Hint>
                 </span>
-                <small title={adapters}>{adapters || (group.connections.every(row => row.proxy_name)
-                  ? text("代理转发", "Via proxy") : text("出口待建立", "Egress pending"))}</small>
+                <Hint content={adapters}>
+                  <small>{adapters || (group.connections.every(row => row.proxy_name)
+                    ? text("代理转发", "Via proxy") : text("出口待建立", "Egress pending"))}</small>
+                </Hint>
               </span>
               <span className="connection-traffic"><span><ArrowUp size={17} aria-label={text("上传", "Uploaded")} /> {formatBytes(group.summary.bytes_up)}</span><span><ArrowDown size={17} aria-label={text("下载", "Downloaded")} /> {formatBytes(group.summary.bytes_down)}</span></span>
               <span className="connection-duration"><ConnectionDuration startedAt={group.summary.started_at} clock={durationClock} /><small>{text("最长连接", "Longest")}</small></span>
@@ -651,7 +652,7 @@ export function ConnectionsPage({
       render: () => <div className="connection-adapter-heading">
         <span className="connection-adapter-name">
           <Plug size={17} aria-hidden="true" />
-          <strong title={adapterFilter}>{adapterFilter}</strong>
+          <Hint content={adapterFilter}><strong>{adapterFilter}</strong></Hint>
           <small>{text(`${filtered.length} 条连接`, filtered.length === 1 ? "1 connection" : `${filtered.length} connections`)}</small>
         </span>
         <AdapterSpeed name={adapterFilter} runtime={adapterRuntime} text={text} />
@@ -661,6 +662,7 @@ export function ConnectionsPage({
   }, [adapterFilter, adapterRuntime, durationClock, expandedProcesses, filtered, groupProcesses,
     policyName, processGroups, renderConnection, text, toggleProcess]);
 
+  const searchHint = text("搜索进程、域名、IP、网卡或代理名称 (Ctrl+F)", "Search process, domain, IP, adapter, or proxy name (Ctrl+F)");
   return (
     <main className="connections-page">
       <PageHeader
@@ -671,17 +673,19 @@ export function ConnectionsPage({
         )}
         actions={<div className="connections-heading-actions">
           <SearchField className="hm-search" aria-label={text("搜索活动连接", "Search active connections")} value={query} onChange={input => setQuery(input)}>
-            <SearchField.Group>
-              <SearchField.SearchIcon />
-              <SearchField.Input
-                ref={searchRef}
-                aria-keyshortcuts="Control+f"
-                title={text("搜索进程、域名、IP、网卡或代理名称 (Ctrl+F)", "Search process, domain, IP, adapter, or proxy name (Ctrl+F)")}
-                autoComplete="off"
-                spellCheck={false}
-                placeholder={text("搜索活动连接", "Search connections")} />
-              <SearchField.ClearButton aria-label={text("清空搜索", "Clear search")} />
-            </SearchField.Group>
+            <Hint content={searchHint}>
+              <SearchField.Group>
+                <SearchField.SearchIcon />
+                <SearchField.Input
+                  ref={searchRef}
+                  aria-keyshortcuts="Control+f"
+                  aria-description={searchHint}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder={text("搜索活动连接", "Search connections")} />
+                <SearchField.ClearButton aria-label={text("清空搜索", "Clear search")} />
+              </SearchField.Group>
+            </Hint>
           </SearchField>
           <Toggle checked={live} label={text("实时刷新", "Live")} onChange={checked => setLive(checked)}>{text("实时刷新", "Live")}</Toggle>
           <IconAction isPending={refreshing} onPress={() => void load(true)} label={text("刷新", "Refresh")} variant="ghost">{refreshing ? <Spinner aria-hidden="true" size="sm" /> : <RefreshCw size={17} />}</IconAction>
@@ -690,10 +694,10 @@ export function ConnectionsPage({
 
       <footer className="connection-summary">
         {preview && <span className="preview-sample">{text("预览 · 示例数据", "Preview · Sample data")}</span>}
-        <span key={!hasSnapshot ? "unknown" : engineRunning ? "running" : "stopped"}
-          className="connection-engine-state motion-status-swap" data-state={loadError ? "warning" : engineRunning ? "running" : "idle"}>
+        <Chip size="sm" variant="soft" key={!hasSnapshot ? "unknown" : engineRunning ? "running" : "stopped"}
+          className="connection-engine-state motion-status-swap" color={loadError ? "warning" : engineRunning ? "success" : "default"}>
             {!hasSnapshot ? text("引擎状态未知", "Engine status unknown") : engineRunning ? text("聚合运行中", "Engine running") : text("聚合未运行", "Engine stopped")}
-        </span>
+        </Chip>
         <span><Plug size={17} /> <strong>{hasSnapshot ? snapshot.connections.length : "—"}</strong> {text("条活动连接", "active")}</span>
         <span><ArrowUp size={17} /> <strong>{hasSnapshot ? formatBytes(totals.up) : "—"}</strong> {text("上传", "uploaded")}</span>
         <span><ArrowDown size={17} /> <strong>{hasSnapshot ? formatBytes(totals.down) : "—"}</strong> {text("下载", "downloaded")}</span>
@@ -702,11 +706,11 @@ export function ConnectionsPage({
           : text("等待 Core 遥测", "Waiting for Core telemetry")}</small>
       </footer>
 
-      {loadError && <Notice className="connections-load-error" intent="warning">
-        {hasSnapshot
-          ? text("无法刷新活动连接；下方保留最近一次成功采样，数据可能已过期。点击“刷新”重试。", "Unable to refresh connections; showing the last successful sample, which may be stale. Select Refresh to retry.")
-          : text("无法读取活动连接，暂时无法确认引擎状态。点击“刷新”重试。", "Unable to load connections or confirm engine status. Select Refresh to retry.")}
-      </Notice>}
+      <ServiceAlert source="connections:load-error" message={loadError}
+        title={hasSnapshot
+          ? text("刷新失败，当前显示的是上次读取的连接。", "Refresh failed, showing the last successful sample.")
+          : text("无法读取活动连接，暂时无法确认引擎状态。", "Unable to load connections or confirm engine status.")}
+        retry={hasSnapshot ? () => void load(true) : undefined} pending={refreshing} />
 
       <Panel className={`connections-surface${loading || filtered.length === 0 ? " is-empty" : ""}`}>
         <div className="connection-view-toolbar">
@@ -732,7 +736,7 @@ export function ConnectionsPage({
                 aria-label={text("适配器筛选", "Adapter filter")}
               >
                 <span>{text("适配器", "Adapter")}</span>
-                <Chip color="accent" variant="soft" size="sm"><span title={adapterFilter}>{adapterFilter}</span></Chip>
+                <Chip color="accent" variant="soft" size="sm"><Hint content={adapterFilter}><span>{adapterFilter}</span></Hint></Chip>
                 <Button
                   size="sm"
                   aria-label={text(`清除适配器筛选 ${adapterFilter}`, `Clear adapter filter ${adapterFilter}`)}
@@ -769,10 +773,10 @@ export function ConnectionsPage({
             return (
               <span key={column.key}>
                 <Tooltip delay={400}>
-                  <Button variant="ghost"
+                  <ToggleButton size="sm" variant="ghost"
                     className={`plain connection-sort-button${direction ? " is-active" : ""}`}
                     aria-label={text(`按${column.label}排序`, `Sort by ${column.label}`)}
-                    aria-pressed={Boolean(direction)}
+                    isSelected={Boolean(direction)}
                     aria-describedby={direction ? sortStatusId : undefined}
                     onPress={() => setSort({ key: column.key, direction: nextDirection })}
                   >
@@ -784,7 +788,7 @@ export function ConnectionsPage({
                     >
                       {direction ? <ArrowUp size={14} /> : <ArrowUpDown size={14} />}
                     </span>
-                  </Button>
+                  </ToggleButton>
                   <Tooltip.Content>{sortAction}</Tooltip.Content>
                 </Tooltip>
               </span>
@@ -849,7 +853,7 @@ export function ConnectionsPage({
                 candidate.matchType === "domain" ? <Globe size={17} /> : <Plug size={17} />}
               <span className="connection-rule-menu-item">
                 <span>{text(`按${matchTypeLabel(candidate.matchType)}添加`, `Add by ${matchTypeLabel(candidate.matchType).toLocaleLowerCase()}`)}</span>
-                <small title={candidate.value}>{candidate.value}</small>
+                <Hint content={candidate.value}><small>{candidate.value}</small></Hint>
               </span>
             </Dropdown.Item>
           ))}
@@ -869,12 +873,12 @@ export function ConnectionsPage({
 
             <Modal.Header><Modal.Heading className="routing-batch-title">{text("添加分流规则", "Add routing rule")}</Modal.Heading></Modal.Header>
             <Modal.Body>
-              {quickRuleError && <Notice intent="error">{quickRuleError}</Notice>}
+              <Notice visible={!!quickRuleError} intent="error">{quickRuleError}</Notice>
               {quickRule && (
                 <>
                   <div className="quick-rule-summary">
                     <Chip color="accent" variant="soft" size="sm">{matchTypeLabel(quickRule.matchType)}</Chip>
-                    <strong title={quickRule.value}>{quickRule.value}</strong>
+                    <Hint content={quickRule.value}><strong>{quickRule.value}</strong></Hint>
                     <small>{text("来自当前活动连接", "From the active connection")}</small>
                   </div>
                   <Choice className="quick-rule-field" label={text("出口策略", "Egress policy")} caption={text("出口策略", "Egress policy")}

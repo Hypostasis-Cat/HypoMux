@@ -74,8 +74,8 @@ export function GatewayDefault({ exit, label, eligible }: { exit: string; label:
           setConfirm({ previous: settings?.default_outbound, next: isDefault ? "aggregation" : exit });
         }}>{message}</Button>
     </div>
-    {applied && <p role="status">{t("已保存全局默认出口，下次启动 TUN 生效。", "Default saved. The change takes effect at the next TUN start.")}</p>}
-    {(failed || settings === null) && <Notice intent="warning">{t("无法确认全局默认出口，请在「设置 → 高级网络」中核对。", "Check the current default in Settings → Advanced Network.")}</Notice>}
+    <Notice visible={!!applied} intent="success">{t("已保存全局默认出口，下次启动 TUN 生效。", "Default saved. The change takes effect at the next TUN start.")}</Notice>
+    <Notice visible={failed || settings === null} intent="warning">{t("无法确认全局默认出口，请在「设置 → 高级网络」中核对。", "Check the current default in Settings → Advanced Network.")}</Notice>
     <ConfirmAction isOpen={!!confirm} pending={saving} disabled={disabled || confirm?.previous !== settings?.default_outbound}
       onConfirm={() => void save()} variant="primary"
       title={isDefault ? t("将全局默认出口改为本地聚合？", "Use local aggregation as the global default?") :

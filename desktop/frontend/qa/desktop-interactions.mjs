@@ -5,7 +5,7 @@ import { access, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
 import { checkMotion } from "./motion-interactions.mjs";
-import { checkKeyboardNavigation, checkUpdateFocus, checkWorkspaceLayout } from "./workspace-interactions.mjs";
+import { checkKeyboardNavigation, checkNotifications, checkUpdateFocus, checkWorkspaceLayout } from "./workspace-interactions.mjs";
 import { checkWorkspaceMatrix } from "./workspace-matrix.mjs";
 
 const appearanceOnly = process.argv.includes("--appearance");
@@ -226,6 +226,15 @@ async function exercise(browser, settings) {
   };
 
   await visit("home", ".link-toggle");
+  const linkAddress = first(".device-address span[data-copyable]");
+  await page.mouse.move(4, 6);
+  await linkAddress.hover();
+  const addressTip = first(".hm-hint[role=tooltip]");
+  await addressTip.waitFor();
+  assert.ok((await addressTip.innerText()).includes(await linkAddress.innerText()));
+  assert.equal(await linkAddress.getAttribute("title"), null, "native and HeroUI tooltips must not overlap");
+  await page.mouse.move(4, 6);
+  await addressTip.waitFor({ state: "hidden" });
   await checkUnfilledPress(".nav-destination[aria-current]");
   await checkUnfilledPress(".link-expand-all");
   if (engine === "running") await checkUnfilledPress(".history-toggle");
@@ -373,7 +382,7 @@ async function exercise(browser, settings) {
   await first(".routing-grid .checkbox[data-indeterminate=true]").waitFor();
   const remove = first(".routing-delete");
   await remove.click();
-  const alert = page.getByRole("alertdialog");
+  const alert = page.locator(".alert-dialog__dialog");
   await alert.getByRole("button", { name: en ? "Cancel" : "取消" }).waitFor();
   await page.waitForFunction(() => document.activeElement?.matches('[role=alertdialog] .button--secondary'));
   await save("confirm-cancel");
@@ -552,6 +561,14 @@ async function exercise(browser, settings) {
       .map(row => [Math.round(row.getBoundingClientRect().top - top), row.offsetHeight]);
   });
   const beforeMode = await hotspotRows();
+  const password = first(".hotspot-fields .input-group__input");
+  const reveal = first(".hotspot-fields .input-group .toggle-button");
+  for (const type of ["text", "password"]) {
+    await reveal.press("Space");
+    assert.equal(await password.getAttribute("type"), type);
+    assert.equal(await reveal.getAttribute("aria-pressed"), String(type === "text"));
+    assert.deepEqual(await hotspotRows(), beforeMode, "password visibility moved other controls");
+  }
   for (const checked of [true, false]) {
     await compatibility.locator(".switch__content").click();
     assert.equal(await compatibility.getByRole("switch").isChecked(), checked);
@@ -780,6 +797,7 @@ async function checkProxyServers(browser) {
     await dialog.getByLabel(en ? "Password" : "密码", { exact: true }).fill("fixture");
     await button("检测代理", "Test proxy").click();
     await dialog.locator(".upstream-probe").waitFor();
+    await page.waitForFunction(() => !document.querySelector(".upstream-feedback").closest(".notice-transition").getAnimations().length);
     assert.ok(await dialog.evaluate(el => {
       const output = el.querySelector(".upstream-probe").getBoundingClientRect();
       const footer = el.querySelector(".modal__footer").getBoundingClientRect();
@@ -1325,13 +1343,13 @@ async function checkGatewaySetup(browser) {
     assert.ok(await first(".gw-candidates input").isChecked());
     for (const label of [en ? "Set as global default" : "设为全局默认", en ? "Use local aggregation" : "改用本地聚合"]) {
       await page.locator(".gw-default").getByRole("button", { name: label }).click();
-      await page.getByRole("alertdialog").getByRole("button", { name: label }).click();
-      await page.getByRole("alertdialog").waitFor({ state: "hidden" });
+      await page.locator(".alert-dialog__dialog").getByRole("button", { name: label }).click();
+      await page.locator(".alert-dialog__dialog").waitFor({ state: "hidden" });
       await page.getByText(en ? /Default saved/ : /已保存全局默认出口/).waitFor();
       await check("gateway-default");
     }
     await press("删除服务器", "Delete server");
-    await page.getByRole("alertdialog").waitFor();
+    await page.locator(".alert-dialog__dialog").waitFor();
     await check("gateway-delete");
     await press("确认删除", "Confirm deletion");
     await page.getByText(en ? "1 matching rule" : "已关联 1 条规则", { exact: true }).waitFor();
@@ -1390,6 +1408,7 @@ try {
   if (!matrixOnly && !process.argv.includes("--gateway")) {
     if (!appearanceOnly && !process.argv.includes("--motion")) {
       await checkKeyboardNavigation(browser, preview);
+      await checkNotifications(browser, preview);
       await checkUpdateFocus(browser, preview);
     }
     if (offline && !appearanceOnly && !process.argv.includes("--motion")) {

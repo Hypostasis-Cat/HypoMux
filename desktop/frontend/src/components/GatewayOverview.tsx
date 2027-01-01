@@ -8,6 +8,7 @@ import type { GatewaySession, GatewayTask } from "../state/useGatewaySession";
 import { GatewayLive } from "./GatewayLive";
 import { IconAction } from "./ui/IconAction";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 import { Panel } from "./ui/Surfaces";
 
 function useText() {
@@ -73,8 +74,10 @@ export function GatewayOverview({ session, onOpen, onOpenRouting }: {
           <strong>{t("暂无可用于分流的出口", "No eligible exits")}</strong>
           <p>{t("请按下方说明核对配对文件和网卡授权。本机对照无需配对。", "Check the pairing file and adapter permissions below. Local tests work without pairing.")}</p>
         </div>}
-      {!!catalog?.changed && <Notice intent="warning">{t(`${catalog.changed} 条已启用规则的目标已变更或不可用，请在分流规则中重新选择出口。`,
-        `${catalog.changed} enabled ${catalog.changed === 1 ? "rule has a changed or unavailable target" : "rules have changed or unavailable targets"}. Reselect the exits in Routing.`)}</Notice>}
+      <NoticeTransition>
+        {!!catalog?.changed && <Notice intent="warning">{t(`${catalog.changed} 条已启用规则的目标已变更或不可用，请在分流规则中重新选择出口。`,
+          `${catalog.changed} enabled ${catalog.changed === 1 ? "rule has a changed or unavailable target" : "rules have changed or unavailable targets"}. Reselect the exits in Routing.`)}</Notice>}
+      </NoticeTransition>
     </Panel>
     <div className="gateway-tasks">
       <Panel className="gateway-card gateway-proxy">

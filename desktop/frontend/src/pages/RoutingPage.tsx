@@ -11,8 +11,9 @@ import { ProcessPicker } from "./routing/ProcessPicker";
 import { useListShortcuts } from "../components/shell/useListShortcuts";
 import { usePageActive } from "../components/shell/PageActivity";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Button, Checkbox, Chip, Description, Dropdown, FieldError, Input, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea, TextField, Tooltip } from "@heroui/react";
+import { Button, Checkbox, Chip, Description, Dropdown, FieldError, InputGroup, Label, Modal, SearchField, Separator, Spinner, Tabs, TextArea, TextField, Tooltip } from "@heroui/react";
 import { Notice } from "../components/ui/Notice";
+import { NoticeTransition } from "../components/ui/NoticeTransition";
 import { Choice } from "../components/ui/Choice";
 import { EgressIcon } from "../components/EgressIcon";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
@@ -897,7 +898,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
         </div>}
       />
 
-      <div className="routing-notice-slot">
+      <NoticeTransition>
         {revisionMissing && ruleView === "manual" ? (
           <Notice intent="warning">{versionNotice}</Notice>
         ) : restartRequirement.required && restartRequirement.reason === "proxy_changed" ? (
@@ -940,7 +941,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
           <Notice intent="info">{text("网关规则已保存，将在下次启动 TUN 时生效。",
             "Gateway rules saved. They will take effect the next time TUN starts.")}</Notice>
         ) : null}
-      </div>
+      </NoticeTransition>
 
       {ruleView === "manual" ? <>
       <Panel className="routing-workspace">
@@ -956,7 +957,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
               <Tabs.List aria-label={text("匹配类型", "Rule type")}>
                 {(Object.keys(matchLabels) as MatchType[]).map((type) => (
                   <Tabs.Tab key={type} id={type} aria-label={`${matchLabels[type]} · ${counts[type]}`}>{typeIcons[type]}
-                    {typeName(type)} <span className="routing-type-count">{counts[type]}</span>
+                    {typeName(type)} <Chip size="sm" variant="soft" className="routing-type-count">{counts[type]}</Chip>
                   <Tabs.Indicator /></Tabs.Tab>
                 ))}
               </Tabs.List>
@@ -1035,23 +1036,26 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
             composeButtonRef.current?.focus();
           }}>
           {composing && <div className={proxies.length ? "routing-add-row with-proxies" : "routing-add-row"}>
-            <div className="hm-input-row">{typeIcons[activeType]}<Input
-              aria-label={text("新规则匹配值", "New rule match value")}
-              spellCheck={false}
-              autoComplete="off"
-              ref={addRuleInputRef}
-              value={composerValue}
-              readOnly={lockIP}
-              placeholder={activeType === "ip" && pinned?.address === "dual"
-                ? text("IPv4、IPv6 地址或 CIDR 网段", "IPv4, IPv6 address or CIDR") : placeholders[activeType]}
-              onChange={event => setNewValue(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
-                if (event.key === "Enter" && composerValue.trim()) {
-                  event.preventDefault();
-                  void addRule();
-                }
-              }} /></div>
+            <InputGroup>
+              <InputGroup.Prefix>{typeIcons[activeType]}</InputGroup.Prefix>
+              <InputGroup.Input
+                aria-label={text("新规则匹配值", "New rule match value")}
+                spellCheck={false}
+                autoComplete="off"
+                ref={addRuleInputRef}
+                value={composerValue}
+                readOnly={lockIP}
+                placeholder={activeType === "ip" && pinned?.address === "dual"
+                  ? text("IPv4、IPv6 地址或 CIDR 网段", "IPv4, IPv6 address or CIDR") : placeholders[activeType]}
+                onChange={event => setNewValue(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+                  if (event.key === "Enter" && composerValue.trim()) {
+                    event.preventDefault();
+                    void addRule();
+                  }
+                }} />
+            </InputGroup>
             {activeType === "process" && (
               <Button
                 className="routing-process-button"
@@ -1243,11 +1247,9 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                       </Checkbox.Content>
                     </Checkbox>
                   )}
-                  {batchPreview.invalid_count > 0 && (
-                    <Notice intent="error">
-                      {text("请修正无效项后重新检查，当前不会保存任何更改。", "Fix invalid values and check again; no changes will be saved yet.")}
-                    </Notice>
-                  )}
+                  <Notice visible={batchPreview.invalid_count > 0} intent="error">
+                    {text("请修正无效项后重新检查，当前不会保存任何更改。", "Fix invalid values and check again; no changes will be saved yet.")}
+                  </Notice>
                   {(batchPreview.items ?? []).some((item) => item.status === "invalid" || item.status === "conflict") && (
                     <div className="routing-batch-issues">
                       {(batchPreview.items ?? [])

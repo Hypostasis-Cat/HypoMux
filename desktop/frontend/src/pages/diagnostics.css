@@ -9,12 +9,12 @@
 .health-tabs > .tabs__panel[data-inert] { display: none; }
 .health-page .health-subnav .tabs__tab { padding-inline: clamp(9px, 1.1cqw, 16px); white-space: nowrap; }
 .health-heading-actions, .health-adapter-toolbar, .health-results-heading, .health-result-identity,
-.health-results-heading > div:first-child, .nat-control-copy, .nat-engine-warning, .nat-stun-mode, .nat-control-actions, .nat-result-hero,
-.nat-firewall-warning, .nat-detail, .mtu-panel-heading, .mtu-actions { display: flex; align-items: center; gap: 10px; }
+.health-results-heading > div:first-child, .nat-control-copy, .nat-stun-mode, .nat-control-actions, .nat-result-hero,
+.mtu-panel-heading, .mtu-actions { display: flex; align-items: center; gap: 10px; }
 .health-heading-actions { margin-left: auto; font-size: 12px; color: var(--ink-muted); }
 .health-heading-actions > span { overflow-wrap: anywhere; }
-.health-link-page { min-width: 0; }
-.health-link-page, .health-results, .health-result-list, .nat-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--page-gap); }
+.health-link-page { display: flex; flex-direction: column; gap: var(--page-gap); min-width: 0; }
+.health-results, .health-result-list, .nat-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--page-gap); }
 .health-adapter-surface.card { padding: 16px var(--hm-panel-inset); gap: 12px; }
 .health-adapter-toolbar { flex-wrap: wrap; gap: 4px; }
 .health-adapter-toolbar > div { margin-right: auto; display: grid; gap: 3px; }
@@ -53,7 +53,6 @@
 .health-adapter-choice strong { font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
 .health-adapter-choice small { font-size: 12px; color: var(--ink-muted); overflow-wrap: anywhere; }
 .health-adapter-choice .chip { font-size: 11px; }
-.health-lock-note, .mtu-notice { font-size: 12px; line-height: 1.55; color: var(--hm-warning); }
 .health-results { gap: 11px; }
 .health-results-heading { flex-wrap: wrap; justify-content: space-between; }
 .health-results-heading .progress-bar { width: clamp(128px, 20cqw, 270px); }
@@ -109,9 +108,10 @@
 .health-check-pass svg { color: var(--symbol-green); }
 .health-check-fail svg { color: var(--symbol-coral); }
 .health-preview-label { display: flex; align-items: center; width: fit-content; min-height: 28px; border-radius: 5px; }
-.nat-control.card { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 15px; padding: 18px; }
-.nat-control-copy, .nat-engine-warning { grid-column: 1/-1; }
-.nat-control-copy > div, .nat-engine-warning > span { display: grid; gap: 2px; }
+.nat-control.card { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 0 15px; padding: 18px; }
+.nat-control-copy, .nat-control > .notice-transition { grid-column: 1/-1; }
+.nat-engine-warning, .nat-control-fields, .nat-control-actions { margin-top: 15px; }
+.nat-control-copy > div { display: grid; gap: 2px; }
 .nat-icon, .nat-result-icon {
   width: 36px;
   height: 36px;
@@ -122,8 +122,10 @@
   background: color-mix(in srgb, currentColor 10%, transparent);
   flex: none;
 }
-.nat-engine-warning, .nat-firewall-warning, .nat-detail { color: var(--hm-warning); background: color-mix(in srgb, currentColor 6%, transparent); border-radius: var(--field-radius); padding: 10px 13px; font-size: 13px; }
-.nat-engine-warning svg, .nat-detail svg { flex: none; }
+.nat-firewall-warning.alert { align-items: center; flex-wrap: wrap; }
+.nat-firewall-warning .alert__content { flex: 1 1 220px; }
+.nat-control .alert__title, .nat-firewall-warning .alert__title { font-size: 13px; }
+.nat-control .alert__description, .nat-firewall-warning .alert__description { font-size: 12px; }
 .nat-control-copy > div span, .nat-evidence-grid span, .nat-result-hero span, .nat-result-hero p, .nat-method-card :is(p,ul), .nat-attempts {
   font-size: 12px; line-height: 1.65; color: var(--ink-muted);
 }
@@ -159,8 +161,6 @@
 .mtu-description, .mtu-result-copy, .mtu-change-note, .mtu-progress, .mtu-result-path { color: var(--ink-muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .mtu-fields { display: grid; gap: 14px; }
 .mtu-actions { flex-wrap: wrap; }
-.mtu-error { color: var(--hm-danger); }
-.mtu-success { color: var(--hm-success); }
 .mtu-recommendation { display: flex; gap: 9px; align-items: baseline; color: var(--ink-muted); font-size: 13px; }
 .mtu-recommendation strong { font: 590 42px/1.15 var(--display-font); letter-spacing: -.04em; }
 .mtu-recommendation.has-result strong { color: var(--symbol-violet); }

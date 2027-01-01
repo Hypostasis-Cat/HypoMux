@@ -1,2 +1,3 @@
 @import "@heroui/styles/components/table.css" layer(components);
+@import "@heroui/styles/components/pagination.css" layer(components);
 @import "./hero.css" reference;

@@ -152,8 +152,8 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
             </Checkbox.Content>
           </Checkbox>}
           <TextArea className="proxy-chain-code" readOnly value={content} aria-label={text("联动配置", "Chain configuration")} />
-          {copied === format && <Notice intent="success">{text("已复制到剪贴板。", "Copied to the clipboard.")}</Notice>}
-          {copyError && <Notice intent="error">{copyError}</Notice>}
+          <Notice visible={copied === format} intent="success">{text("已复制到剪贴板。", "Copied to the clipboard.")}</Notice>
+          <Notice visible={!!copyError} intent="error">{copyError}</Notice>
           <p className="proxy-chain-note">{text(
             `修改 HypoMux 的 SOCKS5 端口（当前 ${socksPort}）后需要重新复制配置。sing-box 和其他客户端只聚合节点流量，规则里的直连流量不参与。`,
             `Copy the configuration again after changing HypoMux's SOCKS5 port (currently ${socksPort}). sing-box and other clients aggregate node traffic only; traffic their rules send direct is not aggregated.`,
@@ -168,7 +168,7 @@ export function ProxyChainDialog({ open, socksPort, systemProxyTakeover, busy, o
               {tunBusy ? text("正在添加…", "Adding…") : text("让代理内核参与聚合", "Aggregate proxy cores")}
             </Button>
             {tunResult && <ChainTunMessage result={tunResult} text={text} />}
-            {tunError && <Notice intent="error"><ServiceMessage message={tunError} /></Notice>}
+            <Notice visible={!!tunError} intent="error"><ServiceMessage message={tunError} /></Notice>
           </section>
         </Modal.Body>
         <Modal.Footer>

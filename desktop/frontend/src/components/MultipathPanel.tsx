@@ -7,8 +7,9 @@ import { designPreviewEnabled } from "../preview/enabled";
 import { validExitID, validTarget } from "../state/multipath";
 import type { GatewaySession, GatewayTask } from "../state/useGatewaySession";
 import { Choice } from "./ui/Choice";
-import { IconAction } from "./ui/IconAction";
+import { IconAction, IconToggle } from "./ui/IconAction";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 import { Segments } from "./ui/Segments";
 import { Panel } from "./ui/Surfaces";
 
@@ -65,13 +66,15 @@ export function MultipathPanel({ session, task, onOpen }: {
   const title = proxy ? t("本机 SOCKS5 代理", "Local SOCKS5 proxy") : t("多路径性能测试", "Multipath test");
   const Lead = proxy ? Plug : Gauge;
   return <div className="multipath-panel">
-    {otherTask && !readFailed && <Notice><div className="mp-heading">
-      {proxy ? t("测试正在运行，结束后才能启动代理。", "Wait for the test to finish before starting a proxy.")
-        : t("临时代理正在运行，停止代理后才能测试。", "Stop the temporary proxy before running a test.")}
-      <Button size="sm" variant="secondary" onPress={() => onOpen(otherTask)}>
-        {proxy ? t("查看测试", "View test") : t("查看代理", "View proxy")}<ArrowRight size={14} aria-hidden="true" />
-      </Button>
-    </div></Notice>}
+    <NoticeTransition>
+      {otherTask && !readFailed && <Notice><div className="mp-heading">
+        {proxy ? t("测试正在运行，结束后才能启动代理。", "Wait for the test to finish before starting a proxy.")
+          : t("临时代理正在运行，停止代理后才能测试。", "Stop the temporary proxy before running a test.")}
+        <Button size="sm" variant="secondary" onPress={() => onOpen(otherTask)}>
+          {proxy ? t("查看测试", "View test") : t("查看代理", "View proxy")}<ArrowRight size={14} aria-hidden="true" />
+        </Button>
+      </div></Notice>}
+    </NoticeTransition>
     <Panel className={`gateway-card ${proxy ? "gateway-proxy" : "gateway-test"}`} aria-label={title}>
       <header className="mp-heading">
         <div className="gateway-identity">
@@ -132,9 +135,11 @@ export function MultipathPanel({ session, task, onOpen }: {
             {busy ? <Spinner size="sm" /> : <Play size={15} aria-hidden="true" />}
             {proxy ? t("启动代理", "Start proxy") : t("开始测试", "Run test")}</Button>}
       </div>
-      {!readFailed && (error ? <Notice intent="error">{messages[error] ?? t("操作失败，请检查网关配置和后台服务。", "Check the gateway configuration and background service.")}</Notice>
-        : running && status?.state === "running" && !pending && <div className="mp-running" role="status"><Spinner size="sm" />
-          {proxy ? t("正在启动本机代理…", "Starting local proxy…") : t("正在传输并校验数据…", "Transferring and verifying data…")}</div>)}
+      <NoticeTransition>
+        {!readFailed && (error ? <Notice intent="error">{messages[error] ?? t("操作失败，请检查网关配置和后台服务。", "Check the gateway configuration and background service.")}</Notice>
+          : running && status?.state === "running" && !pending && <div className="mp-running" role="status"><Spinner size="sm" />
+            {proxy ? t("正在启动本机代理…", "Starting local proxy…") : t("正在传输并校验数据…", "Transferring and verifying data…")}</div>)}
+      </NoticeTransition>
     </Panel>
     {proxy && open && !readFailed && !pending && status?.state === "listening" && status.proxy &&
       <ProxyDetails key={status.expires_at || status.proxy.address} access={status.proxy} expires={status.expires_at} />}
@@ -239,8 +244,8 @@ function ProxyDetails({ access, expires }: { access: NonNullable<MultipathStatus
     ] as const).map(([label, value], i) => <div key={label}>
       <dt>{label}</dt>
       <dd><code>{i === 2 && !show ? "••••••••" : value}</code>
-        {i === 2 && <IconAction label={show ? t("隐藏密码", "Hide password") : t("显示密码", "Show password")}
-          aria-pressed={show} onPress={() => setShow(!show)}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</IconAction>}
+        {i === 2 && <IconToggle label={show ? t("隐藏密码", "Hide password") : t("显示密码", "Show password")}
+          isSelected={show} onChange={setShow}>{show ? <EyeOff size={16} /> : <Eye size={16} />}</IconToggle>}
         <IconAction label={t("复制", "Copy ") + label} onPress={() => void copy(value)}><Copy size={16} /></IconAction>
       </dd>
     </div>)}</dl>

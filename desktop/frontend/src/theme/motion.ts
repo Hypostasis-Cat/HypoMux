@@ -14,7 +14,6 @@ export const motionTiming = {
   launch: 400,
   fade: 110,
   content: 240,
-  noticeExit: 160,
   detailsExit: 140,
   windowExit: 180,
 } as const;

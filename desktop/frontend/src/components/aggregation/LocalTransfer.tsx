@@ -189,8 +189,8 @@ export function LocalTransfer({adapters, locked, engineRunning, preview, loading
             </Button>
           </>}
         </div>
-        {(startError || actionError) && <Notice intent="error">{startError || actionError}</Notice>}
-        {pollError && <Notice intent="warning">{tr("状态刷新失败，正在重试。", "Could not refresh status. Retrying.")} {pollError}</Notice>}
+        <Notice visible={!!(startError || actionError)} intent="error">{startError || actionError}</Notice>
+        <Notice visible={!!pollError} intent="warning">{tr("状态刷新失败，正在重试。", "Could not refresh status. Retrying.")} {pollError}</Notice>
         {job?.state && !startError && !pollError && <TransferResult job={job} />}
         {faster && !startError && !pollError && <div className="transfer-shortcut">
           <span>{tr("两轮对照中，这张网卡单独下载都更快。", "This link was faster on its own in both rounds.")}</span>

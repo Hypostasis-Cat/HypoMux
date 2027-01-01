@@ -38,8 +38,6 @@ const renderDialog = (overrides: Partial<Parameters<typeof ProxyChainDialog>[0]>
 describe("ProxyChainDialog", () => {
   beforeEach(() => {
     localStorage.setItem("hypomux.language", "zh");
-    // FluentUI MessageBar reflows through ResizeObserver, which jsdom lacks, and
-    // the live chain status renders one in every test.
     vi.stubGlobal("ResizeObserver", class { observe() {} unobserve() {} disconnect() {} });
   });
 

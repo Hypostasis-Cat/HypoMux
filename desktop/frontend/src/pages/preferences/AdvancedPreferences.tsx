@@ -80,9 +80,9 @@ function GlobalDefaultRule({ advanced }: Pick<Preferences, "advanced">) {
             (!defaultProxy && (!proxies.length || !!settings.local_policy?.only_apps))}
           onChange={id => save(defaultOutbound, id)} />
       </SettingRow>
-      {note && <Notice className="global-exit-note" intent={failed || unavailable || restricted ? "warning" : "info"}>
+      <Notice visible={!!note} className="global-exit-note" intent={failed || unavailable || restricted ? "warning" : "info"}>
         <span id={noteId}>{note}</span>
-      </Notice>}
+      </Notice>
     </SettingGroup>
   );
 }

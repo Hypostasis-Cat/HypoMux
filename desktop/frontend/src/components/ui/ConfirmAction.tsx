@@ -42,7 +42,7 @@ export function ConfirmAction({
             </AlertDialog.Header>
             <AlertDialog.Body id={description}>
               {children}
-              {error && <Notice intent="error"><ServiceMessage message={error} /></Notice>}
+              <Notice visible={!!error} intent="error"><ServiceMessage message={error ?? ""} /></Notice>
             </AlertDialog.Body>
           </DialogCopy>
           <AlertDialog.Footer>

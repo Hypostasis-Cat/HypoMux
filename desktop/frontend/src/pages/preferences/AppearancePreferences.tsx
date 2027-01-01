@@ -6,6 +6,7 @@ import { Segments } from "../../components/ui/Segments";
 import { defaultAppearance } from "../../theme/appearance.presets";
 import { interfaceStyles, type AppearanceSettings } from "../../theme/appearance.types";
 import { Panel } from "../../components/ui/Surfaces";
+import { NoticeTransition } from "../../components/ui/NoticeTransition";
 import { BackgroundFields } from "./BackgroundFields";
 import { DisplayFields, StyleSlider, ThemeFields, type StyleModel } from "./ThemeFields";
 import "./appearance.css";
@@ -95,9 +96,11 @@ function StyleChoices({ model }: { model: StyleModel }) {
           </Radio>
         ))}
       </RadioGroup>
-      {materialFallback && <p role="status" className="material-note">
-        {text("当前环境无法使用所选 Windows 材质，已切换到应用内背景。", "This Windows material is unavailable here. Using the in-app background.")}
-      </p>}
+      <NoticeTransition>
+        {materialFallback && <p role="status" className="material-note">
+          {text("当前环境无法使用所选 Windows 材质，已切换到应用内背景。", "This Windows material is unavailable here. Using the in-app background.")}
+        </p>}
+      </NoticeTransition>
     </div>
   );
 }

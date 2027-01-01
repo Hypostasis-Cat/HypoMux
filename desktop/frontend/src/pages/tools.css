@@ -103,7 +103,8 @@
   min-height: 28px;
   border-radius: 5px;
 }
-.toolbox-status-text > span {
+.toolbox-status-text .chip { max-width: 100%; height: auto; min-height: 22px; padding: 3px 8px; }
+.toolbox-status-text .chip > span {
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -112,9 +113,6 @@
   line-height: 1.42;
   white-space: normal;
 }
-.toolbox-state-dot, .steam-status-orb { width: 7px; height: 7px; flex: none; border-radius: 50%; background: color-mix(in srgb, var(--ink-muted) 70%, transparent); }
-.toolbox-state-dot[data-active=true], .steam-status-banner[data-active=true] .steam-status-orb { background: var(--hm-success); }
-.toolbox-tile-status[role=alert] { color: var(--hm-danger); }
 .toolbox-section h2 {
   font: 600 12.5px/1.4 var(--ui-font);
   color: var(--ink-muted);
@@ -173,14 +171,13 @@
 .tool-retry .alert__content { flex-flow: row wrap; align-items: center; gap: 8px 14px; }
 .tool-retry .alert__content > :first-child { flex: 1 1 190px; min-width: 0; }
 .tool-retry .button { flex: none; }
-.hotspot-panel, .steam-cdn-panel, .hotspot-settings-content, .hotspot-fields, .hotspot-device-view,
-.tool-surface.card, .tool-details.card {
+.hotspot-panel, .steam-cdn-panel, .hotspot-fields, .hotspot-device-view, .tool-details.card {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   align-content: start;
   gap: var(--tool-gap);
 }
-.tool-control.card, .tool-title, .steam-status-banner, .tool-activity,
+.tool-control.card, .tool-title, .tool-activity,
 .steam-node-heading, .steam-node-filters, .hotspot-section-heading, .hotspot-summary, .hotspot-actions {
   display: flex;
   align-items: center;
@@ -197,7 +194,8 @@
 .tool-card-copy p { margin-top: 3px; color: var(--ink-muted); font: 400 12px/1.55 var(--ui-font); }
 .tool-control > .switch { flex: none; }
 .steam-cdn-panel, .hotspot-panel { color: var(--ink-secondary); font-size: 13px; line-height: 1.55; }
-.tool-surface.card { padding: 16px var(--tool-inset); gap: 12px; }
+.tool-surface.card, .hotspot-settings-content { display: flex; flex-direction: column; gap: 12px; }
+.tool-surface.card { padding: 16px var(--tool-inset); }
 .tool-card-copy h2, .steam-cdn-panel :is(h3, strong), .hotspot-panel :is(h2, strong) { color: var(--ink); }
 .tool-description, .node-table-caption, .steam-core-info, .hotspot-section-heading > span, .hotspot-save-hint,
 .steam-live-summary p, .steam-node-heading p, .tool-steps p, .hotspot-connect-intro span {
@@ -244,9 +242,10 @@
 .tool-details .disclosure__body :is(p, .button) + *, .tool-diagnostics .disclosure__body > * + * { margin-top: 6px; }
 
 /* Steam */
-.steam-status-banner { padding: 12px 14px; background: var(--wash); border-radius: var(--field-radius); }
-.steam-status-banner p { margin-top: 3px; font-size: 12px; }
-.steam-status-banner .chip { flex: none; margin-left: auto; }
+.steam-status-banner.alert { align-items: center; }
+.steam-status-banner .alert__title { font-size: 13px; }
+.steam-status-banner .alert__description { font-size: 12px; }
+.steam-status-banner .chip { margin-left: auto; }
 .steam-steps { grid-template-columns: repeat(3, minmax(0, 1fr)); padding-block: 6px; }
 .steam-region.tool-surface {
   gap: 10px;
@@ -330,13 +329,14 @@
 .steam-action-buttons, .steam-core-info { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .steam-core-info { gap: 6px 18px; }
 .steam-empty { display: flex; gap: 10px; align-items: center; justify-content: center; padding-block: 12px; }
-.steam-node-filters .input { flex: 1 1 160px; }
+.steam-node-filters .hm-search { flex: 1 1 160px; }
 .steam-node-filters .hm-choice { width: 165px; }
 .tool-node-table { min-width: 0; }
 .tool-node-table .table__content { min-width: 790px; }
 .tool-node-table .table__cell { vertical-align: top; font-size: 12px; }
-.steam-node-identity > *, .steam-node-state > * { display: block; overflow-wrap: anywhere; }
+.steam-node-identity > *, .steam-node-state > :not(.chip) { display: block; overflow-wrap: anywhere; }
 .steam-node-state { max-width: 255px; }
+.steam-node-state .chip { max-width: 100%; height: auto; min-height: 22px; white-space: normal; }
 .steam-node-evidence dl { display: grid; grid-template-columns: auto auto; gap: 4px 8px; }
 
 /* Hotspot */
@@ -346,16 +346,15 @@
 .hotspot-section-heading, .hotspot-actions { justify-content: space-between; }
 .hotspot-section-heading .lucide { color: var(--tile); }
 .hotspot-section-heading { min-height: 24px; }
-.hotspot-settings-content { gap: 12px; }
 .hotspot-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; align-items: start; }
 .hotspot-fields > *, .hotspot-fields .input { min-width: 0; }
 .hotspot-fields .description { font-size: 12px; color: var(--ink-muted); }
 .hotspot-wide-field, .hotspot-compatibility { grid-column: 1/-1; }
-.hotspot-fields .hm-input-row { gap: 2px; padding: 0 3px 0 9px; }
 .hotspot-fields .button { color: var(--ink-secondary); }
-.hotspot-adapter { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+.hotspot-adapter { display: grid; align-items: start; grid-template-columns: minmax(0, 1fr) auto; gap: 0 6px; }
 .hotspot-adapter > .button { margin-top: 23px; }
-.hotspot-adapter > p { grid-column: 1/-1; font-size: 12px; }
+.hotspot-adapter > .notice-transition { grid-column: 1/-1; }
+.hotspot-adapter .alert { margin-top: 6px; font-size: 12px; }
 .hotspot-compatibility .preference { padding: 0; min-height: 0; gap: 14px; }
 .hotspot-compatibility .pref-copy strong { font-size: 13px; }
 .hotspot-settings .hotspot-actions { border-top: 1px solid var(--hairline); padding-top: 12px; }
@@ -374,9 +373,7 @@
 .hotspot-devices ul { margin-top: 10px; max-height: 180px; overflow: auto; }
 .hotspot-devices li { padding-block: 7px; border-top: 1px solid var(--hairline); font-size: 12px; overflow-wrap: anywhere; }
 .hotspot-devices code { display: block; color: var(--ink-muted); }
-.hotspot-feedback { display: grid; gap: 8px; overflow-wrap: anywhere; }
-.hotspot-feedback:empty { display: none; }
-.hotspot-notice, .steam-feedback[role=status] { color: var(--hm-success); }
+.hotspot-feedback { display: flex; flex-direction: column; gap: 8px; overflow-wrap: anywhere; }
 @container workspace (505px <= width < 885px) {
   .toolbox-tile-body:lang(en) h2 { font-size: 16px; }
 }

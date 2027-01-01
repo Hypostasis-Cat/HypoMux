@@ -1,4 +1,5 @@
 import { Panel } from "../components/ui/Surfaces";
+import { Notice } from "../components/ui/Notice";
 import { ServiceMessage } from "../components/ui/ServiceMessage";
 import { ConfirmAction } from "../components/ui/ConfirmAction";
 import { Button, Chip, Description, Input, Label, Spinner, TextField } from "@heroui/react";
@@ -114,12 +115,12 @@ export function MTUDetectionPage({ adapters, enginePhase, loading, preview, text
           <Description>{text("目标需要允许 ICMP 回应。", "The target must respond to ICMP.")}</Description>
         </TextField>
       </div>
-      {blocked && <p className="mtu-notice" role="status">{enginePhase === "waiting_network"
-        ? text("请先在首页取消自动启动等待，再检测或修改 MTU。", "Cancel the startup wait on Home before testing or changing MTU.")
-        : text("请先停止网络服务，再检测或修改 MTU，以避免流量接管影响结果。", "Stop the network service before testing or changing MTU.")}</p>}
-      {preview && <p className="mtu-notice" role="status">{text("浏览器预览仅展示界面，检测与修改需在桌面客户端执行。", "Preview only. Use the desktop app to test or change MTU.")}</p>}
-      {error && <p role="alert" className="mtu-notice mtu-error"><ServiceMessage message={error} fallback="Check the selected adapter and MTU value, then retry." /></p>}
-      {message && <p className="mtu-notice mtu-success" role="status">{message}</p>}
+      <Notice visible={!!blocked} intent="warning">{enginePhase === "waiting_network"
+          ? text("请先在首页取消自动启动等待，再检测或修改 MTU。", "Cancel the startup wait on Home before testing or changing MTU.")
+          : text("请先停止网络服务，再检测或修改 MTU，以避免流量接管影响结果。", "Stop the network service before testing or changing MTU.")}</Notice>
+      <Notice visible={preview} intent="info">{text("浏览器预览仅展示界面，检测与修改需在桌面客户端执行。", "Preview only. Use the desktop app to test or change MTU.")}</Notice>
+      <Notice visible={!!error} intent="error"><ServiceMessage message={error} fallback="Check the selected adapter and MTU value, then retry." /></Notice>
+      <Notice visible={!!message} intent="success">{message}</Notice>
       <div className="mtu-actions">
         <Button
           isDisabled={!!busy || !info || !target.trim() || blocked || preview}

@@ -2,9 +2,10 @@ import { useEffect, type RefObject } from "react";
 
 // HeroUI renders its overlays outside the shell. A dialog does not always
 // carry aria-modal, and a menu can stay mounted during its exit animation.
+// React Aria also gives non-modal toasts the alertdialog role.
 export function overlayOwnsKeyboard() {
   return !!document.querySelector(
-    ':is([aria-modal="true"], dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([hidden], [hidden] *, [inert], [inert] *)',
+    ':is([aria-modal="true"], dialog[open], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]):not([data-slot="toast"], [hidden], [hidden] *, [inert], [inert] *)',
   );
 }
 

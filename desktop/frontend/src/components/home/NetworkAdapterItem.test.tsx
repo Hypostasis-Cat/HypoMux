@@ -130,7 +130,7 @@ describe("NetworkAdapterItem interactions", () => {
 
   it("shows IPv6-only addresses and a family failure independently of IPv4", () => {
     render(<NetworkAdapterItem adapter={{...adapter, address: "", source_ipv6: "2001:db8::1", ipv6Health: "cooldown"}} percentage={100} weighted={false} disabled={false} onOpenConnections={vi.fn()} onSelectedChange={vi.fn()} onWeightChange={vi.fn()} />);
-    expect(screen.getByText("IPv6 2001:db8::1").getAttribute("title")).toBe("2001:db8::1");
+    expect(screen.getByText("IPv6 2001:db8::1").dataset.slot).toBe("tooltip-trigger");
     expect(screen.getByText("IPv6 Cooling down")).toBeTruthy();
   });
 
@@ -175,7 +175,12 @@ describe("NetworkAdapterItem interactions", () => {
     const item = (expanded: boolean) => <NetworkAdapterItem adapter={{ ...adapter, source_ipv6 }} expanded={expanded}
       percentage={100} weighted={false} disabled={false} onOpenConnections={vi.fn()} onSelectedChange={select} onWeightChange={vi.fn()} />;
     const { rerender } = render(item(false));
-    expect(screen.getByText(adapter.address).title).toContain(source_ipv6);
+    const address = screen.getByText(adapter.address);
+    expect(address.dataset.slot).toBe("tooltip-trigger");
+    fireEvent.pointerMove(document.body, { pointerType: "mouse" });
+    fireEvent.pointerEnter(address, { pointerType: "mouse" });
+    expect((await screen.findByRole("tooltip")).textContent).toContain(source_ipv6);
+    fireEvent.pointerLeave(address, { pointerType: "mouse" });
     fireEvent.click(screen.getByText("IPv6"));
     expect(screen.queryByText(source_ipv6)).toBeNull();
     rerender(item(true));

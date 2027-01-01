@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Button, Chip, Description, FieldError, Input, Label, Spinner, Tabs, TextArea, TextField } from "@heroui/react";
-import { AppWindow, Globe2, Info, List, LockKeyhole, Network, Plus, RefreshCw, RotateCcw, Save, Trash2, Unplug } from "lucide-react";
+import { AppWindow, Globe2, Info, List, Network, Plus, RefreshCw, RotateCcw, Save, Trash2, Unplug } from "lucide-react";
 import { useI18n } from "../../i18n/i18n";
 import { appServices, type AdapterView, type EngineSnapshot, type LocalPolicy, type LocalLink, type LinkUsage } from "../../platform/services";
 import { LinkIdentity, NumericSetting, SchedulingPreferences, UsageSummary } from "./PolicyFields";
@@ -196,11 +196,11 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
       <Tabs.Panel className="policy-scroll" id={section} key={section}>
         <div className="policy-content" ref={content}>
           {!data && !settingsError && <div className="page-loading"><Spinner size="sm" /></div>}
-          {live && <div className="policy-lock"><LockKeyhole size={14} aria-hidden="true" />
+          <Notice visible={!!live} intent={blockedDraft ? "warning" : "info"}>
             {blockedDraft ? tr("当前草稿需要停止聚合后才能保存。撤销修改后，可调整已限速应用。", "Stop aggregation to save this draft, or discard changes to adjust active limits.")
               : tuning ? tr("运行中只可调整已限速应用。首次启用或完全取消后再启用，请先停止聚合。", "Only active limits can be adjusted. Stop aggregation to enable a new or removed limit.")
               : tr("聚合运行期间已锁定，停止聚合后即可编辑。", "Stop aggregation to edit these settings.")}
-          </div>}
+          </Notice>
           {section === "links" && snapshot && <SchedulingStatus adapters={adapters} snapshot={snapshot} />}
           {data && section === "links" && <>
             <Panel className="policy-panel">
@@ -316,7 +316,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
             <p className="policy-caption">{tr("收到真实主机名后，15 分钟内优先复用上次连接成功的网卡。线路不可用时自动重选。", "For known hostnames, prefer the last successful link for 15 minutes while it remains available.")}</p>
             <TextField className="policy-sites" value={hosts} onChange={setHosts} isDisabled={locked} isInvalid={tooManyHosts}>
               <Label>{tr("站点域名", "Hostnames")}</Label>
-              <span className="policy-host-count">{hostnames.length} / 128</span>
+              <Chip className="policy-host-count" variant="soft" color={tooManyHosts ? "danger" : "default"} size="sm">{hostnames.length} / 128</Chip>
               <TextArea rows={7} spellCheck={false} autoComplete="off" placeholder={"login.example.com\naccount.example.com"} />
               <Description>{tr("每行一个完整域名，不含协议或路径。虚拟网卡模式请使用分流规则。", "One exact hostname per line, without scheme or path. Use routing rules in TUN mode.")}</Description>
               <FieldError>{hostLimitMessage}</FieldError>
@@ -325,7 +325,7 @@ export function LocalPolicyEditor({adapters, live, liveTun, preview, snapshot}: 
         </div>
       </Tabs.Panel>
     </Tabs>
-    {error && <Notice className="policy-error" intent="error">{error}</Notice>}
+    <Notice visible={!!error} className="policy-error" intent="error">{error}</Notice>
     {data && <footer className="preference-status policy-actions" data-busy={busy} data-dirty={dirty} data-error={!!error || tooManyHosts}>
       <span role="status">{status}</span>
       <Button size="sm" variant="ghost" isDisabled={busy || !dirty || !original} onPress={() => original && reset(original)}>

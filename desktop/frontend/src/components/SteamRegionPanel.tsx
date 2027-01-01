@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { SteamCDNStatus, SteamRegion, SteamRegionReport } from "../platform/services";
 import { desktopPlatform } from "../platform/desktop";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 import { Panel } from "./ui/Surfaces";
 
 // Localized labels follow Steam's loc_name keys. Cell numbers are read from
@@ -83,10 +84,12 @@ export function SteamRegionPanel({ status, report, en }: Props) {
       </div>
     </dl>}
     <p>{hint}</p>
-    {trial && <Notice intent={confirmed ? "success" : "info"}>{confirmed
-      ? (en ? `New download source confirmed in ${regionName(latest, report.latest, en)}.` : `已从新下载记录确认来源为${regionName(latest, report.latest, en)}。`)
-      : (en ? `In Steam → Settings → Downloads, choose ${trial.label || "a nearby region"} and resume your download. HypoMux never edits Steam settings.`
-        : `请在 Steam → 设置 → 下载 → 下载地区选择${trial.label || "附近地区"}，继续下载后查看来源。HypoMux 不会代改设置。`)}</Notice>}
+    <NoticeTransition>
+      {trial && <Notice intent={confirmed ? "success" : "info"}>{confirmed
+        ? (en ? `New download source confirmed in ${regionName(latest, report.latest, en)}.` : `已从新下载记录确认来源为${regionName(latest, report.latest, en)}。`)
+        : (en ? `In Steam → Settings → Downloads, choose ${trial.label || "a nearby region"} and resume your download. HypoMux never edits Steam settings.`
+          : `请在 Steam → 设置 → 下载 → 下载地区选择${trial.label || "附近地区"}，继续下载后查看来源。HypoMux 不会代改设置。`)}</Notice>}
+    </NoticeTransition>
     {status.enabled && !!pick && <small>{!status.region_supported ? (en ? "Update the Core to link regions to nodes." : "更新核心后可联动地区与节点。")
       : status.region_target !== report.target ? (en ? "Waiting for Core sync" : "等待核心同步地区")
       : (en ? `${matches} verified matches · ${status.region_switches ?? 0} switches to matching nodes this session`

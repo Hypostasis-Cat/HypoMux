@@ -283,8 +283,8 @@
   [data-motion="standard"] .theme-options .radio__content[data-hovered] .color-swatch:last-child { transform: translateX(2px); }
 }
 .theme-builder .select__trigger { gap: 8px; }
-.theme-builder .font-choice .select__trigger { gap: 6px; padding-inline: 11px; }
-.theme-builder .font-choice .select__value { padding-right: 0; }
+.theme-builder :is(.font-choice, .notification-position) .select__trigger { gap: 6px; padding-inline: 11px; }
+.theme-builder :is(.font-choice, .notification-position) .select__value { padding-right: 0; }
 @container workspace (width < 860px) {
   .theme-builder .font-choice .lucide-type { display: none; }
 }
@@ -322,6 +322,12 @@
 .palette-popover .color-area { height: clamp(105px, 20vh, 170px); }
 .palette-popover .label, .palette-popover .color-slider__output { font-size: 12px; color: var(--muted); }
 .display-fields, .image-adjustments { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container builder (width >= 812px) {
+  .display-fields { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container builder (width < 812px) {
+  .display-fields .notification-position { grid-column: 1 / -1; }
+}
 .display-fields {
   padding-top: 14px;
   border-top: 1px solid var(--hairline);

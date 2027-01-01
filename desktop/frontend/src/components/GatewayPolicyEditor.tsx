@@ -74,7 +74,7 @@ export function GatewayPolicyEditor({ setup }: { setup: Setup }) {
           </Checkbox>;
         })}
       </div>
-      {!setup.validPolicy && <Notice intent="warning">{t("请选择 1 至 3 台可用的双栈服务器。", "Select one to three available dual-stack servers.")}</Notice>}
+      <Notice visible={!setup.validPolicy} intent="warning">{t("请选择 1 至 3 台可用的双栈服务器。", "Select one to three available dual-stack servers.")}</Notice>
     </div>}
   </div>;
 }

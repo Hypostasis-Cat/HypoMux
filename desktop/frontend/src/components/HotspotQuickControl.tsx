@@ -1,6 +1,6 @@
 import { usePageActiveRef } from "./shell/PageActivity";
 import { Toggle } from "./ui/Toggle";
-import { Tooltip } from "@heroui/react";
+import { ToolStatus } from "./ToolStatus";
 import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
 import { appServices, type HotspotStatus } from "../platform/services";
@@ -77,12 +77,6 @@ export function HotspotQuickControl({ onConfigure }: { onConfigure: () => void }
       disabled={(pending && operation !== "start") || status?.state === "stopping" || !status || (!active && (!status.ready || !!error))}
       onChange={checked => void toggle(checked)}
       label={text("聚合热点快捷开关", "Aggregation hotspot quick switch")} /></div>
-    <div className="toolbox-tile-status" role={error ? "alert" : "status"}>
-      <span className="toolbox-state-dot" data-active={status?.state === "running" && !error} />
-      <Tooltip delay={450}>
-        <Tooltip.Trigger role="group" className="toolbox-status-text" aria-label={label}><span>{label}</span></Tooltip.Trigger>
-        <Tooltip.Content>{error || label}</Tooltip.Content>
-      </Tooltip>
-    </div>
+    <ToolStatus label={label} active={status?.state === "running"} error={error} />
   </>;
 }

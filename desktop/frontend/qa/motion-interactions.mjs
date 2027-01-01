@@ -214,4 +214,65 @@ export async function checkMotion(browser, preview) {
   } finally {
     await page.close();
   }
+  await checkLinkNotices(browser, preview);
+}
+
+async function checkLinkNotices(browser, preview) {
+  const { page, visit, errors } = await preview(browser, {
+    width: 1120, height: 800, en: false, engine: "running", adapters: 2, density: "standard",
+  });
+  try {
+    await visit("home", ".links-panel");
+    const update = phases => page.evaluate(values => {
+      const url = new URL(location.href);
+      url.searchParams.delete("recovery");
+      for (const value of values) url.searchParams.append("recovery", value);
+      history.replaceState(null, "", url);
+    }, phases);
+    const links = page.locator(".links-panel");
+    const top = () => links.evaluate(node => node.getBoundingClientRect().top);
+    const transition = async (phases, entering) => {
+      const before = await top();
+      await update(phases);
+      // Seek the actual effect. Measuring the panel below the notice also
+      // catches a gap that appears at mount or disappears at unmount.
+      const result = await page.waitForFunction(() => {
+        const row = [...document.querySelectorAll(".home-scroll .notice-transition")].find(el => el.getAnimations().length);
+        if (!row) return false;
+        const effect = row.getAnimations()[0];
+        const panel = document.querySelector(".links-panel");
+        const samples = [0, .3, 1].map(fraction => {
+          effect.currentTime = effect.effect.getTiming().duration * fraction;
+          return { y: panel.getBoundingClientRect().top, opacity: Number(getComputedStyle(row).opacity) };
+        });
+        effect.finish();
+        return { samples, inert: row.inert };
+      });
+      const { samples: [start, mid, end], inert } = await result.jsonValue();
+      await page.waitForFunction(() => ![...document.querySelectorAll(".home-scroll .notice-transition")]
+        .some(row => row.inert || row.getAnimations().length));
+      const after = await top();
+      assert.equal(inert, !entering);
+      assert.ok(Math.abs(start.y - before) < .5 && Math.abs(end.y - after) < .5, "notice jumped at its boundary");
+      assert.ok(entering ? before < mid.y && mid.y < after : before > mid.y && mid.y > after, "panel did not slide");
+      assert.ok(mid.opacity > 0 && mid.opacity < 1, "notice did not fade");
+    };
+    const origin = await top();
+    await transition(["waiting"], true);
+    const single = await top();
+    const notice = await page.locator(".link-recoveries .alert").elementHandle();
+    await update(["recovering"]);
+    await page.getByText("正在恢复，等待新连接验证").waitFor();
+    assert.ok(await notice.evaluate(el => el.isConnected), "replaced the row when only the phase changed");
+    assert.equal(await top(), single);
+    await transition(["restored", "waiting"], true);
+    await transition(["restored"], false);
+    assert.equal(await top(), single);
+    await transition([], false);
+    assert.equal(await top(), origin);
+    assert.deepEqual(errors, []);
+    console.log("Link notices enter and leave smoothly, update in place and restore the list position OK");
+  } finally {
+    await page.close();
+  }
 }

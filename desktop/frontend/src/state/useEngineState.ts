@@ -222,7 +222,7 @@ export function useEngineState(
   const modeRef = useRef<EngineMode>(mode);
   const weightedRef = useRef(weighted);
   const adaptersRef = useRef<AdapterView[]>(adapters);
-  const lastRuntimeFailure = useRef("");
+  const lastCompatibilityNotice = useRef("");
   const operationActive = useRef<{ stopping: boolean; submitted: boolean } | null>(null);
   const snapshotEpoch = useRef(0);
   const telemetryRequest = useRef(0);
@@ -299,13 +299,10 @@ export function useEngineState(
       setStrategyState(nextStrategy); strategyRef.current = nextStrategy;
     }
     setHistory(samples);
-    const compatibilityNotice = next.reason?.startsWith("提示：") === true;
-    if ((nextPhase === "failed" || nextPhase === "degraded" || compatibilityNotice) && next.reason && next.reason !== lastRuntimeFailure.current) {
-      lastRuntimeFailure.current = next.reason;
-      onErrorRef.current(next.reason);
-    } else if (nextPhase === "running" && !compatibilityNotice) {
-      lastRuntimeFailure.current = "";
-    }
+    // Persistent failures are shown alongside the current session in HomeView.
+    const hint = next.reason?.startsWith("提示：") ? next.reason : "";
+    if (hint && hint !== lastCompatibilityNotice.current) onErrorRef.current(hint);
+    lastCompatibilityNotice.current = hint;
   }, []);
 
   const refreshTelemetry = useCallback(async (wait = false) => {

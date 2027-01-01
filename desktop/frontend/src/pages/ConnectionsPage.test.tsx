@@ -144,10 +144,8 @@ describe("ConnectionsPage interactions", () => {
       unobserve() {}
       disconnect() {}
     });
-    // jsdom has no layout: body bounds are zero and offsetParent is always
-    // null. Tabster therefore treats the whole document as hidden and can
-    // never activate a dialog through its first focusable button. Model a
-    // visible viewport while preserving hidden/detached element semantics.
+    // Simulate a visible viewport for dialog focus tests in jsdom.
+    // Hidden and detached controls should still have no offset parent.
     vi.spyOn(document.body, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1280, 800));
     vi.spyOn(HTMLElement.prototype, "offsetParent", "get").mockImplementation(function (this: HTMLElement) {
       if (!this.isConnected || this === document.body || getComputedStyle(this).position === "fixed") return null;
@@ -208,6 +206,8 @@ describe("ConnectionsPage interactions", () => {
     mocks.connections.mockRejectedValueOnce(new Error("offline"));
     renderPage(<ConnectionsPage />);
     expect(await screen.findByText("Active connections unavailable")).not.toBeNull();
+    expect(screen.getByText("HM-E1501").closest(".alert")).not.toBeNull();
+    expect(document.querySelector("[data-slot=toast]")).toBeNull();
     expect(screen.getByText("Engine status unknown")).not.toBeNull();
     expect(screen.queryByText("Engine stopped")).toBeNull();
     expect(screen.queryByText("The aggregation engine is not running")).toBeNull();
@@ -224,8 +224,9 @@ describe("ConnectionsPage interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     expect(await screen.findByText(/showing the last successful sample/)).not.toBeNull();
     expect(screen.getByText("ethernet.example")).not.toBeNull();
+    expect(document.querySelector("[data-slot=toast]")).toBeNull();
     mocks.connections.mockResolvedValue({ ...snapshot, phase: "stopped", connections: [] });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("The aggregation engine is not running")).not.toBeNull();
     expect(screen.queryByText(/showing the last successful sample/)).toBeNull();
     expect(screen.queryByText("ethernet.example")).toBeNull();
@@ -277,7 +278,7 @@ describe("ConnectionsPage interactions", () => {
     fireEvent.click(screen.getByRole("button", { name: "Collapse all" }));
     expect(screen.queryByText("second.example")).toBeNull();
     const search = screen.getByRole("searchbox", { name: "Search active connections" });
-    expect(search.getAttribute("title")).toContain("Search process, domain, IP, adapter, or proxy name");
+    expect(search.getAttribute("aria-description")).toContain("Search process, domain, IP, adapter, or proxy name");
     fireEvent.change(search, { target: { value: "second.example" } });
     expect(await screen.findByText("second.example")).not.toBeNull();
     expect(screen.queryByText("ethernet.example")).toBeNull();
@@ -385,7 +386,7 @@ describe("ConnectionsPage interactions", () => {
     await screen.findByText("ethernet.example");
 
     const adapterFilter = screen.getByRole("group", { name: "Adapter filter" });
-    expect(within(adapterFilter).getByText("Ethernet").getAttribute("title")).toBe("Ethernet");
+    expect(within(adapterFilter).getByText("Ethernet").dataset.slot).toBe("tooltip-trigger");
     fireEvent.change(screen.getByRole("searchbox"), { target: { value: "wifi" } });
     expect(screen.queryByText("wifi.example")).toBeNull();
 

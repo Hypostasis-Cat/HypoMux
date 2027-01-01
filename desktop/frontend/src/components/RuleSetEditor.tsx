@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
 import type { RuleSet } from "../platform/services";
 import { Panel } from "./ui/Surfaces";
+import { Notice } from "./ui/Notice";
 import { Choice, type ChoiceItem } from "./ui/Choice";
 
 export type DraftRuleSet = {
@@ -110,12 +111,12 @@ export function RuleSetEditor({ editing, draft, setDraft, outbounds, order, lock
           <p className="routing-rulesets-note">{text("手动匹配顺序", "Manual order")} · {order.map((kind, index) => kind + " " + (2 - index)).join(" → ")}{text("。", ". ")}{text("同分时进程和域名优先于订阅，IP 排在订阅后。后台运行且订阅启用时才自动检查。", "Ties favor process and domain rules over lists, and lists over IP rules. Only enabled subscriptions refresh while the agent runs.")}</p>
         </Disclosure.Body></Disclosure.Content>
       </Disclosure>
-      {!draft.manualFirst && priorityOK && Number(draft.priority) > 0 && <p className="ruleset-priority-warning" role="status">
-        {Number(draft.priority) > 2
-          ? text("此优先级高于按当前顺序保存的全部手动规则，包括拒绝规则。", "This outranks all manual rules saved with this order, including rejects.")
-          : text("此优先级可能覆盖手动例外。", "This priority can override manual exceptions.")}
-        {text("可在「更新与优先级」中改为手动规则优先。", "To preserve exceptions, prefer manual rules in Schedule and priority.")}
-      </p>}
+      <Notice visible={!draft.manualFirst && priorityOK && Number(draft.priority) > 0} intent="warning">
+          {Number(draft.priority) > 2
+            ? text("此优先级高于按当前顺序保存的全部手动规则，包括拒绝规则。", "This outranks all manual rules saved with this order, including rejects.")
+            : text("此优先级可能覆盖手动例外。", "This priority can override manual exceptions.")}
+          {text("可在「更新与优先级」中改为手动规则优先。", "To preserve exceptions, prefer manual rules in Schedule and priority.")}
+        </Notice>
     </Panel>
   </div>;
 }

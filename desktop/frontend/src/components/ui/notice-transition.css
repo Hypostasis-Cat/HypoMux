@@ -1,0 +1,8 @@
+.notice-transition {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: 1fr;
+  min-width: 0;
+  flex: none;
+}
+.notice-transition > div { min-height: 0; overflow: clip; }

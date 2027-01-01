@@ -12,6 +12,8 @@ export type BackgroundAlignment = "center" | "top" | "bottom" | "left" | "right"
 export type InterfaceFont = "inter" | "system" | "deng" | "serif";
 export type InterfaceDensity = "compact" | "standard" | "comfortable";
 export type MotionMode = "off" | "reduced" | "standard";
+export const notificationPlacements = ["top start", "top", "top end", "bottom start", "bottom", "bottom end"] as const;
+export type NotificationPlacement = typeof notificationPlacements[number];
 
 export type AppearanceSettings = {
   schemaVersion: number;
@@ -47,6 +49,7 @@ export type AppearanceSettings = {
   density: InterfaceDensity;
   radius: number;
   motion: MotionMode;
+  notificationPlacement: NotificationPlacement;
 };
 
 export interface AppearancePersistence {

@@ -1,4 +1,5 @@
-import { Button, Input, Label } from "@heroui/react";
+import { Notice } from "../../components/ui/Notice";
+import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
 import { ProxyChainDialog } from "../../components/ProxyChainDialog";
 import { SettingsAddressList } from "../SettingsAddressList";
 import type { Preferences } from "./usePreferences";
@@ -109,7 +110,7 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
               onChange={values => setNetworkDraft(current => ({ ...current, doh_servers: values }))} />
             <div className="settings-resolver-note">
               {networkValidationAttempted && customDoHMissing
-                ? <span className="settings-address-error" aria-live="polite">{text("请添加 DoH 地址，或切换解析策略。", "Add a DoH URL or change the policy.")}</span>
+                ? <Notice intent="error">{text("请添加 DoH 地址，或切换解析策略。", "Add a DoH URL or change the policy.")}</Notice>
                 : <span className="settings-address-hint">{!["auto", "custom"].includes(networkSettings.dns_policy)
                   ? text("当前策略不使用此列表。", "This list is inactive with the current policy.")
                   : text("支持自定义端口、路径和查询参数。", "Supports custom ports, paths, and query parameters.")}</span>}
@@ -128,7 +129,7 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
               onChange={values => setNetworkDraft(current => ({ ...current, dot_servers: values }))} />
             <div className="settings-resolver-note">
               {networkValidationAttempted && customDoTMissing
-                ? <span className="settings-address-error" aria-live="polite">{text("请添加 DoT 地址，或切换解析策略。", "Add a DoT URL or change the policy.")}</span>
+                ? <Notice intent="error">{text("请添加 DoT 地址，或切换解析策略。", "Add a DoT URL or change the policy.")}</Notice>
                 : <span className="settings-address-hint">{networkSettings.dns_policy !== "dot"
                   ? text("选择“仅使用自定义 DoT”后生效。", "Select Custom DoT only to use this list.")
                   : text("默认端口 853；支持域名或 IPv4 / IPv6 地址及自定义端口。", "Default port 853; supports hostnames, IPv4 / IPv6 addresses, and custom ports.")}</span>}
@@ -143,25 +144,14 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
         )}>
           <div className="port-controls">
             {(["socks_port", "http_port"] as const).map(key => (
-              <div className="settings-port-field" key={key}>
-                <Label isInvalid={networkValidationAttempted && Boolean(portErrors[key])}>
-                  {key === "socks_port" ? "SOCKS5" : "HTTP"}
-                  <Input
-                    autoComplete="off"
-                    inputMode="numeric"
-                    disabled={loading || loadFailed}
-                    type="number"
-                    min={1}
-                    max={65534}
-                    step={1}
-                    name={key}
-                    value={portValues[key]}
-                    aria-invalid={networkValidationAttempted && Boolean(portErrors[key])}
-                    aria-describedby={networkValidationAttempted && portErrors[key] ? `${key}-error` : undefined}
-                    onChange={event => setNetworkDraft(current => ({ ...current, [key]: event.target.value }))} />
-                </Label>
-                {networkValidationAttempted && portErrors[key] && <span id={`${key}-error`} className="settings-address-error" aria-live="polite">{portErrors[key]}</span>}
-              </div>
+              <TextField className="settings-port-field" key={key} name={key}
+                validationBehavior="aria" isInvalid={networkValidationAttempted && !!portErrors[key]}
+                isDisabled={loading || loadFailed} value={portValues[key]}
+                onChange={value => setNetworkDraft(current => ({ ...current, [key]: value }))}>
+                <Label>{key === "socks_port" ? "SOCKS5" : "HTTP"}</Label>
+                <Input autoComplete="off" inputMode="numeric" type="number" min={1} max={65534} step={1} />
+                <FieldError className="settings-address-error" aria-live="polite">{portErrors[key]}</FieldError>
+              </TextField>
             ))}
           </div>
         </SettingRow>

@@ -77,6 +77,8 @@ Windows 11 22H2 及以上版本使用 [DWM 窗口材质](https://learn.microsoft
 
 「配色」提供晴空、紫藤、青竹、赤陶、山茶、石墨六套曲线颜色，也可以分别调节下载和上传颜色。更改自动保存，支持撤销、重做和全部重置。切换风格会保留已有配色与本地图片。
 
+浮动通知默认显示在窗口顶部中央。可在「设置 → 外观 → 通知位置」选择顶部或底部的左侧、中央、右侧。切换后会在新位置显示预览，选择自动保存。鼠标悬停或按 `Alt+T` 可展开堆叠并暂停倒计时。连接中断、数据读取失败等持续性问题会保留在对应页面，恢复后自动消失。
+
 ## 版本与更新
 
 在「关于」页打开「更新日志」可离线查看当前版本的说明。构建时从仓库的 `.github/release-notes/v<版本>.md` 和对应的 `.en.md` 读取中英文内容。检查到新版本后，窗口会显示该版本随更新清单提供的说明。缺少说明时可转到对应发布页。检查失败不会影响查看本机日志。
@@ -146,7 +148,8 @@ pnpm run build
 | `/?fixture=design&page=settings&settingsCategory=appearance&style=glass` | 高斯模糊、背景、配色与动效。浏览器无法显示 Windows 原生材质 |
 | `/?fixture=design&adapters=2&tun=1&mode=dark&preset=graphite&engine=running` | 深色石墨主题，双网卡与模拟实时图表 |
 | `/?fixture=design&page=about&update=available` | 检查更新、阅读长日志、下载进度和校验。可将 `available` 换成 `current`、`empty`、`error`、`download-error` 或 `install-error`。仅模拟流程，不访问更新服务器或执行安装 |
-| `/?fixture=design&notification=toast` | HeroUI Toast 的顶部堆叠、悬停展开和状态更新 |
+| `/?fixture=design&notification=toast&recovery=waiting` | HeroUI Toast 堆叠与页面内的链路中断提示 |
+| `/?fixture=design&notification=repeat` | 重复错误合并、查看详情和模拟重试 |
 
 这些预览使用模拟网络数据。浏览器单独保存外观偏好，本地图片仅在当前页面有效。桌面版通过 Wails 保存外观和本地图片。
 

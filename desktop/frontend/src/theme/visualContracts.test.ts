@@ -87,12 +87,12 @@ it("synchronizes chart layers within a sample and respects reduced motion", () =
   }
 });
 
-it("uses the HeroUI surface palette for stacked notices without a second wallpaper", () => {
-  expect(value(".global-notification-region.has-stack-2", "box-shadow")).toContain("var(--surface-tertiary)");
+it("keeps toasts on the shared overlay surface in glass mode without a second wallpaper", () => {
   expect(css).not.toContain("--hm-wallpaper-background");
   // The default theme stays free of filters, even on live traffic updates.
   expect(css).not.toContain("backdrop-filter:");
   const glass = readFileSync("src/theme/glass.css", "utf8");
+  expect(glass).toMatch(/\.toast\s*\{\s*background-color:\s*var\(--overlay\)/);
   expect(glass).toContain("prefers-reduced-transparency");
   expect(glass).toContain("forced-colors: none");
   expect(glass).toContain("backdrop-filter: blur(var(--glass-blur))");

@@ -1,3 +1,4 @@
+import { Hint } from "../ui/Hint";
 import { Button, Checkbox, Chip, Spinner, Tooltip } from "@heroui/react";
 import { lazy, Suspense, useEffect, useId, useRef, useState } from "react";
 import { AnimatePresence, m, useIsPresent } from "motion/react";
@@ -49,15 +50,17 @@ function LinkWeight({ adapter, percentage, disabled, onWeightChange }: LinkProps
   const locked = disabled || !adapter.selected;
   const share = weightShare(percentage);
   return (
-    <div className="link-weight" onClick={event => event.stopPropagation()} title={t("home_bw_column_hint")}
-      onKeyDownCapture={event => {
-        if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation();
-      }}>
-      <span>{t("home_bw_column")} · {share}%</span>
-      <Suspense fallback={<span className="weight-placeholder" aria-busy="true">{adapter.weight}</span>}>
-        <WeightField label={label} weight={adapter.weight} disabled={locked} onWeightChange={onWeightChange} />
-      </Suspense>
-    </div>
+    <Hint content={t("home_bw_column_hint")}>
+      <div className="link-weight" onClick={event => event.stopPropagation()}
+        onKeyDownCapture={event => {
+          if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) event.stopPropagation();
+        }}>
+        <span>{t("home_bw_column")} · {share}%</span>
+        <Suspense fallback={<span className="weight-placeholder" aria-busy="true">{adapter.weight}</span>}>
+          <WeightField label={label} weight={adapter.weight} disabled={locked} onWeightChange={onWeightChange} />
+        </Suspense>
+      </div>
+    </Hint>
   );
 }
 
@@ -70,12 +73,14 @@ function Device({ adapter, feedback, feedbackToken, status }: LinkProps & { stat
     return () => window.clearTimeout(timer);
   }, [feedback, feedbackToken]);
   return (
-    <span className="device-symbol" title={feedback && (feedback !== "success" || confirmed) ? status : adapter.description}>
-      <InterfaceGlyph adapter={adapter} />
-      {feedback && (feedback !== "success" || confirmed) && <span className={`adapter-operation-icon is-${feedback}`} aria-hidden="true">
-        {feedback === "pending" ? <Spinner className="adapter-operation-ring" size="sm" color="current" /> : feedback === "error" ? <TriangleAlert size={18} /> : <Check size={20} />}
-      </span>}
-    </span>
+    <Hint content={feedback && (feedback !== "success" || confirmed) ? status : adapter.description}>
+      <span className="device-symbol">
+        <InterfaceGlyph adapter={adapter} />
+        {feedback && (feedback !== "success" || confirmed) && <span className={`adapter-operation-icon is-${feedback}`} aria-hidden="true">
+          {feedback === "pending" ? <Spinner className="adapter-operation-ring" size="sm" color="current" /> : feedback === "error" ? <TriangleAlert size={18} /> : <Check size={20} />}
+        </span>}
+      </span>
+    </Hint>
   );
 }
 
@@ -148,19 +153,20 @@ function LinkDetails({ adapter, disabled, onAllowedChange, telemetryUnavailable,
         {n.detail && <span>{n.detail}</span>}
       </div>)}
       <div className="link-inspector">
-        <span className="device-driver" title={adapter.description}>{adapter.description}</span>
-        {onAllowedChange && <div className="egress-permission"
-          title={adapter.selected ? (en ? "Remove this link from the pool to revoke access." : "先移出聚合，再取消出口权限。") :
+        <Hint content={adapter.description}><span className="device-driver">{adapter.description}</span></Hint>
+        {onAllowedChange && <Hint content={adapter.selected ? (en ? "Remove this link from the pool to revoke access." : "先移出聚合，再取消出口权限。") :
             (en ? "Allow routing rules and DNS to use this interface." : "允许分流规则和 DNS 单独使用这张网卡。")}>
-          <Checkbox isSelected={!!(adapter.selected || adapter.allowed)} isDisabled={disabled || adapter.selected}
-            aria-label={en ? `Allow ${adapter.name} for routing and DNS` : `允许 ${adapter.name} 作为指定出口`}
-            onChange={onAllowedChange}>
-            <Checkbox.Content>
-              <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
-              {en ? "Routing & DNS" : "允许指定出口"}
-            </Checkbox.Content>
-          </Checkbox>
-        </div>}
+          <div className="egress-permission">
+            <Checkbox isSelected={!!(adapter.selected || adapter.allowed)} isDisabled={disabled || adapter.selected}
+              aria-label={en ? `Allow ${adapter.name} for routing and DNS` : `允许 ${adapter.name} 作为指定出口`}
+              onChange={onAllowedChange}>
+              <Checkbox.Content>
+                <Checkbox.Control><Checkbox.Indicator /></Checkbox.Control>
+                {en ? "Routing & DNS" : "允许指定出口"}
+              </Checkbox.Content>
+            </Checkbox>
+          </div>
+        </Hint>}
       </div>
     </div>
   );
@@ -213,15 +219,14 @@ export function NetworkAdapterItem(props: LinkProps) {
       <Device {...props} status={status} />
       <div className="device-name">
         <div className="device-title">
-          <strong title={name}>{name}</strong>
-          {showRole && <small>{standby}</small>}
+          <Hint content={name}><strong>{name}</strong></Hint>
+          {showRole && <Chip color="accent" variant="soft" size="sm">{standby}</Chip>}
         </div>
         <div className="device-address">
-          <span data-copyable={!!ip || undefined} title={[address, v6].filter(Boolean).join(" · ")}>{ip || "—"}</span>
+          <Hint content={[address, v6].filter(Boolean).join(" · ")}><span data-copyable={!!ip || undefined}>{ip || "—"}</span></Hint>
           {showWarning ? <NetworkHealthBadge health={primary?.health ?? health} label={primary?.shortLabel}
-            title={notices.map(n => [n.label, n.detail].filter(Boolean).join(" · ")).join("\n") || undefined} />
-            : address && v6 && <Chip className="device-ipv6" size="sm" variant="soft" title={v6}
-              onClick={event => event.stopPropagation()}>IPv6</Chip>}
+            hint={notices.map(n => [n.label, n.detail].filter(Boolean).join(" · ")).join("\n") || undefined} />
+            : address && v6 && <Hint content={v6}><Chip className="device-ipv6" size="sm" variant="soft" onClick={event => event.stopPropagation()}>IPv6</Chip></Hint>}
         </div>
         {feedback && <span role="status" className="visually-hidden">{name} · {status}</span>}
       </div>
@@ -230,10 +235,10 @@ export function NetworkAdapterItem(props: LinkProps) {
           onPress={() => onOpenConnections()}>
           {quiet ? <>
             {!showDetails && adapter.description && <span className="link-model">{adapter.description}</span>}
-            <span className="link-standby" key={standby}>{standby}</span><ChevronRight size={15} />
+            <Chip className="link-standby" key={standby} color={selected ? "success" : allowed ? "accent" : "default"} size="sm" variant="soft">{standby}</Chip><ChevronRight size={15} />
           </> : <>
             <LinkHistory samples={props.history} id={adapter.id} hidden={inactive || !!telemetryUnavailable} />
-            {inactive ? <span className="link-off">{standby}</span> : <>
+            {inactive ? <Chip className="link-off" color={allowed ? "accent" : "default"} size="sm" variant="soft">{standby}</Chip> : <>
               <span className="link-speed is-down"><ArrowDown aria-label={en ? "Download" : "下载"} size={15} />
                 {telemetryUnavailable ? "—" : rateLabel(adapter.downloadBPS)}
               </span>
@@ -252,11 +257,13 @@ export function NetworkAdapterItem(props: LinkProps) {
         <Tooltip.Content>{hint}</Tooltip.Content>
       </Tooltip>
       {weighted && <LinkWeight {...props} />}
-      <div className="link-toggle" title={en ? "Include in aggregation" : "参与聚合"} onClick={e => e.stopPropagation()}>
-        <Toggle checked={selected} disabled={disabled && feedback !== "pending"} readOnly={disabled && feedback === "pending"}
-          label={(selected ? (en ? "Disable " : "停用 ") : (en ? "Enable " : "启用 ")) + name}
-          onChange={onSelectedChange} />
-      </div>
+      <Hint content={en ? "Include in aggregation" : "参与聚合"}>
+        <div className="link-toggle" onClick={e => e.stopPropagation()}>
+          <Toggle checked={selected} disabled={disabled && feedback !== "pending"} readOnly={disabled && feedback === "pending"}
+            label={(selected ? (en ? "Disable " : "停用 ") : (en ? "Enable " : "启用 ")) + name}
+            onChange={onSelectedChange} />
+        </div>
+      </Hint>
       {props.onToggleDetails && (
         <div className="link-details-toggle" onClick={event => event.stopPropagation()}>
           <IconAction label={detailLabel} aria-expanded={showDetails} aria-controls={showDetails ? detailsId : undefined}

@@ -11,8 +11,8 @@
   background: var(--wash);
 }
 .gateway-overview, .multipath-panel, .gateway-tasks {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  display: flex;
+  flex-direction: column;
   gap: var(--gateway-gap);
   color: var(--ink-secondary);
   font: 430 13px/1.55 var(--ui-font);
@@ -77,7 +77,7 @@
 .gateway-empty { display: grid; justify-items: center; gap: 6px; padding: 16px; text-align: center; }
 .gateway-empty > svg { width: 44px; height: 44px; padding: 10px; margin-bottom: 3px; border-radius: calc(var(--field-radius) + 4px); color: var(--tone); background: color-mix(in srgb, currentColor 9%, transparent); }
 .gateway-empty p { max-width: 48ch; color: var(--ink-muted); }
-.gateway-tasks { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gateway-tasks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .gateway-proxy.card, .mp-access.card { --tone: var(--symbol-teal); }
 .gateway-test.card, .mp-results.card { --tone: var(--symbol-violet); }
 .gateway-tasks .gateway-card { display: flex; flex-direction: column; gap: 10px; }

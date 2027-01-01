@@ -1,11 +1,12 @@
 import { Panel } from "./ui/Surfaces";
 import { usePageActiveRef } from "./shell/PageActivity";
-import { Button, Chip, Description, Disclosure, FieldError, Input, Label, Spinner, TextField } from "@heroui/react";
+import { Button, Chip, Description, Disclosure, FieldError, Input, InputGroup, Label, Spinner, TextField, ToggleButton } from "@heroui/react";
 import { Toggle } from "./ui/Toggle";
 import { Choice } from "./ui/Choice";
 import { BookOpen, Copy, Eye, EyeOff, QrCode, RefreshCw, Save, Settings2, Shuffle, Smartphone, Stethoscope, Wifi } from "lucide-react";
-import { IconAction } from "./ui/IconAction";
+import { IconAction, IconToggle } from "./ui/IconAction";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 import { SettingRow, SettingSwitch } from "./ui/SettingRow";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useI18n } from "../i18n/i18n";
@@ -125,6 +126,7 @@ export function HotspotPanel() {
   const active = status?.state === "running" || status?.state === "starting" || status?.state === "stopping";
   const cleanupFailed = status?.state === "failed" && !status.cleanup_complete;
   const operationError = error || pollError || (status?.state === "failed" && status.message);
+  const windowsMessage = !error && !pollError && status?.stop_reason === "windows_off" && status.message;
   const liveConfig = sessionConfig?.id === status?.session_id ? sessionConfig?.config : undefined;
   const displayedConfig = active ? liveConfig : config;
   const adapterID = active ? liveConfig?.adapter_id ?? status?.hotspot_adapter_id ?? "" : config.adapter_id ?? "";
@@ -238,17 +240,19 @@ export function HotspotPanel() {
               value={displayedConfig?.password ?? ""} isDisabled={loadingConfig || pending || active}
               onChange={password => setConfig(value => ({ ...value, password }))}>
               <Label>{text("热点密码", "Network password")}</Label>
-              <div className="hm-input-row">
-                <Input autoComplete="new-password" />
-                <IconAction label={showPassword ? text("隐藏密码", "Hide password") : text("显示密码", "Show password")}
-                  aria-pressed={showPassword} onPress={() => setShowPassword(value => !value)}>
-                  {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
-                </IconAction>
-                <IconAction label={text("生成密码", "Generate password")} isDisabled={loadingConfig || pending || active}
-                  onPress={generatePassword}><Shuffle size={16} /></IconAction>
-                <IconAction label={text("复制密码", "Copy password")} isDisabled={loadingConfig || !!pollError || !displayedConfig?.password}
-                  onPress={() => { if (displayedConfig) void copy(displayedConfig.password); }}><Copy size={16} /></IconAction>
-              </div>
+              <InputGroup>
+                <InputGroup.Input autoComplete="new-password" />
+                <InputGroup.Suffix>
+                  <IconToggle label={showPassword ? text("隐藏密码", "Hide password") : text("显示密码", "Show password")}
+                    isSelected={showPassword} onChange={setShowPassword}>
+                    {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+                  </IconToggle>
+                  <IconAction label={text("生成密码", "Generate password")} isDisabled={loadingConfig || pending || active}
+                    onPress={generatePassword}><Shuffle size={16} /></IconAction>
+                  <IconAction label={text("复制密码", "Copy password")} isDisabled={loadingConfig || !!pollError || !displayedConfig?.password}
+                    onPress={() => { if (displayedConfig) void copy(displayedConfig.password); }}><Copy size={16} /></IconAction>
+                </InputGroup.Suffix>
+              </InputGroup>
               <Description>{text("8–63 位英文、数字或符号", "8–63 printable ASCII characters")}</Description>
             </TextField>
             <div className="hotspot-wide-field hotspot-adapter">
@@ -270,7 +274,7 @@ export function HotspotPanel() {
                 isDisabled={loadingAdapters || pending || active} onPress={() => setAdapterRevision(value => value + 1)}>
                 {loadingAdapters ? <Spinner size="sm" /> : <RefreshCw size={15} aria-hidden="true" />}
               </IconAction>
-              {adapterError && <p role="status">{text("无法读取网卡列表，仍可使用 Windows 自动选择。", "Adapter list unavailable. Windows automatic selection remains available.")}</p>}
+              <Notice visible={!!adapterError} intent="warning">{text("无法读取网卡列表，仍可使用 Windows 自动选择。", "Adapter list unavailable. Windows automatic selection remains available.")}</Notice>
             </div>
             <div className="hotspot-compatibility">
               <SettingRow title={compatibilityLabel}
@@ -294,22 +298,28 @@ export function HotspotPanel() {
               <Save size={15} aria-hidden="true" />{text("保存设置", "Save settings")}
             </Button>
           </div>
-          {active && credentialsError && <Notice intent="error" className="tool-retry">
+          <Notice visible={active && !!credentialsError} intent="error" className="tool-retry">
             <p>{text("无法读取当前热点的连接信息。", "Cannot read this hotspot's connection details.")}</p>
             <Button size="sm" variant="secondary" isDisabled={pending || status?.state !== "running"}
               onPress={() => setCredentialsRevision(value => value + 1)}>{text("重试", "Retry")}</Button>
-          </Notice>}
+          </Notice>
         </div>
-        <div className="hotspot-feedback" tabIndex={0} aria-label={text("操作与状态提示", "Operation and status messages")}>
-          {notice && <p className="hotspot-notice" role="status">{notice}</p>}
-          {(cleanupFailed || operationError) && <Notice intent="error">
-            {cleanupFailed && <p>{status.hotspot_off_confirmed === true
-              ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码、频段和安全类型。", "The hotspot is off, but its original settings were not fully restored. Check the name, password, band and security type in Windows Mobile hotspot settings.")
-              : text("尚未确认热点已关闭。请在 Windows 设置中检查并关闭移动热点，然后重新开启聚合热点。", "Hotspot shutdown is unconfirmed. Check and turn off Mobile hotspot in Windows Settings before starting again.")}</p>}
-            {operationError && <p><ServiceMessage message={operationError} fallback="Check Mobile hotspot in Windows Settings and try again." /></p>}
-          </Notice>}
-          {!error && !pollError && status?.stop_reason === "windows_off" && status.message && <p className="hotspot-notice" role="status"><ServiceMessage message={status.message} fallback="Windows turned off the hotspot." /></p>}
-        </div>
+        <NoticeTransition>
+          {(notice || cleanupFailed || operationError || windowsMessage) && (
+            <div className="hotspot-feedback" tabIndex={0} aria-label={text("操作与状态提示", "Operation and status messages")}>
+              <NoticeTransition>
+                {notice && <Notice intent="success">{notice}</Notice>}
+                {(cleanupFailed || operationError) && <Notice intent="error">
+                  {cleanupFailed && <p>{status.hotspot_off_confirmed === true
+                    ? text("热点已关闭，但原配置未完全恢复。请在 Windows 移动热点设置中检查名称、密码、频段和安全类型。", "The hotspot is off, but its original settings were not fully restored. Check the name, password, band and security type in Windows Mobile hotspot settings.")
+                    : text("尚未确认热点已关闭。请在 Windows 设置中检查并关闭移动热点，然后重新开启聚合热点。", "Hotspot shutdown is unconfirmed. Check and turn off Mobile hotspot in Windows Settings before starting again.")}</p>}
+                  {operationError && <p><ServiceMessage message={operationError} fallback="Check Mobile hotspot in Windows Settings and try again." /></p>}
+                </Notice>}
+                {windowsMessage && <Notice><ServiceMessage message={windowsMessage} fallback="Windows turned off the hotspot." /></Notice>}
+              </NoticeTransition>
+            </div>
+          )}
+        </NoticeTransition>
       </Panel>
       <Panel as="aside" className="hotspot-connect tool-surface" aria-label={text("手机连接", "Phone connection")}>
         <header className="hotspot-section-heading"><h2><Smartphone size={17} aria-hidden="true" />{text("连接设备", "Connect your devices")}</h2></header>
@@ -339,14 +349,13 @@ export function HotspotPanel() {
           </div>}
           </div>}
           </div>
-        <Button
+        <ToggleButton
           className="hotspot-qr-toggle"
           isDisabled={!canShowQR}
-          aria-pressed={qrVisible}
+          isSelected={qrVisible}
           aria-controls="hotspot-connection-content"
-          onPress={() => setShowQR(value => !value)}
-          variant="secondary"
-          size="sm"><QrCode size={16} aria-hidden="true" />{qrVisible ? text("隐藏二维码", "Hide connection code") : text("扫码连接", "Scan to connect")}</Button>
+          onChange={setShowQR}
+          size="sm"><QrCode size={16} aria-hidden="true" />{qrVisible ? text("隐藏二维码", "Hide connection code") : text("扫码连接", "Scan to connect")}</ToggleButton>
       </Panel>
     </div>
     <Panel className="tool-details">

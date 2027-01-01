@@ -12,7 +12,7 @@
 .upstream-info strong { font-size: 14px; font-weight: 600; gap: 6px; }
 .upstream-info strong svg { flex: none; color: var(--ink-muted); }
 .upstream-info p { margin-top: 3px; font-variant-numeric: tabular-nums; }
-.upstream-row > :is(.alert, .upstream-probe) { flex-basis: 100%; margin-inline-start: 48px; }
+.upstream-row > .notice-transition { flex-basis: 100%; margin-inline-start: 48px; }
 .upstream-count { font-size: 12px; color: var(--ink-muted); margin-inline: 6px; }
 .upstream-actions { gap: 4px; margin-left: auto; }
 .upstream-foot { display: grid; gap: 3px; }
@@ -25,8 +25,7 @@
 .upstream-fields .upstream-full { grid-column: 1 / -1; }
 .upstream-fields .field-error { color: var(--hm-danger); font-size: 12px; }
 /* Keep test and save feedback visible when the credentials scroll out of view. */
-.upstream-feedback { flex: none; margin-top: 12px; max-height: 25dvh; overflow-y: auto; overflow-wrap: anywhere; }
-.upstream-feedback + .modal__footer { margin-top: 12px; }
+.upstream-feedback { margin-block: 12px; max-height: 25dvh; overflow-y: auto; overflow-wrap: anywhere; }
 .upstream-dialog .modal__footer .button:nth-child(2) { margin-inline-end: auto; }
 
 @container workspace (width < 580px) {
@@ -34,7 +33,7 @@
   .upstream-count { margin-inline: 48px 0; }
 }
 @container workspace (width < 390px) {
-  .upstream-row > :is(.alert, .upstream-probe), .upstream-count { margin-inline-start: 0; }
+  .upstream-row > .notice-transition, .upstream-count { margin-inline-start: 0; }
 }
 @media (width < 510px) {
   .upstream-dialog .modal__footer { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }

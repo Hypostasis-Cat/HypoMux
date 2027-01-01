@@ -104,14 +104,14 @@
       & :is(.nav-themes.toggle-button-group, .hm-segments, .tabs--primary .tabs__list:not(.page-tabs *, .history-range *)) {
         background-color: color-mix(in srgb, var(--ink) 5%, transparent);
       }
-      & :is(.input, .select__trigger, .textarea, .palette-trigger) {
+      & :is(.input, .input-group, .select__trigger, .textarea, .palette-trigger) {
         backdrop-filter: blur(8px);
       }
       & :is(.modal__dialog, .alert-dialog__dialog, .popover__content, .select__popover, .dropdown__popover,
-        .color-picker__popover, .tooltip, .global-notification-region, .toast) {
+        .color-picker__popover, .tooltip, .toast) {
         backdrop-filter: blur(var(--glass-blur)) saturate(140%);
       }
-      & :is(.global-notification-region, .toast) { background-color: var(--overlay); }
+      & .toast { background-color: var(--overlay); }
     }
   }
 }

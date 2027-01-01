@@ -25,6 +25,20 @@ vi.mock("./MTUDetectionPage", () => ({ MTUDetectionPage: () => null }));
 vi.mock("./NATDetectionPage", () => ({ NATDetectionPage: () => null }));
 afterEach(() => { cleanup(); mock.results = []; vi.resetAllMocks(); vi.useRealTimers(); });
 
+it("keeps diagnostic read errors inline with details and clears them after retry", async () => {
+  mock.latest.mockRejectedValueOnce(new Error("Core read timeout"));
+  render(<HealthPage adapterRuntime={[]} enginePhase="stopped" />);
+  expect((await screen.findByRole("alert")).textContent).toContain("Unable to load network diagnostics");
+  expect(screen.getByText("HM-E1001")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Details" }));
+  expect(screen.getByRole("dialog").textContent).toContain("Core read timeout");
+  fireEvent.click(screen.getByRole("button", { name: "Close" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Retry" }));
+  await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
+  expect(mock.latest).toHaveBeenCalledTimes(2);
+  expect(mock.notify).not.toHaveBeenCalled();
+});
+
 it("opens each toolbox request at the top and restores focus even on a repeated destination", async () => {
   const onBack = vi.fn();
   const show = (view: "link" | "transfer") =>

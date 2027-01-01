@@ -1,6 +1,7 @@
 import { usePageActiveRef } from "./shell/PageActivity";
 import "../theme/table.css";
-import { Button, Chip, Disclosure, Input, Table } from "@heroui/react";
+import "../theme/search-menu.css";
+import { Alert, Button, Chip, Disclosure, SearchField, Table } from "@heroui/react";
 import { RefreshCw, RotateCcw, Server, Stethoscope } from "lucide-react";
 import { Panel } from "./ui/Surfaces";
 import { Choice } from "./ui/Choice";
@@ -11,6 +12,11 @@ import { useI18n } from "../i18n/i18n";
 
 import { formatSteamBytes, steamGuidance, steamNodeState } from "./steamCDNView";
 import { SteamRegionPanel } from "./SteamRegionPanel";
+
+const nodeColors = {
+  paused: "warning", cooldown: "warning", expired: "warning", unavailable: "warning",
+  preferred: "success", verified: "success", trial: "accent", original: "default",
+} as const;
 
 export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: boolean }) {
   const pageActive = usePageActiveRef();
@@ -115,12 +121,15 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
           </Button>
         </div>
       </header>
-      <div className="steam-status-banner" data-active={enabled && !!status?.enabled && !error}>
-        <span className="steam-status-orb" aria-hidden="true" />
-        <div><strong role="status">{saving ? (en ? "Saving settings…" : "正在保存设置…") : !status && !error ? (en ? "Loading optimization status…" : "正在读取优选状态…") : guidance.title}</strong><p>{guidance.body}</p></div>
+      <Alert className="steam-status-banner" status={error ? "warning" : enabled && status?.enabled ? "success" : "accent"} role="status">
+        <Alert.Indicator />
+        <Alert.Content>
+          <Alert.Title>{saving ? (en ? "Saving settings…" : "正在保存设置…") : !status && !error ? (en ? "Loading optimization status…" : "正在读取优选状态…") : guidance.title}</Alert.Title>
+          <Alert.Description>{guidance.body}</Alert.Description>
+        </Alert.Content>
         <Chip variant="soft" size="sm">{error ? (en ? "Stale" : "待刷新") : status?.enabled ? (en ? "Live" : "运行中") : (en ? "Standby" : "待机")}</Chip>
-      </div>
-      {error && <Notice intent="error" className="tool-retry">
+      </Alert>
+      <Notice visible={!!error} intent="error" className="tool-retry">
         <div>
           <strong>{en ? "Status refresh failed" : "状态刷新失败"}</strong>
           <p>{status && (en ? "Displayed values are from the last successful refresh. " : "当前保留的是上次成功读取的数据。")}{error}</p>
@@ -128,8 +137,8 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
         <Button size="sm" variant="secondary" isDisabled={saving || resetting} onPress={() => setRevision(value => value + 1)}>
           {en ? "Retry" : "重试"}
         </Button>
-      </Notice>}
-      {notice && <p className="steam-feedback" role="status">{notice}</p>}
+      </Notice>
+      <Notice visible={!!notice} intent="success">{notice}</Notice>
       {!hasActivity && !enabled && !error && <ol className="tool-steps steam-steps">
         <li><div><strong>{en ? "Enable optimization" : "开启下载优选"}</strong>
           <p>{en ? "The switch above applies to new connections." : "打开上方开关，对新连接生效。"}</p></div></li>
@@ -164,11 +173,13 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
         <p className="tool-description">{en ? "Re-evaluation clears this session’s node learning and counters. New connections discover candidates again; existing transfers continue." : "重新评估会清空本轮节点学习和统计，新连接重新发现候选；不会中断已有传输。"}</p>
       </>}
       {entries.length > 0 && <div className="steam-node-filters">
-        <Input
-          aria-label={en ? "Search nodes" : "搜索节点"}
-          placeholder={en ? "Search IP, domain or adapter" : "搜索 IP、域名或网卡"}
-          value={query}
-          onChange={event => setQuery(event.target.value)} />
+        <SearchField className="hm-search" aria-label={en ? "Search nodes" : "搜索节点"} value={query} onChange={setQuery}>
+          <SearchField.Group>
+            <SearchField.SearchIcon />
+            <SearchField.Input placeholder={en ? "Search IP, domain or adapter" : "搜索 IP、域名或网卡"} autoComplete="off" spellCheck={false} />
+            <SearchField.ClearButton aria-label={en ? "Clear search" : "清空搜索"} />
+          </SearchField.Group>
+        </SearchField>
         <Choice label={en ? "Filter node state" : "筛选节点状态"} value={filter} onChange={setFilter} items={[
           { id: "all", label: en ? "All states" : "全部状态" },
           { id: "active", label: en ? "Active" : "正在传输" },
@@ -179,7 +190,7 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
           { id: "", label: en ? "All adapters" : "全部网卡" },
           ...[...new Set([...adapters, ...(adapter ? [adapter] : [])])].map(value => ({ id: value, label: value })),
         ]} />
-        <span>{visibleEntries.length} / {entries.length}</span>
+        <Chip size="sm" variant="soft">{visibleEntries.length} / {entries.length}</Chip>
       </div>}
       {entries.length > 0 && visibleEntries.length === 0 && <div className="steam-empty"><strong>{en ? "No matching nodes" : "没有匹配的节点"}</strong><Button onPress={() => { setQuery(""); setFilter("all"); setAdapter(""); }} variant="secondary" size="sm">{en ? "Clear filters" : "清除筛选"}</Button></div>}
       {visibleEntries.length > 0 && <div className="tool-node-table" tabIndex={0} role="region" aria-label={en ? "Download nodes" : "下载节点"}>
@@ -193,7 +204,7 @@ export function SteamCDNPanel({ enabled, saving }: { enabled: boolean; saving: b
             <Table.Cell>{status?.accounting_version === 1 ? `${((entry.switched_bps ?? 0) / 1048576).toFixed(2)} MiB/s` : "—"}</Table.Cell>
             <Table.Cell>{entry.active_connections ? `${((entry.total_bps ?? 0) / 1024 / 1024).toFixed(2)} MiB/s` : (en ? "Idle" : "空闲")}</Table.Cell>
             <Table.Cell>{entry.active_connections ?? "—"}</Table.Cell>
-            <Table.Cell className="steam-node-state"><strong className="steam-state-label" data-state={steamNodeState(entry)}>{nodeLabels[steamNodeState(entry)]}</strong>
+            <Table.Cell className="steam-node-state"><Chip size="sm" variant="soft" color={nodeColors[steamNodeState(entry)]}>{nodeLabels[steamNodeState(entry)]}</Chip>
             <span>{decisions[entry.decision_reason ?? ""] ?? ""}</span>{entry.admission_reason && <div>{decisions[entry.admission_reason] ?? "—"}</div>}{entry.evaluated_at && Date.parse(entry.evaluated_at) > 0 && <div>{new Date(entry.evaluated_at).toLocaleTimeString()}</div>}
             <Disclosure className="steam-node-evidence">
         <Disclosure.Heading><Disclosure.Trigger>{en ? "Samples and traffic" : "样本与流量"}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>

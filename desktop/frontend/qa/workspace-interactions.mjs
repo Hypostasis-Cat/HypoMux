@@ -25,12 +25,70 @@ export async function checkKeyboardNavigation(browser, preview) {
     await first(".settings-dropdown .select__trigger").click();
     await page.getByRole("option", { name: "English", exact: true }).click();
     await first('html[lang="en"] .settings-page').waitFor();
-    await first(".global-notification-copy").getByText("Language switched", { exact: true }).waitFor();
+    await first(".toast-region--top").getByText("Language switched", { exact: true }).waitFor();
     assert.deepEqual(errors, []);
   } finally {
     await page.close();
   }
   console.log("Storage-disabled launch, navigation shortcuts and language switch OK");
+}
+
+export async function checkNotifications(browser, preview) {
+  const { page, first, visit, errors, save } = await preview(browser, {
+    width: 1120, height: 800, en: false, engine: "running", adapters: 2, density: "standard",
+    appearance: { motion: "off", accentPreset: "hypomux" },
+  });
+  const front = first('.app-toast[data-frontmost=true]:not([data-exiting])');
+  try {
+    await visit("home&notification=toast&recovery=waiting", ".link-recoveries .alert--warning");
+    await front.waitFor();
+    await first(".toast-region--top").waitFor({ state: "attached" });
+    assert.equal(await page.locator(".app-toast").count(), 3);
+    await front.hover();
+    await first(".app-toast[data-expanded=true]").waitFor();
+    await save("toast-expanded");
+    await page.mouse.move(5, 5);
+    await page.keyboard.press("Control+6");
+    await first(".about-page").waitFor();
+
+    await visit("home&notification=repeat", ".app-toast.toast--danger");
+    assert.equal(await page.locator(".app-toast").count(), 1);
+    assert.match(await front.innerText(), /×2/);
+    await front.getByRole("button", { name: "详情" }).click();
+    const details = first(".notification-details");
+    await details.waitFor();
+    assert.equal(await front.isVisible(), false, "a toast covered the details dialog");
+    assert.match(await details.innerText(), /HM-E1001[\s\S]*msftconnecttest/);
+    await details.getByRole("button", { name: "关闭" }).click();
+    await front.getByRole("button", { name: "重试" }).click();
+    await first(".app-toast.toast--success").waitFor();
+    await page.mouse.move(5, 5);
+    await front.waitFor({ state: "detached" });
+
+    await visit("settings&settingsCategory=appearance", ".notification-position");
+    const select = first(".notification-position .select__trigger");
+    for (const [label, key] of [
+      ["左上角", "top start"], ["右上角", "top end"], ["左下角", "bottom start"],
+      ["底部居中", "bottom"], ["顶部居中", "top"], ["右下角", "bottom end"],
+    ]) {
+      await select.click();
+      await page.getByRole("option", { name: label, exact: true }).click();
+      await page.locator(`.app-toast[data-placement="${key}"]`).first().waitFor();
+      const box = await front.boundingBox();
+      const center = box.x + box.width / 2;
+      assert.ok(key.endsWith("start") ? center < 360 : key.endsWith("end") ? center > 760 : Math.abs(center - 560) < 2, label);
+      assert.ok(key.startsWith("top") ? box.y < 64 : box.y + box.height > 750, label);
+      await front.hover();
+      await front.getByRole("button", { name: "关闭通知" }).click();
+      await front.waitFor({ state: "detached" });
+    }
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("hypomux.appearance.v1")).notificationPlacement === "bottom end");
+    await visit("home&notification=toast", ".toast-region--bottom-end .app-toast");
+    assert.deepEqual(errors, []);
+  } finally {
+    await page.close();
+  }
+  console.log("Native toast stack, shortcuts, retry, inline alerts and six saved placements OK");
 }
 
 // Check the usable area after the sidebar and text have reflowed. The outer

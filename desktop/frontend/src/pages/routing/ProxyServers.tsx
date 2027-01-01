@@ -9,6 +9,7 @@ import { ConfirmAction } from "../../components/ui/ConfirmAction";
 import { DialogBackdrop, Panel } from "../../components/ui/Surfaces";
 import { IconAction } from "../../components/ui/IconAction";
 import { Notice } from "../../components/ui/Notice";
+import { NoticeTransition } from "../../components/ui/NoticeTransition";
 import { isLocalProxy, proxyEndpoint, proxyRoute, proxyType } from "./proxies";
 import "./proxies.css";
 
@@ -153,7 +154,7 @@ export function ProxyServers({ servers, rules, revision, disabled, save }: Props
         <Plus size={16} />{text("添加代理", "Add proxy")}
       </Button>
     </div>
-    {disabled && <Notice intent="info">{text("请等待规则保存完成，或先处理未保存的规则。", "Finish saving your rules before editing proxies.")}</Notice>}
+    <Notice visible={disabled} intent="info">{text("请等待规则保存完成，或先处理未保存的规则。", "Finish saving your rules before editing proxies.")}</Notice>
     {servers.length === 0 ? <div className="routing-empty upstream-empty motion-state-content">
       <Server aria-hidden="true" />
       <strong>{text("还没有代理服务器", "No proxy servers yet")}</strong>
@@ -178,7 +179,9 @@ export function ProxyServers({ servers, rules, revision, disabled, save }: Props
             <IconAction label={count ? text("请先移除引用此代理的规则", "Remove the rule references first") : text("删除 ", "Delete ") + p.name}
               isDisabled={!!count || disabled || pending} onPress={() => { setError(""); setDraftRevision(revision); setRemoving(p); }}><Trash2 size={16} /></IconAction>
           </div>
-          {result?.id === p.id && !editing && <ProbeResult result={result} />}
+          <NoticeTransition>
+            {result?.id === p.id && !editing && <ProbeResult result={result} />}
+          </NoticeTransition>
         </div>;
       })}
     </div>}
@@ -235,9 +238,11 @@ export function ProxyServers({ servers, rules, revision, disabled, save }: Props
               </>}
             </div>
           </Modal.Body>
-          {(dialogError || result) && <div className="upstream-feedback">
-            {dialogError ? <Notice intent="error">{dialogError}</Notice> : result && <ProbeResult result={result} />}
-          </div>}
+          <NoticeTransition>
+            {(dialogError || result) && <div className="upstream-feedback">
+              {dialogError ? <Notice intent="error">{dialogError}</Notice> : result && <ProbeResult result={result} />}
+            </div>}
+          </NoticeTransition>
           <Modal.Footer>
             <Button size="sm" variant="ghost" isDisabled={pending || stale || !validPort || !editing.address.trim()}
               onPress={() => void check({ ...editing, port: Number(port) })}>

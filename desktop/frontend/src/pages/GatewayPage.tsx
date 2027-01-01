@@ -75,10 +75,10 @@ export function GatewayPage({ onBack, onOpenRouting }: {
             </Tabs.List>
           </Tabs.ListContainer>
         </nav>
-      {session.readFailed && <Notice intent="error"><div className="mp-heading">
+      <Notice visible={session.readFailed} intent="error"><div className="mp-heading">
         {t("无法读取代理和测试状态，请检查后台服务。", "Status unavailable. Check the background service.")}
         <Button size="sm" variant="secondary" onPress={session.retry}>{t("重试", "Retry")}</Button>
-      </div></Notice>}
+      </div></Notice>
       <Tabs.Panel id="overview">
         {view === "overview" && <GatewayOverview session={session} onOpen={openView} onOpenRouting={onBack ?? onOpenRouting} />}
       </Tabs.Panel>

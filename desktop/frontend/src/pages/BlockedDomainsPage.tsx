@@ -139,13 +139,11 @@ export function BlockedDomainsPage({ onBack }: { onBack: () => void }) {
           </div>
         </div>
 
-        {loadError && (
-          <Notice className="blocked-error" intent={snapshot ? "warning" : "error"}>
-            {snapshot
-              ? text("刷新失败，当前显示上一次的记录。", "Refresh failed. Showing the last available records.")
-              : text("读取域名记录失败", "Failed to load domain records")} · {loadError}
-          </Notice>
-        )}
+        <Notice visible={!!loadError} className="blocked-error" intent={snapshot ? "warning" : "error"}>
+          {snapshot
+            ? text("刷新失败，当前显示上一次的记录。", "Refresh failed. Showing the last available records.")
+            : text("读取域名记录失败", "Failed to load domain records")} · {loadError}
+        </Notice>
         {!snapshot ? (
           !loadError && <div className="blocked-empty">
             <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{text("正在加载…", "Loading…")}</span>

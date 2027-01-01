@@ -1,4 +1,5 @@
-import { Button, FieldError, Input, Label, TextField } from "@heroui/react";
+import { Hint } from "../components/ui/Hint";
+import { Button, Chip, FieldError, Input, Label, TextField } from "@heroui/react";
 import { IconAction } from "../components/ui/IconAction";
 import { ChevronDown, ChevronUp, GripVertical, Plus, Trash2 } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -66,14 +67,15 @@ export function SettingsAddressList({ values, label, addLabel, removeLabel, plac
           onChange={next => onChange(values.map((current, position) => position === index ? next : current))}>
           <Label className="visually-hidden">{label} {index + 1}</Label>
           <div className="settings-address-controls">
-            {values.length > 1 && <span className="dns-grip" aria-hidden="true" draggable={!disabled}
-              title={en ? "Drag to change priority" : "拖动调整优先级"}
-              onDragStart={event => {
-                dragging.current = index;
-                event.dataTransfer.effectAllowed = "move";
-                event.dataTransfer.setData("application/x-hypomux-dns-index", String(index));
-              }}
-              onDragEnd={endDrag}><GripVertical size={15} /></span>}
+            {values.length > 1 && <Hint content={en ? "Drag to change priority" : "拖动调整优先级"}>
+              <span className="dns-grip" aria-hidden="true" draggable={!disabled}
+                onDragStart={event => {
+                  dragging.current = index;
+                  event.dataTransfer.effectAllowed = "move";
+                  event.dataTransfer.setData("application/x-hypomux-dns-index", String(index));
+                }}
+                onDragEnd={endDrag}><GripVertical size={15} /></span>
+            </Hint>}
             <span className="settings-address-number" aria-hidden="true">{index + 1}</span>
             <Input placeholder={placeholder} autoComplete="off" spellCheck={false} />
             {values.length > 1 && <>
@@ -100,7 +102,7 @@ export function SettingsAddressList({ values, label, addLabel, removeLabel, plac
         onPress={() => { nextFocus.current = values.length; onChange([...values, ""]); }}
         variant="secondary"
         size="sm"><Plus size={17} />{addLabel}</Button>
-      <span className="settings-address-count" aria-label={`${label}: ${values.length} / ${MAX_DNS_SERVERS}`}>{values.length} / {MAX_DNS_SERVERS}</span>
+      <Chip size="sm" variant="soft" className="settings-address-count" aria-label={`${label}: ${values.length} / ${MAX_DNS_SERVERS}`}>{values.length} / {MAX_DNS_SERVERS}</Chip>
     </div>
   </div>;
 }

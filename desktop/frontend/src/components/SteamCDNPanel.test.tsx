@@ -77,7 +77,7 @@ describe("Steam operation flows", () => {
     fireEvent.click(screen.getByRole("button", { name: /Filter adapter$/ }));
     fireEvent.click(await screen.findByRole("option", { name: "Wi-Fi" }));
     expect(screen.queryByText("1.2.3.4")).toBeNull();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search nodes" }), { target: { value: "missing" } });
+    fireEvent.change(screen.getByRole("searchbox", { name: "Search nodes" }), { target: { value: "missing" } });
     expect(screen.getByText("No matching nodes")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Clear filters" }));
     expect(screen.getByText("1.2.3.4")).toBeTruthy();

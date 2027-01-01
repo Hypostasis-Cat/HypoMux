@@ -5,6 +5,7 @@ import { CircleCheck, RefreshCw, Unplug } from "lucide-react";
 import { LinkInventory } from "../components/home/LinkInventory";
 import { useStartCheck } from "../components/home/useStartCheck";
 import { ServiceMessage } from "../components/ui/ServiceMessage";
+import { NoticeTransition } from "../components/ui/NoticeTransition";
 import { lastLinkNotice, type HealthUpdate } from "../state/adapterRuntime";
 import { useEngineState, type EnginePhase, type HomeAdapter } from "../state/useEngineState";
 import { useRateSource } from "../state/useRateSource";
@@ -18,6 +19,8 @@ import { usePageActive } from "../components/shell/PageActivity";
 import type { AppPage } from "../components/shell/CompactNavigation";
 import { useI18n } from "../i18n/i18n";
 import { useAppNotifications } from "../components/notifications/AppNotifications";
+import { ServiceAlert } from "../components/notifications/ServiceAlert";
+import { conciseDiagnosticMessage } from "../components/notifications/notificationMessage";
 
 export type EngineStatus = { phase: EnginePhase; telemetryUnavailable: boolean };
 
@@ -102,6 +105,10 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
   });
   const [retrying, setRetrying] = useState(false);
   const live = engine.phase === "running" || engine.phase === "degraded";
+  const recoveries = live && !engine.telemetryError ? engine.snapshot?.link_recoveries : undefined;
+  const reason = engine.snapshot?.reason;
+  const failure = !engine.telemetryError && (engine.phase === "failed" || engine.phase === "degraded") &&
+    reason && !reason.startsWith("提示：") ? reason : "";
   const source = live ? selectedSource : "aggregate";
   // The selection can change before the Agent publishes the next sample.
   const nicTotal = source === "nic" && engine.nic?.total && Object.keys(engine.nic.links).length === engine.selected.length &&
@@ -150,38 +157,48 @@ const HomeView = memo(function HomeView({ engine, onNavigate }: {
           />
         }
       />
-      {engine.telemetryError && (
-        <Alert className="live-alert" role="alert" status="warning">
-          <Alert.Indicator />
-          <Alert.Content>
-            <Alert.Title>{text("实时统计暂不可用", "Live telemetry unavailable")}</Alert.Title>
-            <p>
-              {text("当前速率和连接数未知。", "Current throughput and connection counts are unknown.")}
-              {" "}<ServiceMessage message={engine.telemetryError} fallback="Retry to refresh the latest sample from the background service." />
-            </p>
-          </Alert.Content>
-          <Button size="sm" variant="secondary" isPending={retrying} onPress={async () => {
-            setRetrying(true);
-            try { await engine.refreshTelemetry(); } finally { setRetrying(false); }
-          }}>
-            {retrying && <Spinner aria-hidden="true" size="sm" />}{text("重试读取统计", "Retry telemetry")}
-          </Button>
-        </Alert>
-      )}
-      {live && !engine.telemetryError && !!engine.snapshot?.link_recoveries?.length && (
-        <div className="link-recoveries" role="status">
-          {engine.snapshot.link_recoveries.map(({ name, phase }) => {
-            const Icon = phase === "restored" ? CircleCheck : phase === "waiting" ? Unplug : RefreshCw;
-            return <div key={name} data-phase={phase}>
-              <Icon size={16} aria-hidden="true" />
-              <strong>{name}</strong>
-              <span>{phase === "waiting" ? text("已断开，等待网络恢复", "Disconnected. Waiting for network.")
-                : phase === "restored" ? text("已恢复聚合", "Aggregation restored")
-                : text("正在恢复，等待新连接验证", "Rejoining. Waiting for a new connection to confirm.")}</span>
-            </div>;
-          })}
-        </div>
-      )}
+      <NoticeTransition>
+        {engine.telemetryError && (
+          <Alert className="live-alert" role="alert" status="warning">
+            <Alert.Indicator />
+            <Alert.Content>
+              <Alert.Title>{text("实时统计暂不可用", "Live telemetry unavailable")}</Alert.Title>
+              <p>
+                {text("当前速率和连接数未知。", "Current throughput and connection counts are unknown.")}
+                {" "}<ServiceMessage message={engine.telemetryError} fallback="Retry to refresh the latest sample from the background service." />
+              </p>
+            </Alert.Content>
+            <Button size="sm" variant="secondary" isPending={retrying} onPress={async () => {
+              setRetrying(true);
+              try { await engine.refreshTelemetry(); } finally { setRetrying(false); }
+            }}>
+              {retrying && <Spinner aria-hidden="true" size="sm" />}{text("重试读取统计", "Retry telemetry")}
+            </Button>
+          </Alert>
+        )}
+      </NoticeTransition>
+      <ServiceAlert source="home:engine-error" message={failure} status={engine.phase === "failed" ? "danger" : "warning"}
+        title={failure ? conciseDiagnosticMessage(failure, en ? "en" : "zh") : ""} />
+      <NoticeTransition>
+        {!!recoveries?.length && (
+          <div className="link-recoveries" role="status">
+            <NoticeTransition>
+              {recoveries.map(({ name, phase }) => {
+                const Icon = phase === "restored" ? CircleCheck : phase === "waiting" ? Unplug : RefreshCw;
+                return <Alert key={name} status={phase === "waiting" ? "warning" : phase === "restored" ? "success" : "accent"}>
+                  <Alert.Indicator><Icon key={phase} className="motion-inline-swap" size={16} aria-hidden="true" /></Alert.Indicator>
+                  <Alert.Content>
+                    <strong>{name}</strong>
+                    <span key={phase} className="motion-inline-swap">{phase === "waiting" ? text("已断开，等待网络恢复", "Disconnected. Waiting for network.")
+                      : phase === "restored" ? text("已恢复聚合", "Aggregation restored")
+                      : text("正在恢复，等待新连接验证", "Rejoining. Waiting for a new connection to confirm.")}</span>
+                  </Alert.Content>
+                </Alert>;
+              })}
+            </NoticeTransition>
+          </div>
+        )}
+      </NoticeTransition>
       <LinkInventory engine={engine} history={history} showNIC={showNIC} onNavigate={onNavigate} />
     </div>
   );

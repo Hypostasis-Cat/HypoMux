@@ -1,8 +1,9 @@
 import { RuleSetEditor, emptyDraft, type DraftRuleSet } from "./RuleSetEditor";
 import { RuleSetLookupPanel } from "./RuleSetLookupPanel";
 import { ConfirmAction } from "./ui/ConfirmAction";
-import { Button, Checkbox, Chip, SearchField, Spinner, Table } from "@heroui/react";
+import { Button, Checkbox, Chip, Pagination, SearchField, Spinner, Table } from "@heroui/react";
 import { Notice } from "./ui/Notice";
+import { NoticeTransition } from "./ui/NoticeTransition";
 import { Choice } from "./ui/Choice";
 import { ChevronDown, ChevronRight, Pencil, RotateCw, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useEffectEvent, useId, useRef, useState } from "react";
@@ -384,22 +385,22 @@ export function RuleSetsPanel({
     const pinned = snapshot?.pinned_outbounds?.[set.id];
     const showBinding = running && !set.disabled && pinned && pinned !== set.outbound;
     const local = noticeRow === set.id ? notice : null;
-    return <>
-      {local?.intent === "error" && <span className="routing-rulesets-error" role="alert">
+    return <NoticeTransition>
+      {local?.intent === "error" && <Notice intent="error">
         <ServiceMessage message={local.message} fallback="Refresh the rules and verify that the selected exit is available." />
-      </span>}
-      {showBinding ? <span className="ruleset-priority-warning" role="status">
+      </Notice>}
+      {showBinding ? <Notice intent="warning">
         {unavailable(set)
           ? text(`当前 TUN 绑定「${labelFor(pinned)}」。请选择可用出口。`, `TUN is bound to ${labelFor(pinned)}. Choose an available exit.`)
           : text(`当前 TUN 绑定「${labelFor(pinned)}」，重启 TUN 后切换到「${labelFor(set.outbound)}」。`,
             `TUN is bound to ${labelFor(pinned)}. Restart TUN to switch to ${labelFor(set.outbound)}.`)}
-      </span> : local?.intent === "success" && <span className="routing-rulesets-meta" role="status">
+      </Notice> : local?.intent === "success" && <Notice intent="success">
         {set.disabled ? text("出口已保存，订阅仍处于禁用状态。", "Exit saved. This subscription remains disabled.")
           : !running && !problem(set) && !set.pending_download && set.entry_count
             ? text("出口已保存，下次启动 TUN 时生效。", "Exit saved. It will apply next time TUN starts.")
             : local.message}
-      </span>}
-    </>;
+      </Notice>}
+    </NoticeTransition>;
   };
 
   return (
@@ -409,25 +410,27 @@ export function RuleSetsPanel({
         <p>{t("rulesets_hint")}</p>
       </div>
       {preview && <Notice intent="info">{text("浏览器预览 · 以下为示例规则，未连接桌面服务。", "Browser preview · Sample rules only; desktop service is disconnected.")}</Notice>}
-      {notice && !noticeRow && (
-        <Notice intent={notice.intent}>
-          {notice.intent === "error"
-            ? <ServiceMessage message={notice.message} fallback="Check the subscription URL and current rules before retrying." />
-            : notice.message}
-        </Notice>
-      )}
+      <NoticeTransition>
+        {notice && !noticeRow && (
+          <Notice intent={notice.intent}>
+            {notice.intent === "error"
+              ? <ServiceMessage message={notice.message} fallback="Check the subscription URL and current rules before retrying." />
+              : notice.message}
+          </Notice>
+        )}
+      </NoticeTransition>
       <RuleSetEditor key={editing?.id ?? "new"} editing={editing} draft={draft} setDraft={setDraft} outbounds={outbounds}
         order={matchOrder ?? [text("进程", "Process"), text("域名", "Domain"), "IP"]} locked={locked}
         busy={pending?.kind === "add" || pending?.kind === "edit"} full={sets.length >= 16}
         cancel={resetEditor} save={() => void mutate({ kind: editing ? "edit" : "add" })} />
       {snapshot && <RuleSetLookupPanel snapshot={snapshot} outboundLabel={labelFor} disabled={locked} />}
-      {(repairs.length > 0 || broken.length > 0) && <Notice intent="warning">
+      <Notice visible={repairs.length > 0 || broken.length > 0} intent="warning">
         {text("部分订阅的缓存或出口不可用。请修复缓存、修改出口或停用失效的订阅。", "Some caches or exits are unavailable. Repair the caches, change exits or disable affected subscriptions.")}
         <div className="ruleset-tools">
           {repairs.length > 0 && <Button size="sm" variant="secondary" isDisabled={locked || !!editing} onPress={() => void mutate({ kind: "refresh", rows: repairs })}>{text("修复缓存", "Repair caches")}</Button>}
           {broken.length > 0 && <Button size="sm" variant="secondary" isDisabled={locked || !!editing} onPress={() => void mutate({ kind: "disable", rows: broken })}>{text("停用失效订阅", "Disable unavailable")}</Button>}
         </div>
-      </Notice>}
+      </Notice>
       <div className="ruleset-list-heading">
         <h3>{text("已添加的订阅", "Your subscriptions")}</h3>
         {!loading && !loadError && <span>{text(`${sets.length} 个订阅`, sets.length === 1 ? "1 subscription" : `${sets.length} subscriptions`)}</span>}
@@ -498,9 +501,7 @@ export function RuleSetsPanel({
                   {set.checked_at && set.checked_at !== set.updated_at
                     ? (set.updated_at ? " · " : "") + text("最近检查 ", "Checked ") + formatTime(set.checked_at, locale) : ""}
                 </span>
-                {set.last_error && (
-                  <span className="routing-rulesets-error" title={set.last_error}>{set.last_error}</span>
-                )}
+                <Notice visible={!!set.last_error} intent="error" copyable>{set.last_error}</Notice>
               </div>
               <div className="routing-rulesets-actions">
                 <Button size="sm" variant="ghost" isDisabled={locked || !!editing}
@@ -568,11 +569,25 @@ export function RuleSetsPanel({
                 </Table.Content>
               </Table.ScrollContainer>
             </Table>}
-        {content && content.total > 100 && <div className="ruleset-pagination"><Button isDisabled={page === 0 || contentLoading} onPress={() => setPage(page - 1)} variant="secondary" size="sm">{text("上一页", "Previous")}</Button><span>{page + 1} / {Math.ceil(content.total / 100)}</span><Button
-          isDisabled={(page + 1) * 100 >= content.total || contentLoading}
-          onPress={() => setPage(page + 1)}
-          variant="secondary"
-          size="sm">{text("下一页", "Next")}</Button></div>}
+        {content && content.total > 100 && (
+          <Pagination className="ruleset-pagination" aria-label={text("规则集内容分页", "Rule set pages")}>
+            <Pagination.Content>
+              <Pagination.Item>
+                <Pagination.Previous isDisabled={page === 0 || contentLoading} onPress={() => setPage(page - 1)}>
+                  <Pagination.PreviousIcon />{text("上一页", "Previous")}
+                </Pagination.Previous>
+              </Pagination.Item>
+              <Pagination.Item>
+                <Pagination.Summary aria-live="polite">{page + 1} / {Math.ceil(content.total / 100)}</Pagination.Summary>
+              </Pagination.Item>
+              <Pagination.Item>
+                <Pagination.Next isDisabled={(page + 1) * 100 >= content.total || contentLoading} onPress={() => setPage(page + 1)}>
+                  {text("下一页", "Next")}<Pagination.NextIcon />
+                </Pagination.Next>
+              </Pagination.Item>
+            </Pagination.Content>
+          </Pagination>
+        )}
       </section>}
             </li>
           ))}

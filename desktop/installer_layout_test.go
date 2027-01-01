@@ -692,23 +692,19 @@ func TestCardsUseSharedHoverTreatment(t *testing.T) {
 	}
 }
 
-func TestNotificationIslandKeepsWebViewBackdropSampling(t *testing.T) {
-	cssData, err := os.ReadFile("frontend/src/app.css")
+func TestDesktopLoadsHeroUIToastOutsidePreview(t *testing.T) {
+	center, err := os.ReadFile("frontend/src/components/notifications/AppNotifications.tsx")
 	if err != nil {
 		t.Fatal(err)
 	}
-	css := string(cssData)
-	for _, required := range []string{
-		`inset-inline: 0`,
-		`margin-inline: auto`,
-		`.global-notification-region.is-leaving`,
-		`@keyframes dynamic-island-leave`,
-	} {
-		if !strings.Contains(css, required) {
-			t.Fatalf("notification island compositor-safe frosting is missing %q", required)
-		}
+	if !strings.Contains(string(center), `<Toast.Provider`) || !strings.Contains(string(center), `placement={placement}`) {
+		t.Fatal("desktop notifications must use the configured HeroUI toast position")
 	}
-	if strings.Contains(css, `clip-path: inset(0 42% round 22px)`) {
-		t.Fatal("notification island still uses the flashing clip-path entrance animation")
+	css, err := os.ReadFile("frontend/src/components/notifications/notifications.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(center), `import "./notifications.css"`) || !strings.Contains(string(css), `@heroui/styles/components/toast.css`) {
+		t.Fatal("the desktop entry must load toast styles without the development preview")
 	}
 }

@@ -2,6 +2,7 @@
 import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppearanceProvider, useAppearance } from "./appearance.store";
+import { defaultAppearance } from "./appearance.presets";
 const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), native: vi.fn() }));
 vi.mock("./background.service", () => ({ appearancePersistence: { load: mocks.load, save: mocks.save }, loadLegacyBrowserAppearance: () => null }));
 vi.mock("../platform/desktop", () => ({ desktopPlatform: { setWindowAppearance: mocks.native } }));
@@ -16,6 +17,21 @@ beforeEach(() => {
   vi.stubGlobal("matchMedia", () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
+
+it("defaults old or unsupported notification positions to the top and persists a valid selection", async () => {
+  mocks.load.mockResolvedValueOnce({ ...defaultAppearance, notificationPlacement: "invalid" });
+  let first!: ReturnType<typeof render>;
+  await act(async () => { first = render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.settings.notificationPlacement).toBe("top");
+  act(() => appearance.update({ notificationPlacement: "bottom end" }));
+  await act(async () => { await appearance.flushPersistence(); });
+  const saved = mocks.save.mock.calls.at(-1)![0];
+  expect(saved.notificationPlacement).toBe("bottom end");
+  first.unmount();
+  mocks.load.mockResolvedValueOnce(saved);
+  await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  expect(appearance.settings.notificationPlacement).toBe("bottom end");
+});
 
 it("starts in opaque light mode and saves transparency without reapplying DWM", async () => {
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });

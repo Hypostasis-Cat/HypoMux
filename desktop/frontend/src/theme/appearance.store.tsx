@@ -4,7 +4,7 @@ import { appearancePersistence, loadLegacyBrowserAppearance } from "./background
 import { accentColours, defaultAppearance, resolveAccent, validHex } from "./appearance.presets";
 import { appearanceColors, themeOptions, themePatch, workspaceTint } from "./palette";
 import { builtinBackgroundSizes, localPhotoURL } from "./wallpaper";
-import { interfaceStyles, type AppearanceSettings, type ResolvedAppearance, type WindowMaterial } from "./appearance.types";
+import { interfaceStyles, notificationPlacements, type AppearanceSettings, type ResolvedAppearance, type WindowMaterial } from "./appearance.types";
 import { cancelThemeTransition, observeThemeTransitions, runThemeTransition } from "./themeTransition";
 
 type AppearanceContextValue = {
@@ -60,6 +60,8 @@ const normaliseAppearance = (value: AppearanceSettings): AppearanceSettings => (
   builtinBackground: ["dawn", "soft-bloom", "soft-dots"].includes(value.builtinBackground)
     ? value.builtinBackground : defaultAppearance.builtinBackground,
   motion: ["standard", "reduced", "off"].includes(value.motion) ? value.motion : defaultAppearance.motion,
+  notificationPlacement: notificationPlacements.includes(value.notificationPlacement)
+    ? value.notificationPlacement : defaultAppearance.notificationPlacement,
   density: ["standard", "compact", "comfortable"].includes(value.density) ? value.density : defaultAppearance.density,
   accentPreset: value.accentPreset === "custom" ||
     (typeof value.accentPreset === "string" && Object.prototype.hasOwnProperty.call(accentColours, value.accentPreset))

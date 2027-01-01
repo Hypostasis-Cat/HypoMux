@@ -49,9 +49,9 @@
 }
 .connection-table-head > span { min-width: 0; }
 .connection-short { display: none; }
-.connection-sort-button.button { justify-content: flex-start; gap: 5px; height: 32px; color: inherit; font: 550 12px/1.5 var(--ui-font); }
-.connection-sort-button.button:is(:hover, :focus-visible, [data-pressed], .is-active) { color: var(--focus-blue); }
-.connection-table-head > span:nth-last-child(-n+2) .button { justify-content: flex-end; }
+.connection-sort-button.toggle-button { width: 100%; background: transparent; padding-inline: 0; min-width: 0; justify-content: flex-start; gap: 5px; height: 32px; color: inherit; font: 550 12px/1.5 var(--ui-font); }
+.connection-sort-button.toggle-button:is(:hover, :focus-visible, [data-pressed], .is-active) { color: var(--focus-blue); }
+.connection-table-head > span:nth-last-child(-n+2) .connection-sort-button { justify-content: flex-end; }
 .connection-sort-indicator { transition: opacity var(--hm-transition-fast), transform var(--hm-transition-normal); color: currentColor; }
 .connection-sort-indicator.is-descending { transform: rotate(180deg); }
 .connection-sort-indicator.is-idle { opacity: 0; }
@@ -146,9 +146,6 @@
 .connection-summary > span { gap: 6px; }
 .connection-summary > span strong { color: var(--ink); font-weight: 600; }
 .connection-summary > small { margin-left: auto; font-size: 12px; }
-.connection-engine-state::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--ink-muted); }
-.connection-engine-state[data-state=running]::before { background: var(--hm-success); }
-.connection-engine-state[data-state=warning]::before { background: var(--hm-warning); }
 .connection-context-anchor { position: fixed; z-index: 0; width: 1px; height: 1px; pointer-events: none; }
 .connection-rule-menu { min-width: 244px; max-width: min(340px, 85vw); }
 .connection-rule-menu-heading { padding: 8px 12px 5px; color: var(--ink-muted); font-size: 12px; }
@@ -181,7 +178,7 @@
   .connection-adapter-heading { gap: 8px; padding-inline: 9px; }
   .connection-adapter-name, .connection-adapter-speed { gap: 6px; }
   .connection-row, .connection-table-head { padding-inline: 9px; gap: 5px; }
-  .connection-sort-button.button { font-size: 12px; gap: 3px; }
+  .connection-sort-button.toggle-button { font-size: 12px; gap: 3px; }
   .connection-traffic span { gap: 2px; font-size: 11px; }
   .connection-process-icon { width: 24px; height: 24px; border-radius: 7px; }
   .connection-process { gap: 4px; }
