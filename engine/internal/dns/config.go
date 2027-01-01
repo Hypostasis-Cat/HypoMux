@@ -104,6 +104,8 @@ var providerEndpoints = map[string][]Endpoint{
 }
 
 type Config struct {
+	Sequential       bool
+	CustomFirst      bool
 	Policy           string
 	LegacyServers    []string
 	DoHServers       []string
@@ -126,7 +128,6 @@ type Binding struct {
 func DefaultConfig() Config {
 	return Config{
 		Policy:           PolicyAuto,
-		LegacyServers:    append([]string(nil), defaultLegacyServers...),
 		CacheTTL:         DefaultCacheTTL,
 		QueryTimeout:     DefaultQueryTimeout,
 		MaxCacheEntries:  DefaultMaxCacheEntries,
@@ -149,11 +150,8 @@ func NormalizeConfig(config Config) (Config, error) {
 	if err != nil {
 		return Config{}, fmt.Errorf("legacy DNS servers: %w", err)
 	}
-	for _, fallback := range defaultLegacyServers {
-		if !contains(servers, fallback) {
-			servers = append(servers, fallback)
-		}
-	}
+	// Keep the explicit list separate through repeated normalization.
+	// Built-ins always follow both the configured and interface servers.
 	config.LegacyServers = servers
 	if len(config.DoHServers) > 16 {
 		return Config{}, fmt.Errorf("at most 16 DoH servers are supported")
@@ -296,13 +294,28 @@ func boundEndpoints(policy string, binding Binding) []Endpoint {
 	return endpoints
 }
 
-func LegacyServers(config Config, binding Binding) []string {
-	result := append([]string(nil), binding.DNSServers...)
-	for _, server := range config.LegacyServers {
-		if !contains(result, server) {
-			result = append(result, server)
+func (c Config) legacyOrder(network []string) []string {
+	first, second := network, c.LegacyServers
+	if c.CustomFirst {
+		first, second = second, first
+	}
+	return uniqueServers(first, second, defaultLegacyServers)
+}
+
+func uniqueServers(lists ...[]string) []string {
+	var result []string
+	for _, list := range lists {
+		for _, server := range list {
+			if !contains(result, server) {
+				result = append(result, server)
+			}
 		}
 	}
+	return result
+}
+
+func LegacyServers(config Config, binding Binding) []string {
+	result := config.legacyOrder(binding.DNSServers)
 	filtered := result[:0]
 	for _, server := range result {
 		if supportsEndpoint(binding, server) {

@@ -95,6 +95,10 @@ func (s *Store) UpdateFields(values Settings, fields []string) (Settings, error)
 			next.DoTServers = append([]string{}, values.DoTServers...)
 		case "dns_policy":
 			next.DNSPolicy = values.DNSPolicy
+		case "dns_sequential":
+			next.DNSSequential = values.DNSSequential
+		case "dns_custom_first":
+			next.DNSCustomFirst = values.DNSCustomFirst
 		case "dns_egress_mode":
 			next.DNSEgressMode = values.DNSEgressMode
 		case "dns_adapter_id":

@@ -50,21 +50,23 @@ type Result struct {
 }
 
 type Status struct {
-	Policy             string     `json:"policy"`
-	LegacyServers      []string   `json:"legacy_servers"`
-	DoHEndpoints       []Endpoint `json:"doh_endpoints,omitempty"`
-	DoTEndpoints       []Endpoint `json:"dot_endpoints,omitempty"`
-	CacheEntries       int        `json:"cache_entries"`
-	Inflight           int        `json:"inflight"`
-	Queries            uint64     `json:"queries"`
-	CacheHits          uint64     `json:"cache_hits"`
-	DoHSuccesses       uint64     `json:"doh_successes"`
-	DoHFailures        uint64     `json:"doh_failures"`
-	DoTSuccesses       uint64     `json:"dot_successes"`
-	DoTFailures        uint64     `json:"dot_failures"`
-	LegacySuccesses    uint64     `json:"legacy_successes"`
-	LegacyFailures     uint64     `json:"legacy_failures"`
-	AutomaticFallbacks uint64     `json:"automatic_fallbacks"`
+	Sequential           bool       `json:"sequential,omitempty"`
+	PreferredLegacyCount int        `json:"preferred_legacy_count,omitempty"`
+	Policy               string     `json:"policy"`
+	LegacyServers        []string   `json:"legacy_servers"`
+	DoHEndpoints         []Endpoint `json:"doh_endpoints,omitempty"`
+	DoTEndpoints         []Endpoint `json:"dot_endpoints,omitempty"`
+	CacheEntries         int        `json:"cache_entries"`
+	Inflight             int        `json:"inflight"`
+	Queries              uint64     `json:"queries"`
+	CacheHits            uint64     `json:"cache_hits"`
+	DoHSuccesses         uint64     `json:"doh_successes"`
+	DoHFailures          uint64     `json:"doh_failures"`
+	DoTSuccesses         uint64     `json:"dot_successes"`
+	DoTFailures          uint64     `json:"dot_failures"`
+	LegacySuccesses      uint64     `json:"legacy_successes"`
+	LegacyFailures       uint64     `json:"legacy_failures"`
+	AutomaticFallbacks   uint64     `json:"automatic_fallbacks"`
 }
 
 type FallbackEvent struct {
@@ -251,22 +253,28 @@ func (r *Resolver) Status() Status {
 	cacheEntries := len(r.cache)
 	inflight := len(r.inflight)
 	r.mu.Unlock()
+	preferred := 0
+	if r.config.CustomFirst {
+		preferred = len(r.config.LegacyServers)
+	}
 	return Status{
-		Policy:             r.config.Policy,
-		LegacyServers:      append([]string(nil), r.config.LegacyServers...),
-		DoHEndpoints:       ConfigEndpoints(r.config),
-		DoTEndpoints:       ConfigDoTEndpoints(r.config),
-		CacheEntries:       cacheEntries,
-		Inflight:           inflight,
-		Queries:            r.queries.Load(),
-		CacheHits:          r.cacheHits.Load(),
-		DoHSuccesses:       r.dohSuccesses.Load(),
-		DoHFailures:        r.dohFailures.Load(),
-		DoTSuccesses:       r.dotSuccesses.Load(),
-		DoTFailures:        r.dotFailures.Load(),
-		LegacySuccesses:    r.legacySuccesses.Load(),
-		LegacyFailures:     r.legacyFailures.Load(),
-		AutomaticFallbacks: r.automaticFallbacks.Load(),
+		Sequential:           r.config.Sequential,
+		PreferredLegacyCount: preferred,
+		Policy:               r.config.Policy,
+		LegacyServers:        r.config.legacyOrder(nil),
+		DoHEndpoints:         ConfigEndpoints(r.config),
+		DoTEndpoints:         ConfigDoTEndpoints(r.config),
+		CacheEntries:         cacheEntries,
+		Inflight:             inflight,
+		Queries:              r.queries.Load(),
+		CacheHits:            r.cacheHits.Load(),
+		DoHSuccesses:         r.dohSuccesses.Load(),
+		DoHFailures:          r.dohFailures.Load(),
+		DoTSuccesses:         r.dotSuccesses.Load(),
+		DoTFailures:          r.dotFailures.Load(),
+		LegacySuccesses:      r.legacySuccesses.Load(),
+		LegacyFailures:       r.legacyFailures.Load(),
+		AutomaticFallbacks:   r.automaticFallbacks.Load(),
 	}
 }
 
@@ -337,7 +345,11 @@ func (r *Resolver) resolveUncached(
 	// links. Explicit provider policies retain their encrypted-only semantics.
 	if r.config.Policy == PolicyAuto && binding.SourceIP == "" && len(binding.DNSServers) > 0 {
 		legacyCtx, cancel := context.WithTimeout(ctx, remainingQueryBudget(ctx, r.config.QueryTimeout)/2)
-		result, ttl, err := r.resolveLegacyUsing(legacyCtx, domain, wireType, binding, networkDNSServers(binding))
+		preferred := binding
+		if r.config.CustomFirst {
+			preferred.DNSServers = uniqueServers(r.config.LegacyServers, binding.DNSServers)
+		}
+		result, ttl, err := r.resolveLegacyUsing(legacyCtx, domain, wireType, binding, networkDNSServers(preferred))
 		cancel()
 		if err == nil {
 			return result, ttl, nil
@@ -357,6 +369,9 @@ func (r *Resolver) resolveUncached(
 		result, ttl, err := r.resolveDoH(dohCtx, domain, wireType, binding)
 		cancelDoH()
 		if err == nil {
+			// Bootstrap can recurse into endpoint selection. Count the
+			// completed lookup only once, after picking its final answer.
+			r.dohSuccesses.Add(1)
 			r.recordDoHSuccess(binding)
 			return result, ttl, nil
 		}
@@ -399,6 +414,17 @@ func (r *Resolver) resolveDoH(
 		}
 	}
 	if binding.SourceIPv6 != "" && r.config.Policy == PolicyDNSPod {
+		if r.config.Sequential && len(endpoints) > 0 {
+			// Reserve one slot for the IPv6-only bootstrap path.
+			budget := remainingQueryBudget(ctx, r.config.QueryTimeout)
+			v4, cancel := context.WithTimeout(ctx, budget-budget/time.Duration(len(endpoints)+1))
+			result, ttl, err := r.resolveDoHEndpoints(v4, domain, recordType, binding, endpoints)
+			cancel()
+			if err == nil || ctx.Err() != nil {
+				return result, ttl, err
+			}
+			endpoints = nil
+		}
 		return r.resolveDNSPodDualStack(ctx, domain, recordType, binding, endpoints)
 	}
 	if len(endpoints) == 0 {
@@ -469,6 +495,9 @@ func (r *Resolver) resolveDNSPodDualStack(ctx context.Context, domain string, re
 }
 
 func (r *Resolver) resolveDoHEndpoints(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint) (Result, time.Duration, error) {
+	if r.config.Sequential {
+		return r.queryInOrder(ctx, domain, recordType, binding, endpoints, r.queryDoH)
+	}
 	// Race endpoints in small batches, each with its own bounded time budget.
 	// A single shared deadline would let the first endpoints consume the whole
 	// budget while blocked, starving later (possibly healthy) endpoints of any
@@ -498,6 +527,28 @@ func (r *Resolver) resolveDoHEndpoints(ctx context.Context, domain string, recor
 		if ctx.Err() != nil {
 			break
 		}
+	}
+	return Result{}, 0, errors.Join(failures...)
+}
+
+// A fast failure leaves its unused time to later servers. A silent one
+// cannot spend the entire lookup budget. No later endpoint starts on success.
+func (r *Resolver) queryInOrder(ctx context.Context, domain string, recordType uint16, binding Binding, endpoints []Endpoint,
+	query func(context.Context, string, uint16, Binding, Endpoint) (Result, time.Duration, error),
+) (Result, time.Duration, error) {
+	var failures []error
+	for i, endpoint := range endpoints {
+		if err := ctx.Err(); err != nil {
+			return Result{}, 0, err
+		}
+		budget := remainingQueryBudget(ctx, r.config.QueryTimeout) / time.Duration(len(endpoints)-i)
+		attempt, cancel := context.WithTimeout(ctx, budget)
+		result, ttl, err := query(attempt, domain, recordType, binding, endpoint)
+		cancel()
+		if err == nil {
+			return result, ttl, nil
+		}
+		failures = append(failures, err)
 	}
 	return Result{}, 0, errors.Join(failures...)
 }
@@ -533,7 +584,6 @@ func (r *Resolver) raceDoHBatch(
 		select {
 		case outcome := <-outcomes:
 			if outcome.err == nil {
-				r.dohSuccesses.Add(1)
 				return outcome.result, outcome.ttl, nil
 			}
 			failures = append(failures, outcome.err)

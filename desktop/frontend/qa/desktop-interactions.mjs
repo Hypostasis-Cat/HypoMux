@@ -476,6 +476,29 @@ async function exercise(browser, settings) {
   await doh.locator(".settings-address-controls button").click();
   await doh.locator(".settings-address-add:focus").waitFor();
 
+  const dns = first(".settings-resolver-card");
+  const rows = dns.locator(".settings-address-entry");
+  const primary = await rows.first().locator("input").inputValue();
+  await dns.locator(".settings-address-add").click();
+  await rows.nth(1).locator("input").fill("192.0.2.53");
+  await rows.nth(1).locator(".dns-grip").dragTo(rows.first().locator(".dns-grip"));
+  assert.equal(await rows.first().locator("input").inputValue(), "192.0.2.53");
+  await dns.getByRole("button", { name: en ? "Move DNS 1 down" : "下移 DNS 1" }).click();
+  assert.equal(await rows.first().locator("input").inputValue(), primary);
+  await page.getByRole("button", { name: en ? /Encrypted DNS query mode$/ : /加密 DNS 查询模式$/ }).click();
+  await page.getByRole("option", { name: en ? "In order" : "按顺序尝试" }).click();
+  // The listbox owns Ctrl+S until its exit animation has completed.
+  await page.locator('[role="listbox"]').waitFor({ state: "detached" });
+  const preference = page.getByRole("switch", { name: en ? "Prefer custom DNS" : "自定义 DNS 优先" });
+  await preference.press("Space");
+  assert.ok(await preference.isChecked());
+  await first(".preference-status[data-dirty=true]").waitFor();
+  await page.keyboard.press("Control+s");
+  await first(".preference-status[data-dirty=false][data-busy=false]").waitFor();
+  assert.ok(await preference.isChecked());
+  assert.equal(await rows.nth(1).locator("input").inputValue(), "192.0.2.53");
+  await save("dns-order");
+
   await visit("tools", ".toolbox-grid");
   const blocked = first("[data-tool=hotspot] .switch[data-disabled] .switch__control");
   if (await blocked.isVisible()) {

@@ -20,9 +20,9 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
           : networkSettings.dns_policy === "custom"
             ? text("使用下方 DoH 列表，失败时不回退 DNS。", "Use the DoH list below without DNS fallback.")
           : networkSettings.dns_policy === "off"
-            ? text("使用下方 DNS 列表。", "Use the DNS list below.")
+            ? text("使用传统 DNS，按优先级依次尝试。", "Try traditional DNS servers in priority order.")
             : networkSettings.dns_policy === "auto"
-              ? text("优先 DoH，失败后回退 DNS；未添加 DoH 时使用内置服务。", "Try DoH first, then DNS. An empty DoH list uses built-in providers.")
+              ? text("优先 DoH，列表为空时使用内置服务。失败后回退传统 DNS。纯 IPv6 网络可能先用传统 DNS。", "Try DoH, then traditional DNS. An empty DoH list uses built-in providers. IPv6-only links may try traditional DNS first.")
               : text("使用所选内置 DoH 服务。", "Use the selected built-in DoH provider.")}>
           <SettingDropdown
             disabled={loading || loadFailed || saving}
@@ -38,6 +38,28 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
             ]}
             onChange={(value) => setNetworkDraft((current) => ({ ...current, dns_policy: value }))}
           />
+        </SettingRow>
+        <SettingRow title={text("加密 DNS 查询模式", "Encrypted DNS query mode")} description={
+          networkSettings.dns_policy === "off" ? text("当前只使用传统 DNS。", "The current policy uses traditional DNS only.")
+          : networkSettings.dns_sequential
+            ? text("从首选服务器开始，失败或超时才尝试下一项。", "Start with the first server. Try the next only on failure or timeout.")
+            : text("按顺序每组最多同时查询两个端点，使用最先成功的结果。", "Try up to two endpoints at a time in list order. The first successful reply wins.")
+        }>
+          <SettingDropdown value={networkSettings.dns_sequential ? "sequential" : "race"}
+            disabled={loading || loadFailed || saving || networkSettings.dns_policy === "off"}
+            options={[
+              { value: "race", label: text("并发择优", "Parallel") },
+              { value: "sequential", label: text("按顺序尝试", "In order") },
+            ]}
+            onChange={value => setNetworkDraft(current => ({ ...current, dns_sequential: value === "sequential" }))} />
+        </SettingRow>
+        <SettingRow title={text("自定义 DNS 优先", "Prefer custom DNS")} description={
+          networkSettings.dns_custom_first
+            ? text("传统 DNS 先查手填地址，再查网卡提供的地址，最后尝试内置备用地址。", "Traditional DNS tries your list, then adapter DNS, then built-in backups.")
+            : text("传统 DNS 先查网卡提供的地址，再查手填地址，最后尝试内置备用地址。", "Traditional DNS tries adapter DNS, then your list, then built-in backups.")
+        }>
+          <SettingSwitch checked={networkSettings.dns_custom_first} disabled={loading || loadFailed || saving}
+            onChange={value => setNetworkDraft(current => ({ ...current, dns_custom_first: value }))} />
         </SettingRow>
         <SettingRow title={t("settings_dns_egress")} description={t("settings_dns_egress_hint")}>
           <SettingDropdown
@@ -72,7 +94,7 @@ export function NetworkPreferences({ network }: Pick<Preferences, "network">) {
             />
             <div className="settings-resolver-note settings-address-hint">{["custom", "dot"].includes(networkSettings.dns_policy)
               ? text("仅用于解析加密 DNS 服务的域名；业务域名仍使用加密查询。", "Only resolves encrypted DNS server hostnames; application domains still use encrypted queries.")
-              : text("按列表顺序尝试。", "Tried in list order.")}</div>
+              : text("拖动手柄或用上下箭头调整顺序，首项优先。", "Drag the handle or use the arrows to reorder. The first entry takes priority.")}</div>
           </section>
           <section className="settings-resolver-card settings-custom-doh" aria-labelledby="settings-doh-list-title">
             <div className="settings-resolver-heading">

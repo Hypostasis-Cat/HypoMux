@@ -71,7 +71,8 @@
             "source_bound_dns",
             "ipv6_egress",
             "adaptive_health",
-            "domain_quarantine"
+            "domain_quarantine",
+            "dns_priority"
           ],
           "tun_tcp_pool": [
             "tcp_connect",
@@ -80,7 +81,8 @@
             "adaptive_health",
             "managed_tun_lifecycle",
             "dynamic_nic_channels",
-            "sparse_nic_channels"
+            "sparse_nic_channels",
+            "dns_priority"
           ]
         },
         "os": "windows",
@@ -195,6 +197,8 @@
         "connect_timeout_ms": 6000,
         "dns": {
           "policy": "auto",
+          "sequential": true,
+          "custom_first": true,
           "legacy_servers": [
             "223.5.5.5"
           ],
@@ -647,6 +651,8 @@
       "id": "fixture-dns-status",
       "result": {
         "policy": "auto",
+        "sequential": true,
+        "preferred_legacy_count": 1,
         "legacy_servers": [
           "223.5.5.5",
           "119.29.29.29"

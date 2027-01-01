@@ -144,7 +144,13 @@
 .settings-address-number { min-width: 16px; text-align: center; }
 .settings-address-controls .input { min-width: 0; flex: 1; }
 .settings-address-fields .settings-address-error { padding-left: 24px; }
-.settings-address-controls .button:not(:disabled):hover { background: color-mix(in srgb, var(--hm-danger) 10%, transparent); }
+.settings-address-controls:has(.dns-grip) { gap: 3px; }
+.settings-address-controls .dns-remove:not(:disabled):hover { background: color-mix(in srgb, var(--hm-danger) 10%, transparent); }
+.dns-grip { color: var(--ink-muted); display: flex; align-items: center; height: 30px; user-select: none; }
+.dns-grip[draggable="true"] { cursor: grab; }
+.dns-grip[draggable="true"]:active { cursor: grabbing; }
+.dns-grip svg { pointer-events: none; }
+.settings-address-entry[data-drop] { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 8px; }
 .settings-resolver-note { grid-column: 2; }
 .port-controls { display: flex; flex-wrap: wrap; gap: 10px 14px; }
 .settings-port-field { display: grid; flex: 1; gap: 4px; align-content: start; }

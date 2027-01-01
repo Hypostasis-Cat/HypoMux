@@ -697,6 +697,52 @@ describe("manual network drafts", () => {
     expect((screen.getByRole("textbox", { name: "DoT 1" }) as HTMLInputElement).value).toBe("tls://[2001:db8::53]");
   });
 
+  it("saves server priority through the arrow buttons, drag ordering and DNS policy controls", async () => {
+    mocks.get.mockResolvedValue({
+      ...initial, dns_servers: [initial.dns_server, "1.1.1.1"],
+      doh_servers: ["https://one.example/query", "https://two.example/query"],
+      dot_servers: ["tls://one.example", "tls://two.example"],
+    });
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await openCategory("Network & DNS");
+    await screen.findByText("Settings synced");
+    expect(screen.getByRole("switch", { name: "Prefer custom DNS" }).getAttribute("aria-checked")).not.toBe("true");
+    expect(screen.getByRole("button", { name: "Move DNS 1 up" }).hasAttribute("disabled")).toBe(true);
+    fireEvent.click(screen.getByRole("button", { name: "Move DNS 2 up" }));
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "DNS 1" }).value).toBe("1.1.1.1");
+    fireEvent.click(screen.getByRole("button", { name: "Move DoT 1 down" }));
+    const handle = screen.getByRole("textbox", { name: "DoH 1" }).closest(".settings-address-entry")!.querySelector(".dns-grip")!;
+    const drop = screen.getByRole("textbox", { name: "DoH 2" });
+    const dataTransfer = { setData: vi.fn(), types: ["application/x-hypomux-dns-index"] };
+    fireEvent.dragStart(handle, { dataTransfer });
+    fireEvent.dragOver(drop, { dataTransfer });
+    fireEvent.drop(drop, { dataTransfer });
+    expect(screen.getByRole<HTMLInputElement>("textbox", { name: "DoH 1" }).value).toBe("https://two.example/query");
+    fireEvent.click(screen.getByRole("button", { name: /Encrypted DNS query mode$/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "In order" }));
+    fireEvent.click(screen.getByRole("switch", { name: "Prefer custom DNS" }));
+    expect(mocks.update).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Save ports and DNS" }));
+    await waitFor(() => expect(mocks.update).toHaveBeenCalledWith(expect.objectContaining({
+      dns_server: "1.1.1.1", dns_servers: ["1.1.1.1", initial.dns_server],
+      doh_servers: ["https://two.example/query", "https://one.example/query"],
+      dot_servers: ["tls://two.example", "tls://one.example"],
+      dns_custom_first: true, dns_sequential: true,
+    }), expect.arrayContaining(["dns_server", "dns_servers", "dot_servers", "doh_servers", "dns_custom_first", "dns_sequential"])));
+  });
+
+  it("returns to clean defaults when priority changes are undone on a legacy profile", async () => {
+    render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
+    await openCategory("Network & DNS");
+    await screen.findByText("Settings synced");
+    const prefer = screen.getByRole("switch", { name: "Prefer custom DNS" });
+    fireEvent.click(prefer);
+    await screen.findByText("Unsaved port and DNS changes");
+    fireEvent.click(prefer);
+    await screen.findByText("Settings synced");
+    expect(mocks.update).not.toHaveBeenCalled();
+  });
+
   it("adds multiple DNS and DoH servers, removes entries, and saves the complete list", async () => {
     render(<SettingsPage adapterRuntime={[]} onOpenBlockedDomains={() => {}} />);
     await openCategory("Network & DNS");

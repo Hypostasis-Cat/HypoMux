@@ -144,6 +144,8 @@ CLI 的 `status`、`status.wait` 和启停结果可附加 `system_proxy_takeover
 
 `state.view` 的 `snapshot.binding_refresh` 是可选的恢复原因。自动换绑时 `phase` 为 `starting`，原因包括 `ipv4`、`ipv6`、`dns`、`adapter`、`selection`、`waiting` 和 `retry`。此时允许停止并取消恢复。若有未清理的资源，优先显示 `cleanup_pending`，不提示用户再次启动。
 
+桌面设置增加可选布尔字段 `dns_sequential` 和 `dns_custom_first`，均默认关闭。与 `dns_servers`、`doh_servers`、`dot_servers` 一同按变更字段保存，纳入 DNS 修订号。列表保留优先顺序，旧字段 `dns_server` 同步传统 DNS 首项。重启聚合后生效。
+
 ## 云端网关配对
 
 `gateway.setup` 仅对已核验 PID、绑定本次 `agent_id` 的桌面窗口开放。沿用 `Bridge.Invoke` 与桌面管道，修复模式、启动器、CLI 和 MCP 均无此能力。[Agent](../../desktop/internal/agent/gateway.go) 固定当前配置目录的 `multipath/plan.json`，以 20 秒为限调用同目录或 `bin` 中的 [Core 子命令](../../desktop/internal/engineclient/gateway.go)。客户端不能指定文件路径、命令、私钥或出口 ID。界面仅传下表所列字段。重复、空值、未声明字段均无效。

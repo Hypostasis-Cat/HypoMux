@@ -26,7 +26,7 @@ import (
 // Exercise the actual bundled resolver on loopback without creating a TUN,
 // changing routes, or contacting public DNS services.
 func TestMultipleTUNDNSLiveFallback(t *testing.T) {
-	for _, scenario := range []string{"second-doh", "second-dns", "strict-failure", "fakeip-route", "fakeip-single", "fakeip-no-cache"} {
+	for _, scenario := range []string{"second-doh", "second-dns", "strict-failure", "fakeip-route", "fakeip-single", "fakeip-no-cache", "ordered", "ordered-fallback"} {
 		t.Run(scenario, func(t *testing.T) {
 			noCache := scenario == "fakeip-no-cache"
 			fakeIP := scenario == "fakeip-route" || scenario == "fakeip-single" || noCache
@@ -50,8 +50,20 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 					}
 				}
 			}()
-			var customRequests atomic.Int64
+			ordered := scenario == "ordered" || scenario == "ordered-fallback"
+			var customRequests, preferredRequests atomic.Int64
 			doh := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if ordered && r.URL.Path == "/preferred" {
+					preferredRequests.Add(1)
+					if scenario == "ordered-fallback" {
+						http.Error(w, "unavailable", 503)
+						return
+					}
+					query, _ := io.ReadAll(r.Body)
+					w.Header().Set("Content-Type", "application/dns-message")
+					_, _ = w.Write(poolDNSAnswer(query))
+					return
+				}
 				if r.URL.RequestURI() != "/custom/query" {
 					t.Errorf("DoH URL changed: %s", r.URL.RequestURI())
 					http.Error(w, "wrong URL", 400)
@@ -61,7 +73,7 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 					t.Errorf("DoH Host changed: %s", r.Host)
 				}
 				customRequests.Add(1)
-				if scenario != "second-doh" && !fakeIP {
+				if scenario != "second-doh" && !fakeIP && !ordered {
 					http.Error(w, "unavailable", 503)
 					return
 				}
@@ -84,7 +96,11 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 				policy = "auto"
 				pool = append(pool, dnsResolveResult{Transport: "udp", Server: "127.0.0.1:1"}, dnsResolveResult{Transport: "udp", Server: legacy.LocalAddr().String()})
 			}
-			dns, err := buildTUNDNSPool(AdapterView{Address: "127.0.0.1"}, tunConfigOptions{DNSPolicy: policy, DNSUpstreams: pool})
+			if ordered {
+				pool[0] = pool[1]
+				pool[0].DoHPath = "/preferred"
+			}
+			dns, err := buildTUNDNSPool(AdapterView{Address: "127.0.0.1"}, tunConfigOptions{DNSPolicy: policy, DNSUpstreams: pool, DNSSequential: ordered})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -217,6 +233,9 @@ func TestMultipleTUNDNSLiveFallback(t *testing.T) {
 			client.CloseIdleConnections()
 			if string(body) != "pool works" {
 				t.Fatalf("route lookup result: %s", body)
+			}
+			if ordered && (preferredRequests.Load() == 0 || (customRequests.Load() > 0) != (scenario == "ordered-fallback") || plainQueries.Load() != 0) {
+				t.Fatalf("wrong DoH priority: preferred=%d backup=%d plaintext=%d", preferredRequests.Load(), customRequests.Load(), plainQueries.Load())
 			}
 		})
 	}

@@ -121,6 +121,7 @@ func NewHelloResult(
 				"ipv6_egress",
 				"adaptive_health",
 				"domain_quarantine",
+				"dns_priority",
 			},
 			"tun_tcp_pool": {
 				"tcp_connect",
@@ -130,6 +131,7 @@ func NewHelloResult(
 				"managed_tun_lifecycle",
 				"dynamic_nic_channels",
 				"sparse_nic_channels",
+				"dns_priority",
 			},
 		},
 		OS:        runtime.GOOS,
@@ -203,6 +205,8 @@ type EngineStartParams struct {
 }
 
 type DNSStartConfig struct {
+	Sequential     bool     `json:"sequential,omitempty"`
+	CustomFirst    bool     `json:"custom_first,omitempty"`
 	Policy         string   `json:"policy"`
 	LegacyServers  []string `json:"legacy_servers"`
 	DoHServers     []string `json:"doh_servers,omitempty"`
@@ -213,6 +217,8 @@ type DNSStartConfig struct {
 
 func (c DNSStartConfig) ResolverConfig() dns.Config {
 	return dns.Config{
+		Sequential:    c.Sequential,
+		CustomFirst:   c.CustomFirst,
 		Policy:        c.Policy,
 		LegacyServers: append([]string(nil), c.LegacyServers...),
 		DoHServers:    append([]string(nil), c.DoHServers...),

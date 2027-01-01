@@ -91,6 +91,9 @@ func (r *Resolver) resolveDoT(ctx context.Context, domain string, recordType uin
 	if len(endpoints) == 0 {
 		return Result{}, 0, fmt.Errorf("no DoT endpoint matches adapter %q address families", binding.Name)
 	}
+	if r.config.Sequential {
+		return r.queryInOrder(ctx, domain, recordType, binding, endpoints, r.queryDoT)
+	}
 	batchCount := (len(endpoints) + 1) / 2
 	budget := remainingQueryBudget(ctx, r.config.QueryTimeout) / time.Duration(batchCount)
 	var failures []error

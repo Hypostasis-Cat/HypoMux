@@ -93,12 +93,17 @@ func TestServerHandshakeStatusAndShutdown(t *testing.T) {
 		t.Fatalf("hello mode_features = %#v", helloResult["mode_features"])
 	}
 	tunFeatures, ok := features["tun_tcp_pool"].([]any)
-	if !ok || len(tunFeatures) != 7 ||
+	if !ok || len(tunFeatures) != 8 ||
 		tunFeatures[2] != "ipv6_egress" ||
 		tunFeatures[3] != "adaptive_health" ||
 		tunFeatures[4] != "managed_tun_lifecycle" ||
-		tunFeatures[5] != "dynamic_nic_channels" || tunFeatures[6] != "sparse_nic_channels" {
+		tunFeatures[5] != "dynamic_nic_channels" || tunFeatures[6] != "sparse_nic_channels" ||
+		tunFeatures[7] != "dns_priority" {
 		t.Fatalf("TUN mode features = %#v", features["tun_tcp_pool"])
+	}
+	proxyFeatures, ok := features["proxy"].([]any)
+	if !ok || len(proxyFeatures) != 7 || proxyFeatures[6] != "dns_priority" {
+		t.Fatalf("proxy mode features = %#v", features["proxy"])
 	}
 
 	healthResult := resultObject(t, messages[1])

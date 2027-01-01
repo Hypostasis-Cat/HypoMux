@@ -47,6 +47,7 @@ func (r Revisions) advance(a, b Profile) Revisions {
 		r.Scheduling++
 	}
 	if a.DNSPolicy != b.DNSPolicy || a.DNSEgressMode != b.DNSEgressMode || a.DNSAdapterID != b.DNSAdapterID ||
+		a.DNSSequential != b.DNSSequential || a.DNSCustomFirst != b.DNSCustomFirst ||
 		a.DNSServer != b.DNSServer || !slices.Equal(a.DNSServers, b.DNSServers) ||
 		!slices.Equal(a.DoHServers, b.DoHServers) || !slices.Equal(a.DoTServers, b.DoTServers) {
 		r.DNS++

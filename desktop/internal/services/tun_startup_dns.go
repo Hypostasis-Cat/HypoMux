@@ -16,10 +16,18 @@ import (
 // provider catalog. Explicit force startup can use this local RPC without a
 // public test-domain query; normal startup must verify its DNS egress first.
 type tunDNSConfiguration struct {
-	Policy        string           `json:"policy"`
-	LegacyServers []string         `json:"legacy_servers"`
-	DoHEndpoints  []tunDoHEndpoint `json:"doh_endpoints"`
-	DoTEndpoints  []tunDoHEndpoint `json:"dot_endpoints"`
+	PreferredLegacyCount int              `json:"preferred_legacy_count,omitempty"`
+	Policy               string           `json:"policy"`
+	LegacyServers        []string         `json:"legacy_servers"`
+	DoHEndpoints         []tunDoHEndpoint `json:"doh_endpoints"`
+	DoTEndpoints         []tunDoHEndpoint `json:"dot_endpoints"`
+}
+
+// The Core appends its built-in fallbacks to the configured list. Only the
+// explicit prefix may precede DHCP servers, even when they share addresses.
+func (c tunDNSConfiguration) preferredServers(adapter AdapterView) []string {
+	n := min(max(0, c.PreferredLegacyCount), len(c.LegacyServers))
+	return append(append([]string(nil), c.LegacyServers[:n]...), adapter.DNSServers...)
 }
 
 type tunDoHEndpoint struct {
@@ -48,7 +56,7 @@ func configuredTUNDNS(config tunDNSConfiguration, adapter AdapterView) (dnsResol
 		}
 		return result, fmt.Errorf("核心未提供当前 DNS 策略 %q 的有效上游配置", config.Policy)
 	}
-	for _, server := range append(append([]string(nil), adapter.DNSServers...), config.LegacyServers...) {
+	for _, server := range append(config.preferredServers(adapter), config.LegacyServers...) {
 		if ip, err := netip.ParseAddr(strings.TrimSpace(server)); err == nil && ((ip.Unmap().Is4() && adapter.Address != "") || (ip.Is6() && !ip.Is4In6() && adapter.SourceIPv6 != "")) {
 			result.Transport, result.Server = "udp", net.JoinHostPort(ip.String(), "53")
 			return result, nil

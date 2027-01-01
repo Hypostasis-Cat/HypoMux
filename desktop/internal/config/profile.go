@@ -58,6 +58,8 @@ type Settings struct {
 	DoHServers             []string              `json:"doh_servers,omitempty"`
 	DoTServers             []string              `json:"dot_servers,omitempty"`
 	DNSPolicy              string                `json:"dns_policy"`
+	DNSSequential          bool                  `json:"dns_sequential,omitempty"`
+	DNSCustomFirst         bool                  `json:"dns_custom_first,omitempty"`
 	DNSEgressMode          string                `json:"dns_egress_mode"`
 	DNSAdapterID           string                `json:"dns_adapter_id,omitempty"`
 	AllowedAdapterIDs      []string              `json:"allowed_adapter_ids,omitempty"`

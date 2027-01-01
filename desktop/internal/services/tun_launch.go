@@ -71,7 +71,8 @@ func (tun *tunLaunch) startSidecar(ctx context.Context) (err error) {
 func (t *tunLaunch) prepareDNS(ctx context.Context) error {
 	s, settings, selected, dnsEgress, effectiveDNSPolicy := t.service, t.settings, t.network.bindings, t.network.dns, t.policy
 	s.recordStartStage("dns_preparing", nil)
-	useDNSPool := effectiveDNSPolicy != "system" && (len(settings.DNSServers) > 1 || len(settings.DoHServers) > 0 || effectiveDNSPolicy == "custom" || effectiveDNSPolicy == "dot")
+	useDNSPool := effectiveDNSPolicy != "system" && (settings.DNSSequential || settings.DNSCustomFirst ||
+		len(settings.DNSServers) > 1 || len(settings.DoHServers) > 0 || effectiveDNSPolicy == "custom" || effectiveDNSPolicy == "dot")
 	var prepared preparedTUNDNS
 	var dnsErr error
 	if settings.ForceTUNBypass {
@@ -150,6 +151,7 @@ func (t *tunLaunch) writeConfigWithAddresses(ctx context.Context, addresses func
 		IPv4Address:         tunAddress,
 		Stack:               settings.TUNStack,
 		DNSPolicy:           effectiveDNSPolicy,
+		DNSSequential:       settings.DNSSequential,
 		IPv6Available:       selectedAdaptersHaveIPv6(selected),
 		GuardRemoteIPv6:     guardIPv6,
 		IPv4Unavailable:     !selectedAdaptersHaveIPv4(selected),

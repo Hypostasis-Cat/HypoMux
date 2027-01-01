@@ -5,7 +5,74 @@ import (
 	"testing"
 
 	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/config"
+	"github.com/Hypostasis-Cat/HypoMux/desktop/internal/engineclient"
 )
+
+func TestDNSPriorityRoundTripWithCore(t *testing.T) {
+	ensureRuntimeBindingTestCore(t)
+	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
+	store := config.New()
+	next, rev := store.Read()
+	if next.DNSSequential || next.DNSCustomFirst {
+		t.Fatal("unexpected opt-in")
+	}
+	next.DNSSequential, next.DNSCustomFirst = true, true
+	if _, err := store.UpdateFields(next.Settings, []string{"dns_sequential", "dns_custom_first"}); err != nil {
+		t.Fatal(err)
+	}
+	stored := config.New().Get()
+	if !stored.DNSSequential || !stored.DNSCustomFirst || store.Revisions().DNS != rev.DNS+1 {
+		t.Fatal("DNS priority not persisted or versioned")
+	}
+	stored.DNSServers = []string{"192.0.2.8", "192.0.2.9"}
+	stored.DNSServer = stored.DNSServers[0]
+	stored.HTTPPort, stored.SOCKSPort = 0, 0
+	a := AdapterView{ID: "test", Name: "Ethernet", Address: "127.0.0.1", DNSServers: []string{"192.0.2.10"}, Operational: true, Selected: true, Weight: 1}
+	s := &EngineService{client: engineclient.New(), settings: store}
+	defer s.client.Close()
+	attempt := startAttempt{service: s, mode: "proxy", network: networkPlan{bindings: []AdapterView{a}}, settings: stored, policy: "off"}
+	if _, err := attempt.payload(); err == nil {
+		t.Fatal("older Core silently ignored DNS priority")
+	}
+	hello, err := s.client.Ensure(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	attempt.hello = hello
+	payload, err := attempt.payload()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var started engineStartResult
+	if err = s.client.Request(t.Context(), "engine.start", payload, &started); err != nil {
+		t.Fatal(err)
+	}
+	var status struct {
+		tunDNSConfiguration
+		Sequential bool `json:"sequential"`
+	}
+	if err = s.client.Request(t.Context(), "dns.status", nil, &status); err != nil {
+		t.Fatal(err)
+	}
+	if !status.Sequential || status.PreferredLegacyCount != 2 {
+		t.Fatalf("incorrect Core DNS priority %+v", status)
+	}
+	pool, err := orderTUNDNSPool(a, status.tunDNSConfiguration, nil)
+	if err != nil || len(pool) < 8 || pool[0].Server != "192.0.2.8:53" || pool[2].Server != "192.0.2.9:53" || pool[4].Server != "192.0.2.10:53" || pool[6].Server != "223.5.5.5:53" {
+		t.Fatalf("TUN priority order=%v err=%v", pool, err)
+	}
+	status.PreferredLegacyCount = 0
+	defaultPool, err := orderTUNDNSPool(a, status.tunDNSConfiguration, nil)
+	if err != nil || defaultPool[0].Server != "192.0.2.10:53" {
+		t.Fatal("did not restore adapter preference", err)
+	}
+	if _, err = store.UpdateFields(config.Settings{}, []string{"dns_sequential", "dns_custom_first"}); err != nil {
+		t.Fatal(err)
+	}
+	if restored := config.New().Get(); restored.DNSCustomFirst || restored.DNSSequential {
+		t.Fatal("could not restore defaults")
+	}
+}
 
 func TestDoTSettingsPersistValidateAndRemainIsolated(t *testing.T) {
 	t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())

@@ -535,13 +535,25 @@ func (a *startAttempt) connect(ctx context.Context) error {
 	return nil
 }
 
+func coreModeName(mode string) string {
+	if mode == "tun" {
+		return "tun_tcp_pool"
+	}
+	return mode
+}
+
 func (a *startAttempt) payload() (map[string]any, error) {
 	s, mode, settings, plan, hello := a.service, a.mode, a.settings, a.network, a.hello
+	features := hello.ModeFeatures[coreModeName(mode)]
+	if (settings.DNSSequential || settings.DNSCustomFirst) && !slices.Contains(features, "dns_priority") {
+		return nil, errors.New("当前 Core 不支持 DNS 优先级，请更新核心后重试")
+	}
 	startPayload := map[string]any{
-		"mode": mode, "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": config.EffectiveStrategy(settings),
+		"mode": coreModeName(mode), "listen_host": "127.0.0.1", "weighted": settings.Weighted, "strategy": config.EffectiveStrategy(settings),
 		"connect_timeout_ms": 6000,
 		"dns": map[string]any{
 			"policy": a.policy, "legacy_servers": config.DNSServers(settings), "doh_servers": settings.DoHServers, "dot_servers": settings.DoTServers,
+			"sequential": settings.DNSSequential, "custom_first": settings.DNSCustomFirst,
 			"cache_ttl_ms": 60000, "query_timeout_ms": 4000,
 		},
 		"adapters":                engineAdapters(plan.bindings),
@@ -580,12 +592,10 @@ func (a *startAttempt) payload() (map[string]any, error) {
 		startPayload["domain_quarantines"] = seeds
 	}
 	if mode == "proxy" {
-		startPayload["mode"] = "proxy"
 		startPayload["socks_port"] = settings.SOCKSPort
 		startPayload["http_port"] = settings.HTTPPort
 	} else {
-		startPayload["mode"] = "tun_tcp_pool"
-		if err := plan.setChannels(startPayload, hello.ModeFeatures["tun_tcp_pool"]); err != nil {
+		if err := plan.setChannels(startPayload, features); err != nil {
 			return nil, err
 		}
 	}

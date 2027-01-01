@@ -77,12 +77,12 @@ func orderTUNDNSPool(adapter AdapterView, dnsConfig tunDNSConfiguration, encrypt
 		}
 	}
 	if dnsConfig.Policy == "auto" && adapter.Address == "" && len(adapter.DNSServers) > 0 {
-		appendLegacy(adapter.DNSServers)
+		appendLegacy(dnsConfig.preferredServers(adapter))
 	}
 	result = append(result, encrypted...)
 	if dnsConfig.Policy == "auto" || dnsConfig.Policy == "off" {
 		if adapter.Address != "" || dnsConfig.Policy == "off" {
-			appendLegacy(adapter.DNSServers)
+			appendLegacy(dnsConfig.preferredServers(adapter))
 		}
 		appendLegacy(dnsConfig.LegacyServers)
 	}
@@ -157,8 +157,8 @@ func (options tunConfigOptions) dnsBinding(adapter AdapterView) AdapterView {
 }
 
 // sing-box 1.14 evaluate/respond rules give every query the same ordered
-// fallback semantics as the Core. Two encrypted endpoints race per batch;
-// traditional DNS is evaluated only after the encrypted batches fail.
+// fallback semantics as the Core. In sequential mode each encrypted
+// endpoint must finish before the next evaluate action is reached.
 func buildTUNDNSPool(adapter AdapterView, options tunConfigOptions) (map[string]any, error) {
 	adapter = options.dnsBinding(adapter)
 	var servers, rules []any
@@ -202,14 +202,14 @@ func buildTUNDNSPool(adapter AdapterView, options tunConfigOptions) (map[string]
 	for start := 0; start < len(tags); {
 		if encrypted[start] {
 			end := start + 1
-			if end < len(tags) && encrypted[end] {
+			if !options.DNSSequential && end < len(tags) && encrypted[end] {
 				end++
 			}
 			for _, tag := range tags[start:end] {
 				rules = append(rules, map[string]any{"action": "evaluate", "server": tag, "tag": tag, "timeout": "1s"})
 			}
 			for _, tag := range tags[start:end] {
-				rules = append(rules, respond(tag, true)...)
+				rules = append(rules, respond(tag, !options.DNSSequential)...)
 			}
 			rules = append(rules, recheck(tags[start:end])...)
 			start = end

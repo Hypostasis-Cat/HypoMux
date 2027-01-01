@@ -84,6 +84,7 @@ type tunConfigOptions struct {
 	IPv4Address     string
 	Stack           string
 	DNSPolicy       string
+	DNSSequential   bool
 	IPv6Available   bool
 	GuardRemoteIPv6 bool // Capture IPv6 even without an authorized IPv6 uplink.
 	IPv4Unavailable bool

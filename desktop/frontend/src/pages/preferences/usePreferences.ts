@@ -53,7 +53,10 @@ export function usePreferences({
   // Manual network edits must never leak into auto-saved preference updates.
   const pageActive = usePageActive();
   const settingsRevision = useRef(0);
-  const [networkDraft, setNetworkDraft] = useState<Partial<Pick<CompleteAppSettings, "dns_server" | "dns_servers" | "doh_servers" | "dot_servers" | "dns_policy" | "dns_egress_mode" | "dns_adapter_id">> & { socks_port?: string; http_port?: string }>({});
+  const [networkDraft, setNetworkDraft] = useState<Partial<Pick<CompleteAppSettings,
+    "dns_server" | "dns_servers" | "doh_servers" | "dot_servers" | "dns_policy" |
+    "dns_sequential" | "dns_custom_first" | "dns_egress_mode" | "dns_adapter_id"
+  >> & { socks_port?: string; http_port?: string }>({});
   const [networkValidationAttempted, setNetworkValidationAttempted] = useState(false);
   // Older settings omit empty lists. Compare with the values shown in the
   // editor, so adding and removing a row restores a clean draft.
@@ -62,6 +65,8 @@ export function usePreferences({
     dns_servers: settings.dns_servers ?? [settings.dns_server],
     doh_servers: settings.doh_servers ?? [],
     dot_servers: settings.dot_servers ?? [],
+    dns_sequential: settings.dns_sequential ?? false,
+    dns_custom_first: settings.dns_custom_first ?? false,
     socks_port: String(settings.socks_port),
     http_port: String(settings.http_port),
   };

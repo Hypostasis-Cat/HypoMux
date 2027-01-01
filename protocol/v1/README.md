@@ -236,6 +236,15 @@ source-bound traditional DNS; NAT64 discovery retains network DNS.
 `dot_successes`, and `dot_failures`; successful `dns.resolve` results report
 transport `dot` and `server` as `hostname@IP:port` (IPv6 IPs are bracketed).
 
+Both modes advertise `dns_priority` in `engine.hello.mode_features`. Under
+`engine.start.dns`, `sequential` tries encrypted endpoints one at a time
+within the lookup deadline. The default races batches of two. `custom_first`
+places configured traditional servers before interface servers. Built-in
+fallbacks remain last. Both flags default to false. They do not change the
+selected egress or enable plaintext fallback under a strict policy.
+`dns.status` reports `sequential` and `preferred_legacy_count`, the length of
+the prefix of `legacy_servers` that precedes interface DNS. Missing means zero.
+
 ### Live aggregation scheduling
 
 `engine.scheduling` accepts `{weighted: boolean, adapters: Adapter[]}` while the

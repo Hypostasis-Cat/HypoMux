@@ -188,6 +188,8 @@ export interface CompleteAppSettings {
   dns_servers?: string[];
   doh_servers?: string[];
   dot_servers?: string[];
+  dns_sequential?: boolean;
+  dns_custom_first?: boolean;
   dns_policy: string;
   dns_egress_mode: string;
   dns_adapter_id?: string;
