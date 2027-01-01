@@ -1,33 +1,67 @@
-/* Short press response, softer release, one timebase for each moving group. */
+/* Shared timing for controls, workspace changes and chart updates. */
 :root {
-  --hm-spring-snappy: cubic-bezier(.2,.8,.26,1);
-  --hm-spring-smooth: cubic-bezier(.22,.8,.22,1);
-  --hm-spring-gentle: cubic-bezier(.25,.84,.25,1);
-  --hm-spring-release: cubic-bezier(.18,.89,.31,1.12);
-  --hm-ease-exit: cubic-bezier(.4,0,.8,.5);
-  --hm-spring-smooth-duration: 300ms;
-  --hm-spring-gentle-duration: 400ms;
-  --hm-motion-instant: 70ms;
-  --hm-motion-fast: 140ms;
-  --hm-motion-normal: 200ms;
-  --hm-motion-page: 240ms;
+  --hm-spring-snappy: cubic-bezier(.22, 1.18, .36, 1);
+  --hm-spring-smooth: cubic-bezier(.19, 1.06, .32, 1);
+  --hm-spring-release: cubic-bezier(.2, 1.32, .34, 1);
+  --hm-spring-pop: cubic-bezier(.18, 1.28, .32, 1);
+  --hm-ease-exit: cubic-bezier(.4, 0, .75, .55);
+  --hm-spring-smooth-duration: 320ms;
+  --hm-theme-duration: 420ms;
+  --hm-motion-instant: 65ms;
+  --hm-motion-fast: 150ms;
+  --hm-motion-normal: 230ms;
+  --hm-motion-page: 280ms;
   --hm-motion-ease-out: var(--hm-spring-snappy);
-  --hm-transition-fast: var(--hm-motion-fast) var(--hm-spring-snappy);
+  --hm-transition-fast: var(--hm-motion-fast) cubic-bezier(.2, .85, .3, 1);
   --hm-transition-normal: var(--hm-motion-normal) var(--hm-spring-smooth);
-  --hm-motion-switch: 220ms;
-  --hm-transition-switch: var(--hm-motion-switch) cubic-bezier(.3,.53,.27,1.16);
-  --hm-transition-release: var(--hm-motion-normal) var(--hm-spring-release);
-  --hm-transition-rail: 230ms cubic-bezier(.22,.74,.2,1);
-  --hm-transition-sample: 680ms cubic-bezier(.2,.76,.26,1);
+  --hm-motion-switch: 260ms;
+  --hm-transition-switch: var(--hm-motion-switch) cubic-bezier(.26, 1.34, .36, 1);
+  --hm-transition-release: 260ms var(--hm-spring-release);
+  --hm-transition-rail: 280ms cubic-bezier(.22, 1.06, .32, 1);
+  --hm-transition-sample: 640ms cubic-bezier(.2, .78, .26, 1);
 }
 
-@keyframes hm-pop { from { opacity: .5; transform: scale(.93); } }
-@keyframes motion-content-rise { from { opacity: .4; transform: translateY(4px); } }
-@keyframes update-value { from { opacity: .46; transform: translateY(2px); } }
+@keyframes hm-pop {
+  0% { opacity: .4; transform: scale(.86); }
+  62% { opacity: 1; transform: scale(1.06); }
+  100% { opacity: 1; transform: scale(1); }
+}
 @keyframes hm-fade { from { opacity: .55; } }
+@keyframes hm-status-sonar {
+  0% { transform: scale(1); opacity: .62; }
+  70% { transform: scale(2.5); opacity: 0; }
+  100% { transform: scale(2.5); opacity: 0; }
+}
 
-.motion-state-content, .nat-state-enter { animation: motion-content-rise var(--hm-transition-normal); }
-.motion-inline-swap { animation: update-value var(--hm-transition-normal); }
+/* HeroUI opts the document out of view transitions. Capture both theme
+   frames and freeze intermediate colors only while this transition runs. */
+:root[data-theme-transition="true"] { view-transition-name: root; }
+:root[data-theme-transition="true"] *,
+:root[data-theme-transition="true"] *::before,
+:root[data-theme-transition="true"] *::after {
+  transition: none !important;
+}
+/* Keep the old frame visible behind the expanding circle. */
+@keyframes hm-theme-reveal {
+  from { clip-path: circle(0px at var(--hm-theme-x, 50%) var(--hm-theme-y, 50%)); }
+  to { clip-path: circle(var(--hm-theme-r, 150vmax) at var(--hm-theme-x, 50%) var(--hm-theme-y, 50%)); }
+}
+:root[data-theme-transition]::view-transition-group(root) {
+  animation-duration: var(--hm-theme-duration);
+  animation-timing-function: cubic-bezier(.22, 1, .36, 1);
+}
+:root[data-theme-transition]::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
+  z-index: 1;
+}
+:root[data-theme-transition]::view-transition-new(root) {
+  animation: hm-theme-reveal var(--hm-theme-duration) cubic-bezier(.22, 1, .36, 1) both;
+  mix-blend-mode: normal;
+  z-index: 2;
+}
+
+.motion-state-content, .nat-state-enter, .motion-inline-swap { animation: hm-fade var(--hm-transition-fast); }
 
 /* A nonzero transition-duration on * would animate even unstyled layout
    properties (the default transition-property is all). Only opt in to fades. */

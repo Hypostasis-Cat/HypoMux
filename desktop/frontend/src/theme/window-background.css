@@ -1,24 +1,20 @@
 /* One wallpaper inside the window's HeroUI Surface, below all workspaces. */
 :root { --hm-system-background: transparent; }
 
-:root[data-appearance="light"][data-background-source="system"] {
-  --surface: var(--palette-paper);
+/* Default solid themes: pure flat HeroUI Zinc canvas under crisp flat cards. */
+:root[data-background-source="system"] .app-shell {
+  --surface: var(--window);
+}
+:root[data-background-source="system"] .app-shell > * {
+  --surface: var(--paper);
 }
 :root[data-theme="light"][data-background-source="system"] {
-  --surface-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgb(23 31 52 / 4%);
+  --surface-shadow: none;
 }
-/* Keep the dark window black and its cards a step lighter. */
-:root[data-appearance="dark"][data-background-source="system"] .app-shell {
-  --surface: var(--palette-window);
-}
-:root[data-appearance="dark"] .app-shell > * { --surface: var(--paper); }
-:root[data-appearance="dark"] .launch-backdrop { background: var(--palette-window); }
-:root[data-appearance="dark"] .nav-lens { background: color-mix(in srgb, var(--focus-blue) 16%, transparent); }
-:root[data-appearance="dark"] .nav-destination[aria-current] { color: color-mix(in srgb, var(--focus-blue) 45%, var(--ink)); }
-:root[data-appearance="dark"] .app-shell { --hairline: color-mix(in srgb, var(--ink) 11%, transparent); }
+:root[data-appearance="dark"] .app-shell { --hairline: color-mix(in srgb, var(--ink) 8%, transparent); }
 :root[data-appearance="dark"] .hm-card { --hm-card-glow-border: color-mix(in srgb, var(--focus-blue) 44%, var(--rim)); }
-.hypomux-provider { background: var(--chrome); }
-.app-shell { --hairline: color-mix(in srgb, var(--ink) 9%, transparent); }
+.hypomux-provider { background: var(--window); }
+.app-shell { --hairline: color-mix(in srgb, var(--ink) 7%, transparent); }
 .wallpaper-layer, .wallpaper-layer > div {
   position: absolute;
   inset: 0;

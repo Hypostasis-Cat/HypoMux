@@ -60,22 +60,22 @@
   --ui-font: Inter, "HypoMux SC", "Noto Sans SC", "PingFang SC", "Microsoft YaHei UI", system-ui, sans-serif;
   --display-font: var(--ui-font);
   --font-sans: var(--ui-font);
-  --chrome-height: 48px;
-  --window-gutter: clamp(18px, 2.25vw, 36px);
+  --chrome-height: 42px;
+  --window-gutter: clamp(20px, 2.4vw, 36px);
   /* Account for WebView2's thin scrollbar on both edges of scrollable
      workspaces. Expanding a row must not shift any controls horizontally. */
-  --scroll-gutter: max(5px, var(--window-gutter) - 10px);
+  --scroll-gutter: max(8px, var(--window-gutter) - 10px);
   --radius: calc(var(--hm-radius, 14px) * .57);
-  --ink: #1b1d22;
-  --ink-secondary: #444b58;
-  --ink-muted: #606875;
-  --rim: rgb(255 255 255 / 80%);
-  --focus-blue: color-mix(in srgb, var(--hm-accent), #003daa 12%);
+  --ink: #18181b;
+  --ink-secondary: #52525b;
+  --ink-muted: #65656f;
+  --rim: rgb(255 255 255 / 72%);
+  --focus-blue: color-mix(in srgb, var(--hm-accent), #003daa 8%);
   --down: var(--hm-accent);
-  --up: #9055ed;
+  --up: #8b5cf6;
   --teal: #009e96;
   --accent: var(--hm-accent);
-  --accent-soft-foreground: color-mix(in srgb, var(--focus-blue) 80%, var(--ink));
+  --accent-soft-foreground: color-mix(in srgb, var(--focus-blue) 82%, var(--ink));
   --accent-hover: color-mix(in srgb, var(--accent) 90%, var(--hm-primary-shade, black));
   --focus: var(--focus-blue);
   --foreground: var(--ink);
@@ -83,7 +83,7 @@
   --surface: var(--paper);
   --default-foreground: var(--ink);
   --field-background: var(--wash);
-  --background: var(--chrome);
+  --background: var(--window);
   --field-foreground: var(--ink);
   --field-placeholder: var(--ink-muted);
   --border: var(--hairline);
@@ -93,46 +93,50 @@
 }
 
 :root[data-appearance="dark"] {
-  --ink: #f0f1f3;
-  --ink-secondary: #c1c4cb;
-  --ink-muted: #acb1bb;
-  --rim: rgb(255 255 255 / 10%);
+  --ink: #fafafa;
+  --ink-secondary: #a1a1aa;
+  --ink-muted: #9999a3;
+  --rim: rgb(255 255 255 / 8%);
   --accent: var(--hm-primary, var(--hm-accent));
-  --focus-blue: color-mix(in srgb, var(--hm-accent), white 43%);
-  --down: color-mix(in srgb, var(--hm-accent), white 32%);
-  --up: #bb90ff;
+  --focus-blue: color-mix(in srgb, var(--hm-accent), white 38%);
+  --down: color-mix(in srgb, var(--hm-accent), white 30%);
+  --up: #b794ff;
   --teal: #2dc4b3;
 }
 
-/* The chosen palette tints the neutral surfaces, leaving status colors alone. */
+/* Pure HeroUI v3 flat Zinc hierarchy: clean rail -> neutral canvas -> flat cards, zero embossing. */
 :root {
   --hm-base-chroma: 0;
-  --palette-paper: #fff;
-  --palette-wash: #f4f5f7;
-  --palette-chrome: #f7f8fa;
-  --palette-fill: #edeff2;
-  --palette-border: #e3e6eb;
+  --palette-chrome: #fafafa;
+  --palette-window: #f4f4f5;
+  --palette-paper: #ffffff;
+  --palette-wash: #f4f4f5;
+  --palette-fill: #e4e4e7;
+  --palette-border: #e4e4e7;
+  --surface-shadow: none;
+  --overlay-shadow: 0 0 0 1px rgb(24 24 27 / 7%), 0 8px 24px -4px rgb(24 24 27 / 10%);
 }
 :root[data-appearance="dark"] {
-  --palette-window: #000;
-  --palette-paper: #121315;
-  --palette-wash: #1c1e21;
-  --palette-chrome: #0a0b0d;
-  --palette-fill: #25272b;
-  --palette-border: #303237;
-  --surface-shadow: 0 0 0 1px var(--hairline), 0 1px 3px rgb(0 0 0 / 10%);
-  --overlay-shadow: 0 0 0 1px rgb(255 255 255 / 13%), 0 10px 36px rgb(0 0 0 / 42%);
-  --overlay: var(--wash);
+  --palette-chrome: #111114;
+  --palette-window: #09090b;
+  --palette-paper: #18181b;
+  --palette-wash: #27272a;
+  --palette-fill: #27272a;
+  --palette-border: #27272a;
+  --surface-shadow: 0 0 0 1px rgb(255 255 255 / 6%);
+  --overlay-shadow: 0 0 0 1px rgb(255 255 255 / 10%), 0 12px 32px rgb(0 0 0 / 48%);
+  --overlay: #1f1f23;
 }
 :root {
-  --paper: color-mix(in srgb, var(--palette-paper), var(--hm-accent) calc(8% * var(--hm-base-chroma)));
-  --wash: color-mix(in srgb, var(--palette-wash), var(--hm-accent) calc(13% * var(--hm-base-chroma)));
-  --chrome: color-mix(in srgb, var(--palette-chrome), var(--hm-accent) calc(15% * var(--hm-base-chroma)));
-  --default: color-mix(in srgb, var(--palette-fill), var(--hm-accent) calc(17% * var(--hm-base-chroma)));
-  --hairline: color-mix(in srgb, var(--palette-border), var(--hm-accent) calc(18% * var(--hm-base-chroma)));
+  --window: color-mix(in srgb, var(--palette-window), var(--hm-accent) calc(10% * var(--hm-base-chroma)));
+  --paper: color-mix(in srgb, var(--palette-paper), var(--hm-accent) calc(7% * var(--hm-base-chroma)));
+  --wash: color-mix(in srgb, var(--palette-wash), var(--hm-accent) calc(12% * var(--hm-base-chroma)));
+  --chrome: color-mix(in srgb, var(--palette-chrome), var(--hm-accent) calc(14% * var(--hm-base-chroma)));
+  --default: color-mix(in srgb, var(--palette-fill), var(--hm-accent) calc(16% * var(--hm-base-chroma)));
+  --hairline: color-mix(in srgb, var(--palette-border), var(--hm-accent) calc(16% * var(--hm-base-chroma)));
   --radius-3xl: var(--hm-radius, 14px);
-  --surface-secondary: color-mix(in srgb, var(--paper), var(--foreground) 5%);
-  --surface-tertiary: color-mix(in srgb, var(--paper), var(--foreground) 10%);
+  --surface-secondary: color-mix(in srgb, var(--paper), var(--foreground) 4.5%);
+  --surface-tertiary: color-mix(in srgb, var(--paper), var(--foreground) 9%);
 }
 :root[data-typeface="system"] { --ui-font: system-ui, "Segoe UI", "Microsoft YaHei UI", sans-serif; }
 :root[data-typeface="deng"] { --ui-font: DengXian, "等线", "Microsoft YaHei UI", sans-serif; }

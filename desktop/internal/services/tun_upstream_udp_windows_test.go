@@ -23,11 +23,44 @@ import (
 	"golang.org/x/net/quic"
 )
 
+func TestUpstreamRouterWithBusyUDPProbePort(t *testing.T) {
+	probe := listenUpstreamTest(t)
+	// Reproduce a free TCP port whose UDP counterpart is already in use.
+	// Windows may already exclude the UDP port, which exercises the same case.
+	if busy, err := net.ListenPacket("udp4", probe.Addr().String()); err == nil {
+		defer busy.Close()
+	}
+	target, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer target.Close()
+	exe, err := resolveRuntimeAsset("sing-box.exe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := map[string]any{"outbounds": []any{map[string]any{"type": "direct"}}}
+	entry := startUpstreamRouterBox(t, probe, exe, filepath.Join(t.TempDir(), "router.json"), doc, target.LocalAddr().(*net.UDPAddr).Port)
+	client, err := net.Dial("udp4", entry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	if _, err := client.Write([]byte("probe")); err != nil {
+		t.Fatal(err)
+	}
+	target.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var buf [16]byte
+	if n, _, err := target.ReadFrom(buf[:]); err != nil || string(buf[:n]) != "probe" {
+		t.Fatalf("UDP forwarder %s: got %q, err %v", entry, buf[:n], err)
+	}
+}
+
 // Real QUIC over the generated SOCKS5 outbound. The LAN fixture keeps
 // every socket on loopback. NIC and pool cases require a Core SOCKS hop.
 // Only the authenticated upstream can send from 127.0.0.3.
 func TestUpstreamSOCKS5QUIC(t *testing.T) {
-	for _, name := range []string{"local", "direct", "nic_a", "aggregation"} {
+	for _, name := range []string{"local", "direct", "nic_a", "aggregation", "default"} {
 		t.Run(name, func(t *testing.T) {
 			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 			cert := httptest.NewTLSServer(nil)
@@ -49,13 +82,17 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 				Address: "127.0.0.1", Port: l.Addr().(*net.TCPAddr).Port, Username: "test", Process: "sing-box.exe"}}
 			source, transport := "127.0.0.1", ""
 			via := name
-			if name == "local" {
+			if name == "local" || name == "default" {
 				via = "direct"
 			} else {
 				p.Address, p.Process = "192.168.1.10", ""
 				source = "127.0.0.2"
 			}
-			if via != "direct" {
+			var activity *EngineService
+			if via == "nic_a" {
+				ensureRuntimeBindingTestCore(t)
+				activity, transport = startProxyActivityCore(t, source)
+			} else if via != "direct" {
 				adapters := []AdapterView{{ID: "a", Name: "a", Address: source, Selected: true, Operational: true, Weight: 1}}
 				s, _ := startLoopbackProxy(t, &adapters)
 				transport = net.JoinHostPort("127.0.0.1", strconv.Itoa(s.settings.Get().SOCKSPort))
@@ -68,7 +105,7 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			startUpstreamBox(t, l, exe, filepath.Join(t.TempDir(), "upstream.json"), map[string]any{
+			startUpstreamBox(t, l, nil, exe, filepath.Join(t.TempDir(), "upstream.json"), map[string]any{
 				"inbounds": []any{map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": p.Port,
 					"users": []any{map[string]any{"username": p.Username, "password": "fixture"}}}},
 				"outbounds": []any{map[string]any{"type": "direct", "tag": "relay", "inet4_bind_address": "127.0.0.3"}},
@@ -77,7 +114,10 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 					map[string]any{"action": "reject"},
 				}},
 			})
-			path := upstreamTestRoute{via: via, transport: transport, udpTarget: dest, hot: rulepublish.New(t.TempDir(), nil)}
+			path := upstreamTestRoute{via: via, transport: transport, udpTarget: dest, hot: rulepublish.New(t.TempDir(), nil), asDefault: name == "default"}
+			if activity != nil {
+				path.observe = &activity.activeTUN
+			}
 			switch name {
 			case "direct":
 				path.match = routing.MatchProcess
@@ -135,6 +175,14 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 			receive(in, request)
 			send(in, reply)
 			receive(stream, reply)
+			if activity != nil {
+				snapshot, err := activity.Connections()
+				views := snapshot.Connections
+				if err != nil || len(views) != 1 || views[0].Protocol != "udp" || views[0].ProxyName != p.Name ||
+					views[0].RemotePort != strconv.Itoa(dest) || views[0].Adapter != "loopback" {
+					t.Fatal("expected a single application flow without UDP relay or control sockets", views, err)
+				}
+			}
 		})
 	}
 }
@@ -142,7 +190,7 @@ func TestUpstreamSOCKS5QUIC(t *testing.T) {
 // The target is listening and route.final is direct. A missing guard or
 // retry around the failed SOCKS handshake would deliver the probe to it.
 func TestUpstreamUDPFailureDoesNotGoDirect(t *testing.T) {
-	for _, kind := range []string{"http", "tcp-only", "command-refused", "offline"} {
+	for _, kind := range []string{"http", "default-http", "tcp-only", "command-refused", "offline"} {
 		t.Run(kind, func(t *testing.T) {
 			t.Setenv("HYPOMUX_DATA_DIR", t.TempDir())
 			target, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -153,10 +201,13 @@ func TestUpstreamUDPFailureDoesNotGoDirect(t *testing.T) {
 			l := listenUpstreamTest(t).(*net.TCPListener)
 			p := routing.ProxyServer{ProxySpec: routing.ProxySpec{ID: strings.Repeat("f", 24), Name: "fixture",
 				Protocol: "socks5", TCPOnly: kind == "tcp-only", Address: "192.168.1.10", Port: l.Addr().(*net.TCPAddr).Port}}
-			if kind == "http" {
+			if kind == "http" || kind == "default-http" {
 				p.Protocol = "http"
 			}
-			entry := startUpstreamRouter(t, p, upstreamTestRoute{via: "direct", udpTarget: target.LocalAddr().(*net.UDPAddr).Port, hot: rulepublish.New(t.TempDir(), nil)})
+			entry := startUpstreamRouter(t, p, upstreamTestRoute{
+				via: "direct", udpTarget: target.LocalAddr().(*net.UDPAddr).Port,
+				hot: rulepublish.New(t.TempDir(), nil), asDefault: kind == "default-http",
+			})
 			if kind == "offline" {
 				l.Close()
 			}
@@ -200,7 +251,7 @@ func TestUpstreamUDPFailureDoesNotGoDirect(t *testing.T) {
 				if _, err := c.Write([]byte{5, 7, 0, 1, 0, 0, 0, 0, 0, 0}); err != nil {
 					t.Fatal(err)
 				}
-			case "http", "tcp-only":
+			case "http", "default-http", "tcp-only":
 				l.SetDeadline(time.Now().Add(450 * time.Millisecond))
 				if c, err := l.Accept(); err == nil {
 					c.Close()

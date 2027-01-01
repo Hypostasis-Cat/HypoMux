@@ -110,11 +110,11 @@ func TestFetchClashConnectionDetails(t *testing.T) {
 	}))
 	defer server.Close()
 
-	got := fetchClashConnectionDetails(
+	flows := fetchClashConnections(
 		context.Background(),
 		clashAPIConfig{Endpoint: strings.TrimPrefix(server.URL, "http://"), Secret: "test-secret"},
-		[]connectionTelemetry{{ID: 10, Target: "203.0.113.9:443", StartedAt: started}},
 	)
+	got := matchClashConnections([]connectionTelemetry{{ID: 10, Target: "203.0.113.9:443", StartedAt: started}}, flows)
 	if got[10].Process != "browser.exe" || got[10].Domain != "example.com" {
 		t.Fatalf("connection details = %#v", got)
 	}

@@ -22,6 +22,7 @@ type ConnectionView struct {
 	Adapter        string    `json:"adapter,omitempty"`
 	Outbound       string    `json:"outbound"`
 	OutboundDetail string    `json:"outbound_detail,omitempty"`
+	ProxyName      string    `json:"proxy_name,omitempty"`
 	StartedAt      time.Time `json:"started_at"`
 	BytesUp        int64     `json:"bytes_up"`
 	BytesDown      int64     `json:"bytes_down"`
@@ -43,13 +44,17 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 		s.mu.Lock()
 		phase, generation := s.transitionPhase, s.runtimeGeneration
 		mode, clash := s.runtimeBindingMode, s.activeTUN.clash
+		var proxies *liveProxies
+		if routes := s.activeTUN.routes; routes != nil {
+			proxies = routes.proxies
+		}
 		s.mu.Unlock()
 		if phase != "" {
 			return ConnectionListSnapshot{
 				Phase: phase, Mode: s.settings.Observation().Mode, SampledAt: time.Now(), Connections: []ConnectionView{},
 			}, nil
 		}
-		result, err := s.readConnections(ctx, generation, mode, clash)
+		result, err := s.readConnections(ctx, generation, mode, clash, proxies)
 		if s.isCurrentGeneration(generation) {
 			return result, err
 		}
@@ -57,7 +62,7 @@ func (s *EngineService) Connections() (ConnectionListSnapshot, error) {
 	return ConnectionListSnapshot{}, errStaleRuntimeSample
 }
 
-func (s *EngineService) readConnections(ctx context.Context, generation uint64, mode string, clashAPI clashAPIConfig) (ConnectionListSnapshot, error) {
+func (s *EngineService) readConnections(ctx context.Context, generation uint64, mode string, clashAPI clashAPIConfig, proxies *liveProxies) (ConnectionListSnapshot, error) {
 	if s.client.Hello().ProtocolVersion == 0 {
 		state, err := s.readSnapshot(ctx, false)
 		return ConnectionListSnapshot{Phase: state.Phase, Mode: state.Mode, SampledAt: state.SampledAt, Connections: []ConnectionView{}}, err
@@ -85,21 +90,26 @@ func (s *EngineService) readConnections(ctx context.Context, generation uint64, 
 		return ConnectionListSnapshot{}, fmt.Errorf("读取活动连接失败：%w", err)
 	}
 	result.SampledAt = telemetry.SampledAt
-	if len(telemetry.Connections) == 0 {
+	if len(telemetry.Connections) == 0 && proxies == nil {
 		return result, nil
 	}
 	processes := resolveConnectionProcesses(telemetry.Connections)
 	if !s.isCurrentGeneration(generation) {
 		return ConnectionListSnapshot{}, errStaleRuntimeSample
 	}
-	clashDetails := fetchClashConnectionDetails(ctx, clashAPI, telemetry.Connections)
-	for id, details := range clashDetails {
-		if details.Process != "" {
-			processes[id] = details.Process
-		}
+	flows := fetchClashConnections(ctx, clashAPI)
+	var names map[string]string
+	if proxies != nil && len(flows) > 0 {
+		names = s.settings.ProxyNames()
 	}
-	result.Connections = make([]ConnectionView, 0, len(telemetry.Connections))
-	for _, item := range telemetry.Connections {
+	result.Connections = connectionViews(telemetry.Connections, processes, flows, proxies, names)
+	return result, nil
+}
+
+func connectionViews(core []connectionTelemetry, processes map[uint64]string, flows []clashConnection, proxies *liveProxies, names map[string]string) []ConnectionView {
+	core, flows, views := proxies.splitConnections(core, flows, names)
+	clashDetails := matchClashConnections(core, flows)
+	for _, item := range core {
 		// SOCKS UDP uses a long-lived TCP control association in addition to
 		// one registry entry per actual UDP destination. The association has
 		// no target and is transport plumbing, not a user-visible connection.
@@ -122,16 +132,20 @@ func (s *EngineService) readConnections(ctx context.Context, generation uint64, 
 			remotePort = targetPort
 		}
 		outbound, detail := connectionOutbound(item.Channel, item.Adapter)
-		process := connectionProcessLabel(processes[item.ID], item.Channel)
-		result.Connections = append(result.Connections, ConnectionView{
+		process := clashDetails[item.ID].Process
+		if process == "" {
+			process = processes[item.ID]
+		}
+		process = connectionProcessLabel(process, item.Channel)
+		views = append(views, ConnectionView{
 			ID: item.ID, Process: process, Protocol: item.Protocol, Client: item.Client,
 			Target: item.Target, Domain: domain, RemoteIP: remoteHost, RemotePort: remotePort,
 			Adapter: item.Adapter, Outbound: outbound, OutboundDetail: detail,
 			StartedAt: item.StartedAt, BytesUp: item.BytesUp, BytesDown: item.BytesDown,
 		})
 	}
-	sortConnectionViews(result.Connections)
-	return result, nil
+	sortConnectionViews(views)
+	return views
 }
 
 // TUN channels are dialed by HypoMux's own sing-box, which hides the real app,

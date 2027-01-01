@@ -130,6 +130,8 @@ type upstreamTestRoute struct {
 	udpTarget      int
 	match          string
 	hot            *rulepublish.Publisher
+	asDefault      bool
+	observe        *tunRuntime
 }
 
 // Use an unprivileged loopback input instead of TUN. For datagrams, the
@@ -158,10 +160,20 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		rule.MatchType, rule.Value = test.match, "example.com"
 	}
 	rules := []routing.Rule{rule}
+	if test.asDefault {
+		opts.DefaultOutbound, opts.GuardRemoteIPv6 = tag, true
+		rules = nil
+	}
 	if test.hot != nil {
 		lease := &tunRoutes{cancel: func() {}, failed: make(chan struct{})}
 		t.Cleanup(lease.close)
 		n := networkPlan{rules: rules}
+		if test.asDefault {
+			n.defaultProxy = tag
+		}
+		if test.observe != nil {
+			test.observe.routes = lease
+		}
 		if test.via == "aggregation" {
 			n.Channels = []networkplan.Channel{{Name: "aggregation", Adapters: []string{"A", "B"}}}
 			n.bindings = []AdapterView{{ID: "a", Name: "A", Address: "127.0.0.2", IfIndex: 99991}}
@@ -177,7 +189,7 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		opts.liveProxies = h
 		opts.Rules = &tunRulePlan{publisher: test.hot}
 	}
-	exe, path, _, err := writeSingBoxConfigWithOptions(channels, AdapterView{}, dnsResolveResult{}, rules, compatibilityPlan{}, true, opts)
+	exe, path, clash, err := writeSingBoxConfigWithOptions(channels, AdapterView{}, dnsResolveResult{}, rules, compatibilityPlan{}, true, opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,19 +201,13 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 	if err = json.Unmarshal(raw, &doc); err != nil {
 		t.Fatal(err)
 	}
-	entry := listenUpstreamTest(t)
-	in := map[string]any{"type": "socks", "listen": "127.0.0.1", "listen_port": entry.Addr().(*net.TCPAddr).Port}
-	// Keep TCP readiness probes on the SOCKS inbound. A TCP probe of
-	// the direct forwarder would itself establish a proxy connection.
-	inputs := []any{in}
-	if test.udpTarget != 0 {
-		inputs = append(inputs, map[string]any{
-			"type": "direct", "network": "udp", "listen": "127.0.0.1", "listen_port": in["listen_port"],
-			"override_address": "127.0.0.1", "override_port": test.udpTarget,
-		})
+	if test.observe == nil {
+		delete(doc, "experimental")
+	} else {
+		checkSingBoxConfig(t, exe, path)
+		test.observe.clash = clash
+		delete(doc["experimental"].(map[string]any), "cache_file")
 	}
-	doc["inbounds"] = inputs
-	delete(doc, "experimental")
 	route := doc["route"].(map[string]any)
 	// The client runs in the desktop test executable. Remove the
 	// self-bypass and local proxy process pin, retaining compiled rules.
@@ -213,18 +219,46 @@ func startUpstreamRouter(t *testing.T, p routing.ProxyServer, test upstreamTestR
 		}
 	}
 	route["rules"] = userRules
-	route["find_process"] = test.match == routing.MatchProcess
+	route["find_process"] = test.match == routing.MatchProcess || test.observe != nil
 	for _, raw := range doc["outbounds"].([]any) {
 		obj := raw.(map[string]any)
 		if obj["tag"] == tag || obj["tag"] == "udp-"+tag {
 			obj["server"] = "127.0.0.1"
 		}
 	}
-	startUpstreamBox(t, entry, exe, path, doc)
-	return entry.Addr().String()
+	return startUpstreamRouterBox(t, listenUpstreamTest(t), exe, path, doc, test.udpTarget)
 }
 
-func startUpstreamBox(t *testing.T, entry net.Listener, exe, path string, doc map[string]any) {
+func startUpstreamRouterBox(t *testing.T, probe net.Listener, exe, path string, doc map[string]any, udpTarget int) string {
+	t.Helper()
+	entry := probe.Addr().String()
+	var udp *net.UDPConn
+	var inputs []any
+	if udpTarget != 0 {
+		// Windows can reserve or occupy a UDP port independently of TCP.
+		// Let the UDP stack choose the port used by the datagram client.
+		var err error
+		udp, err = net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer udp.Close()
+		entry = udp.LocalAddr().String()
+		inputs = append(inputs, map[string]any{
+			"type": "direct", "network": "udp", "listen": "127.0.0.1", "listen_port": udp.LocalAddr().(*net.UDPAddr).Port,
+			"override_address": "127.0.0.1", "override_port": udpTarget,
+		})
+	}
+	// Bind the SOCKS readiness probe last so TCP cannot report success
+	// before the UDP forwarder starts. Never probe the forwarder itself.
+	doc["inbounds"] = append(inputs, map[string]any{
+		"type": "socks", "listen": "127.0.0.1", "listen_port": probe.Addr().(*net.TCPAddr).Port,
+	})
+	startUpstreamBox(t, probe, udp, exe, path, doc)
+	return entry
+}
+
+func startUpstreamBox(t *testing.T, probe net.Listener, udp *net.UDPConn, exe, path string, doc map[string]any) {
 	t.Helper()
 	raw, err := json.Marshal(doc)
 	if err != nil {
@@ -233,12 +267,16 @@ func startUpstreamBox(t *testing.T, entry net.Listener, exe, path string, doc ma
 	if err = os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
-	entry.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
 	t.Cleanup(cancel)
 	cmd := exec.CommandContext(ctx, exe, "run", "-c", path)
 	var logs bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &logs, &logs
+	// Hold the reservations through config generation until process handoff.
+	probe.Close()
+	if udp != nil {
+		udp.Close()
+	}
 	if err = cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -251,7 +289,7 @@ func startUpstreamBox(t *testing.T, entry net.Listener, exe, path string, doc ma
 	})
 	until := time.Now().Add(4 * time.Second)
 	for {
-		c, err := net.DialTimeout("tcp4", entry.Addr().String(), 100*time.Millisecond)
+		c, err := net.DialTimeout("tcp4", probe.Addr().String(), 100*time.Millisecond)
 		if err == nil {
 			c.Close()
 			break

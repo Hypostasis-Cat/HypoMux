@@ -18,9 +18,9 @@ import { createAdapterRuntime } from "./state/adapterRuntime";
 import { LaunchOverlay } from "./components/shell/LaunchOverlay";
 import { pageOrder, type AppPage } from "./components/shell/CompactNavigation";
 import type { DiagnosticView } from "./pages/diagnosticViews";
-import { HomePage } from "./pages/HomePage";
+import { HomePage, type EngineStatus } from "./pages/HomePage";
 import { advanceConnectionsNavigation } from "./pages/connectionNavigation";
-import type { EnginePhase, HomeAdapter } from "./state/useEngineState";
+import type { HomeAdapter } from "./state/useEngineState";
 import { AppearanceProvider, useAppearance } from "./theme/appearance.store";
 import { MotionProvider } from "./theme/MotionProvider";
 import { LanguageProvider, useI18n } from "./i18n/i18n";
@@ -59,7 +59,6 @@ function HypoMuxWindow() {
     if (import.meta.env.DEV) return pageOrder.find(id => id === requested) ?? "home";
     return "home";
   });
-  const [pageDirection, setPageDirection] = useState<"forward" | "backward">("forward");
   const [navigationRevision, setNavigationRevision] = useState(0);
   const [diagnostic, setDiagnostic] = useState<{ view: DiagnosticView }>();
   const [generalRequest, setGeneralRequest] = useState(0);
@@ -67,7 +66,7 @@ function HypoMuxWindow() {
   const restoreFocus = useRef<Element | null>(null);
   const [connectionsNavigation, setConnectionsNavigation] = useState({ adapter: "", revision: 0 });
   const [runtime] = useState(createAdapterRuntime);
-  const [enginePhase, setEnginePhase] = useState<EnginePhase | undefined>(undefined);
+  const [engine, setEngine] = useState<EngineStatus>();
   const [startupRevealed, setStartupRevealed] = useState(false);
   // The first page enters as the launch mark settles into the title bar.
   const [launchEntered, setLaunchEntered] = useState(false);
@@ -79,9 +78,6 @@ function HypoMuxWindow() {
     }
     if (nextPage === page) return;
     setOrigin(from);
-    const currentIndex = pageOrder.indexOf(page);
-    const nextIndex = pageOrder.indexOf(nextPage);
-    setPageDirection(nextIndex >= currentIndex ? "forward" : "backward");
     setNavigationRevision((current) => current + 1);
     setPage(nextPage);
   };
@@ -133,7 +129,7 @@ function HypoMuxWindow() {
         return <PolicyPage runtime={runtime} />;
       case "health":
         return <HealthPage navigation={diagnostic} onBack={origin?.page === "tools" ? goBack : undefined}
-          adapterRuntime={connectionAdapters} enginePhase={enginePhase}
+          adapterRuntime={connectionAdapters} enginePhase={engine?.phase}
           onHealthUpdate={runtime.publishHealth} />;
       case "connections":
         return (
@@ -167,8 +163,8 @@ function HypoMuxWindow() {
         <AppShell
           wallpaper={<WallpaperLayer />}
           page={page}
+          enginePhase={engine?.telemetryUnavailable ? undefined : engine?.phase}
           onPageChange={navigate}
-          pageDirection={pageDirection}
           animatePage={navigationRevision > 0 || launchEntered}
           loading={loading}
           persistentPage="home"
@@ -180,7 +176,7 @@ function HypoMuxWindow() {
               }}
               onAdapterRuntimeChange={runtime.publish}
               subscribeHealth={runtime.subscribeHealth}
-              onEnginePhaseChange={setEnginePhase}
+              onEngineStatusChange={setEngine}
               onPolicySession={runtime.publishPolicySession}
             />
           }

@@ -41,6 +41,8 @@ type clashConnectionMetadata struct {
 }
 
 type clashConnection struct {
+	ID       string                  `json:"id"`
+	Chains   []string                `json:"chains"`
 	Metadata clashConnectionMetadata `json:"metadata"`
 	Start    time.Time               `json:"start"`
 	Upload   int64                   `json:"upload"`
@@ -56,33 +58,29 @@ type clashConnectionDetails struct {
 	Domain  string
 }
 
-func fetchClashConnectionDetails(
-	ctx context.Context,
-	config clashAPIConfig,
-	connections []connectionTelemetry,
-) map[uint64]clashConnectionDetails {
+func fetchClashConnections(ctx context.Context, config clashAPIConfig) []clashConnection {
 	if strings.TrimSpace(config.Endpoint) == "" || strings.TrimSpace(config.Secret) == "" {
-		return map[uint64]clashConnectionDetails{}
+		return nil
 	}
 	request, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+config.Endpoint+"/connections", nil)
 	if err != nil {
-		return map[uint64]clashConnectionDetails{}
+		return nil
 	}
 	request.Header.Set("Authorization", "Bearer "+config.Secret)
 	response, err := (&http.Client{Timeout: 650 * time.Millisecond}).Do(request)
 	if err != nil {
-		return map[uint64]clashConnectionDetails{}
+		return nil
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return map[uint64]clashConnectionDetails{}
+		return nil
 	}
 	var snapshot clashConnectionSnapshot
 	decoder := json.NewDecoder(response.Body)
 	if err := decoder.Decode(&snapshot); err != nil {
-		return map[uint64]clashConnectionDetails{}
+		return nil
 	}
-	return matchClashConnections(connections, snapshot.Connections)
+	return snapshot.Connections
 }
 
 type clashMatch struct {
@@ -263,6 +261,11 @@ func clashProcessName(metadata clashConnectionMetadata) string {
 	}
 	if value == "" {
 		return ""
+	}
+	// sing-box appends the Windows account in parentheses, which can itself
+	// contain a backslash. Strip it before extracting the executable name.
+	if i := strings.LastIndex(value, " ("); i >= 4 && strings.EqualFold(value[i-4:i], ".exe") && strings.HasSuffix(value, ")") {
+		value = value[:i]
 	}
 	name := path.Base(strings.ReplaceAll(value, `\`, "/"))
 	if name == "." || name == "/" {

@@ -63,6 +63,7 @@ func (p *Publisher) WritePinnedPlan(rules []routing.Rule, sets []routing.RuleSet
 type ProxySession struct {
 	Context        context.Context
 	ID             string
+	DefaultProxy   string
 	Initial        map[string]string
 	Prepare        func([]routing.Rule, []routing.ProxyServer) (slots map[string]string, apply func(), err error)
 	CheckProcesses func([]routing.Rule) error
@@ -84,12 +85,12 @@ func (p *Publisher) WriteSession(rules []routing.Rule, sets []routing.RuleSet, o
 		return routing.Plan{}, err
 	}
 	usesFakeIP := routing.NeedsFakeIP(policy, rules, live)
-	var id string
+	var id, defaultProxy string
 	var slots map[string]string
 	if session != nil {
-		id, slots = session.ID, session.Initial
+		id, slots, defaultProxy = session.ID, session.Initial, session.DefaultProxy
 	}
-	plan, files, err := routing.CompileSession(p.directory, rules, live, payloads, outbounds, usesFakeIP, nil, digest, proxies, id, slots)
+	plan, files, err := routing.CompileSession(p.directory, rules, live, payloads, outbounds, usesFakeIP, nil, digest, proxies, id, slots, defaultProxy)
 	if err != nil {
 		return routing.Plan{}, err
 	}
@@ -163,7 +164,8 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 	}
 	manifest, err := p.readManifest()
 	var apply func()
-	changed := manifest.ProxyDigest != routing.ProxyDigest(rules, proxies)
+	proxyDigest := routing.ProxyDigest(routing.ProxyBindings(rules, manifest.DefaultProxy), proxies)
+	changed := manifest.ProxyDigest != proxyDigest
 	session := p.proxies
 	canUpdate := session != nil && session.ID == manifest.ProxySession && session.Context.Err() == nil
 	// An ordinary process edit leaves the proxy digest unchanged. Check
@@ -213,7 +215,7 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 			if adopt == nil {
 				break
 			}
-			manifest.ProxySlots, manifest.ProxyDigest = slots, routing.ProxyDigest(rules, proxies)
+			manifest.ProxySlots, manifest.ProxyDigest = slots, proxyDigest
 			if restart, _ := routing.RestartRequirement(rules, live, manifest, proxies...); restart {
 				break
 			}

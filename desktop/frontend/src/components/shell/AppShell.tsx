@@ -7,6 +7,7 @@ import { CompactNavigation, type AppPage } from "./CompactNavigation";
 import { TitleBar } from "./TitleBar";
 import { overlayOwnsKeyboard } from "./useListShortcuts";
 import { useI18n } from "../../i18n/i18n";
+import type { EnginePhase } from "../../state/useEngineState";
 
 const sidebarKey = "hypomux.sidebar";
 
@@ -101,7 +102,7 @@ function useSidebar() {
 
 // A rail toggle only needs to update the window chrome. Keep the live graph and
 // any mounted workspaces out of the React update that starts the transition.
-function WindowChrome({ page, onPageChange }: { page: AppPage; onPageChange: (page: AppPage) => void }) {
+function WindowChrome({ page, enginePhase, onPageChange }: { page: AppPage; enginePhase?: EnginePhase; onPageChange: (page: AppPage) => void }) {
   const { collapsed, toggle, dismiss } = useSidebar();
   const navigate = useCallback((next: AppPage) => {
     dismiss();
@@ -111,7 +112,7 @@ function WindowChrome({ page, onPageChange }: { page: AppPage; onPageChange: (pa
     <>
       <TitleBar page={page} onAbout={() => navigate("about")} collapsed={collapsed} onToggle={toggle} />
       <aside className="sidebar" data-collapsed={collapsed}>
-        <CompactNavigation collapsed={collapsed} page={page} onPageChange={navigate} />
+        <CompactNavigation collapsed={collapsed} page={page} enginePhase={enginePhase} onPageChange={navigate} />
       </aside>
     </>
   );
@@ -119,8 +120,8 @@ function WindowChrome({ page, onPageChange }: { page: AppPage; onPageChange: (pa
 
 export function AppShell({
   page,
+  enginePhase,
   onPageChange,
-  pageDirection,
   animatePage,
   loading,
   wallpaper,
@@ -130,8 +131,8 @@ export function AppShell({
   children,
 }: PropsWithChildren<{
   page: AppPage;
+  enginePhase?: EnginePhase;
   onPageChange: (page: AppPage) => void;
-  pageDirection: "forward" | "backward";
   animatePage: boolean;
   loading?: ReactNode;
   wallpaper?: ReactNode;
@@ -146,7 +147,7 @@ export function AppShell({
   const deferred = useDeferredValue(page);
   const visible = !renderPage || page === persistentPage || visited.includes(page) ? page : deferred;
   const pending = visible !== page;
-  const viewport = usePageReveal(visible, animatePage, pageDirection);
+  const viewport = usePageReveal(visible, animatePage);
   const pages = visited.includes(visible) ? visited : [...visited, visible];
   useEffect(() => { setVisited(current => current.includes(visible) ? current : [...current, visible]); }, [visible]);
   useCardGlowField(visible);
@@ -167,12 +168,11 @@ export function AppShell({
         event.preventDefault();
         document.getElementById("page-content")?.focus();
       }}>{locale === "en" ? "Skip to content" : "跳转到页面内容"}</Link>
-      <WindowChrome page={page} onPageChange={onPageChange} />
+      <WindowChrome page={page} enginePhase={enginePhase} onPageChange={onPageChange} />
       <div ref={viewport} id="page-content" className="page-viewport" tabIndex={-1} inert={pending} aria-busy={pending}>
         {persistentPage && persistentChildren ? (
           <div
             className={`page-transition-layer${visible === persistentPage && animatePage ? " is-entering" : ""}`}
-            data-direction={pageDirection}
             hidden={visible !== persistentPage}
           >
             <PageActivity.Provider value={page === persistentPage}>{persistentChildren}</PageActivity.Provider>
@@ -182,7 +182,7 @@ export function AppShell({
           <Suspense fallback={loading}>
             {pages.filter(item => item !== persistentPage).map(item => (
               <div key={item} className={`page-transition-layer${visible === item && animatePage ? " is-entering" : ""}`}
-                data-direction={pageDirection} hidden={visible !== item}>
+                hidden={visible !== item}>
                 <PageActivity.Provider value={page === item}>{renderPage(item)}</PageActivity.Provider>
               </div>
             ))}
@@ -191,7 +191,6 @@ export function AppShell({
           <div
             key={page}
             className={`page-transition-layer${animatePage ? " is-entering" : ""}`}
-            data-direction={pageDirection}
           >
             {children}
           </div>

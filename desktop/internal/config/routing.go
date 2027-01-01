@@ -12,6 +12,7 @@ var ErrRoutingChanged = errors.New("分流规则或可用出口已更改，请�
 // RoutingState is a detached projection. Its revision covers the rules,
 // subscriptions, and egress permissions used during validation.
 type RoutingState struct {
+	DefaultOutbound       string
 	Proxies               []routing.ProxyServer
 	Rules                 []routing.Rule
 	Order                 []string
@@ -26,13 +27,26 @@ func (s *Store) Routing() RoutingState {
 	return s.routingLocked()
 }
 
+// ProxyNames keeps connection polling independent of rule count and secrets.
+// A rename does not require rebuilding the running proxy session.
+func (s *Store) ProxyNames() map[string]string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	names := make(map[string]string, len(s.settings.ProxyServers))
+	for _, p := range s.settings.ProxyServers {
+		names[p.ID] = p.Name
+	}
+	return names
+}
+
 func (s *Store) routingLocked() RoutingState {
 	return RoutingState{
-		Proxies: slices.Clone(s.settings.ProxyServers),
-		Rules:   slices.Clone(s.settings.RoutingRules),
-		Order:   slices.Clone(s.settings.RoutingMatchOrder),
-		Sets:    cloneRuleSets(s.settings.RuleSets),
-		Version: s.revisions, Manual: s.manualRevision, Subscriptions: s.subscriptionRevision,
+		DefaultOutbound: s.settings.DefaultOutbound,
+		Proxies:         slices.Clone(s.settings.ProxyServers),
+		Rules:           slices.Clone(s.settings.RoutingRules),
+		Order:           slices.Clone(s.settings.RoutingMatchOrder),
+		Sets:            cloneRuleSets(s.settings.RuleSets),
+		Version:         s.revisions, Manual: s.manualRevision, Subscriptions: s.subscriptionRevision,
 	}
 }
 
@@ -63,7 +77,7 @@ func (s *Store) CommitRouting(state *RoutingState) error {
 			return errors.New("分流规则需要先规范化并去重")
 		}
 	}
-	if err := routing.ValidateProxies(state.Rules, state.Proxies); err != nil {
+	if err := routing.ValidateProxies(routing.ProxyBindings(state.Rules, s.settings.DefaultOutbound), state.Proxies); err != nil {
 		return err
 	}
 	if err := routing.ValidateRuleSets(state.Sets); err != nil {

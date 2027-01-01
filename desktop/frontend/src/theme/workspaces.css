@@ -23,7 +23,7 @@
 .page-heading-copy { gap: 6px; }
 .page-heading h1, .session-identity h1 {
   font: var(--hm-heading-font);
-  letter-spacing: -.03em;
+  letter-spacing: -.028em;
   margin: 0;
   outline: none;
   white-space: nowrap;
@@ -35,24 +35,25 @@
 .page-heading .page-tabs { min-width: 0; max-width: 100%; }
 /* Section navigation has a sliding baseline. Filled segments are reserved
    for in-place filters, such as the rule type and speed source. */
-.page-tabs .tabs__list-container { background: transparent; }
-.page-tabs .tabs__list { padding: 0; gap: 2px; }
+.page-tabs .tabs__list-container { background: transparent; border-bottom: 1px solid var(--hairline); border-radius: 0; }
+.page-tabs .tabs__list { padding: 0; gap: 4px; }
 .page-tabs .tabs__tab {
-  height: 36px;
-  padding-inline: clamp(10px, 1.45cqw, 18px);
-  border-radius: 7px;
-  color: var(--ink-secondary);
+  height: 34px;
+  padding-inline: clamp(10px, 1.35cqw, 16px);
+  border-radius: 7px 7px 0 0;
+  color: var(--ink-muted);
+  font-weight: 530;
 }
 .page-tabs .tabs__tab .tabs__indicator {
   top: auto;
   bottom: 0;
   height: 2px;
-  border-radius: 2px;
+  border-radius: 99px;
   background: var(--focus-blue);
   box-shadow: none;
 }
-.page-tabs .tabs__tab:not([data-selected], [data-disabled]):is(:hover, [data-pressed]) { color: var(--hm-selection-ink); }
-.page-tabs .tabs__tab[data-selected] { color: var(--focus-blue); }
+.page-tabs .tabs__tab:not([data-selected], [data-disabled]):is(:hover, [data-pressed]) { color: var(--ink); }
+.page-tabs .tabs__tab[data-selected] { color: var(--ink); font-weight: 620; }
 .page-heading .button { flex: none; }
 :is(.settings-tabs, .policy-tabs) > .page-heading {
   width: min(100% - var(--window-gutter) * 2, var(--panel-width));
@@ -135,4 +136,9 @@
   .page-heading h1, .session-identity h1 { font-size: 21px; }
   .page-tabs .tabs__tab { font-size: 12px; }
   .page-heading .page-tabs { order: 2; }
+}
+@container workspace (width < 520px) {
+  /* Leave room for the full Back to settings action and the help button. */
+  .blocked-domains-page .page-heading-copy { max-width: 100%; }
+  .blocked-domains-page h1 { font-size: 19px; white-space: normal; text-wrap: balance; }
 }

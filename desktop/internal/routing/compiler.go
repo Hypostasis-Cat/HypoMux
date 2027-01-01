@@ -34,6 +34,7 @@ type Manifest struct {
 	ProxyDigest    string            `json:"proxy_sha256,omitempty"`
 	ProxySlots     map[string]string `json:"proxy_slots,omitempty"`
 	ProxySession   string            `json:"proxy_session,omitempty"`
+	DefaultProxy   string            `json:"default_proxy,omitempty"`
 	PlanDigest     string            `json:"remote_plan_sha256,omitempty"`
 	// ExternalSets lists the external rule-sets the pinned main configuration
 	// declares route rules for. A refresh may only recompose these, because the
@@ -288,14 +289,14 @@ func Compile(directory string, rules []Rule, live []RuleSet, payloads Sources, o
 }
 
 func CompileWithRemotePlan(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string, proxies ...ProxyServer) (Plan, []File, error) {
-	return CompileSession(directory, rules, live, payloads, outbounds, usesFakeIP, pinned, digest, proxies, "", nil)
+	return CompileSession(directory, rules, live, payloads, outbounds, usesFakeIP, pinned, digest, proxies, "", nil, "")
 }
 
 // CompileSession translates only the runtime copy of manual rules.
 // Slots are fixed SOCKS outbounds in the main configuration. Their
 // destinations and opaque per-session password are never in the manifest.
-func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string, proxies []ProxyServer, session string, slots map[string]string) (Plan, []File, error) {
-	proxyDigest := ProxyDigest(rules, proxies)
+func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sources, outbounds []string, usesFakeIP bool, pinned *Manifest, digest string, proxies []ProxyServer, session string, slots map[string]string, defaultProxy string) (Plan, []File, error) {
+	proxyDigest := ProxyDigest(ProxyBindings(rules, defaultProxy), proxies)
 	if pinned != nil && pinned.ProxySession != "" {
 		session, slots = pinned.ProxySession, pinned.ProxySlots
 	}
@@ -445,7 +446,7 @@ func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sou
 		manifest, err := json.MarshalIndent(Manifest{
 			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP, PlanDigest: digest,
 			CustomPriority: true, ExternalSets: Declarations(external), ExternalOrder: order,
-			RemoteRules: remoteRules(rules), RuleDNS: ruleDNSRules(rules), ProxyDigest: proxyDigest, ProxySession: session, ProxySlots: slots,
+			RemoteRules: remoteRules(rules), RuleDNS: ruleDNSRules(rules), ProxyDigest: proxyDigest, ProxySession: session, ProxySlots: slots, DefaultProxy: defaultProxy,
 		}, "", "  ")
 		if err != nil {
 			return Plan{}, nil, fmt.Errorf("编码 sing-box 规则集清单失败：%w", err)
@@ -576,7 +577,7 @@ func RuleDNSChanged(rules []Rule, manifest Manifest) bool {
 }
 
 func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest, proxies ...ProxyServer) (bool, string) {
-	if manifest.ProxyDigest != ProxyDigest(rules, proxies) {
+	if manifest.ProxyDigest != ProxyDigest(ProxyBindings(rules, manifest.DefaultProxy), proxies) {
 		return true, "proxy_changed"
 	}
 	if RuleDNSChanged(rules, manifest) {

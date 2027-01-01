@@ -64,7 +64,7 @@ img, a { -webkit-user-drag: none; }
   place-items: center;
   pointer-events: none;
 }
-.launch-backdrop { position: absolute; inset: 0; background: var(--palette-paper); }
+.launch-backdrop { position: absolute; inset: 0; background: var(--boot-background); }
 .launch-mark { width: 78px; height: 78px; transform-origin: top left; filter: drop-shadow(0 12px 24px rgb(46 130 246 / 20%)); }
 [data-launching="true"] .product-mark { visibility: hidden; }
 
@@ -113,11 +113,11 @@ img, a { -webkit-user-drag: none; }
   width: max-content;
   max-width: min(680px, calc(100vw - 44px));
   interpolate-size: allow-keywords;
-  transition: width var(--hm-motion-page) var(--hm-spring-smooth);
+  transition: width 320ms var(--hm-spring-pop);
   isolation: isolate;
   border-radius: var(--island-radius);
   box-shadow: var(--overlay-shadow);
-  animation: reveal-notice var(--hm-motion-page) var(--hm-spring-smooth);
+  animation: reveal-notice 320ms var(--hm-spring-pop);
   transform-origin: 50% 0;
 }
 .global-notification-region.is-expanded { width: min(580px, calc(100vw - 44px)); }
@@ -125,8 +125,8 @@ img, a { -webkit-user-drag: none; }
 .global-notification-region.is-warning { --tone: var(--hm-warning); }
 .global-notification-region.is-error { --tone: var(--hm-danger); }
 .global-notification-region.is-leaving { animation: dynamic-island-leave var(--hm-notice-exit) var(--hm-ease-exit) both; pointer-events: none; }
-@keyframes reveal-notice { from { opacity: 0; transform: translateY(-8px) scale(.98); } }
-@keyframes dynamic-island-leave { to { opacity: 0; transform: translateY(-6px) scale(.99); } }
+@keyframes reveal-notice { from { opacity: 0; transform: translateY(-14px) scale(.92); } }
+@keyframes dynamic-island-leave { to { opacity: 0; transform: translateY(-8px) scale(.96); } }
 
 .global-notification-region.has-stack-1 {
   box-shadow: 0 11px 0 -6px var(--surface-secondary), var(--overlay-shadow);
@@ -143,7 +143,7 @@ img, a { -webkit-user-drag: none; }
 .global-notification-countdown circle { stroke-dasharray: 100; stroke: currentColor; stroke-width: 2; stroke-linecap: round; opacity: .38; fill: none; animation: expire-notice var(--hm-island-timeout) linear forwards; }
 .global-notification-countdown.is-paused circle { animation-play-state: paused; }
 @keyframes expire-notice { to { stroke-dashoffset: 100; } }
-.global-notification-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; font-size: 13px; animation: update-value var(--hm-transition-normal); }
+.global-notification-copy { display: grid; flex: 1 1 auto; min-width: 0; gap: 1px; font-size: 13px; animation: hm-fade var(--hm-transition-fast); }
 .global-notification-copy strong { font-weight: 620; }
 .global-notification-copy span { color: var(--ink-secondary); font-size: 12px; max-width: 48ch; }
 .global-notification-copy > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

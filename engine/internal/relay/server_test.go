@@ -2,7 +2,11 @@ package relay
 
 import (
 	"context"
+	"crypto/tls"
+	"errors"
+	"net"
 	"net/netip"
+	"os"
 	"testing"
 	"time"
 
@@ -11,6 +15,55 @@ import (
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/multipath/policy"
 	"github.com/Hypostasis-Cat/HypoMux/engine/internal/multipath/wire"
 )
+
+func TestAutoListenerRetriesOnlyEphemeralBindConflicts(t *testing.T) {
+	_, identity := gatewayTestIdentities(t)
+	cfg := Config{Listen: udpLoop, Identity: identity, Transport: carrier.Auto}
+	var rejected netip.AddrPort
+	udp, tcp, err := listenAuto(cfg, func(addr netip.AddrPort, id *tls.Config) (net.Listener, error) {
+		if !rejected.IsValid() {
+			rejected = addr
+			return nil, &net.OpError{Op: "listen", Net: "tcp4", Err: os.NewSyscallError("bind", os.ErrPermission)}
+		}
+		return carrier.ListenTCP(addr, id)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tcp.Close()
+	bound := udp.Addr().(*net.UDPAddr).AddrPort()
+	if err := udp.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if rejected.Port() == 0 || bound.Port() == 0 || bound != tcp.Addr().(*net.TCPAddr).AddrPort() {
+		t.Fatal("expected a shared TCP and QUIC port after retry", rejected, bound, tcp.Addr())
+	}
+	// The rejected pair must not leave the first UDP socket behind.
+	probe, err := net.ListenUDP("udp4", net.UDPAddrFromAddrPort(rejected))
+	if err != nil {
+		t.Fatal("rejected UDP port still busy", err)
+	}
+	probe.Close()
+
+	// Keep the TCP half occupied. A fixed gateway must fail on that port.
+	cfg.Listen = bound
+	if u, l, err := listenAuto(cfg, carrier.ListenTCP); err == nil {
+		u.Close()
+		l.Close()
+		t.Fatal("fixed listener silently changed ports")
+	}
+
+	cfg.Listen = udpLoop
+	calls := 0
+	failure := os.NewSyscallError("socket", os.ErrPermission)
+	_, _, err = listenAuto(cfg, func(netip.AddrPort, *tls.Config) (net.Listener, error) {
+		calls++
+		return nil, failure
+	})
+	if calls != 1 || !errors.Is(err, failure) {
+		t.Fatal("non-bind error was retried or masked", calls, err)
+	}
+}
 
 func TestTicketScopeAndTombstone(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())

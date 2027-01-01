@@ -241,7 +241,8 @@ func PreviewBatch(
 	values []string,
 	outbound string,
 	existing []Rule,
-	proxies ...ProxyServer,
+	defaultOutbound string,
+	proxies []ProxyServer,
 ) (BatchPreview, error) {
 	if len(values) == 0 {
 		return BatchPreview{}, fmt.Errorf("批量输入不能为空")
@@ -314,10 +315,13 @@ func PreviewBatch(
 		preview.AddCount++
 		preview.Items = append(preview.Items, item)
 	}
-	if preview.InvalidCount == 0 && (ProxyID(outbound) != "" || HasProxy(existing)) {
+	if preview.InvalidCount == 0 && (ProxyID(outbound) != "" || ProxyID(defaultOutbound) != "" || HasProxy(existing)) {
 		// A batch may skip conflicts or replace all of them. Keep the
 		// preview available if either choice produces a valid edit.
-		check := func() error { return ValidateProxies(slices.Collect(maps.Values(rulesByIdentity)), proxies) }
+		check := func() error {
+			rules := slices.Collect(maps.Values(rulesByIdentity))
+			return ValidateProxies(ProxyBindings(rules, defaultOutbound), proxies)
+		}
 		if preview.AddCount > 0 {
 			if err := check(); err == nil || preview.ConflictCount == 0 {
 				return preview, err

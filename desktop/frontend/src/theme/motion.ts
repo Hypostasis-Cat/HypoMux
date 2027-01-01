@@ -4,22 +4,24 @@ import type { MotionMode } from "./appearance.types";
 
 // Visual durations are in seconds for Motion. Native and DOM animations use ms.
 export const springs = {
-  snappy: { type: "spring", visualDuration: 0.16, bounce: 0 },
-  smooth: { type: "spring", visualDuration: 0.24, bounce: 0.04 },
+  snappy: { type: "spring", visualDuration: 0.22, bounce: 0.16 },
+  pill: { type: "spring", visualDuration: 0.28, bounce: 0.20 },
+  smooth: { type: "spring", visualDuration: 0.30, bounce: 0.12 },
+  metric: { type: "spring", visualDuration: 0.32, bounce: 0.06 },
 } as const satisfies Record<string, Transition>;
 
 export const motionTiming = {
-  launch: 380,
-  fade: 100,
-  content: 200,
+  launch: 400,
+  fade: 110,
+  content: 240,
   noticeExit: 160,
   detailsExit: 140,
   windowExit: 180,
 } as const;
 
-// Keep moving ports, their connectors and changing content on one curve.
+// Fluid spring-like ease for layout-coupled content (route ports, connectors, drawers).
 export const contentTween = {
-  type: "tween", duration: motionTiming.content / 1000, ease: [.22, .8, .22, 1],
+  type: "spring", visualDuration: 0.28, bounce: 0.12,
 } as const satisfies Transition;
 
 const query = "(prefers-reduced-motion: reduce)";

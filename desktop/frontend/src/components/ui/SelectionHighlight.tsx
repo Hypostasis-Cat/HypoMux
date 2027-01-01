@@ -10,6 +10,6 @@ export function SelectionHighlight({ id, className }: {
   const animate = useMotionMode() === "standard";
   if (!animate) return <span className={className} aria-hidden="true" />;
   return (
-    <m.span aria-hidden="true" className={className} layoutId={id} layout transition={springs.snappy} />
+    <m.span aria-hidden="true" className={className} layoutId={id} layout transition={springs.pill} />
   );
 }

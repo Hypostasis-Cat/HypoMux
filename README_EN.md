@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.0.0-0078d4?style=flat-square" alt="Version 3.0.0">
+  <img src="https://img.shields.io/badge/Version-3.0.1-0078d4?style=flat-square" alt="Version 3.0.1">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Desktop-Wails%20v3-CB3837?style=flat-square" alt="Wails v3">
   <img src="https://img.shields.io/badge/UI-React%20%2B%20HeroUI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and HeroUI">
@@ -23,7 +23,7 @@ HypoMux is an open-source Windows tool that distributes connections across netwo
 
 Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature](#sponsors) lists **SignPath Foundation** as the publisher.
 
-**[3.0.0 stable release notes](.github/release-notes/v3.0.0.en.md)** · Upgrading from 2.x, Beta or RC? Back up your settings and stop aggregation before running the full installer. Local aggregation works without a server. To carry one TCP connection or UDP session over multiple links, deploy a [Linux Cloud Gateway](https://hypomux.com/en/docs/gateway) with the same full version as the Windows client.
+**[3.0.1 stable release notes](.github/release-notes/v3.0.1.en.md)** · Upgrading from 2.x, Beta or RC? Back up your settings and stop aggregation before running the full installer. Local aggregation works without a server. To carry one TCP connection or UDP session over multiple links, deploy a [Linux Cloud Gateway](https://hypomux.com/en/docs/gateway) with the same full version as the Windows client.
 
 ## UI preview
 
@@ -48,7 +48,7 @@ Download the latest `HypoMux_Setup_*.exe` and check that the [digital signature]
 
 - **Adapter scheduling** distributes connections across adapters and skips links that cannot reach a given domain.
 - **[Routing rules](https://hypomux.com/en/docs/routing)** let you choose aggregation, a direct connection, or a specific adapter by process, domain, IP address, or CIDR range.
-- **Local and LAN proxies** are available in TUN mode. Add a SOCKS5 or HTTP CONNECT server under **Routing → Proxy servers**, choose it alongside the adapter in a manual rule, then start TUN. **Test proxy** checks the port, HTTPS certificate and UDP replies through the proxy. Most edits apply to new connections without interrupting existing sessions. Restart TUN when prompted. SOCKS5 forwards TCP and, by default, UDP including QUIC. The server must support UDP ASSOCIATE. HTTP CONNECT and SOCKS5 with UDP disabled block matching UDP traffic. Start the local proxy first and turn off its own TUN. All connections from that proxy process share one egress.
+- **Local and LAN proxies** are available in TUN mode. Add a SOCKS5 or HTTP CONNECT server under **Routing → Proxy servers**. Choose it alongside the adapter in a manual rule or set a **Default proxy server** under **Settings → Advanced Network** for unmatched traffic. Default changes take effect the next time TUN starts. Search for the proxy name in **Active connections** to see the original apps and destinations. **Test proxy** checks the port, HTTPS certificate and UDP replies through the proxy. Most edits apply to new connections without interrupting existing sessions. Restart TUN when prompted. SOCKS5 forwards TCP and, by default, UDP including QUIC. The server must support UDP ASSOCIATE. HTTP CONNECT and SOCKS5 with UDP disabled block matching UDP traffic. Start the local proxy first and turn off its own TUN. All connections from that proxy process share one egress.
 - **Network diagnostics** show per-adapter speeds, connection counts, and total throughput. Check latency, jitter, packet loss, and DNS.
 - **Encrypted DNS** supports DoH and custom DoT servers. Failed DoT queries never fall back to plaintext DNS.
 

@@ -1,4 +1,5 @@
 import { appServices } from "../platform/services";
+import { cachedLocale } from "../i18n/i18n";
 import { desktopPlatform } from "../platform/desktop";
 import type { CompleteAppSettings, GatewayReply, NATDetectionResult, RoutingSnapshot } from "../platform/contracts";
 import { emptySettings } from "../pages/preferences/usePreferences";
@@ -13,7 +14,7 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 // Loaded before the first render, in the opt-in development tab only.
 export function installDesignPreview() {
   if (!designPreviewEnabled()) return;
-  const en = localStorage.getItem("hypomux.language") === "en";
+  const en = cachedLocale() === "en";
   let links = newAdapters(en);
   const traffic = createTraffic();
   const steamSampleAt = new Date().toISOString();
@@ -100,6 +101,9 @@ export function installDesignPreview() {
       { match_type: "domain", value: "example.com", outbound: "direct" },
       { match_type: "ip", value: "192.168.0.0/16", outbound: "direct" },
       { match_type: "process", value: "Discord.exe", outbound: "aggregation" },
+      ...Array.from({ length: Math.min(500, Number(query.get("extraRules"))) }, (_, i) => ({
+        match_type: "process", value: `sample-${i}.exe`, outbound: "aggregation",
+      })),
       ...(liveGateway ? [{ match_type: "process", value: "steam.exe", outbound: "remote_gw_00000000000000000001", remote_target: "dual" }] : []),
       ...(changedPairing ? [
         { match_type: "process", value: "sample.exe", outbound: "remote_ab", remote_target: "1.1.1.1:8443" },
@@ -259,7 +263,8 @@ export function installDesignPreview() {
         if (revision !== routes.revision) throw new Error(en ? "Reload routing rules." : "请重新加载规则。");
         const proxies = [...(routes.proxies ?? [])];
         const index = proxies.findIndex(p => p.id === edit.id);
-        const bound = !!edit.id && routes.rules?.some(r => r.outbound.startsWith("proxy_" + edit.id + "_"));
+        const prefix = "proxy_" + edit.id + "_";
+        const bound = !!edit.id && (settings.default_outbound?.startsWith(prefix) || routes.rules?.some(r => r.outbound.startsWith(prefix)));
         if (edit.delete) {
           if (bound || index < 0) throw new Error(en ? "Proxy still in use." : "代理仍被规则引用。");
           proxies.splice(index, 1);

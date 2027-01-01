@@ -1,10 +1,13 @@
-/* The native caption owns the entire top edge, including the corner above the rail. */
+/* Native desktop navigation rail + clean seamless window caption. */
 .hypomux-provider {
   font: 14px/1.5 var(--ui-font);
   text-rendering: optimizeLegibility;
   color: var(--ink);
 }
 .app-shell {
+  --nav-width: clamp(184px, 15vw, 198px);
+  --nav-collapsed-width: 60px;
+  --nav-inset: 9px;
   isolation: isolate;
   grid-template: var(--chrome-height) minmax(0, 1fr) / auto minmax(0, 1fr);
   color: var(--ink);
@@ -17,17 +20,33 @@
 
 .titlebar {
   --wails-draggable: drag;
+  position: relative;
   grid-area: 1 / 1 / 2 / -1;
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding-left: 21px;
+  padding-left: 18px;
   z-index: 2;
   touch-action: none;
   user-select: none;
 }
 .titlebar[data-touch-window-drag], .titlebar[data-touch-window-drag] *,
 .titlebar button, .titlebar button *, .titlebar-actions { --wails-draggable: no-drag; }
+/* Move only the rail paint. The caption buttons stay under the pointer,
+   and empty space still belongs to the native drag strip. */
+.titlebar::before {
+  content: "";
+  position: absolute;
+  inset: 0 auto 0 0;
+  z-index: -1;
+  pointer-events: none;
+  width: var(--nav-width);
+  border-right: 1px solid var(--hairline);
+  transition: width var(--hm-transition-rail);
+}
+.titlebar[data-collapsed="true"]::before { width: var(--nav-collapsed-width); }
+:root[data-background-source="system"]:not([data-theme^="glass-"]) .titlebar::before {
+  background: var(--chrome);
+}
 .titlebar button {
   min-width: 0;
   height: auto;
@@ -45,23 +64,54 @@
   font: inherit;
   transition: background-color var(--hm-transition-fast), color var(--hm-transition-fast);
 }
-/* The caption stays under the pointer even if the rail reverses mid-flight. */
-.titlebar .app-identity { gap: 10px; color: var(--ink); }
-.app-identity strong { font: 690 16px/1.2 var(--display-font); letter-spacing: -.04em; }
+/* Leave the collapsed divider between the mark and the wordmark. */
+.titlebar .app-identity {
+  gap: 26px;
+  color: var(--ink);
+  justify-content: flex-start;
+  min-width: 24px;
+}
+.app-identity strong {
+  font: 670 14.5px/1.2 var(--display-font);
+  letter-spacing: -.03em;
+  white-space: nowrap;
+}
 .product-mark {
-  width: 26px;
-  height: 26px;
+  flex: none;
+  width: 24px;
+  height: 24px;
   transition: transform var(--hm-motion-page) var(--hm-spring-release), opacity var(--hm-transition-fast);
 }
 @media (prefers-reduced-motion: no-preference) {
   [data-motion="standard"] .app-identity:hover .product-mark { transform: rotate(-5deg) scale(1.06); }
   [data-motion="standard"] .app-identity:active .product-mark { transform: scale(.95); }
 }
-.titlebar .sidebar-toggle { width: 32px; height: 32px; border-radius: 8px; color: var(--ink-muted); }
+.titlebar .sidebar-toggle {
+  width: 32px;
+  height: 32px;
+  margin-left: 10px;
+  border-radius: 8px;
+  color: var(--ink-muted);
+}
+.titlebar .sidebar-toggle .lucide {
+  transition: transform var(--hm-transition-release), color var(--hm-transition-fast);
+}
+.titlebar .sidebar-toggle:hover {
+  background: var(--hm-nav-hover-bg);
+  color: var(--ink);
+}
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .titlebar[data-collapsed="false"] .sidebar-toggle:hover .lucide { transform: translateX(-1.5px) scale(1.05); }
+  [data-motion="standard"] .titlebar[data-collapsed="true"] .sidebar-toggle:hover .lucide { transform: translateX(1.5px) scale(1.05); }
+  [data-motion="standard"] .titlebar .sidebar-toggle:is(:active, [data-pressed="true"]) .lucide {
+    transform: scale(.86);
+    transition-duration: var(--hm-motion-instant);
+  }
+}
 .titlebar-actions { display: flex; margin-left: auto; height: 100%; }
 .titlebar-actions .window-zoom svg { width: 13px; height: 13px; }
-.titlebar-actions button { width: 46px; height: 100%; cursor: default; }
-.titlebar button:not(.app-identity):hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
+.titlebar-actions button { width: 46px; height: 100%; cursor: default; color: var(--ink-muted); }
+.titlebar-actions button:hover { background: var(--hm-nav-hover-bg); color: var(--ink); }
 .titlebar-actions button.window-close:hover { background: var(--hm-caption-close); color: white; }
 .titlebar-actions button.window-close:active { background: var(--hm-caption-close-pressed); color: white; }
 .titlebar-actions button:focus-visible { outline-offset: -3px; }
@@ -70,19 +120,17 @@
   container: workspace / inline-size;
   background: transparent;
 }
-/* Ease into the divider below the continuous caption, even as the rail moves. */
+/* Clean flat 1px architectural divider running unbroken down the sidebar column. */
 .app-shell::after {
   content: "";
   grid-area: 2 / 1 / 3 / 2;
   justify-self: end;
   width: 1px;
-  background: linear-gradient(transparent, var(--hairline) var(--chrome-height));
+  background: var(--hairline);
   pointer-events: none;
 }
 .sidebar {
   grid-area: 2 / 1;
-  --nav-width: clamp(178px, 17vw, 212px);
-  --nav-inset: 11px;
   width: var(--nav-width);
   contain: layout paint;
   transition: width var(--hm-transition-rail);
@@ -90,44 +138,46 @@
   scrollbar-width: none;
   user-select: none;
 }
-/* Keep user wallpapers visible. Only the plain desktop gets a tinted rail. */
-:root[data-background-source="system"] .sidebar {
-  background: linear-gradient(to bottom, transparent, var(--chrome) 56px);
+:root[data-background-source="system"]:not([data-theme^="glass-"]) .sidebar {
+  background: var(--chrome);
 }
-.sidebar[data-collapsed="true"] { width: 68px; }
+.sidebar[data-collapsed="true"] { width: var(--nav-collapsed-width); }
 
-/* Keep every glyph on the same 34px axis. Titles and group separators
-   share space in both modes so no row reflows during a rail transition. */
+/* Native desktop list rhythm: no web-admin category headings, just clean
+   functional clusters separated by airy spacing and subtle inset dividers.
+   Icon optical center: 9px inset + 12.5px padding + 8.5px half-icon = 30px (60px / 2). */
 .compact-navigation {
   display: flex;
   flex-direction: column;
   min-height: 100%;
-  gap: clamp(16px, 3vh, 32px);
-  padding: clamp(14px, 2.3vh, 24px) var(--nav-inset) 17px;
+  gap: 18px;
+  padding: 12px var(--nav-inset) 12px;
 }
-.nav-track, .nav-utilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.nav-track, .nav-utilities { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; }
 .nav-track { position: relative; }
 .nav-track + .nav-track::before {
   content: "";
   position: absolute;
-  inset: 9px 8px auto;
+  inset: -9px 12px auto;
   height: 1px;
   background: var(--hairline);
-  opacity: 0;
-  transition: opacity var(--hm-transition-fast);
+  opacity: .75;
+  transition: inset var(--hm-transition-rail), opacity var(--hm-transition-fast);
 }
-.nav-caption {
-  margin: 0 13px 4px;
-  color: var(--ink-muted);
-  font: 540 12px/18px var(--ui-font);
-  letter-spacing: .025em;
-  white-space: nowrap;
+.sidebar[data-collapsed="true"] .nav-track + .nav-track::before {
+  inset: -9px 9px auto;
 }
 .nav-utilities {
-  gap: 12px;
+  gap: 8px;
   margin-top: auto;
   padding-top: 12px;
   border-top: 1px solid var(--hairline);
+}
+.nav-utilities .nav-track { gap: 2px; }
+.nav-utilities .nav-destination {
+  height: 32px;
+  font-size: 13px;
+  color: var(--ink-muted);
 }
 .compact-navigation .nav-destination {
   display: flex;
@@ -135,27 +185,30 @@
   min-width: 0;
   position: relative;
   isolation: isolate;
-  height: clamp(40px, 5.5vh, 48px);
+  height: 35px;
   justify-content: start;
-  padding-inline: 13px;
-  gap: 11px;
+  padding-inline: 12.5px;
+  gap: 10px;
   /* Clip at the rail edge so the highlight can travel between rows. */
   overflow: visible;
   scale: 1;
-  border-radius: var(--hm-control-radius);
+  border-radius: 10px;
   color: var(--ink-secondary);
-  font-size: 14px;
-  font-weight: 520;
+  font-size: 13.5px;
+  font-weight: 500;
+  letter-spacing: -.01em;
   white-space: nowrap;
   transition: color var(--hm-transition-fast), background-color var(--hm-transition-fast);
 }
 .nav-destination .lucide {
   flex-shrink: 0;
-  width: 20px;
-  height: 20px;
+  width: 17px;
+  height: 17px;
   transform-origin: center;
-  stroke-width: 1.85;
-  transition: stroke-width var(--hm-transition-fast), scale var(--hm-transition-release);
+  stroke-width: 1.75;
+  color: var(--ink-muted);
+  transition: color var(--hm-transition-fast), stroke-width var(--hm-transition-fast),
+    transform var(--hm-transition-release), scale var(--hm-transition-release);
 }
 .nav-lens {
   position: absolute;
@@ -163,48 +216,101 @@
   z-index: -1;
   border-radius: inherit;
   pointer-events: none;
-  background: var(--hm-selection-fill);
+  background: var(--hm-nav-active-bg);
+  box-shadow: var(--hm-nav-active-shadow);
+  transform-origin: center;
+  transition: scale var(--hm-transition-release), background-color var(--hm-transition-fast);
 }
 .nav-destination[aria-current] {
-  color: var(--hm-selection-ink);
-  font-weight: 630;
+  color: var(--hm-nav-active-ink);
+  font-weight: 600;
 }
-.nav-destination[aria-current] .lucide { color: var(--focus-blue); stroke-width: 2.15; }
-.nav-destination:not([aria-current]):hover { background: color-mix(in srgb, var(--ink) 5%, transparent); color: var(--ink); }
-.nav-destination:hover .lucide { stroke-width: 2.1; }
-.nav-destination:active .lucide { stroke-width: 2.35; }
+.nav-destination[aria-current] .lucide { color: var(--focus-blue); stroke-width: 2; }
+.nav-destination:not([aria-current]):hover { background: var(--hm-nav-hover-bg); color: var(--ink); }
+.nav-destination:not([aria-current]):hover .lucide { color: var(--ink-secondary); stroke-width: 1.92; }
+.nav-destination:active .lucide { stroke-width: 2.1; }
+
+/* Live desktop engine indicator dot on the Aggregation destination. */
+.nav-live-dot {
+  position: absolute;
+  right: 11px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hm-success);
+  pointer-events: none;
+  transition: opacity var(--hm-transition-fast);
+}
+.nav-live-dot[data-state="degraded"] {
+  background: var(--hm-warning);
+  border-radius: 1px;
+  transform: rotate(45deg);
+}
+.sidebar[data-collapsed="false"] :lang(zh).nav-destination:is(:hover, :focus-visible) .nav-live-dot { opacity: 0; }
+.sidebar[data-collapsed="true"] .nav-live-dot {
+  right: 6px;
+  top: 7px;
+  width: 5px;
+  height: 5px;
+}
+
+@media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
+  [data-motion="standard"] .sidebar[data-collapsed="false"] .nav-destination:not([aria-current]):hover .lucide {
+    transform: translateX(1.5px) scale(1.07);
+  }
+  [data-motion="standard"] .sidebar[data-collapsed="true"] .nav-destination:not([aria-current]):hover .lucide {
+    transform: scale(1.1);
+  }
+  [data-motion="standard"] .nav-destination:not([aria-current]):hover .lucide-settings-2 {
+    transform: translateX(1px) rotate(14deg) scale(1.07);
+  }
+}
 @media (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] .nav-destination[data-pressed="true"] .lucide {
-    scale: .94;
+  [data-motion="standard"] .nav-destination:is(:active, [data-pressed="true"]) .lucide {
+    scale: .88;
+    transition-duration: var(--hm-motion-instant);
+  }
+  [data-motion="standard"] .nav-destination:is(:active, [data-pressed="true"]) .nav-lens {
+    scale: .98;
     transition-duration: var(--hm-motion-instant);
   }
 }
-.nav-name, .nav-caption {
+.nav-name {
   flex: none;
   transition: opacity var(--hm-motion-fast) ease-out 45ms, transform var(--hm-transition-rail);
 }
-.sidebar[data-collapsed="true"] :is(.nav-name, .nav-caption) {
+.sidebar[data-collapsed="true"] .nav-name {
   opacity: 0;
-  transform: translateX(-4px);
+  transform: translateX(-5px);
   transition: opacity var(--hm-motion-instant) ease-in, transform var(--hm-transition-fast);
 }
-.sidebar[data-collapsed="true"] .nav-track + .nav-track::before { opacity: 1; }
+/* Clean macOS-style quiet inline shortcut hint on hover (no boxy keycaps). */
 .nav-shortcut {
   pointer-events: none;
   position: absolute;
-  right: 11px;
+  right: 10px;
   padding: 0;
+  background: transparent;
+  box-shadow: none;
   color: var(--ink-muted);
   opacity: 0;
-  font: 500 11px/1 var(--ui-font);
-  transition: opacity var(--hm-transition-fast);
+  transform: translateX(4px);
+  font: 480 11px/1 var(--ui-font);
+  letter-spacing: .01em;
+  transition: opacity var(--hm-transition-fast), transform var(--hm-transition-release);
+}
+.nav-destination[aria-current] .nav-shortcut {
+  color: color-mix(in srgb, var(--hm-nav-active-ink) 70%, transparent);
 }
 .chrome-tooltip { display: inline-flex; align-items: center; gap: 10px; }
 .chrome-tooltip .kbd { font: 540 11px/1 var(--ui-font); height: 20px; padding-inline: 6px; border-radius: 6px; }
-.sidebar[data-collapsed="false"] :lang(zh).nav-destination:is(:hover, :focus-visible) .nav-shortcut { opacity: 1; }
+.sidebar[data-collapsed="false"] :lang(zh).nav-destination:is(:hover, :focus-visible) .nav-shortcut {
+  opacity: .85;
+  transform: translateX(0);
+}
 .nav-theme-slot {
   position: relative;
-  height: 39px;
+  height: 30px;
 }
 .nav-theme-options, .nav-theme-quick {
   position: absolute;
@@ -212,7 +318,7 @@
   transition: opacity var(--hm-motion-fast) ease-out 75ms;
 }
 .nav-theme-options { width: calc(var(--nav-width) - 2 * var(--nav-inset)); }
-.nav-theme-quick { width: 46px; }
+.nav-theme-quick { width: calc(var(--nav-collapsed-width) - 2 * var(--nav-inset)); }
 .nav-theme-slot [inert] {
   opacity: 0;
   pointer-events: none;
@@ -220,14 +326,13 @@
 }
 .nav-theme-slot .nav-theme-toggle { height: 100%; }
 .nav-themes.toggle-button-group {
-  width: calc(100% - 6px);
+  width: 100%;
   min-width: 0;
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  padding: 4px;
-  margin-inline: 3px;
-  background: color-mix(in srgb, var(--ink) 5.6%, transparent);
-  border-radius: clamp(9px, var(--hm-radius), 15px);
+  padding: 2px;
+  background: var(--wash);
+  border-radius: 9px;
 }
 .nav-themes .nav-theme.toggle-button {
   display: grid;
@@ -236,8 +341,8 @@
   position: relative;
   width: 100%;
   min-width: 0;
-  height: 31px;
-  border-radius: clamp(6px, var(--field-radius), 11px);
+  height: 26px;
+  border-radius: 7px;
   background: transparent;
   outline-offset: 1px;
   padding: 0;
@@ -247,41 +352,51 @@
 .nav-theme-indicator {
   position: absolute;
   inset: 0;
-  background: var(--surface);
-  box-shadow: var(--surface-shadow);
+  background: var(--hm-seg-active);
   border-radius: inherit;
   pointer-events: none;
   z-index: -1;
 }
 .nav-theme .lucide { transition: transform var(--hm-motion-page) var(--hm-spring-release); }
-.nav-themes .nav-theme:is([data-selected], [data-hovered]) { color: var(--hm-selection-ink); }
+.nav-themes .nav-theme:is([data-selected], [data-hovered]) { color: var(--ink); }
+.nav-themes .nav-theme[data-selected] { color: var(--focus-blue); }
 @media (hover: hover) and (pointer: fine) and (prefers-reduced-motion: no-preference) {
-  [data-motion="standard"] .nav-theme:hover .lucide { transform: scale(1.09); }
-  [data-motion="standard"] .nav-theme:hover .lucide-sun { transform: rotate(18deg) scale(1.09); }
+  [data-motion="standard"] .nav-theme:hover .lucide { transform: scale(1.12); }
+  [data-motion="standard"] .nav-theme:hover .lucide-sun { transform: rotate(28deg) scale(1.12); }
+  [data-motion="standard"] .nav-theme:hover .lucide-moon { transform: rotate(-16deg) scale(1.12); }
+  [data-motion="standard"] .nav-theme:hover .lucide-monitor { transform: translateY(-1px) scale(1.1); }
 }
 .skip-to-content { position: absolute; z-index: 12; top: -100px; left: 10px; padding: 6px 12px; background: var(--overlay); border-radius: 8px; }
 .skip-to-content:focus { top: 6px; }
 
 @media (width < 1120px) {
   /* Leave room for the longer English labels without moving the icon column. */
-  .compact-navigation:lang(en) .nav-destination { gap: 8px; padding-inline-end: 7px; }
+  .compact-navigation:lang(en) .nav-destination { gap: 8px; padding-inline-end: 8px; }
 }
 
-@media (height < 680px) {
-  .compact-navigation { gap: 10px; padding-block: 8px; }
-  .nav-track, .nav-utilities { gap: 3px; }
-  .nav-utilities { padding-top: 6px; }
-  .nav-caption { margin-bottom: 1px; }
-  .compact-navigation .nav-destination, .nav-theme-slot { height: 39px; }
+@media (height < 640px) {
+  .compact-navigation { gap: 12px; padding-block: 8px; }
+  .nav-track + .nav-track::before { inset-block-start: -6px; }
+  .nav-utilities { gap: 6px; padding-top: 8px; }
+  .compact-navigation .nav-destination { height: 33px; }
 }
 
-@media (height < 575px) {
+@media (height < 540px) {
   /* Keep all nine destinations and the theme control on screen at 640 × 480. */
-  .compact-navigation { gap: 6px; padding-block: 5px; }
+  .compact-navigation { gap: 8px; padding-block: 6px; }
   .nav-track, .nav-utilities { gap: 2px; }
-  .nav-utilities { padding-top: 5px; }
-  .nav-caption { display: none; }
-  .nav-track + .nav-track::before { inset-block-start: -3px; opacity: 1; }
+  .nav-track + .nav-track::before { inset-block-start: -4px; }
+  .nav-utilities { padding-top: 6px; }
+  .compact-navigation .nav-destination { height: 31px; }
 }
-.caption-preview { margin-left: auto; margin-right: 8px; color: var(--ink-muted); font-size: 12px; pointer-events: none; }
+.caption-preview {
+  margin-left: auto;
+  margin-right: 10px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  color: var(--ink-muted);
+  font: 530 11px/1.4 var(--ui-font);
+  pointer-events: none;
+}
 .caption-preview + .titlebar-actions { margin-left: 0; }

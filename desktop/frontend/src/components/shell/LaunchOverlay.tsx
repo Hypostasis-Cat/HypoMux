@@ -32,9 +32,9 @@ export function LaunchOverlay({ ready, onEnter }: { ready: boolean; onEnter: () 
       animations.push(icon.animate([
         { transform: "translate(0, 0) scale(1)" },
         { transform: `translate(${target.x - from.x}px, ${target.y - from.y}px) scale(${target.width / from.width})` },
-      ], { duration: motionTiming.launch, easing: "cubic-bezier(.28,.72,.16,1)", fill: "forwards" }));
+      ], { duration: motionTiming.launch, easing: "cubic-bezier(.22, 1.04, .26, 1)", fill: "forwards" }));
       animations.push(backdrop.current.animate([{ opacity: 1 }, { opacity: 0 }], {
-        delay: 45, duration: motionTiming.launch - 95, fill: "forwards", easing: "ease-out",
+        delay: 40, duration: motionTiming.launch - 90, fill: "forwards", easing: "ease-out",
       }));
     } else {
       animations.push(layer.current.animate([{ opacity: 1 }, { opacity: 0 }], {

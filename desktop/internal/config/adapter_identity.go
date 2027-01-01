@@ -84,10 +84,13 @@ func resolveAdapterAliases(next *Profile, inventory map[int]adapters.Metadata) {
 		}
 	}
 	next.DNSAdapterID = resolve(next.DNSAdapterID)
-	next.DefaultOutbound = outbound(next.DefaultOutbound)
+	remap := func(value string) string {
+		base := routing.BaseOutbound(value)
+		return strings.TrimSuffix(value, base) + outbound(base)
+	}
+	next.DefaultOutbound = remap(next.DefaultOutbound)
 	for i, rule := range next.RoutingRules {
-		base := routing.BaseOutbound(rule.Outbound)
-		next.RoutingRules[i].Outbound = strings.TrimSuffix(rule.Outbound, base) + outbound(base)
+		next.RoutingRules[i].Outbound = remap(rule.Outbound)
 	}
 	for i, set := range next.RuleSets {
 		next.RuleSets[i].Outbound = outbound(set.Outbound)

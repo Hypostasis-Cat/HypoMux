@@ -7,18 +7,33 @@ import { ConfirmAction } from "../../components/ui/ConfirmAction";
 import { IconAction } from "../../components/ui/IconAction";
 import { Notice } from "../../components/ui/Notice";
 import { isRemoteExit } from "../../state/multipath";
+import { allowsProxy, proxyEndpoint, proxyOutbound, proxyType } from "../routing/proxies";
 import type { Preferences } from "./usePreferences";
 import { AutomationPreferences } from "./AutomationPreferences";
 import { SettingGroup, SettingRow, SettingDropdown, SettingSwitch } from "./Fields";
 
 function GlobalDefaultRule({ advanced }: Pick<Preferences, "advanced">) {
   const {
-    settings, loading, loadFailed, saving, text, defaultOutbound, defaultOutboundOptions,
+    settings, loading, loadFailed, saving, text, defaultOutbound, defaultProxy, defaultOutboundOptions,
     defaultOutboundUnavailable, gatewayCatalog, refreshGatewayExits, patchAndSave,
   } = advanced;
   const descriptionId = useId();
   const noteId = useId();
   const title = text("全局默认规则", "Global default rule");
+  const proxyTitle = text("默认代理服务器", "Default proxy server");
+  const proxies = gatewayCatalog?.proxies ?? [];
+  const proxyUnavailable = !!defaultProxy && !!gatewayCatalog && !proxies.some(p => p.id === defaultProxy);
+  const proxyHint = settings.local_policy?.only_apps
+    ? text("使用默认代理前，请先关闭仅应用聚合。", "Turn off app-list-only routing to use a default proxy.")
+    : !allowsProxy(defaultOutbound)
+      ? text("请选择聚合、直连或网卡出口后再设置代理。", "Choose aggregation, direct or an adapter to use a proxy.")
+      : !proxies.length && gatewayCatalog && !defaultProxy
+        ? text("可在「分流规则 → 代理服务器」添加本机或局域网代理。", "Add a local or LAN proxy under Routing → Proxy servers.")
+        : text("通过上方出口连接代理。代理不可用或不支持 UDP 时，相应连接会被拒绝。", "Reach the proxy through the selected exit. Connections fail if the proxy is unavailable or the protocol is unsupported.");
+  const save = (base: string, proxy: string) => void patchAndSave(
+    { default_outbound: proxyOutbound(base, proxy) },
+    text("全局默认规则已保存，下次启动 TUN 生效", "Global default rule saved. Applies the next time TUN starts."),
+  );
   const remote = isRemoteExit(defaultOutbound);
   const cloud = gatewayCatalog?.exits.some(item => item.target === "dual");
   const reading = gatewayCatalog === undefined;
@@ -45,14 +60,24 @@ function GlobalDefaultRule({ advanced }: Pick<Preferences, "advanced">) {
       )}</span>}>
         <Choice className="settings-dropdown global-exit-picker" label={title}
           descriptionId={note ? `${descriptionId} ${noteId}` : descriptionId}
-          items={defaultOutboundOptions.map(({ value: id, label }) => ({ id, label }))}
+          items={defaultOutboundOptions.map(({ value: id, label }) => ({ id, label, disabled: !!defaultProxy && !allowsProxy(id) }))}
           value={defaultOutbound} placeholder={placeholder} icon={<EgressIcon outbound={defaultOutbound} />}
           invalid={unavailable} disabled={loading || loadFailed || saving}
-          onChange={value => void patchAndSave({ default_outbound: value }, text("全局默认规则已保存，下次启动 TUN 生效", "Global default rule saved. Applies the next time TUN starts."))} />
+          onChange={value => save(value, defaultProxy)} />
         <IconAction label={text("刷新出口列表", "Refresh exit list")} onPress={refreshGatewayExits}
           isDisabled={loading || loadFailed || saving} isPending={reading}>
           {reading ? <Spinner aria-hidden="true" size="sm" /> : <RefreshCw size={16} />}
         </IconAction>
+      </SettingRow>
+      <SettingRow title={proxyTitle} description={proxyHint}>
+        <Choice className="settings-dropdown global-exit-picker" label={proxyTitle}
+          items={[{ id: "none", label: text("不使用代理", "No proxy") },
+            ...proxies.map(p => ({ id: p.id, label: p.name, description: proxyType(p) + " · " + proxyEndpoint(p) }))]}
+          value={defaultProxy || "none"} invalid={proxyUnavailable}
+          placeholder={reading ? text("正在读取代理…", "Loading proxies…") : text("代理不可用", "Proxy unavailable")}
+          disabled={loading || loadFailed || saving || !allowsProxy(defaultOutbound) ||
+            (!defaultProxy && (!proxies.length || !!settings.local_policy?.only_apps))}
+          onChange={id => save(defaultOutbound, id)} />
       </SettingRow>
       {note && <Notice className="global-exit-note" intent={failed || unavailable || restricted ? "warning" : "info"}>
         <span id={noteId}>{note}</span>

@@ -1,12 +1,12 @@
 {
 	"fixed": {
-		"file_version": "3.0.0.65535",
-		"product_version": "3.0.0.65535"
+		"file_version": "3.0.1.65535",
+		"product_version": "3.0.1.65535"
 	},
 	"info": {
 		"0000": {
-			"FileVersion": "3.0.0",
-			"ProductVersion": "3.0.0",
+			"FileVersion": "3.0.1",
+			"ProductVersion": "3.0.1",
 			"CompanyName": "HypoMux",
 			"FileDescription": "HypoMux",
 			"LegalCopyright": "Copyright 2026 HypoMux contributors",
@@ -14,8 +14,8 @@
 			"Comments": "HypoMux for Windows"
 		},
 		"0409": {
-			"FileVersion": "3.0.0",
-			"ProductVersion": "3.0.0",
+			"FileVersion": "3.0.1",
+			"ProductVersion": "3.0.1",
 			"CompanyName": "HypoMux",
 			"FileDescription": "HypoMux",
 			"LegalCopyright": "Copyright 2026 HypoMux contributors",

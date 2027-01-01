@@ -39,9 +39,9 @@ type Controls = {
 function MonitorView({ children }: { children: ReactNode }) {
   const present = useIsPresent();
   return <m.div className="monitor-view" inert={!present} aria-hidden={present ? undefined : true}
-    initial={{ opacity: 0, y: 5 }} animate={{ opacity: 1, y: 0 }}
+    initial={{ opacity: 0, y: 8, scale: .99 }} animate={{ opacity: 1, y: 0, scale: 1 }}
     transition={contentTween}
-    exit={{ opacity: 0, y: -3, transition: { duration: motionTiming.fade / 1000 } }}>
+    exit={{ opacity: 0, y: -4, scale: .992, transition: { duration: motionTiming.fade / 1000 } }}>
     {children}
   </m.div>;
 }

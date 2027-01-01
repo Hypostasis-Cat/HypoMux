@@ -112,7 +112,16 @@
 .nat-control.card { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 15px; padding: 18px; }
 .nat-control-copy, .nat-engine-warning { grid-column: 1/-1; }
 .nat-control-copy > div, .nat-engine-warning > span { display: grid; gap: 2px; }
-.nat-icon, .nat-result-icon { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 11px; color: var(--symbol-blue); background: color-mix(in srgb, currentColor 10%, transparent); flex: none; }
+.nat-icon, .nat-result-icon {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--symbol-blue);
+  background: color-mix(in srgb, currentColor 10%, transparent);
+  flex: none;
+}
 .nat-engine-warning, .nat-firewall-warning, .nat-detail { color: var(--hm-warning); background: color-mix(in srgb, currentColor 6%, transparent); border-radius: var(--field-radius); padding: 10px 13px; font-size: 13px; }
 .nat-engine-warning svg, .nat-detail svg { flex: none; }
 .nat-control-copy > div span, .nat-evidence-grid span, .nat-result-hero span, .nat-result-hero p, .nat-method-card :is(p,ul), .nat-attempts {

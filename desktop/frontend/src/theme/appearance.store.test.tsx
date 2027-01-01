@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from "@testing-library/react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppearanceProvider, useAppearance } from "./appearance.store";
 const mocks = vi.hoisted(() => ({ load: vi.fn(), save: vi.fn(), native: vi.fn() }));
 vi.mock("./background.service", () => ({ appearancePersistence: { load: mocks.load, save: mocks.save }, loadLegacyBrowserAppearance: () => null }));
@@ -17,7 +17,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 
-it("starts opaque on white and saves transparency without reapplying DWM", async () => {
+it("starts in opaque light mode and saves transparency without reapplying DWM", async () => {
   await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
   expect(appearance.settings).toMatchObject({
     mode: "light", interfaceStyle: "default", backgroundSource: "system", glassTransparency: 80, acrylicBlur: 0,
@@ -245,6 +245,74 @@ it("flushes same-turn edits without waiting for a render or scheduling a duplica
   });
   await act(async () => { vi.advanceTimersByTime(500); });
   expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chartFill: 41, radius: 16 }));
+});
+
+describe("theme transitions", () => {
+  function capture(update: () => void) {
+    let skip!: () => void;
+    let finish!: () => void;
+    const ready = new Promise<void>((_, reject) => { skip = () => reject(new Error("skipped")); });
+    const finished = new Promise<void>(resolve => { finish = resolve; });
+    return { update, ready, finished, skipTransition: vi.fn(skip), finish };
+  }
+  const start = vi.fn(capture);
+  beforeEach(async () => {
+    Object.assign(document, { startViewTransition: start });
+    await act(async () => { render(<AppearanceProvider><Probe /></AppearanceProvider>); });
+  });
+  afterEach(() => { Reflect.deleteProperty(document, "startViewTransition"); });
+
+  it("saves the chosen theme even if a native close precedes the first frame", async () => {
+    await act(async () => {
+      appearance.update({ mode: "dark" });
+      await appearance.flushPersistence();
+    });
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ mode: "dark" }));
+    expect(appearance.resolvedMode).toBe("light");
+    const frame = start.mock.results[0].value;
+    await act(async () => { frame.update(); frame.finish(); });
+    expect(appearance.resolvedMode).toBe("dark");
+    expect(document.documentElement.dataset.themeTransition).toBeUndefined();
+    expect(document.documentElement.style.getPropertyValue("--hm-theme-r")).toBe("");
+  });
+
+  it("ignores a skipped capture that runs after a newer selection", async () => {
+    act(() => appearance.update({ mode: "dark", radius: 11 }));
+    const frame = start.mock.results[0].value;
+    act(() => appearance.update({ mode: "system" }));
+    expect(frame.skipTransition).toHaveBeenCalledOnce();
+    await act(async () => { frame.update(); frame.finish(); await appearance.flushPersistence(); });
+    expect(appearance.settings).toMatchObject({ mode: "system", radius: 11 });
+    expect(mocks.save).toHaveBeenCalledExactlyOnceWith(appearance.settings);
+  });
+
+  it("keeps the new capture active when the old animation finishes", async () => {
+    act(() => appearance.update({ mode: "dark" }));
+    const first = start.mock.results[0].value;
+    act(() => first.update());
+    act(() => appearance.update({ mode: "light" }));
+    await act(async () => { first.finish(); });
+    expect(document.documentElement.dataset.themeTransition).toBe("true");
+    const second = start.mock.results[1].value;
+    await act(async () => { second.update(); second.finish(); });
+    expect(appearance.resolvedMode).toBe("light");
+    expect(document.documentElement.dataset.themeTransition).toBeUndefined();
+  });
+
+  it.each(["reduced", "off"] as const)("applies a combined mode and %s motion edit immediately", motion => {
+    act(() => appearance.update({ mode: "dark", motion }));
+    expect(appearance.resolvedMode).toBe("dark");
+    act(() => appearance.update({ mode: "light" }));
+    expect(appearance.resolvedMode).toBe("light");
+    expect(start).not.toHaveBeenCalled();
+  });
+
+  it("respects the system preference even with standard app motion", () => {
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    act(() => appearance.update({ mode: "dark" }));
+    expect(appearance.resolvedMode).toBe("dark");
+    expect(start).not.toHaveBeenCalled();
+  });
 });
 
 it("never flushes over a failed initial read and retries with the original user edits", async () => {

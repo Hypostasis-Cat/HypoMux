@@ -123,7 +123,8 @@ CLI 的 `status`、`status.wait` 和启停结果可附加 `system_proxy_takeover
 | 方法 | 参数 | 返回与约束 |
 | --- | --- | --- |
 | `config.get`、`config.patch` | `[]`、`[subset, fields]` | 读取当前设置，或提交只含声明字段的对象和非空字段名列表。拒绝多余、缺少、重复、空值和非白名单字段。显式的 `false` 有效 |
-| `routing.proxy.save` | `[edit, revision]` | 桌面端增删改本机及局域网代理。新增时 ID 留空，删除传 ID 和 `delete: true`。密码只写，清空用户名移除凭据，`routing.get` 仅返回 `proxies` 元数据和密码是否已设置。手动规则出口 `proxy_<24位小写十六进制ID>_<原出口>` 同时绑定代理和网卡，活动绑定变化须重启 TUN。 |
+| `connections.list` | `[]` | 活动连接使用 `outbound` 标识基础出口。TUN 代理连接另含可选的 `proxy_name` 和原应用的目标信息，不含代理凭据。 |
+| `routing.proxy.save` | `[edit, revision]` | 桌面端增删改本机及局域网代理。新增时 ID 留空，删除传 ID 和 `delete: true`。密码只写，清空用户名移除凭据，`routing.get` 仅返回 `proxies` 元数据和密码是否已设置。手动规则和 `default_outbound` 均可使用 `proxy_<24位小写十六进制ID>_<原出口>` 绑定代理与聚合、系统默认网卡或指定网卡。更改默认出口在下次启动 TUN 时生效，与仅应用聚合互斥。 |
 | `routing.proxy.check` | `[address, port]` | 桌面端测试回环或私网 IP 的 TCP 端口，返回连接耗时（毫秒）。不发送密码。 |
 | `routing.get`、`routing.save` | `[]`、`[rules, order, revision]` | 返回规则快照。保存使用上次读取的编辑版本。写入受监视文件后返回 `published`，运行时采纳情况仍需单独验证 |
 | `routing.validate`、`routing.preview` | `[rule, existing]`、`[type, values, outbound, existing]` | 对当前候选项或批量新增项校验和预览 |

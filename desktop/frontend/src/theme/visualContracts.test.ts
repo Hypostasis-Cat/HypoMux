@@ -23,7 +23,7 @@ function value(selector: string, property: string, from = rules) {
   return values[values.length - 1];
 }
 
-it("starts with an opaque white base without a custom wallpaper", () => {
+it("starts with an opaque base without a custom wallpaper", () => {
   expect(defaultAppearance).toMatchObject({
     schemaVersion: 3, presetId: "aqua", mode: "light",
     interfaceStyle: "default", backgroundSource: "system",
@@ -40,24 +40,33 @@ it("starts with an opaque white base without a custom wallpaper", () => {
   expect(value(".wallpaper-layer", "display", reduced)).toBe("none");
 });
 
-it("keeps the light default window white without covering any other HeroUI surface or wallpaper", () => {
+it("uses the window color behind raised surfaces without covering wallpaper", () => {
   expect(value("html", "--test-background").replace(/\s/g, "")).toBe("var(--palette-window,var(--palette-paper))");
   expect(value(":root", "--hm-system-background")).toBe("transparent");
-  expect(value(':root[data-appearance="light"][data-background-source="system"]', "--surface")).toBe("var(--palette-paper)");
-  expect(value(".launch-backdrop", "--test-background")).toBe("var(--palette-paper)");
+  expect(value(':root[data-background-source="system"] .app-shell', "--surface")).toBe("var(--window)");
+  expect(value(':root[data-background-source="system"] .app-shell > *', "--surface")).toBe("var(--paper)");
+  expect(value(":root", "--palette-window")).toBe("#f4f4f5");
+  expect(value(":root", "--palette-paper")).toBe("#ffffff");
 });
 
-it("fades the rail divider in below the caption without widening the rail", () => {
+it("keeps a crisp 1px rail divider without widening the rail", () => {
   expect(value(".app-shell::after", "width")).toBe("1px");
-  expect(value(".app-shell::after", "--test-background")).toMatch(/^linear-gradient\(transparent,\s*var\(--hairline\)/);
+  expect(value(".app-shell::after", "--test-background")).toBe("var(--hairline)");
 });
 
-it("uses the same black canvas at boot and in the default window, with lighter cards", () => {
-  expect(value(':root[data-appearance="dark"]', "--palette-window")).toBe("#000");
-  expect(value(':root[data-appearance="dark"]', "--palette-paper")).toBe("#121315");
-  expect(value(':root[data-appearance="dark"] .launch-backdrop', "--test-background")).toBe("var(--palette-window)");
+it("matches the native window at startup before revealing the dark canvas and lighter cards", () => {
+  expect(value(':root[data-appearance="dark"]', "--palette-window")).toBe("#09090b");
+  expect(value(':root[data-appearance="dark"]', "--palette-paper")).toBe("#18181b");
+  expect(value(".launch-backdrop", "--test-background")).toBe("var(--boot-background)");
   expect(css).not.toMatch(/--hm-system-background:\s*[^;]*gradient/);
-  expect(readFileSync("index.html", "utf8")).toContain('html[data-appearance="dark"] .boot-placeholder { background: #000; }');
+  const boot = readFileSync("index.html", "utf8");
+  expect(boot).toContain('html { --boot-background: #fff; }');
+  expect(boot).toContain('html[data-appearance="dark"] { --boot-background: #000; }');
+  expect(boot).toMatch(/\.boot-placeholder\s*\{[^}]*background:\s*var\(--boot-background\)/);
+});
+
+it("opts the document into a root snapshot only while switching themes", () => {
+  expect(value(':root[data-theme-transition="true"]', "view-transition-name")).toBe("root");
 });
 
 it("synchronizes chart layers within a sample and respects reduced motion", () => {

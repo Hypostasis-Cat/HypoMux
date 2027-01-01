@@ -41,6 +41,9 @@ func (s *Routing) SaveProxy(edit ProxyEdit, revision string) (routing.Snapshot, 
 		if index < 0 {
 			return routing.Snapshot{}, errors.New("请指定要删除的代理")
 		}
+		if routing.ProxyID(state.DefaultOutbound) == edit.ID {
+			return routing.Snapshot{}, errors.New("全局默认规则正在使用该代理，请先在「设置 → 高级网络」中更换或取消默认代理")
+		}
 		state.Proxies = slices.Delete(state.Proxies, index, index+1)
 	} else {
 		p, err := s.proxyFromEdit(edit, state, index)
@@ -53,7 +56,7 @@ func (s *Routing) SaveProxy(edit ProxyEdit, revision string) (routing.Snapshot, 
 			state.Proxies[index] = p
 		}
 	}
-	if err := routing.ValidateProxies(state.Rules, state.Proxies); err != nil {
+	if err := routing.ValidateProxies(routing.ProxyBindings(state.Rules, state.DefaultOutbound), state.Proxies); err != nil {
 		return routing.Snapshot{}, err
 	}
 	inventory, err := s.adapters.List()

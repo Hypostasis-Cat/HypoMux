@@ -5,8 +5,11 @@ import { access, mkdir } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join, resolve, sep } from "node:path";
 import { checkMotion } from "./motion-interactions.mjs";
+import { checkKeyboardNavigation, checkUpdateFocus, checkWorkspaceLayout } from "./workspace-interactions.mjs";
+import { checkWorkspaceMatrix } from "./workspace-matrix.mjs";
 
 const appearanceOnly = process.argv.includes("--appearance");
+const matrixOnly = process.argv.includes("--matrix");
 const output = process.env.HYPOMUX_QA_DIR || (process.argv.includes("--visual") ? "../../.cache/desktop-ui" : "");
 // Keep the opt-in fixture separate from the Wails production bundle. This also
 // lets the browser run offline without a dev server or a listening socket.
@@ -19,7 +22,7 @@ if (process.argv.includes("--build-fixture")) {
   });
   process.exit(0);
 }
-const offline = appearanceOnly || process.argv.includes("--offline") || process.argv.includes("--motion");
+const offline = matrixOnly || appearanceOnly || process.argv.includes("--offline") || process.argv.includes("--motion");
 if (offline) {
   try {
     await access(join(fixtureDir, "index.html"));
@@ -34,10 +37,13 @@ const server = offline ? null : await (await import("vite")).createServer({
   logLevel: "error",
 });
 
-async function preview(browser, { width, height, en, engine, density, touch = false, adapters = 3, beforeAsset }) {
+async function preview(browser, {
+  width, height, en, engine, density, touch = false, adapters = 3, beforeAsset, storageDisabled,
+  deviceScaleFactor = 1, appearance,
+}) {
   const page = await browser.newPage({
     viewport: { width, height }, locale: en ? "en-US" : "zh-CN", serviceWorkers: "block",
-    hasTouch: touch, acceptDownloads: false, offline, reducedMotion: "no-preference",
+    deviceScaleFactor, hasTouch: touch, acceptDownloads: false, offline, reducedMotion: "no-preference",
   });
   const origin = server ? server.resolvedUrls.local[0] : "http://127.0.0.1/";
   await page.context().route("**/*", async route => {
@@ -54,14 +60,21 @@ async function preview(browser, { width, height, en, engine, density, touch = fa
   page.setDefaultTimeout(12000);
   const errors = [];
   page.on("pageerror", e => errors.push(e.message));
-  await page.addInitScript(({ en, density, touch }) => {
+  await page.addInitScript(({ en, density, touch, storageDisabled, appearance }) => {
+    if (storageDisabled) {
+      Object.defineProperty(window, "localStorage", {
+        get() { throw new DOMException("Storage blocked", "SecurityError"); },
+      });
+      return;
+    }
     localStorage.setItem("hypomux.language", en ? "en" : "zh");
     if (localStorage.getItem("hypomux.appearance.v1")) return;
     localStorage.setItem("hypomux.appearance.v1", JSON.stringify({
       accentPreset: "purple", mode: en ? "dark" : "light", density, fieldOutline: en, glassWindow: false,
       ...(touch ? { mode: "light", accentPreset: "custom", customAccent: "#fffef4", uploadColor: "#fffef4" } : {}),
+      ...appearance,
     }));
-  }, { en, density, touch });
+  }, { en, density, touch, storageDisabled, appearance });
   const first = selector => page.locator(selector).first();
   const visit = async (workspace, ready) => {
     await page.goto(origin + "?fixture=design&adapters=" + adapters + "&engine=" + engine + "&page=" + workspace);
@@ -76,6 +89,19 @@ async function preview(browser, { width, height, en, engine, density, touch = fa
   return { page, first, visit, save, errors };
 }
 
+// Presets tint the base palette. Resolve the expected token independently of
+// the actual surface so the check also catches an unintended transparent fill.
+async function paletteColor(page, token) {
+  return page.evaluate(token => {
+    const swatch = document.createElement("span");
+    swatch.style.backgroundColor = "var(" + token + ")";
+    document.body.append(swatch);
+    const color = getComputedStyle(swatch).backgroundColor;
+    swatch.remove();
+    return color;
+  }, token);
+}
+
 async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
   await visit("settings&settingsCategory=appearance", ".style-options");
   const panel = first(".style-options");
@@ -88,20 +114,36 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
   const before = await frame();
   assert.equal(before.length, 4);
   assert(before.every(row => row[4]), "the caption, sidebar and page must share one HeroUI Surface");
+  const sidebarPaint = material => first(".sidebar").evaluate((node, material) => {
+    // Emulate an accepted Windows backdrop for this style read only.
+    const root = document.documentElement;
+    if (material) root.dataset.nativeBackdrop = material;
+    const paint = style => [style.backgroundColor, style.backgroundImage, style.backdropFilter];
+    const rail = paint(getComputedStyle(node));
+    const caption = paint(getComputedStyle(document.querySelector(".titlebar"), "::before"));
+    if (material) delete root.dataset.nativeBackdrop;
+    return { rail, caption };
+  }, material);
+  const railPaint = color => ({ rail: [color, "none", "none"], caption: [color, "none", "none"] });
+  const transparent = railPaint("rgba(0, 0, 0, 0)");
+  assert.deepEqual(await sidebarPaint(), railPaint(await paletteColor(page, "--chrome")));
+  const themeTrack = () => first(".nav-themes").evaluate(node => getComputedStyle(node).backgroundColor);
+  assert.equal(await themeTrack(), await paletteColor(page, "--wash"));
   if (!en) {
     const defaultWindow = () => page.evaluate(() => {
       const shell = document.querySelector(".app-shell");
       const wallpaper = getComputedStyle(shell.querySelector(".wallpaper-image"));
       return [getComputedStyle(shell).backgroundColor, wallpaper.backgroundColor, wallpaper.backgroundImage];
     });
-    const white = ["rgb(255, 255, 255)", "rgba(0, 0, 0, 0)", "none"];
-    assert.deepEqual(await defaultWindow(), white);
+    const canvas = [await paletteColor(page, "--window"), "rgba(0, 0, 0, 0)", "none"];
+    assert.deepEqual(await defaultWindow(), canvas);
     await page.getByRole("button", { name: "紫雾薄荷", exact: true }).click();
     await first("html[data-background-source=builtin]").waitFor();
     assert.notEqual((await defaultWindow())[2], "none");
+    assert.deepEqual(await sidebarPaint(), transparent, "sidebar obscured the wallpaper");
     await page.getByRole("button", { name: "默认背景", exact: true }).click();
     await first("html[data-background-source=system]").waitFor();
-    assert.deepEqual(await defaultWindow(), white);
+    assert.deepEqual(await defaultWindow(), canvas);
   }
   const choose = async style => {
     const option = panel.locator('[data-style="' + style + '"]');
@@ -119,9 +161,13 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
     await first(".material-note").waitFor();
     assert.equal(await page.locator("html[data-native-backdrop]").count(), 0);
     await first(".background-heading .slider").waitFor();
+    assert.deepEqual(await sidebarPaint(style), transparent, "sidebar obscured " + style);
+    assert.equal(await themeTrack(), await paletteColor(page, "--field-background"), "opaque theme switch on " + style);
   }
   await choose("glass");
   await first(".material-note").waitFor({ state: "hidden" });
+  assert.deepEqual(await sidebarPaint(), transparent, "sidebar obscured the in-app glass background");
+  assert.equal(await themeTrack(), await paletteColor(page, "--field-background"));
   const transparency = page.getByRole("slider", { name: en ? "Transparency" : "透明度", exact: true });
   assert.equal(await transparency.inputValue(), "80");
   await transparency.press("ArrowLeft");
@@ -135,7 +181,7 @@ async function checkSurfaces({ page, first, visit, save }, en, touch = false) {
   });
   await visit("home", ".traffic-card");
   assert.equal(await first("html").evaluate(n => n.style.getPropertyValue("--glass-transparency")), "0.79");
-  assert.equal(await first(".traffic-card").evaluate(n => getComputedStyle(n).backdropFilter), "blur(21px)");
+  assert.equal(await first(".traffic-card").evaluate(n => getComputedStyle(n).backdropFilter), "blur(21px) saturate(1.4)");
   await save("glass-home");
 }
 
@@ -655,6 +701,34 @@ async function checkRoutingAlignment(browser) {
   console.log("Multipath rule alignment and wrapping OK");
 }
 
+async function checkManualRuleScrolling(browser) {
+  for (const [width, height] of [[1250, 810], [930, 620]]) {
+    const { page, first, visit, errors } = await preview(browser, { width, height, engine: "stopped", density: "standard" });
+    await visit("routing&extraRules=38", ".routing-row");
+    assert.equal(await page.locator(".routing-row").count(), 40);
+    const scroll = first(".routing-grid .table__scroll-container");
+    for (const reopen of [false, true]) {
+      if (reopen) {
+        await first(".routing-compose").click();
+        await first(".routing-add-row").waitFor();
+        await first(".routing-compose").click();
+        await first(".routing-add-row").waitFor({ state: "hidden" });
+      }
+      assert.ok(await scroll.evaluate(el => el.scrollHeight > el.clientHeight), "the closed editor must leave a scrollable table");
+      await scroll.hover();
+      await page.mouse.wheel(0, 3000);
+      await page.waitForFunction(() => {
+        const table = document.querySelector(".routing-grid .table__scroll-container");
+        const bottom = table.querySelector(".routing-row:last-child").getBoundingClientRect().bottom;
+        return table.scrollTop > 0 && bottom <= Math.min(innerHeight, table.getBoundingClientRect().bottom) + 1;
+      });
+      await scroll.evaluate(el => { el.scrollTop = 0; });
+    }
+    assert.deepEqual(errors, []);
+    await page.close();
+  }
+}
+
 async function checkProxyServers(browser) {
   for (const [width, height, en] of [[960, 640, true], [640, 480, false]]) {
     const { page, first, visit, save, errors } = await preview(browser, { width, height, en, engine: "stopped", density: "standard" });
@@ -811,6 +885,7 @@ async function smallWindow(browser) {
   }
   if (appearanceOnly) {
     await checkEnglishThemes({ page, first, visit });
+    await checkSurfaces({ page, first, visit, save }, true, true);
     assert.deepEqual(errors, []);
     await page.close();
     console.log("640x480 touch toolbar geometry and table alignment OK");
@@ -966,6 +1041,7 @@ async function checkWindow(browser) {
   await chooseStyle("default");
   await chooseStyle("glass");
   await first('.nav-theme[aria-label="切换到深色模式"]').click();
+  await first('html[data-theme="glass-dark"]').waitFor();
   await first('.builder-actions [aria-label="撤销"]').click();
   await first('html[data-theme="dark"]').waitFor();
   await first('.builder-actions [aria-label="重做"]').click();
@@ -978,7 +1054,7 @@ async function checkWindow(browser) {
     return [backgroundColor, backdropFilter];
   });
   const sample = await fill(".builder-panel");
-  assert.equal(sample[1], "blur(20px)");
+  assert.equal(sample[1], "blur(20px) saturate(1.4)");
   await picker.click();
   await popup.waitFor();
   assert.match((await fill(".palette-popover"))[1], /blur/);
@@ -998,7 +1074,7 @@ async function checkWindow(browser) {
   await page.emulateMedia({ forcedColors: "none" });
   await chooseStyle("default");
   const canvas = async () => first(".app-shell").evaluate(node => getComputedStyle(node).backgroundColor);
-  assert.equal(await canvas(), "rgb(0, 0, 0)");
+  assert.equal(await canvas(), await paletteColor(page, "--window"));
   assert.notEqual((await fill(".builder-panel"))[0], await canvas());
   assert.equal((await fill(".builder-panel"))[1], "none");
   await snapshot("themes-dark");
@@ -1016,7 +1092,7 @@ async function checkWindow(browser) {
   await page.keyboard.press("Control+1");
   await first(".session-heading").waitFor();
   await snapshot("graphite");
-  assert.equal(await canvas(), "rgb(0, 0, 0)");
+  assert.equal(await canvas(), await paletteColor(page, "--window"));
   await page.keyboard.press("Control+,");
   await first(".display-fields").waitFor();
   const preference = page.getByRole("radiogroup", { name: "界面动效" });
@@ -1053,15 +1129,18 @@ async function checkOverview(browser) {
       nodes.map(node => Math.round(node.getBoundingClientRect().top)));
     const live = await positions();
     assert.equal(live.length, 2);
+    await first('.nav-live-dot[data-state="running"]').waitFor();
     await save("overview");
     await first(".power-control").click();
     await first('.control-deck[data-phase="stopped"] .route-preview').waitFor();
+    await first(".nav-live-dot").waitFor({ state: "detached" });
     await first(".monitor-view[inert]").waitFor({ state: "detached" });
     await page.mouse.move(3, 3);
     assert.deepEqual(await positions(), live, width + "px: stopping moved the power button or link list");
     await save("idle");
     await first(".power-control").click();
     await first('.control-deck[data-phase="running"] .plot').waitFor();
+    await first('.nav-live-dot[data-state="running"]').waitFor();
     await first(".monitor-view[inert]").waitFor({ state: "detached" });
     assert.deepEqual(await positions(), live, width + "px: restarting moved the power button or link list");
     await visit("health&preset=hypomux", ".health-result-row");
@@ -1087,7 +1166,7 @@ async function checkNight(browser) {
   });
   for (const [theme, name] of [["graphite", "black"], ["purple", "live"]]) {
     await visit("home&tun=1&mode=dark&preset=" + theme, ".traffic-curves .throughput-line");
-    assert.equal(await first(".app-shell").evaluate(node => getComputedStyle(node).backgroundColor), "rgb(0, 0, 0)");
+    assert.equal(await first(".app-shell").evaluate(node => getComputedStyle(node).backgroundColor), await paletteColor(page, "--window"));
     const colors = await page.locator(".traffic-curves .throughput-line").evaluateAll(
       lines => lines.map(node => getComputedStyle(node).stroke));
     assert.equal(new Set(colors).size, 2);
@@ -1111,7 +1190,7 @@ async function checkNight(browser) {
   await save("gateway-graphite");
   assert.deepEqual(errors, []);
   await page.close();
-  console.log("Graphite and wisteria black workspaces, dual curves and keyboard history OK");
+  console.log("Graphite and wisteria dark workspaces, dual curves and keyboard history OK");
 }
 
 async function checkGatewaySetup(browser) {
@@ -1254,15 +1333,22 @@ try {
     channel: "msedge", headless: true, chromiumSandbox: true,
     ignoreDefaultArgs: ["--hide-scrollbars"],
   });
-  if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
-  if (!process.argv.includes("--gateway")) {
+  if (matrixOnly) await checkWorkspaceMatrix(browser, preview);
+  else if (offline && !appearanceOnly && !process.argv.includes("--motion")) await checkGatewaySetup(browser);
+  if (!matrixOnly && !process.argv.includes("--gateway")) {
+    if (!appearanceOnly && !process.argv.includes("--motion")) {
+      await checkKeyboardNavigation(browser, preview);
+      await checkUpdateFocus(browser, preview);
+    }
     if (offline && !appearanceOnly && !process.argv.includes("--motion")) {
       await checkOverview(browser);
+      await checkManualRuleScrolling(browser);
       await checkProxyServers(browser);
       await checkRoutingAlignment(browser);
     }
     if (offline && !appearanceOnly) await checkMotion(browser, preview);
     if (!process.argv.includes("--motion")) {
+      await checkWorkspaceLayout(browser, preview);
       await smallWindow(browser);
       await checkWindow(browser);
       await checkNight(browser);

@@ -39,6 +39,7 @@ func (h *liveProxies) forward(c net.Conn) {
 			return
 		}
 		defer remote.Close()
+		defer h.trackProxyLeg(slot, remote)()
 		if socks5.WriteResponse(c, socks5.Response{}) != nil {
 			return
 		}
@@ -52,6 +53,8 @@ func (h *liveProxies) forward(c net.Conn) {
 		}
 		defer control.Close()
 		defer remote.Close()
+		defer h.trackProxyLeg(slot, control)()
+		defer h.trackProxyLeg(slot, remote)()
 		relayProxyUDP(h.ctx, c, control, remote)
 	default:
 		rejectUpstream(c)

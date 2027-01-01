@@ -121,6 +121,53 @@ func TestProxySaveReferenceReloadAndRestart(t *testing.T) {
 	}
 }
 
+func TestDefaultProxyReferences(t *testing.T) {
+	s := proxyFixture(t)
+	start, _ := s.Snapshot()
+	edit := ProxyEdit{ProxySpec: routing.ProxySpec{Name: "local", Protocol: "socks5", Address: "127.0.0.1", Port: 1080, Process: "relay.exe"}}
+	next, err := s.SaveProxy(edit, start.Revision)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := next.Proxies[0].ID
+	save := func(out string) error {
+		_, err := s.settings.UpdateFields(config.Settings{DefaultOutbound: out}, []string{"default_outbound"})
+		return err
+	}
+	for _, invalid := range []string{"proxy_" + id + "_reject", "proxy_" + id + "_remote_ab", "proxy_" + strings.Repeat("f", 24) + "_aggregation"} {
+		if save(invalid) == nil {
+			t.Fatal("invalid default accepted", invalid)
+		}
+	}
+	defaultRoute := "proxy_" + id + "_nic_lan"
+	if err := save(defaultRoute); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := config.New().Get()
+	if reloaded.DefaultOutbound != defaultRoute || len(reloaded.RoutingRules) != 0 || len(config.ExitReferences(reloaded)) != 1 {
+		t.Fatal("lost proxy default after reload")
+	}
+	if v := s.Validate(routing.Rule{MatchType: "process", Value: "relay.exe", Outbound: "direct"}, nil); v.Valid {
+		t.Fatal("proxy process allowed to select a conflicting exit")
+	}
+	if _, err := s.PreviewBatch("process", []string{"relay.exe"}, "direct", nil); err == nil {
+		t.Fatal("batch preview ignored the default proxy process binding")
+	}
+	if _, err := s.PreviewBatch("domain", []string{"test.example"}, "proxy_"+id+"_direct", nil); err == nil {
+		t.Fatal("batch preview allowed a conflicting exit for the default proxy")
+	}
+	remove := ProxyEdit{ProxySpec: routing.ProxySpec{ID: id}, Delete: true}
+	if _, err = s.SaveProxy(remove, next.Revision); err == nil || !strings.Contains(err.Error(), "全局默认规则") {
+		t.Fatal("missing explanation for protected default proxy", err)
+	}
+	if err := save("nic_lan"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.SaveProxy(remove, next.Revision); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestProxyPasswordConfinedToOriginalEndpoint(t *testing.T) {
 	if runtime.GOOS != "windows" {
 		t.Skip("DPAPI")

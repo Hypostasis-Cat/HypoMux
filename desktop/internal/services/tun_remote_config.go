@@ -17,7 +17,7 @@ import (
 // reserve any IPv6 traffic. A usable IPv6 address on an unselected interface
 // still lets Windows bypass an IPv4-only TUN, even with only IPv4 egresses.
 func (p networkPlan) remoteIPv6Guard(addresses func() ([]net.Addr, error)) (bool, error) {
-	if p.cloudDefault || routing.HasProxy(p.rules) {
+	if p.cloudDefault || p.defaultProxy != "" || routing.HasProxy(p.rules) {
 		return true, nil
 	}
 	// A v3 gateway supplies IPv6 egress even when every physical source

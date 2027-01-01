@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/Version-3.0.0-0078d4?style=flat-square" alt="Version 3.0.0">
+  <img src="https://img.shields.io/badge/Version-3.0.1-0078d4?style=flat-square" alt="Version 3.0.1">
   <img src="https://img.shields.io/badge/Core-Go-00ADD8?style=flat-square&logo=go&logoColor=white" alt="Go">
   <img src="https://img.shields.io/badge/Desktop-Wails%20v3-CB3837?style=flat-square" alt="Wails v3">
   <img src="https://img.shields.io/badge/UI-React%20%2B%20HeroUI-61DAFB?style=flat-square&logo=react&logoColor=black" alt="React and HeroUI">
@@ -23,7 +23,7 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 下载最新版 `HypoMux_Setup_*.exe`，安装前确认[数字签名](#赞助方)的发布者为 **SignPath Foundation**。
 
-**[3.0.0 正式版更新日志](.github/release-notes/v3.0.0.md)**　从 2.x、Beta 或 RC 升级时，请先备份配置并停止聚合，再运行完整安装包。本地聚合无需服务器。要让一条 TCP 连接或一个 UDP 会话同时使用多条线路，可部署与 Windows 客户端完整版本号一致的 [Linux 云端网关](docs/architecture/multipath/deploy.md)。
+**[3.0.1 正式版更新日志](.github/release-notes/v3.0.1.md)**　从 2.x、Beta 或 RC 升级时，请先备份配置并停止聚合，再运行完整安装包。本地聚合无需服务器。要让一条 TCP 连接或一个 UDP 会话同时使用多条线路，可部署与 Windows 客户端完整版本号一致的 [Linux 云端网关](docs/architecture/multipath/deploy.md)。
 
 ## 界面预览
 
@@ -48,7 +48,7 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 - **多网卡调度**　为每条连接选择网卡，避开无法访问目标域名的线路。
 - **[分流规则](https://hypomux.com/docs/routing)**　按进程、域名或 IP/CIDR 选择多卡聚合、直连或指定网卡。
-- **[本机和局域网代理](desktop/README.md#本机和局域网代理)**　在「分流规则 → 代理服务器」中添加 SOCKS5 或 HTTP CONNECT 服务，再为手动规则选择代理。仅适用于虚拟网卡模式。SOCKS5 默认转发 TCP 和 UDP（含 QUIC），HTTP CONNECT 仅转发 TCP。「检测代理」可分别检查端口、HTTPS 和 UDP 回包。常用代理设置支持热更新，新连接使用新配置。
+- **[本机和局域网代理](desktop/README.md#本机和局域网代理)**　在「分流规则 → 代理服务器」中添加 SOCKS5 或 HTTP CONNECT 服务，再为手动规则选择代理，或在「设置 → 高级网络」指定默认代理，下次启动 TUN 时生效。「活动连接」可按代理名称搜索原进程和目标。SOCKS5 默认转发 TCP 和 UDP（含 QUIC），HTTP CONNECT 仅转发 TCP。「检测代理」可分别检查端口、HTTPS 和 UDP 回包。常用代理设置支持热更新，新连接使用新配置。
 - **网络诊断**　实时查看各网卡速率、连接数和总吞吐量，检查延迟、抖动、丢包与 DNS。
 - **加密 DNS**　支持 DoH 和自定义 DoT。DoT 查询失败时不会降级为明文 DNS。
 

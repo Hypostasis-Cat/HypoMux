@@ -23,7 +23,7 @@ export const sortByConnection = <T>(
       case "destination":
         return connection.domain || connection.remote_ip || connection.target || "";
       case "policy":
-        return [connection.outbound, connection.outbound_detail, connection.adapter].filter(Boolean).join(" ");
+        return [connection.outbound, connection.outbound_detail, connection.proxy_name, connection.adapter].filter(Boolean).join(" ");
       case "traffic":
         return connection.bytes_up + connection.bytes_down;
       case "duration": {

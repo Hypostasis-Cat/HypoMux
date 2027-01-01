@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type PropsWithChildren,
 } from "react";
@@ -23,22 +24,34 @@ const storageKey = "hypomux.language";
 const messages = legacyMessages as Record<Locale, Record<string, string>>;
 const I18nContext = createContext<I18nContextValue | null>(null);
 
-const initialLocale = (): Locale =>
-  window.localStorage.getItem(storageKey) === "en" ? "en" : "zh";
+export function cachedLocale(): Locale {
+  try {
+    return window.localStorage.getItem(storageKey) === "en" ? "en" : "zh";
+  } catch {
+    return "zh";
+  }
+}
 
-const formatMessage = (template: string, values?: MessageValues) => {
+export function translate(locale: Locale, key: string, values?: MessageValues) {
+  const template = messages[locale][key] ?? messages.zh[key] ?? key;
   if (!values) return template;
   return template.replace(/\{(\w+)(?::[^}]+)?\}/g, (placeholder, name: string) =>
     Object.prototype.hasOwnProperty.call(values, name) ? String(values[name]) : placeholder,
   );
-};
+}
 
 export function LanguageProvider({ children }: PropsWithChildren) {
-  const [locale, setLocaleState] = useState<Locale>(initialLocale);
+  const [locale, setLocaleState] = useState<Locale>(cachedLocale);
+  const localeResolved = useRef(false);
 
   const setLocale = useCallback((next: Locale) => {
+    localeResolved.current = true;
     setLocaleState(next);
-    window.localStorage.setItem(storageKey, next);
+    try {
+      window.localStorage.setItem(storageKey, next);
+    } catch {
+      // The cache only affects first paint. The Agent still saves the selection.
+    }
   }, []);
 
   useEffect(() => {
@@ -49,7 +62,8 @@ export function LanguageProvider({ children }: PropsWithChildren) {
     let active = true;
     void appServices.settings.get()
       .then((settings) => {
-        if (active) setLocale(settings.language === "en" ? "en" : "zh");
+        // A slow startup read must not undo a more recent language change.
+        if (active && !localeResolved.current) setLocale(settings.language === "en" ? "en" : "zh");
       })
       .catch(() => undefined);
     return () => {
@@ -57,10 +71,7 @@ export function LanguageProvider({ children }: PropsWithChildren) {
     };
   }, [setLocale]);
 
-  const t = useCallback((key: string, values?: MessageValues) => {
-    const template = messages[locale][key] ?? messages.zh[key] ?? key;
-    return formatMessage(template, values);
-  }, [locale]);
+  const t = useCallback((key: string, values?: MessageValues) => translate(locale, key, values), [locale]);
 
   const value = useMemo(() => ({ locale, setLocale, t }), [locale, setLocale, t]);
   return <I18nContext.Provider value={value}>{children}</I18nContext.Provider>;

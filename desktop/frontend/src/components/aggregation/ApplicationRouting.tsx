@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { appServices, type LocalApp, type RoutingSnapshot } from "../../platform/services";
 import { Notice } from "../ui/Notice";
+import { proxyRouteLabel } from "../../pages/routing/proxies";
 
 type Context = { fallback?: string; plan?: RoutingSnapshot; unavailable?: boolean };
 
@@ -20,7 +21,7 @@ export function useApplicationRouting(enabled: boolean, revision: number) {
     });
     return () => { active = false; };
   }, [enabled, revision]);
-  const protectedDefault = context.fallback === "reject" || !!context.fallback?.startsWith("nic_") || !!context.fallback?.startsWith("remote_");
+  const protectedDefault = context.fallback === "reject" || /^(nic|remote|proxy)_/.test(context.fallback ?? "");
   return {...context, protectedDefault};
 }
 
@@ -51,12 +52,12 @@ export function ApplicationRouting({context, apps, only, en}: {
 }) {
   const {fallback, plan, protectedDefault, unavailable} = context;
   const matches = useMemo(() => manualOverlaps(apps, plan), [apps, plan]);
-  const label = (id: string) => {
+  const label = (outbound: string) => proxyRouteLabel(outbound, plan?.proxies, id => {
     if (id === "aggregation") return en ? "Aggregate" : "聚合";
     if (id === "reject") return en ? "Reject" : "拒绝";
     if (id === "direct") return en ? "Direct" : "直连";
     return plan?.outbounds?.find(o => o.id === id)?.label ?? id;
-  };
+  }, (zh, english) => en ? english : zh);
   const direct = fallback === "direct" && !only && apps.length > 0;
   if (!unavailable && !protectedDefault && !direct && !matches.length) return null;
   const warning = unavailable || protectedDefault || matches.some(m => m.outbound !== "aggregation");
