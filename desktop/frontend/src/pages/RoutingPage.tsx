@@ -72,9 +72,11 @@ const newID = () => globalThis.crypto?.randomUUID?.() ?? `rule-${Date.now()}-${M
 export const makeDrafts = (rules: RoutingRule[]): DraftRule[] =>
   rules.map((rule) => ({ ...rule, id: newID() }));
 
-const serializeRule = ({ match_type, value, outbound, remote_target, disabled, priority }: RoutingRule): RoutingRule => ({
+const serializeRule = ({ match_type, value, outbound, remote_target, dns_server, dns_query_type, disabled, priority }: RoutingRule): RoutingRule => ({
   match_type, value, outbound, ...(disabled ? { disabled } : {}), ...(priority ? { priority } : {}),
   ...(isRemoteExit(outbound) && remote_target ? { remote_target } : {}),
+  ...(dns_server?.trim() ? { dns_server: dns_server.trim() } : {}),
+  ...(dns_query_type && dns_query_type !== "both" ? { dns_query_type } : {}),
 });
 
 // Backend normalization can change priority or other editable fields. Row
@@ -165,6 +167,8 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
   const [filter, setFilter] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [newValue, setNewValue] = useState("");
+  const [newDNSServer, setNewDNSServer] = useState("");
+  const [newDNSQueryType, setNewDNSQueryType] = useState("both");
   const [newExit, setNewExit] = useState<{ id: string; target?: string }>({ id: "aggregation" });
   const newOutbound = newExit.id;
   const newRoute = proxyRoute(newOutbound);
@@ -537,6 +541,8 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
         value,
         outbound: newOutbound,
         ...(pinned ? { remote_target: pinned.address } : {}),
+        ...(type !== "ip" && newDNSServer.trim() ? { dns_server: newDNSServer.trim() } : {}),
+        ...(type !== "ip" && newDNSQueryType !== "both" ? { dns_query_type: newDNSQueryType } : {}),
         validating: true,
         dirty: true,
       };
@@ -555,12 +561,14 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
       applyRules([...rulesRef.current, { ...candidate, ...result.rule, validating: false }], true);
       if (pinned) setNewExit(current => current === newExit ? { id: "aggregation" } : current);
       setNewValue((current) => current === value ? "" : current);
+      setNewDNSServer("");
+      setNewDNSQueryType("both");
     } catch (error) {
       notify(text("添加规则失败", "Unable to add rule"), String(error), "error");
     } finally {
       addRulePending.current = false;
     }
-  }, [activeType, applyRules, newExit, newOutbound, composerValue, pinned, staleSelection, notify, text]);
+  }, [activeType, applyRules, newExit, newOutbound, composerValue, newDNSServer, newDNSQueryType, pinned, staleSelection, notify, text]);
 
   const importRules = useCallback(async () => {
     try {
@@ -744,6 +752,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
     const keyword = filter.trim().toLowerCase();
     const { base, proxy } = proxyRoute(rule.outbound);
     return !keyword || rule.value.toLowerCase().includes(keyword) || rule.remote_target?.includes(keyword) ||
+      rule.dns_server?.toLowerCase().includes(keyword) ||
       proxies.find(p => p.id === proxy)?.name.toLowerCase().includes(keyword) ||
       (outbounds ?? []).find((outbound) => outbound.id === base)?.label.toLowerCase().includes(keyword);
   }), [activeType, filter, outbounds, proxies, rules]);
@@ -912,6 +921,10 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
               "Routing rules are loaded only in TUN mode; current system-proxy traffic is not routed or blocked by these rules.",
             )}
           </Notice>
+        ) : restartRequirement.required && restartRequirement.reason === "dns_server_changed" ? (
+          <Notice intent={tunRunning ? "warning" : "info"}>{tunRunning
+            ? text("规则 DNS 服务器已保存，重启 TUN 后生效。", "Rule DNS servers saved. Restart TUN to apply the changes.")
+            : text("规则 DNS 服务器已保存，下次启动 TUN 时生效。", "Rule DNS servers saved. The changes apply next time TUN starts.")}</Notice>
         ) : restartRequirement.required && restartRequirement.reason === "external_ruleset_changed" ? (
           <Notice intent={tunRunning ? "warning" : "info"}>{tunRunning
             ? text("规则集订阅已保存，重启 TUN 后生效。", "Rule set subscriptions saved. Restart TUN to apply the changes.")
@@ -1033,7 +1046,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
             setComposing(false);
             composeButtonRef.current?.focus();
           }}>
-          {composing && <div className={proxies.length ? "routing-add-row with-proxies" : "routing-add-row"}>
+          {composing && <div className={`routing-add-row${proxies.length ? " with-proxies" : ""}${activeType !== "ip" ? " with-dns" : ""}`}>
             <div className="hm-input-row">{typeIcons[activeType]}<Input
               aria-label={text("新规则匹配值", "New rule match value")}
               spellCheck={false}
@@ -1060,16 +1073,36 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
                 variant="secondary"
                 size="sm"><PanelsTopLeft size={17} /><span>{t("routing_select_process")}</span></Button>
             )}
-            <Choice className="routing-new-exit" label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
-              selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
-              icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
-              items={newRoute.proxy ? proxyEgress : manualOptions}
-              onChange={id => setNewExit({ id: proxyOutbound(id, newRoute.proxy), target: targets.get(id)?.address })}
-              descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
-              placeholder={text("请重选出口", "Reselect exit")} />
-            {proxies.length > 0 && <Choice label={text("新规则代理服务器", "New rule proxy server")} items={proxyOptions}
-              disabled={!allowsProxy(newRoute.base)} value={newRoute.proxy || "none"}
-              onChange={id => setNewExit({ id: proxyOutbound(newRoute.base, id) })} />}
+            {activeType !== "ip" && <Input
+              className="routing-add-dns"
+              aria-label={text("新规则 DNS 服务器", "New rule DNS server")}
+              spellCheck={false}
+              autoComplete="off"
+              value={newDNSServer}
+              placeholder={text("DNS 服务器（可选）", "DNS server (optional)")}
+              onChange={event => setNewDNSServer(event.target.value)} />}
+            {activeType !== "ip" && <Choice
+              className="routing-add-dns-type"
+              label={text("新规则 DNS 查询类型", "New rule DNS query type")}
+              value={newDNSQueryType}
+              items={[
+                { id: "both", label: text("A + AAAA", "A + AAAA") },
+                { id: "A", label: "A" },
+                { id: "AAAA", label: "AAAA" },
+              ]}
+              onChange={setNewDNSQueryType} />}
+            <div className="routing-exit-group">
+              <Choice className="routing-new-exit" label={text("新规则出口", "New rule egress")} value={staleSelection ? "" : newRoute.base}
+                selectedText={pinned && !newOutbound.startsWith("remote_gw_") ? newOutbound : undefined}
+                icon={pinned ? <EgressIcon outbound={newOutbound} /> : undefined}
+                items={newRoute.proxy ? proxyEgress : manualOptions}
+                onChange={id => setNewExit({ id: proxyOutbound(id, newRoute.proxy), target: targets.get(id)?.address })}
+                descriptionId={isRemoteExit(newOutbound) ? "routing-multipath-hint" : undefined}
+                placeholder={text("请重选出口", "Reselect exit")} />
+              {proxies.length > 0 && <Choice label={text("新规则代理服务器", "New rule proxy server")} items={proxyOptions}
+                disabled={!allowsProxy(newRoute.base)} value={newRoute.proxy || "none"}
+                onChange={id => setNewExit({ id: proxyOutbound(newRoute.base, id) })} />}
+            </div>
             <Button isDisabled={staleSelection || !composerValue.trim()} onPress={() => void addRule()} size="sm">
               {t("routing_add")}
             </Button>
@@ -1117,7 +1150,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
             </div>
           ) : (
             <RuleTable activeRules={activeRules} proxies={proxyOptions} proxyEgress={proxyEgress} options={manualOptions} targets={targets} outboundLabel={outboundLabel}
-              selected={selected} setSelected={setSelected} updateRule={updateRule} draftError={draftError} />
+              showDNS={activeType !== "ip"} selected={selected} setSelected={setSelected} updateRule={updateRule} draftError={draftError} />
           )}
         </div>
       </Panel>

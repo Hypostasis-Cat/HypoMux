@@ -184,6 +184,12 @@ func (p *Publisher) Commit(rules []routing.Rule, sets []routing.RuleSet, source 
 		// Store the next profile and any source update, keeping all watched
 		// files from this session together until a complete TUN restart.
 	default:
+		// Per-rule DNS overrides live in the pinned main configuration. Keep
+		// the whole watched-file group for the next TUN start so a simultaneous
+		// egress change cannot run with stale DNS settings.
+		if routing.RuleDNSChanged(rules, manifest) {
+			break
+		}
 		// Validate the receipt before loading decoded payloads. Large sources
 		// can be evicted from memory even while their plan is still current.
 		if !changed && p.canReusePlan(rules, sets, manifest, source) {

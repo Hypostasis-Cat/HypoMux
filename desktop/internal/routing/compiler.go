@@ -30,6 +30,7 @@ type Manifest struct {
 	UsesFakeIP     bool              `json:"uses_fakeip"`
 	CustomPriority bool              `json:"custom_priority"`
 	RemoteRules    []Rule            `json:"remote_rules,omitempty"`
+	RuleDNS        []Rule            `json:"rule_dns,omitempty"`
 	ProxyDigest    string            `json:"proxy_sha256,omitempty"`
 	ProxySlots     map[string]string `json:"proxy_slots,omitempty"`
 	ProxySession   string            `json:"proxy_session,omitempty"`
@@ -445,7 +446,7 @@ func CompileSession(directory string, rules []Rule, live []RuleSet, payloads Sou
 		manifest, err := json.MarshalIndent(Manifest{
 			Version: ManifestVersion, Outbounds: outbounds, UsesFakeIP: usesFakeIP, PlanDigest: digest,
 			CustomPriority: true, ExternalSets: Declarations(external), ExternalOrder: order,
-			RemoteRules: remoteRules(rules), ProxyDigest: proxyDigest, ProxySession: session, ProxySlots: slots, DefaultProxy: defaultProxy,
+			RemoteRules: remoteRules(rules), RuleDNS: ruleDNSRules(rules), ProxyDigest: proxyDigest, ProxySession: session, ProxySlots: slots, DefaultProxy: defaultProxy,
 		}, "", "  ")
 		if err != nil {
 			return Plan{}, nil, fmt.Errorf("编码 sing-box 规则集清单失败：%w", err)
@@ -494,7 +495,7 @@ func NeedsFakeIP(policy string, rules []Rule, live []RuleSet) bool {
 		return true
 	}
 	for _, rule := range rules {
-		if !rule.Disabled && rule.MatchType == MatchDomain {
+		if !rule.Disabled && (rule.MatchType == MatchDomain || rule.DNSServer != "") {
 			return true
 		}
 	}
@@ -508,6 +509,46 @@ func remoteRules(rules []Rule) []Rule {
 			result = append(result, r)
 		}
 	}
+	return result
+}
+
+// ruleDNSRules records the active rules that pin a resolver or query type.
+// Per-rule DNS behavior lives in the pinned main configuration, so changing it
+// requires a TUN restart rather than a watched-file hot reload.
+func ruleDNSRules(rules []Rule) []Rule {
+	var result []Rule
+	for _, r := range rules {
+		if r.Disabled || r.MatchType == MatchIP {
+			continue
+		}
+		server, err := NormalizeDNSServer(r.DNSServer)
+		if err != nil {
+			continue
+		}
+		queryType, err := NormalizeDNSQueryType(r.DNSQueryType)
+		if err != nil {
+			continue
+		}
+		if server == "" && (queryType == "" || queryType == "both") {
+			continue
+		}
+		r.DNSServer = server
+		r.DNSQueryType = queryType
+		// Outbound changes hot-reload through rule-set files; only the
+		// resolver binding and its ordering belong in the pinned manifest.
+		r.Outbound = ""
+		r.RemoteTarget = ""
+		result = append(result, r)
+	}
+	sort.Slice(result, func(i, j int) bool {
+		if result[i].MatchType != result[j].MatchType {
+			return result[i].MatchType < result[j].MatchType
+		}
+		if result[i].Value != result[j].Value {
+			return result[i].Value < result[j].Value
+		}
+		return result[i].DNSServer < result[j].DNSServer
+	})
 	return result
 }
 
@@ -529,9 +570,18 @@ func supportsDeclarations(pinned, desired []Declaration) bool {
 
 // RestartRequirement reports whether the currently declared references can
 // express this policy. It is independent of the file publisher and OS.
+// RuleDNSChanged reports whether active per-rule DNS overrides differ from the
+// pinned manifest.
+func RuleDNSChanged(rules []Rule, manifest Manifest) bool {
+	return !slices.Equal(ruleDNSRules(rules), manifest.RuleDNS)
+}
+
 func RestartRequirement(rules []Rule, live []RuleSet, manifest Manifest, proxies ...ProxyServer) (bool, string) {
 	if manifest.ProxyDigest != ProxyDigest(ProxyBindings(rules, manifest.DefaultProxy), proxies) {
 		return true, "proxy_changed"
+	}
+	if RuleDNSChanged(rules, manifest) {
+		return true, "dns_server_changed"
 	}
 	if RemoteChanged(rules, manifest) {
 		return true, "remote_exit"

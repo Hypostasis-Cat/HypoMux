@@ -48,6 +48,11 @@ func sortCandidates(candidates []routingCandidate) {
 		if left.specificity != right.specificity {
 			return left.specificity > right.specificity
 		}
+		leftWildcard := left.MatchType == MatchDomain && strings.Contains(left.key, "*")
+		rightWildcard := right.MatchType == MatchDomain && strings.Contains(right.key, "*")
+		if leftWildcard != rightWildcard {
+			return !leftWildcard
+		}
 		return left.key < right.key
 	})
 }
@@ -71,11 +76,17 @@ func overlappingRules(candidates []routingCandidate) map[int][]Rule {
 		}
 	}
 	except := map[int][]Rule{}
+	seen := map[[2]int]bool{}
 	record := func(i, j int) {
-		if candidates[i].Outbound == candidates[j].Outbound {
+		if i == j || candidates[i].Outbound == candidates[j].Outbound {
 			return
 		}
 		first, last := min(i, j), max(i, j)
+		key := [2]int{first, last}
+		if seen[key] {
+			return
+		}
+		seen[key] = true
 		except[last] = append(except[last], candidates[first].Rule)
 	}
 	for i, c := range candidates {
@@ -84,6 +95,15 @@ func overlappingRules(candidates []routingCandidate) map[int][]Rule {
 		}
 		switch c.MatchType {
 		case MatchDomain:
+			if strings.Contains(c.key, "*") {
+				for j, other := range candidates {
+					if j == i || other.Disabled || other.MatchType != MatchDomain {
+						continue
+					}
+					record(i, j)
+				}
+				continue
+			}
 			for name := c.key; ; {
 				_, parent, ok := strings.Cut(name, ".")
 				if !ok {
@@ -109,7 +129,7 @@ func overlappingRules(candidates []routingCandidate) map[int][]Rule {
 // Values within one kind are alternatives. Keep the three kinds in separate
 // headless rules: combining process and destination fields implies AND.
 func headlessMatches(rules []Rule) []any {
-	var processes, domains, suffixes, networks []string
+	var processes, domains, suffixes, regexes, networks []string
 	var byAddress map[string][]string
 	for _, r := range rules {
 		switch r.MatchType {
@@ -127,8 +147,10 @@ func headlessMatches(rules []Rule) []any {
 			}
 			processes = append(processes, r.Value)
 		case MatchDomain:
-			domains = append(domains, r.Value)
-			suffixes = append(suffixes, "."+strings.TrimPrefix(r.Value, "."))
+			pattern := CompileDomainPattern(r.Value)
+			domains = append(domains, pattern.Domains...)
+			suffixes = append(suffixes, pattern.Suffixes...)
+			regexes = append(regexes, pattern.Regexes...)
 		case MatchIP:
 			networks = append(networks, r.Value)
 		}
@@ -137,8 +159,18 @@ func headlessMatches(rules []Rule) []any {
 	if len(processes) > 0 {
 		out = append(out, map[string]any{"process_name": processes})
 	}
-	if len(domains) > 0 {
-		out = append(out, map[string]any{"domain": domains, "domain_suffix": suffixes})
+	if len(domains) > 0 || len(suffixes) > 0 {
+		match := map[string]any{}
+		if len(domains) > 0 {
+			match["domain"] = domains
+		}
+		if len(suffixes) > 0 {
+			match["domain_suffix"] = suffixes
+		}
+		out = append(out, match)
+	}
+	if len(regexes) > 0 {
+		out = append(out, map[string]any{"domain_regex": regexes})
 	}
 	if len(networks) > 0 {
 		out = append(out, map[string]any{"ip_cidr": networks})

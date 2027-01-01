@@ -93,6 +93,44 @@ func TestCommitReportsOnlyChangedWatchedFiles(t *testing.T) {
 	}
 }
 
+func TestCommitDefersEgressAndDNSChangeTogetherUntilRestart(t *testing.T) {
+	dir := t.TempDir()
+	p := New(dir, nil)
+	ok := func() error { return nil }
+	before, err := routing.NormalizeStrict([]routing.Rule{{
+		MatchType: routing.MatchDomain, Value: "example.com", Outbound: "direct", DNSServer: "192.0.2.53:5353",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.WritePlan(before, nil, []string{"direct", "aggregation"}, "auto", nil); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := directorySnapshot(t, p.Directory())
+	after, err := routing.NormalizeStrict([]routing.Rule{{
+		MatchType: routing.MatchDomain, Value: "example.com", Outbound: "aggregation", DNSServer: "192.0.2.54:5353",
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	changed, err := p.Commit(after, nil, nil, ok, ok)
+	if err != nil || changed {
+		t.Fatalf("Commit = %t, %v; want deferred publish", changed, err)
+	}
+	if !reflect.DeepEqual(snapshot, directorySnapshot(t, p.Directory())) {
+		t.Fatal("watched files or manifest changed before restart")
+	}
+	if restart, reason := p.RestartRequirement(after, nil); !restart || reason != "dns_server_changed" {
+		t.Fatalf("RestartRequirement = %t, %q", restart, reason)
+	}
+	if _, err := p.WritePlan(after, nil, []string{"direct", "aggregation"}, "auto", nil); err != nil {
+		t.Fatal(err)
+	}
+	if restart, reason := p.RestartRequirement(after, nil); restart {
+		t.Fatalf("RestartRequirement after republish = %t, %q", restart, reason)
+	}
+}
+
 func TestPublicationRejectsDamagedAndMissingConditionalSources(t *testing.T) {
 	p := New(t.TempDir(), nil)
 	set := routing.RuleSet{ID: "sub", Name: "Sub", URL: "https://example.test/list", Outbound: "direct"}

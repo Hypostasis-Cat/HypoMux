@@ -150,6 +150,10 @@ func writeSingBoxConfigWithOptions(
 		return "", "", clashAPIConfig{}, err
 	}
 	dnsPolicy := normalizeTunDNSPolicy(options.DNSPolicy)
+	ruleDNS, err := buildRuleDNS(rules, dnsAdapter, options)
+	if err != nil {
+		return "", "", clashAPIConfig{}, err
+	}
 	var upstream map[string]any
 	if dnsPolicy == "system" {
 		upstream = map[string]any{"type": "local", "tag": "dns-local"}
@@ -248,17 +252,26 @@ func writeSingBoxConfigWithOptions(
 			map[string]any{"protocol": []string{"dns"}, "action": "hijack-dns"},
 		)
 	}
+	strategy := tunDNSResolveStrategy(options)
+	// Explicit per-rule resolvers run ahead of the global resolve action so
+	// matching destinations use the server selected by their rule.
+	if len(ruleDNS.resolveRules) > 0 {
+		routeRules = append(routeRules, ruleDNS.resolveRules...)
+	}
 	if dnsPolicy != "system" {
 		// Resolve FakeIP/domain destinations before compatibility IP overrides
 		// decide whether to bypass user routing. DNS and self-process bypasses
 		// above must remain ahead of resolution to avoid routing loops.
-		strategy := "prefer_ipv4"
-		if options.IPv6Available && options.IPv4Unavailable {
-			strategy = "prefer_ipv6"
-		}
 		resolveRule := map[string]any{"action": "resolve", "server": "dns-local", "strategy": strategy}
 		if len(options.DNSUpstreams) > 0 {
 			delete(resolveRule, "server")
+		}
+		if len(ruleDNS.matchRules) > 0 {
+			resolveRule["type"] = "logical"
+			resolveRule["mode"] = "and"
+			resolveRule["rules"] = []any{
+				map[string]any{"type": "logical", "mode": "or", "rules": ruleDNS.matchRules, "invert": true},
+			}
 		}
 		routeRules = append(routeRules, resolveRule)
 	}
@@ -348,6 +361,10 @@ func writeSingBoxConfigWithOptions(
 			return "", "", clashAPIConfig{}, err
 		}
 	}
+	if len(ruleDNS.servers) > 0 {
+		servers, _ := dnsConfig["servers"].([]any)
+		dnsConfig["servers"] = append(servers, ruleDNS.servers...)
+	}
 	if usesFakeIP {
 		addTUNFakeIP(dnsConfig, len(options.DNSUpstreams) > 0)
 	}
@@ -403,7 +420,7 @@ func writeSingBoxConfigWithOptions(
 			},
 		},
 	}
-	if len(options.DNSUpstreams) > 0 {
+	if len(options.DNSUpstreams) > 0 || len(ruleDNS.resolveRules) > 0 {
 		// The self-process direct bypass still needs a valid default resolver.
 		// User destinations go through the earlier resolve action and DNS rules.
 		config["route"].(map[string]any)["default_domain_resolver"] = dnsConfig["final"]

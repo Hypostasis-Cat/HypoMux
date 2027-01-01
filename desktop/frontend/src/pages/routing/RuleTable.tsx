@@ -21,6 +21,7 @@ type RuleTableProps = {
   options: ChoiceItem[];
   proxies: ChoiceItem[];
   proxyEgress: ChoiceItem[];
+  showDNS?: boolean;
   targets: ReadonlyMap<string, RemoteTarget>;
   draftError: (rule: DraftRule) => string | undefined;
   outboundLabel: (id: string) => string;
@@ -31,7 +32,7 @@ type RuleTableProps = {
 
 // Drafting a new rule or opening a menu should not re-render every editable row.
 export const RuleTable = memo(function RuleTable({
-  activeRules, options, proxies, proxyEgress, targets, outboundLabel, selected, setSelected, updateRule, draftError,
+  activeRules, options, proxies, proxyEgress, showDNS, targets, outboundLabel, selected, setSelected, updateRule, draftError,
 }: RuleTableProps) {
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
@@ -41,7 +42,7 @@ export const RuleTable = memo(function RuleTable({
 
   // Edits and row selection are independent. Only checkboxes change the bulk action target.
   return (
-    <Table className={showProxy ? "routing-grid with-proxies" : "routing-grid"}>
+    <Table className={`routing-grid${showProxy ? " with-proxies" : ""}${showDNS ? " with-dns" : ""}`}>
       <Table.ScrollContainer>
         <Table.Content aria-label={text("分流规则", "Routing rules")}>
           <Table.Header>
@@ -56,6 +57,8 @@ export const RuleTable = memo(function RuleTable({
             <Table.Column isRowHeader>{text("匹配值", "Match value")}</Table.Column>
             <Table.Column>{t("routing_col_nic")}</Table.Column>
             {showProxy && <Table.Column>{text("代理服务器", "Proxy server")}</Table.Column>}
+            {showDNS && <Table.Column>{text("DNS 服务器", "DNS server")}</Table.Column>}
+            {showDNS && <Table.Column>{text("DNS 查询类型", "DNS query type")}</Table.Column>}
             <Table.Column>{text("状态", "Status")}</Table.Column>
           </Table.Header>
           <Table.Body>
@@ -137,6 +140,23 @@ export const RuleTable = memo(function RuleTable({
                     className="routing-cell-dropdown" disabled={!allowsProxy(base)} items={proxies}
                     value={proxy || "none"} placeholder={text("代理不可用", "Proxy unavailable")}
                     onChange={id => updateRule(item.id, { outbound: proxyOutbound(base, id) })} />
+                </Table.Cell>}
+                {showDNS && <Table.Cell>
+                  <Input className="routing-cell-input" value={item.dns_server ?? ""} autoComplete="off" spellCheck={false}
+                    aria-label={text(`DNS 服务器：${item.value}`, `DNS server: ${item.value}`)}
+                    placeholder={text("默认", "Default")}
+                    onChange={event => updateRule(item.id, { dns_server: event.target.value || undefined })} />
+                </Table.Cell>}
+                {showDNS && <Table.Cell>
+                  <Choice label={text(`DNS 查询类型：${item.value}`, `DNS query type: ${item.value}`)}
+                    className="routing-cell-dropdown"
+                    value={item.dns_query_type || "both"}
+                    items={[
+                      { id: "both", label: text("A + AAAA", "A + AAAA") },
+                      { id: "A", label: "A" },
+                      { id: "AAAA", label: "AAAA" },
+                    ]}
+                    onChange={id => updateRule(item.id, { dns_query_type: id === "both" ? undefined : id })} />
                 </Table.Cell>}
                 <Table.Cell>
                   {item.validating

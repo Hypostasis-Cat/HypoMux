@@ -765,13 +765,24 @@ async function checkProxyServers(browser) {
     await page.getByRole("tab", { name: en ? "Manual rules" : "手动规则" }).click();
     await first(".routing-compose").click();
     await first(".routing-add-row .hm-choice").waitFor();
-    const choices = page.locator(".routing-add-row .select__trigger");
-    assert.equal(await choices.count(), 2);
-    if (width === 640) {
-      const [exit, proxy] = await choices.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect().top));
-      assert.ok(Math.abs(exit - proxy) <= 1, "keep both routing selectors together");
+    const exitChoice = page.getByRole("button", { name: en ? "New rule egress" : "新规则出口" });
+    const proxyChoice = page.getByRole("button", { name: en ? "New rule proxy server" : "新规则代理服务器" });
+    const dnsType = page.getByRole("button", { name: en ? "New rule DNS query type" : "新规则 DNS 查询类型" });
+    const dnsServer = page.getByRole("textbox", { name: en ? "New rule DNS server" : "新规则 DNS 服务器" });
+    assert.equal(await exitChoice.count(), 1);
+    assert.equal(await proxyChoice.count(), 1);
+    assert.equal(await dnsType.count(), 1);
+    assert.ok(await dnsServer.isVisible(), "DNS server field must be visible");
+    assert.equal((await dnsType.innerText()).trim(), "A + AAAA");
+    const [exitBox, proxyBox] = await Promise.all([exitChoice.boundingBox(), proxyChoice.boundingBox()]);
+    assert.ok(exitBox && proxyBox && Math.abs(exitBox.y - proxyBox.y) <= 1, "keep egress and proxy selectors aligned");
+    await dnsType.click();
+    for (const label of ["A", "AAAA", "A + AAAA"]) {
+      assert.ok(await page.getByRole("option", { name: label, exact: true }).isVisible(), "missing DNS query type option " + label);
     }
-    await choices.last().click();
+    await page.getByRole("option", { name: "AAAA", exact: true }).click();
+    assert.equal((await dnsType.innerText()).trim(), "AAAA");
+    await proxyChoice.click();
     await page.getByRole("option", { name: /Office/ }).click();
     await save("proxy-rules");
     await button("更多规则操作", "More rule actions").click();
