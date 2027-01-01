@@ -36,10 +36,12 @@ function Transfer({ progress }: { progress: UpdateProgress }) {
   );
 }
 
-export function UpdateCenter() {
+export function UpdateCenter({ reading }: { reading: boolean }) {
   const { locale, t } = useI18n();
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
-  const { panel, open, checking, offer, progress, canRedownload, installError, showNotes, check, close, install } = useUpdater();
+  const { panel, open: requested, checking, offer, progress, canRedownload, installError, showNotes, check, close, install } = useUpdater();
+  // A check can finish while the user is reading a document. Keep its result until they close it.
+  const open = requested && !reading;
   const titleRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const result = panel.kind === "checked" ? panel.result : undefined;
@@ -86,7 +88,7 @@ export function UpdateCenter() {
   return (
     <div className="about-actions">
       <Button variant="ghost" className="about-history" isDisabled={checking} onPress={showNotes}>
-        <FileText size={16} aria-hidden="true" />{history}
+        {history}
       </Button>
       {checkButton}
       <DialogBackdrop isOpen={open} isDismissable={!progress} isKeyboardDismissDisabled={!!progress}

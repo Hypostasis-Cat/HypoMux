@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { AboutPage } from "./AboutPage";
 import { productInfo } from "../product";
@@ -327,14 +327,16 @@ it("renders non-http release-note links as inert text", async () => {
 it.each([
   ["zh", "前往官网赞助", "https://hypomux.com/sponsor/"],
   ["en", "Sponsor HypoMux", "https://hypomux.com/en/sponsor/"],
-] as const)("retains the full %s notice and one website sponsorship link with no payment images", (locale, name, href) => {
+] as const)("links to %s project resources and one sponsorship page with no payment images", (locale, name, href) => {
   language.locale = locale;
   const { container } = render(<AboutPage />);
-  expect(container.querySelector(".about-notice p")?.textContent).toBe(messages[locale].about_notice_text);
+  const en = locale === "en";
+  const site = en ? "https://hypomux.com/en/" : "https://hypomux.com/";
+  expect(screen.getByRole("link", { name: en ? "Website" : "官方网站" }).getAttribute("href")).toBe(site);
+  expect(screen.getByRole("link", { name: en ? "Documentation" : "使用文档" }).getAttribute("href")).toBe(site + "docs/");
+  expect(screen.getByRole("link", { name: "GitHub" }).getAttribute("href")).toBe(productInfo.repository);
+  expect(screen.getByRole("link", { name: en ? "Report an issue" : "问题反馈" }).getAttribute("href")).toBe(productInfo.repository + "/issues");
   expect(container.querySelectorAll('a[href*="/sponsor/"]')).toHaveLength(1);
-  expect(container.querySelector(".project-website")?.getAttribute("href")).toBe(
-    locale === "en" ? "https://hypomux.com/en/" : "https://hypomux.com/",
-  );
   const sponsor = screen.getByRole("link", { name });
   expect(sponsor.getAttribute("href")).toBe(href);
   expect(sponsor.getAttribute("rel")).toContain("noopener");
@@ -344,4 +346,61 @@ it.each([
   fireEvent.click(sponsor);
   expect(mocks.openURL).toHaveBeenCalledOnce();
   expect(mocks.openURL).toHaveBeenCalledWith(href);
+});
+
+it.each(["zh", "en"] as const)("opens the %s terms, privacy and license documents offline", async locale => {
+  language.locale = locale;
+  const en = locale === "en";
+  render(<AboutPage />);
+  const documents = [
+    [en ? "Terms of use" : "使用条款", messages[locale].about_notice_text, en ? "system tray" : "系统托盘", "AGPL-3.0"],
+    [en ? "Privacy notice" : "隐私说明", en ? "telemetry" : "遥测", en ? "screenshots" : "截图", "MCP"],
+    [en ? "Open-source license" : "开源许可", "GNU AFFERO GENERAL PUBLIC LICENSE", "END OF TERMS AND CONDITIONS"],
+    [en ? "Font licenses" : "字体许可", "The Inter Project Authors", "Noto Sans SC", "Adobe", "OPEN FONT LICENSE"],
+    [en ? "Code signing" : "代码签名", "SignPath Foundation", "GitHub Releases", "CNB"],
+  ];
+  for (const [name, ...paragraphs] of documents) {
+    fireEvent.click(await screen.findByRole("button", { name }));
+    const dialog = within(await screen.findByRole("dialog", { name }));
+    const body = dialog.getByRole("region", { name });
+    expect(body.hasAttribute("data-copyable")).toBe(true);
+    for (const paragraph of paragraphs) expect(body.textContent).toContain(paragraph);
+    fireEvent.click(dialog.getByRole("button", { name: en ? "Close" : "关闭" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  }
+  expect(mocks.openURL).not.toHaveBeenCalled();
+  expect(mocks.check).not.toHaveBeenCalled();
+});
+
+it("waits for the reader to close before showing a completed update check", async () => {
+  let finish!: (value: object) => void;
+  mocks.check.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  render(<AboutPage />);
+  fireEvent.click(screen.getByRole("button", { name: "about_check_update" }));
+  fireEvent.click(screen.getByRole("button", { name: "Terms of use" }));
+  const terms = await screen.findByRole("dialog", { name: "Terms of use" });
+  await act(async () => finish({ available: false, current_version: productInfo.version }));
+  expect(screen.getByRole("dialog")).toBe(terms);
+  fireEvent.click(within(terms).getByRole("button", { name: "Close" }));
+  await screen.findByText("You're up to date");
+  expect(mocks.check).toHaveBeenCalledOnce();
+});
+
+it("copies only the installed product and version, and gives a manual fallback", async () => {
+  const writeText = vi.fn().mockResolvedValueOnce(undefined).mockRejectedValueOnce(new Error("Denied"));
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    render(<AboutPage />);
+    const copy = screen.getByRole("button", { name: "Copy version" });
+    fireEvent.click(copy);
+    await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ intent: "success" })));
+    expect(writeText).toHaveBeenCalledWith(productInfo.name + " v" + productInfo.version);
+    fireEvent.click(copy);
+    await waitFor(() => expect(mocks.notify).toHaveBeenCalledWith(expect.objectContaining({ intent: "warning" })));
+    expect(screen.getByText("v" + productInfo.version).hasAttribute("data-copyable")).toBe(true);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, "clipboard", clipboard);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
 });

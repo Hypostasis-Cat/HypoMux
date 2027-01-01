@@ -559,20 +559,27 @@ async function exercise(browser, settings) {
   }
   await save("hotspot");
 
-  await visit("about&update=available", ".about-notice");
+  await visit("about&update=available", ".about-header");
   await checkUnfilledPress(".about-history");
-  const license = first(".font-licenses .disclosure__trigger");
-  await license.focus();
-  await page.keyboard.press("Enter");
-  await first(".font-licenses pre").waitFor();
-  await page.keyboard.press("Tab");
-  await first(".font-licenses pre:focus").waitFor();
-  await page.keyboard.press("Control+a");
-  assert.match(await selection(), /OPEN FONT LICENSE/i);
-  await license.click();
-  await first(".font-licenses pre").waitFor({ state: "hidden" });
-  await first(".about-page").evaluate(main => { main.scrollTop = 0; });
-  assert.equal(await drag(".about-notice p"), "");
+  for (const [name, expected] of [
+    [en ? "Terms of use" : "使用条款", /AGPL-3.0/],
+    [en ? "Open-source license" : "开源许可", /END OF TERMS AND CONDITIONS/],
+    [en ? "Font licenses" : "字体许可", /OPEN FONT LICENSE/i],
+  ]) {
+    const trigger = page.getByRole("button", { name, exact: true });
+    await trigger.focus();
+    await page.keyboard.press("Enter");
+    const body = page.getByRole("dialog", { name }).getByRole("region", { name });
+    await body.waitFor();
+    assert.equal(await body.evaluate(el => el.scrollTop), 0);
+    await body.focus();
+    await page.keyboard.press("Control+a");
+    assert.match(await selection(), expected);
+    await page.keyboard.press("Escape");
+    await body.waitFor({ state: "hidden" });
+    await page.waitForFunction(name => document.activeElement?.getAttribute("aria-label") === name, name);
+  }
+  assert.equal(await drag(".about-identity p"), "");
   await page.keyboard.press("Control+a");
   assert.equal(await selection(), "");
   await first(".about-history").click();

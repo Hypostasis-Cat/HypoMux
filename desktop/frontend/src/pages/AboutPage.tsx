@@ -1,102 +1,128 @@
-import { Panel } from "../components/ui/Surfaces";
-import { Chip, Disclosure, Link } from "@heroui/react";
-import { CodeXml, FileBadge, Globe, Heart, ShieldCheck, type LucideIcon } from "lucide-react";
-import type { ReactNode } from "react";
+import { Button, Card, Link, Modal, Separator } from "@heroui/react";
+import { BookOpen, ChevronRight, CodeXml, Copy, Globe, Heart, MessageSquareText, type LucideIcon } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { useAppNotifications } from "../components/notifications/AppNotifications";
 import { ExternalLink } from "../components/ui/ExternalLink";
-import { productInfo } from "../product";
+import { IconAction } from "../components/ui/IconAction";
+import { DialogBackdrop, Panel } from "../components/ui/Surfaces";
 import { useI18n } from "../i18n/i18n";
+import { productInfo } from "../product";
+import { CodeSigning, FontLicenses, PrivacyNotice, TermsOfUse } from "./AboutDocuments";
 import { UpdateCenter } from "./UpdateCenter";
-import interLicense from "../../Inter Font License.txt?raw";
-import notoLicense from "../../Noto Sans SC License.txt?raw";
 import "./about.css";
 
-function ProjectLink({ href, tone, icon: Icon, children }: {
-  href: string;
-  tone: "website" | "source" | "support";
-  icon: LucideIcon;
-  children: ReactNode;
+function Version() {
+  const en = useI18n().locale === "en";
+  const { notify } = useAppNotifications();
+  const version = "v" + productInfo.version;
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(productInfo.name + " " + version);
+      notify({ title: en ? "Version copied" : "已复制版本信息", intent: "success" });
+    } catch {
+      notify({ title: en ? "Select the version and press Ctrl+C" : "请选中版本号并按 Ctrl+C 复制", intent: "warning" });
+    }
+  };
+  return (
+    <div className="about-version">
+      <span>{en ? "Current version" : "当前版本"}</span>
+      <strong data-copyable>{version}</strong>
+      <IconAction label={en ? "Copy version" : "复制版本信息"} onPress={copy}><Copy size={14} /></IconAction>
+    </div>
+  );
+}
+
+function ProjectLink({ icon: Icon, title, href, detail }: {
+  icon: LucideIcon; title: string; href: string; detail?: string;
 }) {
   return (
-    <ExternalLink href={href} className={"project-link project-" + tone}>
-      <span className="project-symbol"><Icon size={18} aria-hidden="true" /></span>
-      {children}
+    <ExternalLink href={href} className="about-link" aria-label={title}>
+      <Icon size={17} aria-hidden="true" />
+      <span>{title}</span>
+      {detail && <small>{detail}</small>}
       <Link.Icon />
     </ExternalLink>
   );
 }
 
+function DocumentLink({ title, trigger, children, onOpenChange }: {
+  title: string;
+  trigger?: ReactNode;
+  children: ReactNode;
+  onOpenChange: (open: boolean) => void;
+}) {
+  const { locale } = useI18n();
+  return (
+    <Modal onOpenChange={onOpenChange}>
+      <Button aria-label={title} variant="ghost" size="sm">{trigger ?? title}</Button>
+      <DialogBackdrop>
+        <Modal.Container size="lg" placement="center" scroll="inside">
+          <Modal.Dialog className="about-document">
+            <Modal.CloseTrigger aria-label={locale === "en" ? "Close" : "关闭"} />
+            <Modal.Header><Modal.Heading>{title}</Modal.Heading></Modal.Header>
+            <Modal.Body data-copyable role="region" aria-label={title} tabIndex={0}>
+              {children}
+            </Modal.Body>
+          </Modal.Dialog>
+        </Modal.Container>
+      </DialogBackdrop>
+    </Modal>
+  );
+}
+
 export function AboutPage() {
   const { locale, t } = useI18n();
+  const [reading, setReading] = useState(false);
   const text = (zh: string, en: string) => locale === "en" ? en : zh;
+  const site = productInfo.website[locale];
 
   return (
     <main className="about-page" aria-labelledby="about-title">
-      <Panel className="about-banner">
+      <header className="about-header">
+        <img src="/brand.svg" alt="" width="88" height="88" />
         <div className="about-identity">
-          <img src="/brand.svg" alt="" width="76" height="76" className="about-logo" />
-          <div className="about-brand">
-            <div className="about-name">
-              <h1 id="about-title" aria-label={text("关于 HypoMux", "About HypoMux")}>{productInfo.name}</h1>
-              <Chip size="sm" color="accent" variant="soft">
-                <span className="visually-hidden">{text("当前版本", "Current version")} </span>v{productInfo.version}
-              </Chip>
-            </div>
-            <p>{t("about_intro")}</p>
-          </div>
-          <UpdateCenter />
+          <h1 id="about-title" aria-label={text("关于 HypoMux", "About HypoMux")}>{productInfo.name}</h1>
+          <p>{t("about_intro")}</p>
         </div>
-        <nav className="about-links" aria-label={text("项目链接", "Project links")}>
-          <ProjectLink href={productInfo.website[locale]} icon={Globe} tone="website">
-            {text("官方网站", "Website")}
-          </ProjectLink>
-          <ProjectLink href={productInfo.repository} icon={CodeXml} tone="source">GitHub</ProjectLink>
-          <ProjectLink href={productInfo.sponsor[locale]} icon={Heart} tone="support">
-            {text("前往官网赞助", "Sponsor HypoMux")}
-          </ProjectLink>
-        </nav>
+      </header>
+
+      <Panel className="about-release" aria-label={text("版本与更新", "Version and updates")}>
+        <Card.Header><Version /></Card.Header>
+        <UpdateCenter reading={reading} />
       </Panel>
 
-      <div className="about-information">
-        <Panel className="about-notice" aria-labelledby="about-notice-title">
-          <h2 id="about-notice-title"><ShieldCheck size={20} aria-hidden="true" />{t("about_notice_title")}</h2>
-          <p>{t("about_notice_text")}</p>
-        </Panel>
+      <Panel className="about-project" aria-label={text("项目与支持", "Project & support")}>
+        <Card.Content>
+          <ProjectLink icon={Globe} title={text("官方网站", "Website")} detail="hypomux.com" href={site} />
+          <Separator />
+          <ProjectLink icon={BookOpen} title={text("使用文档", "Documentation")} href={site + "docs/"} />
+          <Separator />
+          <ProjectLink icon={CodeXml} title="GitHub" detail="Hypostasis-Cat/HypoMux" href={productInfo.repository} />
+          <Separator />
+          <ProjectLink icon={MessageSquareText} title={text("问题反馈", "Report an issue")} href={productInfo.repository + "/issues"} />
+          <Separator />
+          <ProjectLink icon={Heart} title={text("前往官网赞助", "Sponsor HypoMux")} href={productInfo.sponsor[locale]} />
+        </Card.Content>
+      </Panel>
 
-        <Panel className="about-signing" aria-labelledby="about-signing-title">
-          <header className="signing-heading">
-            <h2 id="about-signing-title"><FileBadge size={20} aria-hidden="true" />{t("about_signpath_title")}</h2>
-            <img src="/support/SignPath/SignPath.png" alt="SignPath" width="248" height="50" className="signing-logo" />
-          </header>
-          <p>
-            {text("Windows 代码签名由", "Free Windows code signing is provided by")}{" "}
-            <ExternalLink href="https://signpath.io/">SignPath.io</ExternalLink>
-            {text(" 免费提供，证书由 ", "; the certificate is issued by ")}
-            <ExternalLink href="https://signpath.org/">SignPath Foundation</ExternalLink>
-            {text(" 颁发。感谢他们对 HypoMux 与开源软件的支持。", ". Thank you for supporting HypoMux and open-source software.")}
-          </p>
-          <p>
-            {text(
-              "HypoMux 的官方 Windows 发布版本均由此仓库的 GitHub Actions 构建，并提交至 SignPath 进行代码签名。请仅从官方 GitHub Releases 或 CNB Release 页面下载安装包，并确认已签名版本的发布者显示为 SignPath Foundation。",
-              "Official HypoMux Windows releases are built by this repository's GitHub Actions and submitted to SignPath for code signing. Download installers only from the official GitHub Releases or CNB Release page and verify that the signed publisher is SignPath Foundation.",
-            )}
-          </p>
-        </Panel>
-      </div>
-
-      <Disclosure className="font-licenses">
-        <Disclosure.Heading level={2}>
-          <Disclosure.Trigger>
-            <Disclosure.Indicator />{text("字体许可", "Font licenses")}
-          </Disclosure.Trigger>
-        </Disclosure.Heading>
-        <Disclosure.Content>
-          <Disclosure.Body>
-            <pre data-copyable tabIndex={0} role="region" aria-label={text("字体许可全文", "Full font licenses")}>
-              {notoLicense.trim()}{"\n\n"}{interLicense.trim()}
-            </pre>
-          </Disclosure.Body>
-        </Disclosure.Content>
-      </Disclosure>
+      <footer className="about-footer">
+        <div className="about-legal" role="group" aria-label={text("条款与许可", "Terms & licenses")}>
+          <DocumentLink title={text("使用条款", "Terms of use")} onOpenChange={setReading}><TermsOfUse /></DocumentLink>
+          <DocumentLink title={text("隐私说明", "Privacy notice")} onOpenChange={setReading}><PrivacyNotice /></DocumentLink>
+          <DocumentLink title={text("开源许可", "Open-source license")} onOpenChange={setReading}>
+            <pre lang="en">{__PROJECT_LICENSE__}</pre>
+          </DocumentLink>
+          <DocumentLink title={text("字体许可", "Font licenses")} onOpenChange={setReading}><FontLicenses /></DocumentLink>
+        </div>
+        <DocumentLink title={text("代码签名", "Code signing")} onOpenChange={setReading} trigger={<>
+          {text("Windows 代码签名由", "Windows code signing by")}
+          <img src="/support/SignPath/SignPath.png" alt="SignPath" width="248" height="50" />
+          {text("提供", "")}
+          <ChevronRight size={14} aria-hidden="true" />
+        </>}>
+          <CodeSigning />
+        </DocumentLink>
+      </footer>
     </main>
   );
 }

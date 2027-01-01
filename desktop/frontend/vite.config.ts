@@ -16,6 +16,7 @@ function releaseNotes(suffix = "") {
 export default defineConfig({
   define: {
     __CURRENT_RELEASE_NOTES__: JSON.stringify({ zh: releaseNotes(), en: releaseNotes(".en") }),
+    __PROJECT_LICENSE__: JSON.stringify(readFileSync(new URL("../../LICENSE", import.meta.url), "utf8")),
   },
   // Only curated resources ship with the UI. Never include legacy or
   // user-created files from the old public/skins directory.
