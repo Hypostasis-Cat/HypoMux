@@ -68,6 +68,7 @@ func TestUploadRelayComparativeTimeouts(t *testing.T) {
 					p.sample()
 				}
 				timeout := func(target string) {
+					now = now.Add(500 * time.Millisecond)
 					c, via, err := s.dialUpstream(context.Background(), target, s.scheduler, true, false)
 					if err != nil {
 						t.Errorf("fallback failed: %v", err)
@@ -81,10 +82,10 @@ func TestUploadRelayComparativeTimeouts(t *testing.T) {
 				timeout("192.0.2.1:443")
 				timeout("198.51.100.1:443")
 				timeout("203.0.113.1:443")
-				if n := h.adapters["a"].timeoutFailures; n != 3 {
+				if n := len(testTCPPath(h, a).rounds); n != 3 {
 					t.Errorf("attempts=%d", n)
 				}
-				cooled := func() bool { return h.adapters["a"].cooldownUntil.After(now) }
+				cooled := func() bool { return testTCPPath(h, a).until.After(now) }
 				t.Logf("after 3 upload windows and 3 comparative timeouts: cooldown=%v", cooled())
 				if cooled() != limited {
 					t.Error("unexpected cooldown at the third timeout")
@@ -165,30 +166,31 @@ func TestUploadProgressIsPerLiveStream(t *testing.T) {
 
 func TestUploadTimeoutGraceBounded(t *testing.T) {
 	now := time.Now()
-	h := newHealthTable([]Adapter{{Name: "a"}})
+	a := Adapter{Name: "a", SourceIP: "127.0.0.1"}
+	h := newHealthTable([]Adapter{a})
 	h.now = func() time.Time { return now }
-	fail := func(key string) { h.recordTimeoutSince("a", key, now, tcpUploading) }
+	fail := func(key string) { now = now.Add(tcpRoundGap); compareTestTimeout(h, a, key, now, tcpUploading) }
 	fail("x")
 	now = now.Add(3 * time.Second)
 	fail("x")
 	fail("y")
-	if h.adapters["a"].consecutiveFailures != 1 {
+	if testTCPPath(h, a).level != 1 {
 		t.Fatal("slow series gained grace")
 	}
-	h.recordSuccess("a", "")
+	h.recordFamily(a, "tcp4", true)
 	fail("x")
 	fail("y")
 	fail("x")
-	if h.adapters["a"].consecutiveFailures != 0 {
+	if testTCPPath(h, a).level != 0 {
 		t.Fatal("success didn't renew burst window")
 	}
-	h.recordLocalFailure("a")
-	if h.adapters["a"].consecutiveFailures != 1 {
-		t.Fatal("local failure ignored")
+	fail("y")
+	if testTCPPath(h, a).level != 1 {
+		t.Fatal("fourth upload failure ignored")
 	}
 	now = now.Add(adapterFailureBackoff[0])
 	fail("x")
-	if h.adapters["a"].consecutiveFailures != 2 {
+	if testTCPPath(h, a).level != 2 {
 		t.Fatal("half-open failure didn't escalate")
 	}
 }

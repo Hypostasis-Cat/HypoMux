@@ -9,6 +9,32 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func TestWindowsPathErrorScope(t *testing.T) {
+	srv, a, _ := testAdmissionServer(t)
+	h := srv.health
+	for _, errno := range []syscall.Errno{windows.WSAEINVAL, windows.WSAEHOSTUNREACH, windows.WSAENETUNREACH, windows.WSAENETRESET} {
+		if h.localError(a, "tcp6", errno) {
+			t.Errorf("ambiguous error %d disabled path", errno)
+		}
+	}
+	for range 32 {
+		h.localError(a, "tcp6", windows.WSAEADDRNOTAVAIL)
+	}
+	if v := h.familySnapshot(a, "tcp6"); v.ConsecutiveFailures != 1 || h.familyAvailable(a, "udp6") || !h.familyAvailable(a, "tcp4") {
+		t.Fatalf("source error=%+v", v)
+	}
+	for range 4 {
+		h.localError(a, "tcp4", windows.WSAENETDOWN)
+	}
+	adapters, _ := h.snapshot()
+	if adapters[a.Name].ConsecutiveFailures != 1 || adapters[a.Name].State != "cooldown" {
+		t.Fatalf("down link=%+v", adapters[a.Name])
+	}
+	if via, ok := srv.scheduler.Select(nil); !ok || via.Name == "a" {
+		t.Fatal("confirmed interface failure failed to divert")
+	}
+}
+
 func TestLocalConnectErrnoClassifiesWindowsCodes(t *testing.T) {
 	local := map[string]syscall.Errno{
 		"WSAEINVAL":                 windows.WSAEINVAL,

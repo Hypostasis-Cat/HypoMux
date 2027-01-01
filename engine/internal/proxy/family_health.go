@@ -6,12 +6,21 @@ type familyHealthKey struct {
 	binding bindingKey
 	family  string
 }
+
+// One entry per live source binding. Keep binding failures separate
+// from TCP evidence, but share the hot-path lookup and lifetime.
+type familyHealth struct {
+	binding FamilyHealthSnapshot
+	tcpPath
+}
+
 type FamilyHealthSnapshot struct {
-	State               string    `json:"state"`
-	Successes           uint64    `json:"successes"`
-	Failures            uint64    `json:"failures"`
-	ConsecutiveFailures int       `json:"consecutive_failures"`
-	CooldownUntil       time.Time `json:"cooldown_until,omitempty"`
+	TCP                 *TCPPathStatus `json:"tcp,omitempty"`
+	State               string         `json:"state"`
+	Successes           uint64         `json:"successes"`
+	Failures            uint64         `json:"failures"`
+	ConsecutiveFailures int            `json:"consecutive_failures"`
+	CooldownUntil       time.Time      `json:"cooldown_until,omitempty"`
 }
 
 func networkFamily(network string) string {
@@ -21,48 +30,73 @@ func networkFamily(network string) string {
 	return "ipv4"
 }
 
+func (h *healthTable) bindingAvailable(a Adapter, network string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	p := h.families[familyHealthKey{performanceKey(a), networkFamily(network)}]
+	return p != nil && !p.binding.CooldownUntil.After(h.now())
+}
+
 func (h *healthTable) familyAvailable(a Adapter, network string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return !h.families[familyHealthKey{performanceKey(a), networkFamily(network)}].CooldownUntil.After(h.now())
+	key := familyHealthKey{performanceKey(a), networkFamily(network)}
+	now := h.now()
+	p := h.families[key]
+	return p != nil && !p.binding.CooldownUntil.After(now) && (network != "tcp4" && network != "tcp6" || !p.until.After(now))
 }
 
 func (h *healthTable) recordFamily(a Adapter, network string, success bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.families == nil {
-		h.families = make(map[familyHealthKey]FamilyHealthSnapshot)
-	}
 	k := familyHealthKey{performanceKey(a), networkFamily(network)}
-	v, known := h.families[k]
-	// Only a new binding can displace the current address for this family.
-	if !known {
-		for old := range h.families {
-			if old.binding.name == a.Name && old.family == k.family {
-				delete(h.families, old)
-			}
-		}
+	now := h.now()
+	// Configuration owns binding lifetime. A late result for a retired
+	// address must never evict evidence for its replacement.
+	p := h.families[k]
+	if p == nil {
+		return
 	}
+	v := &p.binding
 	if success {
+		if network == "tcp4" || network == "tcp6" {
+			// UDP writes do not prove that a TCP handshake works.
+			h.tcpSuccessLocked(k, p, now)
+		}
+		if v.ConsecutiveFailures > 0 {
+			h.changeLocked(k, "binding", TCPPathStatus{Phase: "normal", Reason: "connected"}, now, time.Time{})
+		}
 		v.Successes++
 		v.ConsecutiveFailures = 0
 		v.CooldownUntil = time.Time{}
 	} else {
 		v.Failures++
+		if v.CooldownUntil.After(now) {
+			return
+		}
 		v.ConsecutiveFailures++
 		index := v.ConsecutiveFailures - 1
 		if index >= len(adapterFailureBackoff) {
 			index = len(adapterFailureBackoff) - 1
 		}
-		v.CooldownUntil = h.now().Add(adapterFailureBackoff[index])
+		v.CooldownUntil = now.Add(adapterFailureBackoff[index])
+		h.changeLocked(k, "binding", TCPPathStatus{Phase: "paused", Reason: "binding_unavailable", RetryAt: timePointer(v.CooldownUntil.UTC())}, now, time.Time{})
 	}
-	h.families[k] = v
 }
 
 func (h *healthTable) familySnapshot(a Adapter, network string) FamilyHealthSnapshot {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	v := h.families[familyHealthKey{performanceKey(a), networkFamily(network)}]
+	k := familyHealthKey{performanceKey(a), networkFamily(network)}
+	var v FamilyHealthSnapshot
+	now := h.now()
+	if p := h.pathLocked(k, now); p != nil {
+		v = p.binding
+		if len(p.rounds) > 0 {
+			status := p.status(now)
+			v.TCP = &status
+		}
+	}
 	v.State = "healthy"
 	if !adapterSupportsNetwork(a, network) {
 		v.State = "unavailable"

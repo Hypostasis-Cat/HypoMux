@@ -161,5 +161,5 @@ func (s *scheduler) targetPeer(target string) (Adapter, bool) {
 func (h *healthTable) peerReadyLocked(a Adapter, network string, now time.Time) bool {
 	state := h.adapters[a.Name]
 	family := h.families[familyHealthKey{performanceKey(a), networkFamily(network)}]
-	return state != nil && !state.cooldownUntil.After(now) && !family.CooldownUntil.After(now)
+	return state != nil && !state.cooldownUntil.After(now) && family != nil && !family.binding.CooldownUntil.After(now) && !family.until.After(now)
 }

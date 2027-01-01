@@ -19,10 +19,8 @@ const (
 	domainQuarantineTTL    = 30 * time.Minute
 )
 
-// Consecutive connect timeouts that another adapter overcame for the same flow
-// before the link itself is cooled down. The timeouts must also span distinct
-// destinations: one network that only this link cannot reach (a blocked CDN
-// range, an intranet behind another NIC) is not evidence that the link is dead.
+// Only independently timed failures across different destinations with a
+// successful same-family peer count toward TCP admission limits.
 const (
 	adapterTimeoutFailureThreshold = 3
 	adapterTimeoutTargetThreshold  = 2
@@ -37,9 +35,6 @@ var adapterFailureBackoff = [...]time.Duration{
 
 type adapterHealth struct {
 	consecutiveFailures int
-	timeoutFailures     int
-	firstTimeoutAt      time.Time
-	timeoutTargets      map[string]struct{}
 	successes           uint64
 	failures            uint64
 	lastSuccessAt       time.Time
@@ -57,7 +52,9 @@ type domainHealth struct {
 type healthTable struct {
 	mu                    sync.Mutex
 	adapters              map[string]*adapterHealth
-	families              map[familyHealthKey]FamilyHealthSnapshot
+	families              map[familyHealthKey]*familyHealth
+	changes               []HealthChange
+	changeSeq             uint64
 	now                   func() time.Time
 	domainIsolation       bool
 	domainIsolationExpiry bool
@@ -113,11 +110,13 @@ func newHealthTableConfigured(
 ) *healthTable {
 	table := &healthTable{
 		adapters:              make(map[string]*adapterHealth, len(adapters)),
+		families:              make(map[familyHealthKey]*familyHealth),
 		now:                   time.Now,
 		domainIsolation:       domainIsolation,
 		domainIsolationExpiry: domainIsolationExpiry,
 	}
 	for _, adapter := range adapters {
+		table.addPathsLocked(adapter)
 		table.adapters[adapter.Name] = &adapterHealth{
 			domains: make(map[string]*domainHealth),
 		}
@@ -215,59 +214,6 @@ func (h *healthTable) recordLocalFailure(name string) {
 	h.coolDownLocked(state)
 }
 
-// recordComparativeTimeout counts a connect timeout on name that another
-// adapter overcame for the same flow. A link that keeps its address but stops
-// forwarding (Wi-Fi out of range, an expired captive portal) yields no local
-// errno, so without this it stays "healthy" and every new flow pays a full
-// connect budget on it before falling back. Timeouts seen on every adapter,
-// such as an unreachable destination, never reach this method. target is the
-// destination key from timeoutTargetKey.
-func (h *healthTable) recordComparativeTimeout(name string, target string) {
-	h.recordTimeoutSince(name, target, time.Time{}, tcpIdle)
-}
-func (h *healthTable) recordTimeoutSince(name, target string, started time.Time, activity tcpActivity) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	state := h.adapters[name]
-	if state == nil {
-		return
-	}
-	if !started.IsZero() && state.lastSuccessAt.After(started) {
-		return
-	}
-	if state.timeoutFailures == 0 {
-		state.firstTimeoutAt = h.now()
-	}
-	state.timeoutFailures++
-	// Only the count up to the threshold matters, so the set stays bounded.
-	if len(state.timeoutTargets) < adapterTimeoutTargetThreshold {
-		if state.timeoutTargets == nil {
-			state.timeoutTargets = make(map[string]struct{}, adapterTimeoutTargetThreshold)
-		}
-		state.timeoutTargets[target] = struct{}{}
-	}
-	// Incoming payload can outlive the ability to dial. A sustained upload
-	// is weaker evidence: allow one extra failure only during a short burst.
-	threshold := adapterTimeoutFailureThreshold
-	if state.consecutiveFailures == 0 {
-		switch activity {
-		case tcpReceiving:
-			threshold += 2
-		case tcpUploading:
-			if age := h.now().Sub(state.firstTimeoutAt); age >= 0 && age <= 2*time.Second {
-				threshold++
-			}
-		}
-	}
-	if state.timeoutFailures < threshold ||
-		len(state.timeoutTargets) < adapterTimeoutTargetThreshold {
-		return
-	}
-	// Keep the counter: a half-open probe that times out again escalates the
-	// backoff immediately, while any success resets it.
-	h.coolDownLocked(state)
-}
-
 func (h *healthTable) coolDownLocked(state *adapterHealth) {
 	now := h.now().UTC()
 	state.failures++
@@ -288,11 +234,11 @@ func (h *healthTable) recordSuccess(name string, domain string) {
 		return
 	}
 	now := h.now().UTC()
+	if state.consecutiveFailures > 0 {
+		h.changeLocked(familyHealthKey{binding: bindingKey{name: name}, family: "all"}, "interface", TCPPathStatus{Phase: "normal", Reason: "connected"}, now, state.lastFailureAt)
+	}
 	state.successes++
 	state.consecutiveFailures = 0
-	state.timeoutFailures = 0
-	state.firstTimeoutAt = time.Time{}
-	state.timeoutTargets = nil
 	state.cooldownUntil = time.Time{}
 	state.lastSuccessAt = now
 	domain = normalizeDomain(domain)

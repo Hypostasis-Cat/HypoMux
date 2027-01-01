@@ -118,6 +118,27 @@ adapter IDs to current Core names before sending `engine.start.local_policy`.
 
 See [design and implementation scope](../../docs/architecture/adaptive-scheduling-implementation.md).
 
+## TCP admission telemetry
+
+Under the existing `adaptive_health` feature, `ipv4_health` and `ipv6_health`
+can each carry an optional `tcp` object. Its `phase` is `observing`,
+`limited`, `paused`, or `probing`. Only new TCP connections on that family
+are affected. An absent object carries no TCP restriction. `health_state`
+retains its whole-adapter meaning. A successful UDP send cannot restore TCP.
+
+`failures` counts comparable failed requests, `rounds` groups their dial
+starts over 500 ms, and `target_groups` saturates at two. `reason` reports
+the last evidence category. `retry_at` is an optional UTC deadline to
+allow another attempt, without guaranteeing recovery. Consumers should
+ignore unknown reasons and keep working without these optional fields.
+
+The optional `health_changes` array replays up to 32 recent transitions.
+Deduplicate by `started_at` and increasing `sequence`. A gap means some
+changes are no longer buffered. Entries identify the adapter, family,
+scope (`transport` is `tcp`, `binding`, or `interface`), change timestamp,
+phase (including `normal`), reason and available evidence counters. No
+target is included. This is additive v1 telemetry with no new commands.
+
 ## Optional Steam CDN optimization
 
 `engine.start.steam_cdn_enabled` defaults to false in both `proxy` and

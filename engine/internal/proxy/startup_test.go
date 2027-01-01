@@ -120,7 +120,7 @@ func TestElasticStartupCancelDoesNotReserve(t *testing.T) {
 	defer cancel()
 	done := make(chan bool, 1)
 	go func() {
-		_, l, ok := s.dialSelection(ctx, nil, "files.example", "files.example", dest)
+		_, l, ok := s.dialSelection(ctx, nil, "files.example", "files.example", dest, bindingKey{})
 		done <- ok || l != nil
 	}()
 	deadline := time.Now().Add(time.Second)

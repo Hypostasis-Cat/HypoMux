@@ -74,8 +74,8 @@ func (s *scheduler) literalPlan(ctx context.Context, first Adapter, excluded map
 			return literalRetry{}
 		}
 	}
-	state := h.adapters[first.Name]
-	weakened := state.timeoutFailures >= 2 && now.Sub(state.firstTimeoutAt) < 30*time.Second
+	path := h.pathLocked(familyHealthKey{key, networkFamily(network)}, now)
+	weakened := path != nil && path.restricted()
 	h.mu.Unlock()
 	peer := peers[0]
 	if len(s.adapters) == 2 && len(peers) == 1 && s.strategy == StrategyElastic && s.unrestricted(first) && s.unrestricted(peer) {
@@ -142,7 +142,7 @@ var errPeerConnected = errors.New("alternate TCP handshake completed first")
 // The primary is synchronous on the common path. Only a slow dial starts
 // another goroutine. Cancellation and joining happen before the winner is
 // attached, so no losing reservation or late socket can outlive the call.
-func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *performanceLease, ip net.IP, port string, tune bool, plan literalRetry, started time.Time) (net.Conn, Adapter, *performanceLease, bool, error) {
+func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *performanceLease, ip net.IP, port string, tune bool, plan literalRetry, started time.Time, evidence *tcpDialEvidence) (net.Conn, Adapter, *performanceLease, bool, error) {
 	run, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
 	dial := func(adapter Adapter, cause error) targetDialResult {
@@ -155,7 +155,13 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 		}
 		return r
 	}
+	network := networkForIP("tcp", ip)
+	if !evidence.begin(s.scheduler, first, network) {
+		return nil, first, lease, false, errTCPDeferred
+	}
 	var peer literalAttempt
+	var peerEvidence tcpDialEvidence
+	defer peerEvidence.release(s.scheduler.health)
 	var peerElapsed time.Duration
 	done := make(chan struct{})
 	timer := time.AfterFunc(time.Until(plan.at), func() {
@@ -167,6 +173,10 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 		if !ok {
 			return
 		}
+		if !peerEvidence.begin(s.scheduler, a, network) {
+			l.finish()
+			return
+		}
 		begin := time.Now()
 		peer = literalAttempt{a, l, dial(a, errPeerConnected)}
 		peerElapsed = time.Since(begin)
@@ -176,7 +186,7 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 		<-done
 	}
 	if peer.adapter.Name == "" {
-		conn, err := main.finish(ctx, first, s.scheduler, tune)
+		conn, err := main.finish(ctx, first, s.scheduler, tune, evidence)
 		return conn, first, lease, false, err
 	}
 	// A dialer can still return a socket after cancellation. The first
@@ -188,11 +198,15 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 			peer.result.err = context.Canceled
 		}
 	}
-	conn, err := main.finish(ctx, first, s.scheduler, tune)
-	other, otherErr := peer.result.finish(ctx, peer.adapter, s.scheduler, tune)
+	conn, err := main.finish(ctx, first, s.scheduler, tune, evidence)
+	other, otherErr := peer.result.finish(ctx, peer.adapter, s.scheduler, tune, &peerEvidence)
 	if ctx.Err() == nil {
-		s.scheduler.recordHandshakeFailure(first, err, otherErr == nil, ip, started)
-		s.scheduler.recordHandshakeFailure(peer.adapter, otherErr, err == nil, ip, started)
+		if otherErr == nil {
+			evidence.compare(s.scheduler, first, network, "", ip)
+		}
+		if err == nil {
+			peerEvidence.compare(s.scheduler, peer.adapter, network, "", ip)
+		}
 		if err == nil && isConnectTimeout(otherErr) {
 			s.scheduler.targetResult(plan.target, first, peer.adapter, started)
 		} else if otherErr == nil && isConnectTimeout(err) {
@@ -211,13 +225,4 @@ func (s *Server) dialElasticPair(ctx context.Context, first Adapter, lease *perf
 	}
 	peer.lease.finish()
 	return nil, Adapter{}, nil, true, errors.Join(fmt.Errorf("%s connect: %w", first.Name, err), fmt.Errorf("%s connect: %w", peer.adapter.Name, otherErr))
-}
-
-// Keep the sequential dialer's health rules when both sockets were tried.
-func (s *scheduler) recordHandshakeFailure(a Adapter, err error, peerSucceeded bool, ip net.IP, started time.Time) {
-	if isLocalConnectFailure(err) && (a.SourceIP == "" || a.SourceIPv6 == "") {
-		s.MarkFailure(a.Name)
-	} else if peerSucceeded && isConnectTimeout(err) {
-		s.health.recordTimeoutSince(a.Name, timeoutTargetKey("", ip), started, s.performance.activity(a))
-	}
 }

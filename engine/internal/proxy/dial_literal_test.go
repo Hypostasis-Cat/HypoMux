@@ -194,8 +194,10 @@ func TestLiteralDelayedHandshake(t *testing.T) {
 					t.Fatal("loser socket leaked", err)
 				}
 			}
-			if s.health.adapters["fast"].timeoutFailures != 0 || s.health.adapters["slow"].timeoutFailures != 0 {
-				t.Fatal("cancelled race counted as outage")
+			for _, path := range s.health.families {
+				if len(path.rounds) != 0 {
+					t.Fatal("cancelled race counted as outage")
+				}
 			}
 		})
 	}
@@ -233,10 +235,12 @@ func TestLiteralOverlappingTimeoutEvidence(t *testing.T) {
 				t.Fatal(err)
 			}
 			conn.Close()
-			for name, state := range s.health.adapters {
+			for _, a := range s.scheduler.adapters {
+				name := a.Name
+				rounds := len(testTCPPath(s.health, a).rounds)
 				want := tc == "primary-timeout" && name == "fast" || tc == "peer-timeout" && name == "slow"
-				if (state.timeoutFailures == 1) != want || state.timeoutFailures > 1 {
-					t.Fatalf("%s: got %d timeouts, want evidence=%t", name, state.timeoutFailures, want)
+				if (rounds == 1) != want || rounds > 1 {
+					t.Fatalf("%s: got %d timeouts, want evidence=%t", name, rounds, want)
 				}
 			}
 		})

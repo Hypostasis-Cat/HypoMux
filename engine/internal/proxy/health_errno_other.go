@@ -4,10 +4,8 @@ package proxy
 
 import "syscall"
 
-// isLocalConnectErrno reports whether a connect failure came from the local
-// stack or from an interface disappearing underneath a pinned socket, rather
-// than from the remote target. Only the former may cool an adapter down:
-// blaming the adapter for one unreachable destination would drain the pool.
+func bindingErrno(errno syscall.Errno) bool       { return errno == syscall.EADDRNOTAVAIL }
+func interfaceDownErrno(errno syscall.Errno) bool { return errno == syscall.ENETDOWN }
 func isLocalConnectErrno(errno syscall.Errno) bool {
 	switch errno {
 	// EINVAL is deliberately absent: unlike WSAEINVAL on Windows, Unix connect

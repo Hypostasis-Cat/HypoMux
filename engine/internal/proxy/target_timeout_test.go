@@ -141,7 +141,7 @@ func TestTargetTimeoutEligibility(t *testing.T) {
 			case "cancelled":
 				ctx, cancel := context.WithCancel(t.Context())
 				cancel()
-				_, _, ok := s.dialSelection(ctx, nil, "", "192.0.2.7", dst)
+				_, _, ok := s.dialSelection(ctx, nil, "", "192.0.2.7", dst, bindingKey{})
 				if ok {
 					t.Fatal("cancelled dial")
 				}
@@ -190,7 +190,7 @@ func TestTargetTimeoutConcurrentAdmission(t *testing.T) {
 				} else {
 					s.targetResult(repeatedEndpoint, b, a, time.Now())
 				}
-				_, l, ok := s.dialSelection(t.Context(), nil, "", "192.0.2.7", repeatedEndpoint)
+				_, l, ok := s.dialSelection(t.Context(), nil, "", "192.0.2.7", repeatedEndpoint, bindingKey{})
 				if !ok {
 					t.Error("no available route")
 				}

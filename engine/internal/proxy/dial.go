@@ -28,8 +28,11 @@ func (s *Server) dialUpstream(
 
 	adapters := channelScheduler.adapterPool()
 	excluded := make(map[string]struct{}, len(adapters))
+	var recovery bindingKey
 	if targetIP != nil {
-		if err := channelScheduler.excludeUnavailable(adapters, excluded, networkForIP("tcp", targetIP), ""); err != nil {
+		var err error
+		recovery, err = channelScheduler.excludeUnavailable(adapters, excluded, networkForIP("tcp", targetIP), "")
+		if err != nil {
 			return nil, Adapter{}, err
 		}
 	}
@@ -56,6 +59,10 @@ func (s *Server) dialUpstream(
 	}
 	var comparativeFailures []string
 	var timedOut []Adapter
+	var evidence [2]tcpDialEvidence
+	var first Adapter
+	defer evidence[0].release(channelScheduler.health)
+	defer evidence[1].release(channelScheduler.health)
 	var miss *literalMiss
 	planLiteral := channelScheduler == s.scheduler && targetIP != nil && budget == s.config.ConnectTimeout
 	trackTarget := planLiteral && len(adapters) == 2
@@ -75,7 +82,7 @@ func (s *Server) dialUpstream(
 			pending.finish()
 			pending = nil
 		}
-		adapter, lease, ok := channelScheduler.dialSelection(ctx, excluded, domain, host, target)
+		adapter, lease, ok := channelScheduler.dialSelection(ctx, excluded, domain, host, target, recovery)
 		pending = lease
 		if !ok {
 			if ctx.Err() != nil {
@@ -84,6 +91,11 @@ func (s *Server) dialUpstream(
 			break
 		}
 		excluded[adapter.Name] = struct{}{}
+		if attempt == 0 {
+			first = adapter
+		}
+		proof := &evidence[attempt]
+		proof.lastAttempt = attempt+1 == attempts
 		var connection net.Conn
 		var err error
 		plan := literalRetry{}
@@ -92,7 +104,7 @@ func (s *Server) dialUpstream(
 		}
 		if plan.overlap {
 			var triedBoth bool
-			connection, adapter, pending, triedBoth, err = s.dialElasticPair(ctx, adapter, pending, targetIP, port, tuneTCP, plan, started)
+			connection, adapter, pending, triedBoth, err = s.dialElasticPair(ctx, adapter, pending, targetIP, port, tuneTCP, plan, started, proof)
 			if triedBoth && err != nil {
 				if ctx.Err() == nil {
 					channelScheduler.targetResult(target, Adapter{}, Adapter{}, started)
@@ -101,13 +113,13 @@ func (s *Server) dialUpstream(
 			}
 		} else if !plan.at.IsZero() {
 			run, stop := context.WithDeadline(ctx, plan.at)
-			connection, err = s.dialAdapterTargets(run, adapter, host, port, targetIP, channelScheduler, tuneTCP)
+			connection, err = s.dialAdapterTargets(run, adapter, host, port, targetIP, channelScheduler, tuneTCP, proof)
 			stop()
 			if plan.other.name != "" && isConnectTimeout(err) && !time.Now().Before(plan.at) && ctx.Err() == nil {
 				miss = &literalMiss{first: performanceKey(adapter), peer: plan.other, target: target}
 			}
 		} else {
-			connection, err = s.dialAdapterTargets(ctx, adapter, host, port, targetIP, channelScheduler, tuneTCP)
+			connection, err = s.dialAdapterTargets(ctx, adapter, host, port, targetIP, channelScheduler, tuneTCP, proof)
 		}
 		if err == nil {
 			channelScheduler.MarkSuccess(adapter.Name, domain)
@@ -122,9 +134,8 @@ func (s *Server) dialUpstream(
 			for _, failedAdapter := range comparativeFailures {
 				channelScheduler.health.recordComparativeDomainFailure(failedAdapter, domain)
 			}
-			for _, failedAdapter := range timedOut {
-				activity := channelScheduler.performance.activity(failedAdapter)
-				channelScheduler.health.recordTimeoutSince(failedAdapter.Name, timeoutTargetKey(host, targetIP), started, activity)
+			if attempt == 1 {
+				evidence[0].compare(channelScheduler, first, proof.winner, host, targetIP)
 			}
 			if pending != nil {
 				pending.attach()
@@ -133,9 +144,7 @@ func (s *Server) dialUpstream(
 			}
 			return connection, adapter, nil
 		}
-		if isLocalConnectFailure(err) && (adapter.SourceIP == "" || adapter.SourceIPv6 == "") {
-			channelScheduler.MarkFailure(adapter.Name)
-		} else if domain != "" {
+		if domain != "" && !errors.Is(err, errTCPDeferred) && !errors.Is(err, context.Canceled) {
 			comparativeFailures = append(comparativeFailures, adapter.Name)
 		}
 		// Literal-IP flows (TUN) carry no domain, so a dead-but-addressed link
@@ -158,6 +167,12 @@ func (s *Server) dialUpstream(
 }
 
 func networkForIP(transport string, ip net.IP) string {
+	if transport == "tcp" {
+		if ip.To4() != nil {
+			return "tcp4"
+		}
+		return "tcp6"
+	}
 	if ip.To4() != nil {
 		return transport + "4"
 	}
@@ -174,7 +189,7 @@ func adapterSupportsNetwork(adapter Adapter, network string) bool {
 // Check hard exclusions before family cooldowns. An exhausted link or one
 // without a usable NAT64 resolver cannot serve as the alternative that
 // prevents a recovery probe. Admission checks quotas again at selection.
-func (s *scheduler) excludeUnavailable(adapters []Adapter, excluded map[string]struct{}, network, replacing string) error {
+func (s *scheduler) excludeUnavailable(adapters []Adapter, excluded map[string]struct{}, network, replacing string) (bindingKey, error) {
 	now := time.Now()
 	// A UDP recovery must use a verified native peer for the same family.
 	allowNAT64 := replacing == "" && networkFamily(network) == "ipv4"
@@ -203,20 +218,18 @@ func (s *scheduler) excludeUnavailable(adapters []Adapter, excluded map[string]s
 		excluded[a.Name] = struct{}{}
 	}
 	if missingDNS && len(excluded) == len(adapters) {
-		return errors.New("NAT64 prefix discovery requires a compatible network DNS server")
+		return bindingKey{}, errors.New("NAT64 prefix discovery requires a compatible network DNS server")
 	}
-	excludeCoolingFamilies(adapters, excluded, s.health, network)
-	return nil
+	return excludeCoolingFamilies(adapters, excluded, s.health, network), nil
 }
 
 // Prefer a working family on another selected NIC, but retain recovery attempts
 // when every matching NIC is cooling down. IPv4 targets may use NAT64 on v6-only.
-func excludeCoolingFamilies(adapters []Adapter, excluded map[string]struct{}, health *healthTable, network string) {
+func excludeCoolingFamilies(adapters []Adapter, excluded map[string]struct{}, health *healthTable, network string) bindingKey {
 	health.mu.Lock()
 	defer health.mu.Unlock()
-	if len(health.families) == 0 {
-		return
-	}
+	var earliest time.Time
+	var recovery bindingKey
 	now := health.now()
 	var cooling []string
 	ready := false
@@ -228,8 +241,18 @@ func excludeCoolingFamilies(adapters []Adapter, excluded map[string]struct{}, he
 		if a.SourceIP == "" && a.SourceIPv6 != "" {
 			family = "ipv6" // Includes IPv4 destinations reached through NAT64.
 		}
-		if health.families[familyHealthKey{performanceKey(a), family}].CooldownUntil.After(now) {
+		key := familyHealthKey{performanceKey(a), family}
+		p := health.families[key]
+		// An offline interface cannot displace a TCP-only fallback just
+		// because its per-family binding still appears healthy.
+		state := health.adapters[a.Name]
+		if state == nil || state.cooldownUntil.After(now) || p == nil || p.binding.CooldownUntil.After(now) {
 			cooling = append(cooling, a.Name)
+		} else if (network == "tcp4" || network == "tcp6") && p.until.After(now) {
+			cooling = append(cooling, a.Name)
+			if earliest.IsZero() || p.until.Before(earliest) {
+				earliest, recovery = p.until, key.binding
+			}
 		} else {
 			ready = true
 		}
@@ -238,7 +261,11 @@ func excludeCoolingFamilies(adapters []Adapter, excluded map[string]struct{}, he
 		for _, name := range cooling {
 			excluded[name] = struct{}{}
 		}
+		return bindingKey{}
 	}
+	// Preserve all fallbacks. The hint only applies within a live,
+	// policy-eligible candidate tier when no family is ready.
+	return recovery
 }
 
 func adapterDNSBinding(adapter Adapter) dns.Binding {

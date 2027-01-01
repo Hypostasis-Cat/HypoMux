@@ -8,10 +8,14 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// isLocalConnectErrno reports whether a connect failure came from the local
-// stack or from an interface disappearing underneath a pinned socket, rather
-// than from the remote target. Only the former may cool an adapter down:
-// blaming the adapter for one unreachable destination would drain the pool.
+// A missing source affects its binding. Host and route errors require
+// comparative evidence; they can be specific to one destination.
+func bindingErrno(errno syscall.Errno) bool {
+	return errno == windows.WSAEADDRNOTAVAIL
+}
+func interfaceDownErrno(errno syscall.Errno) bool {
+	return errno == windows.WSAENETDOWN || errno == windows.ERROR_NO_NETWORK
+}
 func isLocalConnectErrno(errno syscall.Errno) bool {
 	switch errno {
 	// WSAEINVAL is what Windows reports when dialing a socket still pinned to

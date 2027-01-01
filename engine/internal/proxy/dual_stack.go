@@ -53,12 +53,13 @@ func (s *Server) dialTarget(ctx context.Context, adapter Adapter, ip net.IP, por
 	return targetDialResult{conn, ip, err}
 }
 
-func (r targetDialResult) finish(ctx context.Context, adapter Adapter, scheduler *scheduler, tune bool) (net.Conn, error) {
+func (r targetDialResult) finish(ctx context.Context, adapter Adapter, scheduler *scheduler, tune bool, evidence *tcpDialEvidence) (net.Conn, error) {
 	network := networkForIP("tcp", r.ip)
 	if err := ctx.Err(); err != nil {
 		r.err = err
 	}
 	if r.err == nil && r.connection != nil {
+		evidence.winner = network
 		scheduler.health.recordFamily(adapter, network, true)
 		if tune {
 			tuneTCPConnection(r.connection)
@@ -74,15 +75,15 @@ func (r targetDialResult) finish(ctx context.Context, adapter Adapter, scheduler
 	if r.err == nil {
 		r.err = errors.New("dial returned no connection")
 	}
-	if ctx.Err() == nil && isLocalConnectFailure(r.err) {
-		scheduler.health.recordFamily(adapter, network, false)
+	if !errors.Is(r.err, context.Canceled) {
+		evidence.failure(scheduler, adapter, network, r.err)
 	}
 	return nil, fmt.Errorf("%s: %w", r.ip, r.err)
 }
 
 // DNS and dials overlap: a slow A/AAAA lookup cannot hold up the other family.
 // Two in-flight sockets and eight addresses per family bound each attempt.
-func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, port string, literal net.IP, scheduler *scheduler, tune bool) (net.Conn, error) {
+func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, port string, literal net.IP, scheduler *scheduler, tune bool, evidence *tcpDialEvidence) (net.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, adapterConnectionBudget(s.config, adapter, literal))
 	defer cancel()
 	if literal != nil {
@@ -95,7 +96,10 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 		}
 		// A literal has no competing DNS families or fallback addresses. Dial
 		// it directly under the same timeout and cancellation as a race.
-		return s.dialTarget(ctx, adapter, literal, port, tune).finish(ctx, adapter, scheduler, tune)
+		if !evidence.begin(scheduler, adapter, networkForIP("tcp", literal)) {
+			return nil, errTCPDeferred
+		}
+		return s.dialTarget(ctx, adapter, literal, port, tune).finish(ctx, adapter, scheduler, tune, evidence)
 	}
 	batches := make(chan targetBatch, 2)
 	resolving := 0
@@ -104,8 +108,12 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 	if s.resolver == nil {
 		return nil, errors.New("DNS resolver is unavailable")
 	}
-	ready4 := adapter.SourceIP != "" && scheduler.health.familyAvailable(adapter, "tcp4")
-	ready6 := adapter.SourceIPv6 != "" && scheduler.health.familyAvailable(adapter, "tcp6")
+	// Resolve both bound families even when only TCP admission is paused.
+	// A domain may have records for just the paused family. Keep it as
+	// the last resort if the other family yields no working destination.
+	ready4 := adapter.SourceIP != "" && scheduler.health.bindingAvailable(adapter, "tcp4")
+	ready6 := adapter.SourceIPv6 != "" && scheduler.health.bindingAvailable(adapter, "tcp6")
+	var deferred []net.IP
 	if adapter.SourceIP == "" && adapter.SourceIPv6 != "" && len(adapter.DNSServers) > 0 {
 		// RFC 8305: let native IPv6 win, then synthesize A records using
 		// this network's prefix when a public resolver does not do DNS64.
@@ -204,6 +212,10 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 	launch := func() {
 		ip := queue[0]
 		queue = queue[1:]
+		if !evidence.begin(scheduler, adapter, networkForIP("tcp", ip)) {
+			failures = append(failures, errTCPDeferred)
+			return
+		}
 		active++
 		lastAttempt = time.Now()
 		go func() {
@@ -217,7 +229,10 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 			}
 		}()
 	}
-	for resolving > 0 || active > 0 || len(queue) > 0 {
+	for resolving > 0 || active > 0 || len(queue) > 0 || len(deferred) > 0 {
+		if resolving == 0 && active == 0 && len(queue) == 0 {
+			queue, deferred = deferred, nil
+		}
 		var tick <-chan time.Time
 		// Reserve the second socket while another DNS family or NAT64 is
 		// pending; two blackholed same-family addresses must not starve it.
@@ -242,10 +257,14 @@ func (s *Server) dialAdapterTargets(ctx context.Context, adapter Adapter, host, 
 			}
 			// Put the newly available family first instead of exhausting one
 			// family's list before giving the other family a chance.
-			queue = append(batch.addresses, queue...)
+			if len(batch.addresses) > 0 && !scheduler.health.familyAvailable(adapter, networkForIP("tcp", batch.addresses[0])) {
+				deferred = append(deferred, batch.addresses...)
+			} else {
+				queue = append(batch.addresses, queue...)
+			}
 		case result := <-results:
 			active--
-			connection, err := result.finish(ctx, adapter, scheduler, tune)
+			connection, err := result.finish(ctx, adapter, scheduler, tune, evidence)
 			if err == nil {
 				return connection, nil
 			}

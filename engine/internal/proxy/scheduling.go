@@ -75,6 +75,7 @@ func (s *scheduler) update(config SchedulingConfig) SchedulingConfig {
 	}
 	s.health.mu.Lock()
 	for _, adapter := range config.Adapters {
+		s.health.addPathsLocked(adapter)
 		if s.health.adapters[adapter.Name] == nil {
 			s.health.adapters[adapter.Name] = &adapterHealth{domains: make(map[string]*domainHealth)}
 		}
@@ -107,6 +108,7 @@ func (s *Server) UpdateScheduling(config SchedulingConfig) (SchedulingConfig, er
 			bindings = append(bindings, scheduler.snapshot().Adapters...)
 		}
 	}
+	s.health.retainPaths(bindings)
 	s.performance.retain(bindings)
 	s.udpPerformance.retain(bindings)
 	return previous, nil

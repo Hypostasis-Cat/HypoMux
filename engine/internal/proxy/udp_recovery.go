@@ -25,7 +25,7 @@ func (s *scheduler) recoveryUDP(old *udpFlow, network string, excluded map[strin
 	if table == nil || !old.silent() {
 		return Adapter{}, nil, "", false
 	}
-	if err := s.excludeUnavailable(s.adapters, excluded, network, old.adapter.Name); err != nil {
+	if _, err := s.excludeUnavailable(s.adapters, excluded, network, old.adapter.Name); err != nil {
 		return Adapter{}, nil, "", false
 	}
 	candidates := s.candidatesLocked(excluded, "")

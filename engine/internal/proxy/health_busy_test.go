@@ -7,23 +7,25 @@ import (
 
 func TestBusyLinkRechecksAreBounded(t *testing.T) {
 	now := time.Now()
-	h := newHealthTable([]Adapter{{Name: "a"}})
+	a := Adapter{Name: "a", SourceIP: "127.0.0.1"}
+	h := newHealthTable([]Adapter{a})
 	h.now = func() time.Time { return now }
-	h.recordSuccess("a", "")
+	h.recordFamily(a, "tcp4", true)
 	for range 6 {
-		h.recordTimeoutSince("a", "x", now.Add(-time.Second), tcpReceiving)
+		compareTestTimeout(h, a, "x", now.Add(-time.Second), tcpReceiving)
 	}
-	if h.adapters["a"].timeoutFailures != 0 {
+	if len(testTCPPath(h, a).rounds) != 0 {
 		t.Fatal("late result overrode newer success")
 	}
 	for _, target := range []string{"x", "y", "x", "y"} {
-		h.recordTimeoutSince("a", target, now, tcpReceiving)
+		compareTestTimeout(h, a, target, now, tcpReceiving)
+		now = now.Add(time.Second)
 	}
-	if h.adapters["a"].consecutiveFailures > 0 {
+	if testTCPPath(h, a).level > 0 {
 		t.Fatal("did not allow bounded rechecks while receiving payload")
 	}
-	h.recordTimeoutSince("a", "x", now, tcpReceiving)
-	if h.adapters["a"].consecutiveFailures != 1 {
+	compareTestTimeout(h, a, "x", now, tcpReceiving)
+	if testTCPPath(h, a).level != 1 {
 		t.Fatal("busy payload masked repeated connect failures")
 	}
 }

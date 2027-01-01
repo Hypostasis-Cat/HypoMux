@@ -431,6 +431,8 @@ func TestDialCoolsDownAdapterThatOnlyTimesOut(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	now := time.Now()
+	server.health.now = func() time.Time { return now }
 	dials := map[string]int{}
 	server.dialTCP = func(_ context.Context, dialer *net.Dialer, _ string) (net.Conn, error) {
 		source := dialer.LocalAddr.(*net.TCPAddr).IP.String()
@@ -446,12 +448,13 @@ func TestDialCoolsDownAdapterThatOnlyTimesOut(t *testing.T) {
 
 	targets := []string{"192.0.2.10:443", "198.51.100.10:443", "203.0.113.10:443"}
 	for attempt := 0; ; attempt++ {
-		if health, _ := server.health.snapshot(); health["a"].State == "cooldown" {
+		if !server.health.familyAvailable(server.scheduler.adapters[0], "tcp4") {
 			break
 		}
 		if attempt > 4*adapterTimeoutFailureThreshold {
 			t.Fatalf("a was not cooled down: dials=%#v", dials)
 		}
+		now = now.Add(time.Second)
 		target := targets[attempt%len(targets)]
 		connection, adapter, dialErr := server.dialUpstream(context.Background(), target, server.scheduler, true, false)
 		if dialErr != nil {
@@ -463,7 +466,7 @@ func TestDialCoolsDownAdapterThatOnlyTimesOut(t *testing.T) {
 		}
 	}
 	health, _ := server.health.snapshot()
-	if health["a"].State != "cooldown" || health["b"].State != "healthy" {
+	if health["a"].State != "healthy" || health["b"].State != "healthy" || server.health.familyAvailable(server.scheduler.adapters[0], "tcp4") {
 		t.Fatalf("dead link was not cooled down: %#v", health)
 	}
 	before := dials["127.0.0.1"]
@@ -498,9 +501,13 @@ func TestDialTimeoutsOnOneDestinationNetworkKeepHealth(t *testing.T) {
 		go peer.Close()
 		return client, nil
 	}
-	// Different hosts of one /24 still count as a single destination.
+	// Different hosts of one /24 still count as a single destination,
+	// even when their failures span multiple independent rounds.
+	now := time.Now()
+	server.health.now = func() time.Time { return now }
 	targets := []string{"192.0.2.10:443", "192.0.2.11:443", "192.0.2.12:443"}
 	for attempt := range 4 * adapterTimeoutFailureThreshold {
+		now = now.Add(time.Second)
 		connection, _, dialErr := server.dialUpstream(context.Background(), targets[attempt%len(targets)], server.scheduler, true, false)
 		if dialErr != nil {
 			t.Fatal(dialErr)
@@ -511,8 +518,9 @@ func TestDialTimeoutsOnOneDestinationNetworkKeepHealth(t *testing.T) {
 		t.Fatalf("a was not tried enough: %d", dials)
 	}
 	health, _ := server.health.snapshot()
-	if health["a"].State != "healthy" {
-		t.Fatalf("one unreachable network cooled the whole link: %#v", health["a"])
+	tcp := server.health.familySnapshot(server.scheduler.adapters[0], "tcp4").TCP
+	if health["a"].State != "healthy" || tcp == nil || tcp.Phase != "observing" || tcp.Rounds < 3 || tcp.TargetGroups != 1 {
+		t.Fatalf("one unreachable network: NIC=%#v TCP=%+v", health["a"], tcp)
 	}
 }
 
@@ -557,26 +565,31 @@ func TestDialTimeoutOnEveryAdapterKeepsHealth(t *testing.T) {
 	if health["a"].State != "healthy" || health["b"].State != "healthy" {
 		t.Fatalf("unreachable destination cooled adapters: %#v", health)
 	}
+	for _, a := range server.scheduler.adapters {
+		if tcp := server.health.familySnapshot(a, "tcp4").TCP; tcp != nil {
+			t.Fatalf("no successful peer, yet %s recorded %+v", a.Name, tcp)
+		}
+	}
 }
 
 func TestComparativeTimeoutEvidenceResetsOnSuccess(t *testing.T) {
-	health := newHealthTable([]Adapter{{Name: "a", SourceIP: "127.0.0.1"}})
-	health.recordComparativeTimeout("a", "x")
-	health.recordComparativeTimeout("a", "y")
-	health.recordSuccess("a", "")
-	// The success also forgets x, so the evidence below covers only y, then z.
-	health.recordComparativeTimeout("a", "y")
-	health.recordComparativeTimeout("a", "y")
-	if snapshot, _ := health.snapshot(); snapshot["a"].State != "healthy" {
-		t.Fatalf("interleaved success did not reset evidence: %#v", snapshot["a"])
+	a := Adapter{Name: "a", SourceIP: "127.0.0.1"}
+	h := newHealthTable([]Adapter{a})
+	now := time.Now()
+	h.now = func() time.Time { return now }
+	fail := func(target string) { now = now.Add(time.Second); compareTestTimeout(h, a, target, now, tcpIdle) }
+	fail("x")
+	fail("y")
+	h.recordFamily(a, "tcp4", true)
+	fail("y")
+	fail("y")
+	fail("y")
+	if testTCPPath(h, a).restricted() {
+		t.Fatal("success did not forget x, or one target restricted a link")
 	}
-	health.recordComparativeTimeout("a", "y")
-	if snapshot, _ := health.snapshot(); snapshot["a"].State != "healthy" {
-		t.Fatalf("one destination cooled down the link: %#v", snapshot["a"])
-	}
-	health.recordComparativeTimeout("a", "z")
-	if snapshot, _ := health.snapshot(); snapshot["a"].State != "cooldown" {
-		t.Fatalf("threshold did not cool down: %#v", snapshot["a"])
+	fail("z")
+	if h.familyAvailable(a, "tcp4") {
+		t.Fatal("threshold did not pause TCP")
 	}
 }
 

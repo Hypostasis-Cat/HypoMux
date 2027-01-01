@@ -18,7 +18,7 @@ func TestHandshakeDelayAfterIndependentWins(t *testing.T) {
 		if got := s.handshakes.delay(repeatedEndpoint, a, b, now); got != want {
 			t.Fatalf("delay = %v, want %v", got, want)
 		}
-		if len(s.targets.entries) != 0 || s.health.adapters[a.Name].timeoutFailures != 0 {
+		if len(s.targets.entries) != 0 || len(testTCPPath(s.health, a).rounds) != 0 {
 			t.Error("cancelled dial trained timeout or health")
 		}
 	}
@@ -125,7 +125,7 @@ func TestDelayedWinnerChangesOnlyTheWait(t *testing.T) {
 		if (got < time.Second) != (i == 2 || i == 3) {
 			t.Fatalf("request %d delay %v, history %+v", i+1, got, s.handshakes.entries[literalEndpoint(target)])
 		}
-		if s.targets.active.Load() || s.health.adapters[a.Name].timeoutFailures != 0 {
+		if s.targets.active.Load() || len(testTCPPath(s.health, a).rounds) != 0 {
 			t.Fatal("cancellation counted as timeout")
 		}
 	}

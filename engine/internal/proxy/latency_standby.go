@@ -47,14 +47,14 @@ func (s *scheduler) probePool(adapters []Adapter, now time.Time, gameOnly bool) 
 			continue
 		}
 		state := h.adapters[a.Name]
-		if state == nil || state.timeoutFailures > 0 || state.consecutiveFailures > 0 || state.cooldownUntil.After(now) {
+		if state == nil || state.consecutiveFailures > 0 || state.cooldownUntil.After(now) {
 			continue
 		}
 		k := performanceKey(a)
-		if a.SourceIP != "" && h.families[familyHealthKey{k, "ipv4"}].ConsecutiveFailures == 0 {
+		if p := h.pathLocked(familyHealthKey{k, "ipv4"}, now); p != nil && p.binding.ConsecutiveFailures == 0 && len(p.rounds) == 0 {
 			pool.primary4 = append(pool.primary4, k)
 		}
-		if a.SourceIPv6 != "" && h.families[familyHealthKey{k, "ipv6"}].ConsecutiveFailures == 0 {
+		if p := h.pathLocked(familyHealthKey{k, "ipv6"}, now); p != nil && p.binding.ConsecutiveFailures == 0 && len(p.rounds) == 0 {
 			pool.primary6 = append(pool.primary6, k)
 		}
 	}

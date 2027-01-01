@@ -19,12 +19,17 @@ func TestIPv6HealthFailureDoesNotPoisonIPv4OrNewAddress(t *testing.T) {
 	if global[a.Name].State != "healthy" {
 		t.Fatal("IPv6 fault poisoned whole adapter")
 	}
+	old := a
 	a.SourceIPv6 = "2001:db8::2"
+	s := newScheduler([]Adapter{old}, false, h)
+	s.update(SchedulingConfig{Adapters: []Adapter{a}})
+	h.retainPaths([]Adapter{a})
 	if !h.familyAvailable(a, "tcp6") {
 		t.Fatal("new IPv6 address inherited stale fault")
 	}
 	h.recordFamily(a, "tcp6", true)
-	if len(h.families) != 1 {
+	h.recordFamily(old, "tcp6", false)
+	if len(h.families) != 2 || h.families[familyHealthKey{performanceKey(old), "ipv6"}] != nil {
 		t.Fatal("renumbered binding was not retired")
 	}
 	if got := h.familySnapshot(a, "udp6"); got.State != "healthy" || got.Successes != 1 {

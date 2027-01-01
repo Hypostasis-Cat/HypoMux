@@ -275,7 +275,7 @@ func (a *udpAssociation) createFlow(
 	if old != nil {
 		replacing = old.adapter.Name
 	}
-	if err := a.scheduler.excludeUnavailable(adapters, excluded, network, replacing); err != nil {
+	if _, err := a.scheduler.excludeUnavailable(adapters, excluded, network, replacing); err != nil {
 		return nil, err
 	}
 	attempts := len(adapters) - len(excluded)
@@ -318,9 +318,6 @@ func (a *udpAssociation) createFlow(
 			excluded[adapter.Name] = struct{}{}
 			lease.finish()
 			a.scheduler.health.recordFamily(adapter, flowNetwork, false)
-			if adapter.SourceIP == "" || adapter.SourceIPv6 == "" {
-				a.scheduler.MarkFailure(adapter.Name)
-			}
 			failures = append(failures, fmt.Errorf("%s bind: %w", adapter.Name, err))
 			continue
 		}
@@ -359,12 +356,7 @@ func (a *udpAssociation) createFlow(
 			if upstream != nil {
 				_ = upstream.Close()
 			}
-			if isLocalConnectFailure(err) {
-				a.scheduler.health.recordFamily(adapter, flowNetwork, false)
-				if adapter.SourceIP == "" || adapter.SourceIPv6 == "" {
-					a.scheduler.MarkFailure(adapter.Name)
-				}
-			}
+			a.scheduler.health.localError(adapter, flowNetwork, err)
 			if old != nil && attempted {
 				return nil, errors.Join(errUDPRecoveryWrite, err)
 			}
@@ -672,10 +664,7 @@ func (f *udpFlow) recordFailure(err error) {
 	}
 	if s.udpLatency(f.addr.Port()) != nil {
 		if remote, ok := f.connection.RemoteAddr().(*net.UDPAddr); ok {
-			s.health.recordFamily(f.adapter, networkForIP("udp", remote.IP), false)
-		}
-		if f.adapter.SourceIP == "" || f.adapter.SourceIPv6 == "" {
-			s.MarkFailure(f.adapter.Name)
+			s.health.localError(f.adapter, networkForIP("udp", remote.IP), err)
 		}
 	}
 }

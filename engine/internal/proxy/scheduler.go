@@ -168,6 +168,13 @@ func (s *scheduler) tcpAttempt(req *tcpArrival, excluded map[string]struct{}, do
 		}
 	}
 	pool := s.candidatesLocked(excluded, domain)
+	if req != nil && req.recovery.name != "" {
+		for i, a := range pool {
+			if performanceKey(a) == req.recovery {
+				return s.acquireLocked(s.performance, pool[i:i+1], target...)
+			}
+		}
+	}
 	if v, ok := s.sticky[domain]; ok && time.Now().Before(v.until) {
 		for i, a := range pool {
 			if performanceKey(a) == v.key {

@@ -227,7 +227,7 @@ func TestElasticResponseEvidence(t *testing.T) {
 					t.Error("still routed to silent link")
 				}
 			}
-			if p.reasons["elastic-no-reply"] == 0 || s.health.adapters[pool[silent].Name].timeoutFailures != 0 {
+			if p.reasons["elastic-no-reply"] == 0 || len(testTCPPath(s.health, pool[silent]).rounds) != 0 {
 				t.Error("missing redirect or incorrect timeout")
 			}
 			if tc == "recover" {

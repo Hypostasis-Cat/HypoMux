@@ -544,6 +544,21 @@
       "result": {
         "started_at": "2026-07-30T02:10:01Z",
         "sampled_at": "2026-07-30T02:10:05Z",
+        "health_changes": [
+          {
+            "sequence": 2,
+            "at": "2026-07-30T02:10:04Z",
+            "adapter": "Wi-Fi",
+            "family": "ipv4",
+            "transport": "tcp",
+            "phase": "paused",
+            "reason": "connect_timeout",
+            "rounds": 3,
+            "failures": 6,
+            "target_groups": 2,
+            "retry_at": "2026-07-30T02:10:06Z"
+          }
+        ],
         "adapters": [
           {
             "name": "Wi-Fi",
@@ -553,6 +568,20 @@
             "bytes_up": 1200,
             "bytes_down": 2400,
             "health_state": "healthy",
+            "ipv4_health": {
+              "state": "healthy",
+              "successes": 7,
+              "failures": 0,
+              "consecutive_failures": 0,
+              "tcp": {
+                "phase": "paused",
+                "reason": "connect_timeout",
+                "rounds": 3,
+                "failures": 6,
+                "target_groups": 2,
+                "retry_at": "2026-07-30T02:10:06Z"
+              }
+            },
             "consecutive_failures": 0,
             "health_successes": 7,
             "health_failures": 0,

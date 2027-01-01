@@ -219,9 +219,9 @@ func TestBackupProbeFamilyAndActivity(t *testing.T) {
 	check(2, 2)
 	s.health.recordFamily(links[0], "tcp4", true)
 	check(0, 2)
-	s.health.recordComparativeTimeout("a", "x")
+	compareTestTimeout(s.health, links[0], "x", *now, tcpIdle)
 	check(2, 2)
-	s.health.recordSuccess("a", "")
+	s.health.recordFamily(links[0], "tcp4", true)
 	check(0, 2)
 	links[0].SourceIPv6 = "2001:db8::1"
 	s.update(SchedulingConfig{Strategy: StrategyLatency, Adapters: links})

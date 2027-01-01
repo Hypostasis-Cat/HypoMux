@@ -355,6 +355,7 @@ func (s *Server) Snapshot(includeConnections bool) TelemetrySnapshot {
 		result.Adapters[index].LastFailureAt = timePointer(item.LastFailureAt)
 		result.Adapters[index].CooldownUntil = timePointer(item.CooldownUntil)
 	}
+	result.HealthChanges = s.health.recentChanges()
 	result.DomainQuarantines = make(
 		[]DomainQuarantineTelemetry,
 		0,
