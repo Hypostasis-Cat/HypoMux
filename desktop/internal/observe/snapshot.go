@@ -93,6 +93,7 @@ type EngineSnapshot struct {
 	// Local-only, independent of the Core clock and the settings revision.
 	SessionID            string           `json:"-"`
 	RateValid            bool             `json:"-"`
+	RateSampledAt        time.Time        `json:"-"`
 	TUNConnectivity      string           `json:"-"`
 	GatewayPaths         []GatewayPath    `json:"gateway_paths,omitempty"`
 	GameMode             bool             `json:"game_mode,omitempty"`

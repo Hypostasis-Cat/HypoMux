@@ -213,7 +213,11 @@ func (p proxyData) text() string {
 func findings(rows []control.Finding) string {
 	var b strings.Builder
 	for _, item := range rows {
-		fmt.Fprintf(&b, "  [%s] %s  %s\n", item.Level, item.Code, item.Hint)
+		fmt.Fprintf(&b, "  [%s] %s", item.Level, item.Code)
+		if item.LinkID != "" {
+			fmt.Fprintf(&b, "  %s", item.LinkID)
+		}
+		fmt.Fprintf(&b, "  %s\n", item.Hint)
 	}
 	return b.String()
 }

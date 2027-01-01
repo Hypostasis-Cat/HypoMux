@@ -29,6 +29,9 @@ func TestThroughputSharedSamplingWindow(t *testing.T) {
 	} {
 		view := sample(step.ms, step.down)
 		meter.Update(&view, step.down, step.down/2)
+		if !view.RateSampledAt.Equal(meter.at) {
+			t.Fatalf("rate time at %d ms: got %v, want %v", step.ms, view.RateSampledAt, meter.at)
+		}
 		if view.RateValid != (step.ms != 0) || view.Adapters[0].RateValid != view.RateValid {
 			t.Fatalf("invalid baseline/idle flag at %d ms", step.ms)
 		}

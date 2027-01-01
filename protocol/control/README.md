@@ -48,17 +48,19 @@ CLI 的 `status`、流量采样和成功的 `network.start` 回执在活动会�
 
 ### CLI 观测与诊断
 
-按握手中的 `methods` 判断支持范围。下表的新增方法只对 CLI 开放，[数据结构](../../desktop/internal/control/automation.go)与桌面快照分开。MCP 保留原有精简状态和链路字段。
+按握手中的 `methods` 判断支持范围。下表的新增方法只对 CLI 开放，[数据结构](../../desktop/internal/control/automation.go)与桌面快照分开。CLI 的 `traffic summary` 在客户端汇总现有的 `traffic` 和 `traffic.wait` 快照，不新增后台方法。
+
+MCP 复用 `status` 和 `links` 中的 `sample_valid`。当前扫描内的链路还可包含 `online`、`participating`、`health_state` 和有运行记录时的 `sampled_at`。缺省按未知处理。失效速率置零，不补列扫描外的已选网卡，不返回 `ipv4_available`、会话 ID 或代理设置。上述字段兼容协议 v1，角色方法清单保持不变。
 
 | 方法 | 有序参数 | 结果与约束 |
 | --- | --- | --- |
 | `version` | `[]` | Agent 发行版本、Core 连接状态及可用的 Core 版本。CLI 自行补充本地版本和协议版本 |
 | `proxy.show` | `[]` | 仅已提交且未过期的活动代理会话返回 `active=true`、本机 HTTP 和 SOCKS5 端口及接管状态。状态、报告和操作回执均不含端口 |
-| `traffic`、`traffic.wait` | `[]`、`[sequence]` | 同一份采样的总量及 `adapters`。等待参数为上次序号对应的无符号整数，首次为 0。与 `status.wait` 共用 16 个名额，每次最长 5 秒 |
+| `traffic`、`traffic.wait` | `[]`、`[sequence]` | 同一份采样的总量及 `adapters`。可选的 `rate_sampled_at` 是总量和分卡共用的速率测量时间。多个状态可能沿用同一次测量，旧后台缺省时按 `sampled_at` 去重。等待参数为上次序号对应的无符号整数，首次为 0。与 `status.wait` 共用 16 个名额，每次最长 5 秒 |
 | `diagnostics.summary` | `[]` | 最近一次体检的时间、进度、分卡指标、问题代码和建议。未检测为 `idle` |
 | `diagnostics.probe` | `[]` 或 `[[id, ...]]` | 当前选中且可用的全部网卡，或其中 1 至 64 个不同的匿名 ID。一次本机确认后向内置目标探测。复核网卡和配置，断连或撤销授权会取消探测。同一时刻只有一项体检 |
 | `tun.check` | `[]` | 按已保存选卡只读预检，最长 30 秒。返回 `ready`、检查时间、组件状态及问题摘要。与桌面启动确认缓存隔离，不发放确认凭据 |
-| `report` | `[]` | 汇总版本、当前状态、匿名链路、最近体检和最近预检。无预检时 `preflight.available=false`。不发起体检或预检，不返回原始日志 |
+| `report` | `[]` | 汇总版本、当前状态、匿名链路、最近体检和最近预检。`issues[].link_id` 可选，关联本报告中已选网卡的匿名 ID。无预检时 `preflight.available=false`。不发起体检或预检，不返回原始日志 |
 
 CLI 的 `status`、`status.wait` 和启停结果可附加 `system_proxy_takeover` 或 TUN 启动探测结果 `connectivity`（`verified`、`unverified`、`skipped`、`unknown`），仅 IPv4 回退时标记 `ipv4_only_fallback=true`。探测未通过时仍可处于 `running`。
 

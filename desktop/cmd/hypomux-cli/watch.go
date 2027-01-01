@@ -20,21 +20,31 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 	defer closeOutput()
 	errOut, closeErrors := watchOutput(ctx, errOut)
 	defer closeErrors()
-	emit := func(res output) int {
+	code := 0
+	err := readTraffic(ctx, b, o, func(res output) bool {
 		if ctx.Err() != nil {
-			return 0
+			return false
 		}
-		code := report(w, errOut, o, res)
-		if ctx.Err() != nil {
-			return 0
-		}
-		return code
+		code = report(w, errOut, o, res)
+		return code == 0
+	})
+	if err != nil && ctx.Err() == nil {
+		code = report(w, errOut, o, connectionFailure(err))
 	}
+	if ctx.Err() != nil {
+		return 0
+	}
+	return code
+}
+
+// Both consumers share the same polling fallback, reconnect budget and sequence
+// handling. Returning false from receive stops collection without another read.
+func readTraffic(ctx context.Context, b backend, o options, receive func(output) bool) error {
 	startup, cancel := context.WithTimeout(ctx, o.timeout)
 	app, hello, err := b.connectCLI(startup)
 	cancel()
 	if err != nil {
-		return emit(connectionFailure(err))
+		return err
 	}
 	var sequence uint64
 	method := "status"
@@ -47,9 +57,9 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 	for ctx.Err() == nil {
 		if !slices.Contains(hello.Methods, method) {
 			if o.perAdapter {
-				return emit(failed(errors.New("后台不支持该流量查询，请核对版本或使用普通 traffic watch"), "version"))
+				return control.Failure("version", "后台不支持该流量查询，请核对版本或使用普通 traffic watch")
 			}
-			return emit(failed(errors.New("该后台未提供所需能力"), "forbidden"))
+			return control.Failure("forbidden", "该后台未提供所需能力")
 		}
 		longPoll := !pollNext && slices.Contains(hello.Methods, method+".wait") && o.timeout > 5*time.Second
 		pollNext = false
@@ -60,7 +70,7 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			req, err = control.NewRequest(method)
 		}
 		if err != nil {
-			return emit(failed(err, "invalid"))
+			return control.Failure("invalid", err.Error())
 		}
 		deadline := time.Now().Add(o.timeout)
 		if !recoveryDeadline.IsZero() && recoveryDeadline.Before(deadline) {
@@ -70,7 +80,10 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 		raw, err := app.Invoke(call, req)
 		cancel()
 		if ctx.Err() != nil {
-			return 0
+			if !recoveryDeadline.IsZero() {
+				return ctx.Err()
+			}
+			return nil
 		}
 		if err != nil {
 			var detail *control.Error
@@ -81,7 +94,7 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 				continue
 			}
 			if !reconnectable(err) {
-				return emit(connectionFailure(err))
+				return err
 			}
 			if recoveryDeadline.IsZero() {
 				recoveryDeadline = time.Now().Add(o.timeout)
@@ -92,11 +105,8 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			}
 			next, nextHello, err := b.awaitAgent(recovery, nil, false)
 			cancel()
-			if ctx.Err() != nil {
-				return 0
-			}
 			if err != nil {
-				return emit(connectionFailure(err))
+				return err
 			}
 			if next.AgentID != app.AgentID {
 				sequence = 0
@@ -118,10 +128,10 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			data, next = sample, sample.Sequence
 		}
 		if err != nil {
-			return emit(failed(err, "protocol"))
+			return control.Failure("protocol", err.Error())
 		}
 		if (longPoll && next == 0) || next < sequence {
-			return emit(failed(errors.New("后台返回了无效的采样序号"), "protocol"))
+			return control.Failure("protocol", "后台返回了无效的采样序号")
 		}
 		recoveryDeadline = time.Time{}
 		if next == 0 || next != sequence {
@@ -129,13 +139,13 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			if sequence != 0 && next > sequence {
 				res.Skipped = next - sequence - 1
 			}
-			if code := emit(res); code != 0 {
-				return code
+			if !receive(res) {
+				return nil
 			}
 			if remaining > 0 {
 				remaining--
 				if remaining == 0 {
-					return 0
+					return nil
 				}
 			}
 			sequence, reconnected = next, false
@@ -144,7 +154,12 @@ func watchTraffic(ctx context.Context, b backend, o options, w, errOut io.Writer
 			pause(ctx, time.Second)
 		}
 	}
-	return 0
+	// A completed duration is fine for an idle stream. A handshake alone
+	// cannot confirm that our previous sampling session survived a disconnect.
+	if !recoveryDeadline.IsZero() {
+		return ctx.Err()
+	}
+	return nil
 }
 
 func pause(ctx context.Context, interval time.Duration) {

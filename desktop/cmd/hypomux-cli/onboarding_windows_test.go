@@ -73,6 +73,9 @@ func TestCLIFreshAgentProcess(t *testing.T) {
 		}
 		return slices.Concat(listed[name], []string{"--json"}, options)
 	}
+	if skill := data(run(0, args("skill")...)); skill["name"] != "hypomux" || skill["markdown"] != skillMarkdown {
+		t.Fatal("exported skill does not match the CLI sources")
+	}
 	// Claim the real session pipe only if empty. A running installation keeps ownership.
 	offline := exec.CommandContext(ctx, cli, args("capabilities", "--timeout=1s")...)
 	if err := offline.Run(); offline.ProcessState == nil || offline.ProcessState.ExitCode() != 3 {
@@ -126,6 +129,11 @@ func TestCLIFreshAgentProcess(t *testing.T) {
 		if res := run(0, args(name, flags...)...); res.AgentID != capabilities.AgentID || res.Data == nil {
 			t.Fatalf("%s: %+v", name, res)
 		}
+	}
+	summaryResult := run(0, args("traffic summary", "--count=2", "--duration=4s")...)
+	summary := data(summaryResult)
+	if summaryResult.AgentID != capabilities.AgentID || summary["phase"] != "stopped" || summary["snapshots"] != 1.0 || summary["valid_samples"] != 0.0 {
+		t.Fatalf("unexpected idle summary: %+v", summaryResult)
 	}
 	newStrategy := "latency-first"
 	if oldStrategy == newStrategy {
@@ -228,7 +236,7 @@ type onboardingHost struct {
 
 func (a onboardingHost) Handle(ctx context.Context, peer control.Peer, req control.Request) control.Response {
 	switch req.Method {
-	case "hello", "status", "links", "status.wait", "operation.get", "scheduling.set":
+	case "hello", "status", "links", "status.wait", "traffic", "traffic.wait", "operation.get", "scheduling.set":
 	default:
 		return control.Response{Version: control.Version, ID: req.ID, AgentID: a.State().AgentID,
 			Error: control.Failure("forbidden", "outside onboarding fixture")}

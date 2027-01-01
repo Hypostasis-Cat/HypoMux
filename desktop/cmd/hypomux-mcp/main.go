@@ -120,8 +120,8 @@ func (s *server) handle(ctx context.Context, raw []byte) object {
 	switch req.Method {
 	case "tools/list":
 		return ok(object{"tools": []object{
-			tool("hypomux_status", "Read local aggregation state and a snapshot of byte rates. Does not start HypoMux."),
-			tool("hypomux_links", "Read anonymous link identifiers, pool membership, routing permission, weights and current rates."),
+			tool("hypomux_status", "Read local aggregation state and Core rates in bytes/s. Only interpret rates when sample_valid is true. Does not start HypoMux."),
+			tool("hypomux_links", "Read anonymous links from the current scan. Compare selected, online, participating and health_state. Rates in bytes/s are meaningful only when sample_valid is true. Missing fields are unknown."),
 		}})
 	case "tools/call":
 		var p struct {

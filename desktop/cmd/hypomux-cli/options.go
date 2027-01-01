@@ -19,11 +19,13 @@ const (
 	status
 	links
 	watch
+	summary
 	submit
 	scheduling
 	query
 	versionInfo
 	listCommands
+	showSkill
 	doctor
 	probe
 	preflight
@@ -51,6 +53,7 @@ type commandSpec struct {
 var commands = []commandSpec{
 	{"version", "", "[--agent]", "查看 CLI 和协议版本，可选查询后台与 Core", versionInfo},
 	{"commands", "", "", "离线列出命令及其影响", listCommands},
+	{"skill", "", "", "离线输出供 AI 助手使用的 HypoMux SKILL.md", showSkill},
 	{"doctor", "hello", "", "检查安装和后台连接，不启动后台或联网探测", doctor},
 	{"agent start", "", "", "启动后台，不自动接管网络", launch},
 	{"status", "status", "", "查看聚合和速率", status},
@@ -73,6 +76,7 @@ var commands = []commandSpec{
 	{"nat firewall", "nat.firewall.summary", "", "只读检查 Windows 防火墙对 NAT 检测的影响", firewall},
 	{"wfp status", "wfp.summary", "", "检查本机 WFP 引擎可用性和严格路由设置", wfp},
 	{"traffic watch", "status", "[--per-adapter] [--count N] [--duration DURATION]", "持续显示流量，Ctrl+C 结束", watch},
+	{"traffic summary", "traffic", "[--count N] [--duration DURATION]", "只读汇总各链路有效采样、传输次数和峰值", summary},
 	{"proxy show", "proxy.show", "", "查看生效中的本机代理端口与系统代理接管状态", proxy},
 	{"diagnose", "diagnostics.probe", "[--adapter ID ...]", "经本机确认，对已选网卡发起联网体检", probe},
 	{"diagnose --latest", "diagnostics.summary", "", "只读上次体检结果，不发起探测", probe},
@@ -130,6 +134,8 @@ const defaultTimeout = 2 * time.Minute
 const maxTimeout = 10 * time.Minute
 const maxWatchDuration = 24 * time.Hour
 const maxWatchCount = 1000000
+const summaryCount = 6
+const summaryDuration = 15 * time.Second
 
 func parse(args []string) (options, error) {
 	o := options{timeout: defaultTimeout}
@@ -303,8 +309,20 @@ func parse(args []string) (options, error) {
 		if spec.mode == scheduling && len(o.edit.Weights) > 0 {
 			o.command.mode, o.command.method, o.edit.Strategy = configure, "network.configure", o.strategy
 		}
-		if spec.mode != watch && (o.perAdapter || o.count > 0 || o.duration != 0) {
-			return o, errors.New("--per-adapter、--count 和 --duration 仅用于 traffic watch")
+		if spec.mode != watch && o.perAdapter {
+			return o, errors.New("--per-adapter 仅用于 traffic watch，traffic summary 已包含分卡数据")
+		}
+		if spec.mode != watch && spec.mode != summary && (o.count > 0 || o.duration != 0) {
+			return o, errors.New("--count 和 --duration 仅用于 traffic watch 和 traffic summary")
+		}
+		if spec.mode == summary {
+			o.perAdapter = true
+			if o.count == 0 {
+				o.count = summaryCount
+			}
+			if o.duration == 0 {
+				o.duration = summaryDuration
+			}
 		}
 		if spec.mode == natProbe && len(o.adapterIDs) != 1 {
 			return o, errors.New("nat detect 需要一个 --adapter ID，ID 来自 adapters list")
@@ -354,7 +372,7 @@ func usage(topic string) string {
 		}
 	}
 	show := func(name string) bool { return topic == "" || topic == name || strings.HasPrefix(topic, name+" ") }
-	b.WriteString("\n选项\n  --help          显示命令帮助\n  --json          标准输出仅写 JSON，持续模式每行一个对象\n  --timeout 2m    单次命令总时限。流量监视按每次请求和每次重连计时\n")
+	b.WriteString("\n选项\n  --help          显示命令帮助\n  --json          标准输出仅写 JSON，持续模式每行一个对象\n  --timeout 2m    单次命令总时限。流量监视和汇总按每次请求和每次重连计时\n")
 	if show("version") {
 		b.WriteString("  --version       等同于 version，默认仅显示本地版本\n  --agent         同时查询后台和 Core 版本\n")
 	}
@@ -374,7 +392,13 @@ func usage(topic string) string {
 		b.WriteString("  --expected-strategy NAME  配合 --agent-id 核对调度回执与原请求是否一致\n")
 	}
 	if show("traffic") {
-		b.WriteString("  --per-adapter   附加同一采样的网卡速率和健康状态，单位为字节/秒\n  --count N       收到 N 条不同的状态后退出，最多 1000000 条\n  --duration DURATION  监视总时长，最长 24h，可与 --count 一起使用\n  示例  hypomux-cli traffic watch --per-adapter --count 10 --json\n")
+		b.WriteString("  --count N       收到 N 条不同的状态后退出，最多 1000000 条\n  --duration DURATION  采集总时长，最长 24h，可与 --count 一起使用\n")
+		if topic != "traffic summary" {
+			b.WriteString("  --per-adapter   持续监视时附加同一采样的网卡速率和健康状态\n  示例  hypomux-cli traffic watch --per-adapter --count 10 --json\n")
+		}
+		if topic != "traffic watch" {
+			fmt.Fprintf(&b, "汇总默认最多 %d 条状态或 %s，先到即停。valid_samples 为 0 表示缺少有效速率。\n  示例  hypomux-cli traffic summary --json\n", summaryCount, summaryDuration)
+		}
 	}
 	if show("diagnose") {
 		b.WriteString("  --adapter ID    使用 adapters list 返回的匿名 ID，可重复，默认全部已选在线网卡\n  --latest        仅查看最近一次体检，不能同时指定网卡\n")

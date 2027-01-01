@@ -97,7 +97,7 @@ func TestOfflineCommandCatalogDescribesEffects(t *testing.T) {
 		t.Fatal(code, stdout.String(), stderr.String(), err)
 	}
 	want := map[string]string{
-		"version": "local", "commands": "local", "agent start": "start-agent",
+		"version": "local", "commands": "local", "skill": "local", "agent start": "start-agent",
 		"doctor": "read", "permissions": "read", "config show": "read", "configure": "preview-or-write",
 		"mode set": "preview-or-write", "adapters select": "preview-or-write", "adapters weight": "preview-or-write",
 		"gateway status": "read", "steam status": "read", "rules list": "read", "hotspot status": "read",
@@ -105,7 +105,7 @@ func TestOfflineCommandCatalogDescribesEffects(t *testing.T) {
 		"nat detect": "probe", "nat firewall": "read", "wfp status": "read", "proxy show": "read",
 		"diagnose": "probe", "diagnose --latest": "read", "diagnostics latest": "read",
 		"preflight": "read", "report": "read", "operation current": "read",
-		"status": "read", "capabilities": "read", "adapters list": "read", "traffic watch": "read",
+		"status": "read", "capabilities": "read", "adapters list": "read", "traffic watch": "read", "traffic summary": "read",
 		"start": "write", "stop": "write", "scheduling set": "preview-or-write", "operation get": "read",
 	}
 	for _, entry := range result.Data.Commands {
@@ -320,7 +320,7 @@ func TestCommandHelpAndCapabilitiesUseCLICommands(t *testing.T) {
 	if code != 0 || !strings.Contains(stdout.String(), `"adapters list"`) || strings.Contains(stdout.String(), `"traffic watch"`) {
 		t.Fatal(code, stdout.String(), stderr.String())
 	}
-	if !strings.Contains(stdout.String(), `"availableCommands":["version","commands","doctor","agent start","capabilities","permissions","adapters list"]`) {
+	if !strings.Contains(stdout.String(), `"availableCommands":["version","commands","skill","doctor","agent start","capabilities","permissions","adapters list"]`) {
 		t.Fatal(stdout.String())
 	}
 }

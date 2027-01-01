@@ -26,11 +26,16 @@ type status = control.AutomationStatus
 type link = control.AutomationLink
 
 func publicStatus(s services.EngineSnapshot) status {
-	return status{
+	valid := activeSample(s) && s.RateValid
+	result := status{
 		CleanupPending: s.CleanupPending, Phase: s.Phase, Mode: s.Mode, Strategy: s.Strategy,
-		Connected: s.CoreConnected, Stale: s.Stale, Download: s.DownloadBPS, Upload: s.UploadBPS,
+		Connected: s.CoreConnected, Stale: s.Stale, SampleValid: &valid,
 		Connections: s.Connections, SessionBytes: s.SessionBytes, SampledAt: s.SampledAt,
 	}
+	if valid {
+		result.Download, result.Upload = s.DownloadBPS, s.UploadBPS
+	}
+	return result
 }
 
 func publicView(view observe.View) status {

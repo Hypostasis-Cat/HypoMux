@@ -65,7 +65,7 @@ Core 会先探测主机的 IPv6 UDP 回环，再运行依赖它的集成用例�
 | 配置、会话、网络恢复和系统代理 | [config](desktop/internal/config/)、[session](desktop/internal/session/)、[services](desktop/internal/services/)、[systemproxy](desktop/internal/systemproxy/) |
 | DNS、代理、调度、TUN/WFP | [Core 入口](engine/cmd/hypomux-engine/main.go)、[控制器](engine/internal/control/)、[proxy](engine/internal/proxy/)、[DNS](engine/internal/dns/)、[TUN](engine/internal/tun/)、[WFP](engine/internal/wfp/)、[Core 协议](protocol/v1/README.md) |
 | 安装、升级、诊断及发布 | [安装事务](desktop/internal/setup/)、[更新器](desktop/internal/update/)、[NSIS](desktop/build/windows/nsis/)、[支持工具](tools/support/README.md)、[发布版本](docs/RELEASE_VERSIONING.md) |
-| 外部自动化 | [CLI 命令、JSON 契约与脚本示例](desktop/cmd/hypomux-cli/README.md)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
+| 外部自动化 | [CLI 命令和 JSON 契约](desktop/cmd/hypomux-cli/README.md)、[随 CLI 分发的排障 Skill](desktop/cmd/hypomux-cli/skills/hypomux/SKILL.md)、[可选 MCP](desktop/cmd/hypomux-mcp/README.md)、[角色权限](protocol/control/README.md#权限与状态) |
 
 [文档索引](docs/README.md) 可按主题查阅。核对当前实现时优先读上述入口和协议清单。`docs/migration/`、`docs/validation/` 和 `docs/archive/` 提供迁移背景与历史证据。
 

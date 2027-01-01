@@ -35,6 +35,8 @@ func (s *Throughput) Reset() { *s = Throughput{} }
 
 func (s *Throughput) Update(view *EngineSnapshot, down, up int64) {
 	s.record(view, down, up)
+	// A later telemetry snapshot may still be using the previous rate window.
+	view.RateSampledAt = s.at
 	view.RateValid = s.total.valid
 	view.DownloadBPS, view.UploadBPS = s.total.downloadBPS, s.total.uploadBPS
 	for i := range view.Adapters {

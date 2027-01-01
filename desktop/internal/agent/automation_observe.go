@@ -20,8 +20,6 @@ func cliStatus(s observe.EngineSnapshot) status {
 	if active {
 		result.SessionID = s.SessionID
 	}
-	valid := active && s.RateValid
-	result.SampleValid = &valid
 	if s.Mode == "tun" {
 		result.Connectivity = "unknown"
 		if active {
@@ -74,6 +72,7 @@ func (a *Agent) linksFor(s observe.EngineSnapshot, inventory []services.AdapterV
 			inventory = append(inventory, services.AdapterView{ID: r.ID, Kind: r.Kind})
 		}
 	}
+	// Only the CLI may supplement the live inventory with saved offline IDs.
 	if cli {
 		inventory = a.Settings.ObservedLinks(inventory)
 	}
@@ -85,33 +84,31 @@ func (a *Agent) linksFor(s observe.EngineSnapshot, inventory []services.AdapterV
 		}
 		l := link{ID: a.linkID(row.ID), Kind: kind, Allowed: row.Allowed, Selected: row.Selected, Weight: row.Weight}
 		r, found := runtime[row.ID]
-		if cli {
-			if scanned {
-				online := row.Usable()
-				l.Online = &online
+		if scanned {
+			online := row.Usable()
+			l.Online = &online
+			if cli {
 				v4 := row.Operational && row.Address != ""
 				l.IPv4Available = &v4
 			}
-			present := found && activeSample(s) && (!scanned || row.Usable())
-			valid, member := present && r.RateValid, present && r.PoolMember
-			l.SampleValid, l.Participating = &valid, &member
-			l.Health = "unknown"
-			if present {
-				l.SampledAt = s.SampledAt
-				l.Connections = r.Connections
-				if !scanned && r.Weight > 0 {
-					l.Weight = r.Weight
-				}
-				switch r.HealthState {
-				case "healthy", "cooldown", "probing":
-					l.Health = r.HealthState
-				}
+		}
+		present := found && activeSample(s) && (!scanned || row.Usable())
+		valid, member := present && r.RateValid, present && r.PoolMember
+		l.SampleValid, l.Participating = &valid, &member
+		l.Health = "unknown"
+		if present {
+			l.SampledAt = s.SampledAt
+			l.Connections = r.Connections
+			if !scanned && r.Weight > 0 {
+				l.Weight = r.Weight
 			}
-			if valid {
-				l.Download, l.Upload = r.DownloadBPS, r.UploadBPS
+			switch r.HealthState {
+			case "healthy", "cooldown", "probing":
+				l.Health = r.HealthState
 			}
-		} else if found {
-			l.Download, l.Upload, l.Connections = r.DownloadBPS, r.UploadBPS, r.Connections
+		}
+		if valid {
+			l.Download, l.Upload = r.DownloadBPS, r.UploadBPS
 		}
 		result = append(result, l)
 	}
@@ -119,7 +116,11 @@ func (a *Agent) linksFor(s observe.EngineSnapshot, inventory []services.AdapterV
 }
 
 func (a *Agent) traffic(view observe.View) control.TrafficSnapshot {
-	return control.TrafficSnapshot{AutomationStatus: cliView(view), Adapters: a.linksFor(view.Snapshot, nil, false, true)}
+	return control.TrafficSnapshot{
+		AutomationStatus: cliView(view),
+		RateSampledAt:    view.Snapshot.RateSampledAt,
+		Adapters:         a.linksFor(view.Snapshot, nil, false, true),
+	}
 }
 
 func (a *Agent) registerObservations() {

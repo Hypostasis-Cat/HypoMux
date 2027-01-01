@@ -75,7 +75,9 @@ Screenshots from earlier versions. Speeds vary with the network links, download 
 
 </details>
 
-For agent onboarding and development, see [SKILL.md](SKILL.md) and [GUIDE.md](GUIDE.md).
+To check whether two adapters are downloading at the same time, open PowerShell in the installation directory and run `.\hypomux-cli.exe traffic summary`. Run `.\hypomux-cli.exe skill` to export the [AI troubleshooting skill](desktop/cmd/hypomux-cli/skills/hypomux/SKILL.md) in Chinese. On older versions, check available commands with `.\hypomux-cli.exe --help`. See the [CLI guide](desktop/cmd/hypomux-cli/README.md#给-ai-助手接入-hypomux) for setup.
+
+For development, see [SKILL.md](SKILL.md) and [GUIDE.md](GUIDE.md).
 
 Use a plain `git clone` for the desktop app and Core. Omit `--recurse-submodules` because the optional [website submodule](GUIDE.md#官网子模块) is private and fails to clone without access. Please report security issues privately as described in [SECURITY.md](SECURITY.md).
 

@@ -58,8 +58,103 @@ func TestCLIReportsOnlyCommittedProxyListeners(t *testing.T) {
 	if strings.Contains(string(original.Result), "session_id") {
 		t.Fatal("MCP was given a CLI stop identifier")
 	}
-	if original.Error != nil || strings.Contains(string(original.Result), "system_proxy") || strings.Contains(string(original.Result), "sample_valid") {
+	if original.Error != nil || strings.Contains(string(original.Result), "system_proxy") || !strings.Contains(string(original.Result), `"sample_valid":false`) {
 		t.Fatal(string(original.Result))
+	}
+}
+
+func TestMCPMatchesLiveRatesWithoutCLIOnlyData(t *testing.T) {
+	a := testAgent(t, nil)
+	if err := a.Settings.UpdateSelectedAdapters([]string{"private-id", "offline-id"}); err != nil {
+		t.Fatal(err)
+	}
+	inventory := []services.AdapterView{{ID: "private-id", Name: "private-name", Address: "192.0.2.4", Operational: true, Selected: true, Weight: 1, Kind: "wifi"}}
+	s := observe.EngineSnapshot{Phase: "running", Mode: "tun", SampledAt: time.Now(), SessionID: "private-session",
+		TUNConnectivity: "verified", RateValid: true, DownloadBPS: 500, UploadBPS: 200,
+		Adapters: []observe.AdapterRuntime{{ID: "private-id", PoolMember: true, RateValid: true, HealthState: "probing", DownloadBPS: 500, UploadBPS: 200, Connections: 2}}}
+	for _, state := range []string{"valid", "no-rate", "stale", "cleanup", "stopped", "unknown-health"} {
+		current := s
+		current.Adapters = append([]observe.AdapterRuntime(nil), s.Adapters...)
+		switch state {
+		case "no-rate":
+			current.RateValid, current.Adapters[0].RateValid = false, false
+		case "stale":
+			current.Stale = true
+		case "cleanup":
+			current.CleanupPending = true
+		case "stopped":
+			current.Phase = "stopped"
+		case "unknown-health":
+			current.Adapters[0].HealthState = "private-error"
+		}
+		got := publicView(observe.View{Snapshot: current})
+		rows := a.linksFor(current, inventory, true, false)
+		if len(rows) != 1 || rows[0].ID != a.linkID("private-id") {
+			t.Fatalf("%s: unexpected inventory %+v", state, rows)
+		}
+		l := rows[0]
+		raw, err := json.Marshal([]any{got, rows})
+		if err != nil || strings.Contains(string(raw), "private") || strings.Contains(string(raw), "192.0.2") ||
+			l.IPv4Available != nil || got.SessionID != "" || got.Connectivity != "" || l.Online == nil || !*l.Online {
+			t.Fatalf("%s: %s %v", state, raw, err)
+		}
+		valid := state == "valid" || state == "unknown-health"
+		live := valid || state == "no-rate"
+		if l.SampleValid == nil || got.SampleValid == nil || *l.SampleValid != valid || *got.SampleValid != valid ||
+			l.Participating == nil || *l.Participating != live || l.SampledAt.Equal(s.SampledAt) != live ||
+			l.Download != got.Download || l.Upload != got.Upload || valid && (l.Download != 500 || l.Upload != 200) ||
+			!valid && (l.Download != 0 || l.Upload != 0) || !live && l.Connections != 0 ||
+			(l.Health == "probing") != (live && state != "unknown-health") {
+			t.Fatalf("%s: %s", state, raw)
+		}
+	}
+}
+
+func TestSelectedLinkFindingsDistinguishUnavailableFromIdle(t *testing.T) {
+	row := link{ID: "link-a", Online: new(true), Participating: new(true), SampleValid: new(true), SampledAt: time.Now(), Health: "healthy"}
+	for _, tc := range []struct {
+		name, code string
+		active     bool
+		change     func(*link)
+	}{
+		{"zero-rate", "", true, nil},
+		{"no-scan", "", true, func(l *link) { l.Online = nil }},
+		{"stopped", "", false, func(l *link) { l.SampledAt = time.Time{} }},
+		{"offline", "link_offline", true, func(l *link) { l.Online = new(false) }},
+		{"unobserved", "link_unobserved", true, func(l *link) { l.SampledAt = time.Time{}; l.Participating = new(false) }},
+		{"not-in-pool", "link_not_participating", true, func(l *link) { l.Participating = new(false) }},
+		{"cooldown", "link_cooldown", true, func(l *link) { l.Health = "cooldown" }},
+		{"missing-rate", "link_no_rate", true, func(l *link) { l.SampleValid = new(false) }},
+	} {
+		current := row
+		if tc.change != nil {
+			tc.change(&current)
+		}
+		got, ok := selectedLinkFinding(current, tc.active)
+		if ok != (tc.code != "") || got.Code != tc.code || ok && (got.LinkID != row.ID || got.Hint == "") {
+			t.Errorf("%s: %+v, %v", tc.name, got, ok)
+		}
+	}
+}
+
+func TestReportAssociatesOfflineFindingWithAnonymousSelection(t *testing.T) {
+	a := testAgent(t, nil)
+	const id = "missing-private-device"
+	if err := a.Settings.UpdateSelectedAdapters([]string{id}); err != nil {
+		t.Fatal(err)
+	}
+	resp := ask(a, control.CLI, reqFor(a, "report"))
+	var report control.SupportReport
+	if resp.Error != nil || json.Unmarshal(resp.Result, &report) != nil || strings.Contains(string(resp.Result), id) {
+		t.Fatal("missing or unredacted report", resp.Error)
+	}
+	var unavailable, offline bool
+	for _, f := range report.Issues {
+		unavailable = unavailable || f.Code == "inventory_unavailable"
+		offline = offline || f.Code == "link_offline" && f.LinkID == a.linkID(id)
+	}
+	if unavailable == offline {
+		t.Fatal("a failed scan cannot establish offline status", report.Issues)
 	}
 }
 
@@ -72,7 +167,11 @@ func TestCLIHealthAndMissingSamples(t *testing.T) {
 	s := observe.EngineSnapshot{Phase: "running", Mode: "tun", TUNConnectivity: "unverified", IPv4OnlyFallback: true, SampledAt: now, Reason: "private-error",
 		Adapters: []observe.AdapterRuntime{{ID: "card", Kind: "wifi", RateValid: true, PoolMember: true, HealthState: "cooldown"}}}
 	view := observe.View{Sequence: 8, Snapshot: s}
+	view.Snapshot.RateSampledAt = now.Add(-100 * time.Millisecond)
 	sample := a.traffic(view)
+	if !sample.RateSampledAt.Equal(view.Snapshot.RateSampledAt) || !sample.SampledAt.Equal(now) {
+		t.Fatal("lost distinct rate and snapshot timestamps", sample)
+	}
 	if sample.Sequence != 8 || sample.Connectivity != "unverified" || !sample.IPv4OnlyFallback || len(sample.Adapters) != 2 {
 		t.Fatal(sample)
 	}

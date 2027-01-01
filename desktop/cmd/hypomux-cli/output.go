@@ -90,7 +90,7 @@ func commandCatalog() catalog {
 			Effect: "read", Approval: "none", Options: []catalogOption{}, Positionals: []catalogOption{},
 		}
 		switch spec.mode {
-		case listCommands, versionInfo:
+		case listCommands, versionInfo, showSkill:
 			entry.Effect = "local"
 			if spec.mode == versionInfo {
 				entry.Options = []catalogOption{{Name: "--agent", Type: "boolean"}}
@@ -139,11 +139,16 @@ func commandCatalog() catalog {
 					catalogOption{Name: "--expected-strategy", Type: "enum", Requires: agentID.Name, Values: data.SchedulingStrategies})
 				entry.ExactlyOneOf = []string{"operationID", "--operation-id"}
 			}
-		case watch:
+		case watch, summary:
 			entry.Options = []catalogOption{
 				{Name: "--count", Type: "integer", Maximum: fmt.Sprint(maxWatchCount)},
 				{Name: "--duration", Type: "duration", Maximum: maxWatchDuration.String()},
-				{Name: "--per-adapter", Type: "boolean"},
+			}
+			if spec.mode == watch {
+				entry.Options = append(entry.Options, catalogOption{Name: "--per-adapter", Type: "boolean"})
+			} else {
+				entry.Options[0].Default = fmt.Sprint(summaryCount)
+				entry.Options[1].Default = summaryDuration.String()
 			}
 		}
 		data.Commands = append(data.Commands, entry)

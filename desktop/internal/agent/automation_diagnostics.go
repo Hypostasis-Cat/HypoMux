@@ -153,12 +153,38 @@ func (a *Agent) supportReport() control.SupportReport {
 	for _, row := range result.Adapters {
 		if row.Selected {
 			selected++
+			if issue, ok := selectedLinkFinding(row, activeSample(view.Snapshot)); ok {
+				result.Issues = append(result.Issues, issue)
+			}
 		}
 	}
 	if err == nil && selected == 0 {
 		warn("no_adapter", "请先在桌面选择参与聚合的网卡")
 	}
 	return result
+}
+
+// A single zero rate is never evidence of a fault. A missing observation
+// cannot establish pool membership, and an absent scan cannot prove offline.
+func selectedLinkFinding(row link, active bool) (control.Finding, bool) {
+	f := control.Finding{LinkID: row.ID, Level: "warning"}
+	switch {
+	case row.Online != nil && !*row.Online:
+		f.Code, f.Hint = "link_offline", "已选网卡当前不可用，请检查连接和地址"
+	case !active:
+		return f, false
+	case row.SampledAt.IsZero():
+		f.Code, f.Level, f.Hint = "link_unobserved", "info", "暂无此网卡的运行采样，请核对 config show 和后续采样"
+	case row.Participating != nil && !*row.Participating:
+		f.Code, f.Hint = "link_not_participating", "已选网卡当前未加入聚合池，请用 config show 核对生效配置"
+	case row.Health == "cooldown":
+		f.Code, f.Hint = "link_cooldown", "网卡处于冷却期，请核对最近体检和后续恢复情况"
+	case row.SampleValid != nil && !*row.SampleValid:
+		f.Code, f.Level, f.Hint = "link_no_rate", "info", "暂缺有效速率，请在实际传输时观察后续采样"
+	default:
+		return f, false
+	}
+	return f, true
 }
 
 func (a *Agent) registerDiagnostics() {

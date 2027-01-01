@@ -17,10 +17,10 @@ type AutomationStatus struct {
 	Connections    int       `json:"connections"`
 	SessionBytes   int64     `json:"session_bytes,string"`
 	SampledAt      time.Time `json:"sampled_at"`
-	// Optional for older Agents and the original MCP projection.
+	// Legacy Agents can omit validity. Only CLI responses may include session IDs.
+	SampleValid         *bool  `json:"sample_valid,omitempty"`
 	SessionID           string `json:"session_id,omitempty"`
 	StartedNewSession   *bool  `json:"started_new_session,omitempty"`
-	SampleValid         *bool  `json:"sample_valid,omitempty"`
 	Connectivity        string `json:"connectivity,omitempty"`
 	IPv4OnlyFallback    bool   `json:"ipv4_only_fallback,omitempty"`
 	SystemProxyTakeover *bool  `json:"system_proxy_takeover,omitempty"`
@@ -45,7 +45,8 @@ type AutomationLink struct {
 
 type TrafficSnapshot struct {
 	AutomationStatus
-	Adapters []AutomationLink `json:"adapters"`
+	RateSampledAt time.Time        `json:"rate_sampled_at,omitzero"`
+	Adapters      []AutomationLink `json:"adapters"`
 }
 
 type AgentVersion struct {
@@ -66,9 +67,10 @@ type ProxyStatus struct {
 }
 
 type Finding struct {
-	Code  string `json:"code"`
-	Level string `json:"level"`
-	Hint  string `json:"hint"`
+	Code   string `json:"code"`
+	Level  string `json:"level"`
+	Hint   string `json:"hint"`
+	LinkID string `json:"link_id,omitempty"`
 }
 
 type DiagnosticLink struct {

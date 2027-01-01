@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -18,6 +19,16 @@ import (
 )
 
 var version = "dev"
+
+//go:embed skills/hypomux/SKILL.md
+var skillMarkdown string
+
+type skillData struct {
+	Name     string `json:"name"`
+	Markdown string `json:"markdown"`
+}
+
+func (s skillData) text() string { return s.Markdown }
 
 type backend struct {
 	connect func(context.Context) (agentclient.Application, control.Hello, error)
@@ -300,7 +311,7 @@ func queryFailure(o options, agentID string, err error) output {
 func capabilitiesFor(hello control.Hello) capabilities {
 	data := capabilities{Hello: hello, Commands: []string{}, AvailableCommands: []string{}}
 	for _, spec := range commands {
-		if spec.mode == launch || spec.mode == versionInfo || spec.mode == listCommands || slices.Contains(hello.Methods, spec.method) {
+		if spec.method == "" || slices.Contains(hello.Methods, spec.method) {
 			if spec.mode == watch && !slices.Contains(hello.Methods, "traffic") {
 				spec.arguments = "[--count N] [--duration DURATION]"
 			}
@@ -348,8 +359,12 @@ func runWithBackend(ctx context.Context, args []string, w, errOut io.Writer, b b
 		}
 	case listCommands:
 		return report(w, errOut, o, output{Status: "ok", Data: commandCatalog()})
+	case showSkill:
+		return report(w, errOut, o, output{Status: "ok", Data: skillData{Name: "hypomux", Markdown: skillMarkdown}})
 	case watch:
 		return watchTraffic(ctx, b, o, w, errOut)
+	case summary:
+		return report(w, errOut, o, summarizeTraffic(ctx, b, o))
 	}
 	if !o.json && o.needsApproval() {
 		if _, err := fmt.Fprintln(errOut, "请求需要本机确认，请留意 HypoMux 确认框（最多 45 秒）。"); err != nil {

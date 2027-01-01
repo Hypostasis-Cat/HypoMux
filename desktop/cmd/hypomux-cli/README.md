@@ -20,6 +20,21 @@
 - `doctor` 检查安装文件、握手、发行版本和采样状态，不发起联网探测。后台离线时仍有 `data.checks`，退出码为 3。检查外部控制设置、程序目录、登录会话和提升权限时可参考 `error.hint`。
 - `agent start` 只请求启动后台。`capabilities` 列出本次握手可用的命令。用 `status --help` 或 `traffic watch --help` 查看具体用法。
 
+## 给 AI 助手接入 HypoMux
+
+`hypomux-cli skill` 离线输出完整的 [HypoMux 使用 Skill](skills/hypomux/SKILL.md)。它随 CLI 编译，不连接后台、不自动写入客户端目录。`skill --json` 返回 `data.name` 和 `data.markdown`。开发源码时使用仓库根目录的[开发指引](../../../SKILL.md)。
+
+在安装目录用 PowerShell 7 导出 Skill，再将生成的 `hypomux` 文件夹整体导入客户端。若目标目录已存在，示例会停止以保留原文件。
+
+```powershell
+$skill = .\hypomux-cli.exe skill --json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or -not $skill.data.markdown) { throw '未取得 Skill' }
+$folder = New-Item -ItemType Directory -Path (Join-Path $HOME 'hypomux') -ErrorAction Stop
+Set-Content -LiteralPath (Join-Path $folder.FullName 'SKILL.md') -Value $skill.data.markdown -Encoding utf8NoBOM -NoNewline
+```
+
+接入后可以问「我选了有线和 Wi-Fi，下载时两张卡都在传输吗？只查看现状」。助手可通过 CLI 直接查询，使用这个 Skill 无需额外配置 MCP。只支持 MCP 的客户端可使用[独立只读工具](../hypomux-mcp/README.md)。
+
 ## 命令发现
 
 在 64 位 PowerShell 里可从安装器登记的位置查找 CLI。依次检查当前用户安装和全机安装，使用安装目录中的完整路径。
@@ -40,6 +55,7 @@ if (-not $cli) { throw '找不到已安装的 HypoMux CLI。若使用解包版�
 & $cli commands --json
 & $cli capabilities --json
 & $cli status --json
+& $cli traffic summary --json
 ```
 
 - `version`（也可写成 `--version`）和 `commands` 可离线运行。`data.version` 是 CLI 的构建版本，未注入发布版本的源码构建返回 `dev`。
@@ -55,13 +71,29 @@ if (-not $cli) { throw '找不到已安装的 HypoMux CLI。若使用解包版�
 | --- | --- |
 | `status --json` | 网络阶段、模式、策略、Core 连接、收发速率、连接数和采样时间 |
 | `adapters list --json` | 匿名链路 ID、类型、选中状态、出口权限、权重、速率和连接数 |
+| `traffic summary --json` | 被动采集并输出一份总量和分卡汇总。默认最多 6 条状态或 15 秒，先到即停 |
 | `traffic watch --count 5 --duration 20s --json` | 每行一个状态快照，达到 5 条或 20 秒后退出。中断订阅后聚合继续运行 |
 
 `--json` 使用 UTF-8，当前 `schemaVersion` 为 1。单次命令在 stdout 输出一份带 `schemaVersion`、`exitCode`、`status` 的对象。按 `error.code` 分支，用 `error.message` 展示给人。聚合与网卡速率单位为字节每秒。`sequence`、`session_bytes`、`skippedSequences` 为十进制字符串，避免大整数精度丢失。
 
 按顶层 `agentID` 关联状态、采样序号和匿名链路 ID。Agent 重启后重新读取链路列表。订阅恢复后首条输出带 `reconnected`，同一实例跳过的序号数由 `skippedSequences` 给出。`stale: true` 表示快照已过期，`cleanup_pending: true` 表示后台仍需完成网络清理。`offline` 表示无法连接后台，后台在线时的停止阶段由 `data.phase` 表达。
 
-`--count` 按实际输出的快照计数，范围为 1 到 1,000,000。`--duration` 限制总订阅时长，包含初次握手、重连和等待输出管道，上限 24 小时。两个条件可同时指定，先到即停，退出码为 0，可能少于指定条数。如果到期时管道仍堵塞，读取方只处理以换行符结束的完整记录。到期前遇到不可恢复的错误时，最后一行包含 `error` 并以非零退出码结束。
+`traffic watch` 的 `--count` 按实际输出的快照计数，范围为 1 到 1,000,000。`--duration` 限制总订阅时长，包含初次握手、重连和等待输出管道，上限 24 小时。两个条件可同时指定，先到即停，退出码为 0，可能少于指定条数。如果到期时管道仍堵塞，读取方只处理以换行符结束的完整记录。到期前遇到不可恢复的错误时，最后一行包含 `error` 并以非零退出码结束。
+
+### 两张卡是否同时下载
+
+在下载期间执行 `hypomux-cli traffic summary --count 10 --duration 20s --json`。命令复用后台分卡采样，不发起下载或测速。它只在后台支持 `traffic` 时可用。两个选项分别覆盖默认值，`--timeout` 约束单次请求和重连。
+
+| 字段 | 如何判断 |
+| --- | --- |
+| `snapshots`、`first_sampled_at`、`last_sampled_at` | 不同状态数和时间范围。多个状态共用同一个 `rate_sampled_at` 时只计一次速率，旧后台按 `sampled_at` 去重。状态条数不能换算为秒数 |
+| `valid_samples`、`download_samples`、`upload_samples` | 合计和每个 `adapters[]` 分别统计有效速率次数、其中下载或上传大于零的次数 |
+| `peak_download_bps`、`peak_upload_bps` | 有效采样中的各自峰值，单位为字节/秒。缺少有效采样时省略，实测空闲时为零 |
+| `multi_link_valid_samples`、`multi_download_samples` | 同一采样中至少两张卡速率有效的次数，以及其中至少两张卡同时有下载的次数 |
+
+例如前者为 5、后者为 2，表示 5 次可比较的采样中有 2 次观察到同时下载。若前者为 0，无法判断。统计包含 Core 转发的所有应用流量，无法据此确认某个应用使用了哪张卡，也不能把各卡峰值相加。用 `adapters list` 和 `config show` 核对选卡、入池和生效配置。
+
+首次读到停止、过期或待清理的状态时立即返回，速率有效次数为零。采集中发现后台实例、会话 ID、模式或策略改变，采样时间回退，或原活动状态失效时，返回 `stale` 和退出码 5，不合并前后数据。正常达到时限时按已获得的样本汇总。未取得任何快照或断线后未能恢复采集时返回错误。
 
 ## 分项权限
 
@@ -119,6 +151,7 @@ if (-not $cli) { throw '找不到已安装的 HypoMux CLI。若使用解包版�
 - `preflight` 按已保存网卡检查 TUN 启动条件，不修改系统网络，也不消费桌面启动确认。退出 0 表示成功取得结果。请另查 `data.ready` 和 `data.issues`。
 - `diagnose --latest`（也可用 `diagnostics latest`）只查最近一次体检，无记录时返回 `idle`。`diagnose` 经本机确认后从已选可用网卡向内置目标发送 ICMP 和 TCP/TLS 探测。可重复指定 `--adapter ID`，ID 来自本次后台的 `adapters list`。后台更换后重新获取。探测超时可先查 `--latest`。
 - `report` 汇总版本、状态、匿名链路、最近一次体检和预检。未预检时 `data.preflight.available=false`。报告不触发上述两项检查，不包含本机代理端口、网卡名称、地址、凭据、原始日志或启动确认 ID。分享前仍建议核对版本、时间和流量统计。
+- `report` 的 `data.issues[]` 可用 `link_id` 关联已选网卡。`link_offline` 表示当前不可用，`link_unobserved` 表示缺少运行采样，`link_not_participating` 表示有观察记录但未入池，`link_cooldown` 表示冷却中，`link_no_rate` 表示速率尚不可用。有效零速率本身不会产生告警。
 
 ## 启停与流量
 

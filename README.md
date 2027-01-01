@@ -75,7 +75,9 @@ HypoMux 是一款开源的 Windows 多网卡聚合与分流工具。下载 Steam
 
 </details>
 
-开发与 Agent 指引见 [SKILL.md](SKILL.md) 和 [GUIDE.md](GUIDE.md)。
+想知道下载时两张网卡是否都在传输？在安装目录打开 PowerShell，运行 `.\hypomux-cli.exe traffic summary` 查看短时分卡汇总。`.\hypomux-cli.exe skill` 可导出 [AI 助手排障指南](desktop/cmd/hypomux-cli/skills/hypomux/SKILL.md)。旧版可用 `.\hypomux-cli.exe --help` 核对支持的命令，接入方法见 [CLI 说明](desktop/cmd/hypomux-cli/README.md#给-ai-助手接入-hypomux)。
+
+开发指引见 [SKILL.md](SKILL.md) 和 [GUIDE.md](GUIDE.md)。
 
 桌面端和 Core 只需普通的 `git clone`。请省略 `--recurse-submodules`，因为 [官网子模块](GUIDE.md#官网子模块) `website/` 使用私有仓库，未授权的递归克隆会在该步骤失败。安全问题请按 [SECURITY.md](SECURITY.md) 私下报告。
 
