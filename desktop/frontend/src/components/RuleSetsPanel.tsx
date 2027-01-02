@@ -423,7 +423,7 @@ export function RuleSetsPanel({
         order={matchOrder ?? [text("进程", "Process"), text("域名", "Domain"), "IP"]} locked={locked}
         busy={pending?.kind === "add" || pending?.kind === "edit"} full={sets.length >= 16}
         cancel={resetEditor} save={() => void mutate({ kind: editing ? "edit" : "add" })} />
-      {snapshot && <RuleSetLookupPanel snapshot={snapshot} outboundLabel={labelFor} disabled={locked} />}
+      <RuleSetLookupPanel snapshot={snapshot} outboundLabel={labelFor} disabled={locked} />
       <Notice visible={repairs.length > 0 || broken.length > 0} intent="warning">
         {text("部分订阅的缓存或出口不可用。请修复缓存、修改出口或停用失效的订阅。", "Some caches or exits are unavailable. Repair the caches, change exits or disable affected subscriptions.")}
         <div className="ruleset-tools">
@@ -459,7 +459,9 @@ export function RuleSetsPanel({
           onPress={() => { stopQueue.current = true; setStopping(true); }}>{stopping ? text("正在停止…", "Stopping…") : text("当前项结束后停止", "Stop after current")}</Button></>}
       </div>}
       {loading ? (
-        <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("rulesets_loading")}</span>
+        <div className="routing-rulesets-empty">
+          <span className="hm-loading" role="status"><Spinner aria-hidden="true" size="sm" />{t("rulesets_loading")}</span>
+        </div>
       ) : loadError ? (
         <Notice intent="error">
           <ServiceMessage message={loadError} fallback="Could not load rule sets. Retry before making changes." />

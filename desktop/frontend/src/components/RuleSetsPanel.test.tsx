@@ -76,6 +76,20 @@ describe("RuleSetsPanel", () => {
 
   afterEach(() => cleanup());
 
+  it("keeps the lookup above the list while waiting for the first snapshot", async () => {
+    let finish!: (value: RuleSetSnapshot) => void;
+    vi.mocked(appServices.ruleSets.list).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    renderPanel();
+    const lookup = screen.getByRole("button", { name: "查询规则命中" });
+    const heading = screen.getByRole("heading", { name: "已添加的订阅" });
+    expect(lookup.compareDocumentPosition(heading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(lookup).toHaveProperty("disabled", true);
+    await act(async () => finish(snapshot([])));
+    expect(screen.getByRole("button", { name: "查询规则命中" })).toBe(lookup);
+    expect(lookup).toHaveProperty("disabled", false);
+    expect(screen.getByRole("heading", { name: "已添加的订阅" })).toBe(heading);
+  });
+
   it("renders the empty state when no rule sets are configured", async () => {
     renderPanel();
     await waitFor(() => expect(screen.getByText("还没有规则集。在上方添加订阅地址即可按类别分流。")).toBeTruthy());

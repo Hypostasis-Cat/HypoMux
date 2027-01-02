@@ -96,6 +96,30 @@ export async function checkMotion(browser, preview) {
     await visit("settings&settingsCategory=general", ".preference-content");
     await check(".settings-tabs", 2, 1);
     await check(".settings-tabs", 0, -1);
+
+    await visit("routing", ".routing-row");
+    for (const from of ["手动规则", "代理服务器"]) {
+      await page.getByRole("tab", { name: from }).click();
+      const positions = await first(".routing-page").evaluate(async root => {
+        const heading = root.querySelector(".page-heading");
+        const tab = heading.querySelectorAll('[role="tab"]')[2];
+        const bottom = heading.getBoundingClientRect().bottom;
+        tab.focus({ preventScroll: true });
+        tab.click();
+        const frames = [];
+        const start = performance.now();
+        do {
+          await new Promise(requestAnimationFrame);
+          const editor = root.querySelector(".ruleset-add-section");
+          if (editor) frames.push([heading.getBoundingClientRect().bottom - bottom, editor.getBoundingClientRect().top]);
+        } while (performance.now() - start < 440);
+        return frames;
+      });
+      assert.ok(positions.length > 1, "no frames of the subscriptions panel");
+      assert.ok(positions.every(([shift, y]) => shift === 0 && y === positions.at(-1)[1]),
+        `switching from ${from} moved the subscriptions form: ${JSON.stringify(positions)}`);
+    }
+
     // Use a retained page to measure actual frames without including the cost
     // of loading chunks. The panels should not flash at rest before the stagger.
     await visit("gateway&multipath=1", ".gw-setup");

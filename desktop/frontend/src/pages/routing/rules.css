@@ -1,5 +1,8 @@
 .routing-page { display: flex; flex-direction: column; }
 .routing-page > * { flex: none; min-width: 0; }
+/* Clip the spring indicator at the ends of the full tab strip. The outer
+   scroller can still scroll the strip when the window is narrow. */
+.routing-page .page-tabs .tabs__list { overflow: clip; }
 .routing-save-state, .routing-footer, .routing-order-control, .routing-actions, .routing-type-bar, .routing-add-row {
   display: flex;
   align-items: center;
@@ -7,6 +10,8 @@
 }
 .routing-save-state, .routing-footer { color: var(--ink-muted); font-size: 12px; }
 .routing-save-state { margin-left: auto; white-space: nowrap; }
+/* Keep wrapped tabs in the same row when the manual actions disappear. */
+.routing-save-state[inert] { visibility: hidden; }
 .routing-workspace.card {
   display: flex;
   flex: 1 0 auto;

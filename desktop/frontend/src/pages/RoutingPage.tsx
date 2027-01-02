@@ -873,7 +873,7 @@ export function RoutingPage({ onOpenGateway, onBack, gatewayExit }: { onOpenGate
           </Tabs.ListContainer>
         </Tabs>}
         description={t("routing_hint")}
-        actions={ruleView === "manual" && <div className="routing-save-state">
+        actions={<div className="routing-save-state" inert={ruleView !== "manual"}>
           <Button
             className="routing-reload"
             aria-label={text("重新载入", "Reload")}

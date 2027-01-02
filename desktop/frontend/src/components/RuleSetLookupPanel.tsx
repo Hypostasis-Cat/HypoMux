@@ -7,7 +7,7 @@ import { Notice } from "./ui/Notice";
 import { NoticeTransition } from "./ui/NoticeTransition";
 
 type Props = {
-  snapshot: RuleSetSnapshot;
+  snapshot: RuleSetSnapshot | null;
   outboundLabel: (id: string) => string;
   disabled: boolean;
 };
@@ -29,7 +29,7 @@ export function RuleSetLookupPanel({ snapshot, outboundLabel, disabled }: Props)
   }, [snapshot, disabled]);
 
   const run = async () => {
-    if (disabled || busy || !input.trim()) return;
+    if (!snapshot || disabled || busy || !input.trim()) return;
     const request = ++generation.current;
     setBusy(true);
     setResult(null);
@@ -45,7 +45,7 @@ export function RuleSetLookupPanel({ snapshot, outboundLabel, disabled }: Props)
   };
 
   return (
-    <Disclosure className="ruleset-lookup">
+    <Disclosure className="ruleset-lookup" isDisabled={!snapshot}>
       <Disclosure.Heading level={3}><Disclosure.Trigger>
         <Search size={16} />{text("查询规则命中", "Check a destination")}<Disclosure.Indicator />
       </Disclosure.Trigger></Disclosure.Heading>
